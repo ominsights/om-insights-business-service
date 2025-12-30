@@ -10,6 +10,7 @@ import logging
 from typing import Any, Callable, Optional, TypeVar
 
 from fastapi import Request
+from fastapi.exceptions import HTTPException
 
 from shared_layer.exceptions.handler import CentralizedExceptionHandler
 
@@ -78,6 +79,9 @@ def api_handler(debug: bool = False, handler: Optional[CentralizedExceptionHandl
                 try:
                     # Call the original async function
                     return await func(*args, **kwargs)
+                except HTTPException:
+                    # Let FastAPI handle HTTPExceptions directly
+                    raise
                 except Exception as e:
                     # Get the exception handler (provided or default)
                     exc_handler = handler or _get_default_handler()
@@ -99,6 +103,9 @@ def api_handler(debug: bool = False, handler: Optional[CentralizedExceptionHandl
                 try:
                     # Call the original sync function
                     return func(*args, **kwargs)
+                except HTTPException:
+                    # Let FastAPI handle HTTPExceptions directly
+                    raise
                 except Exception as e:
                     # Get the exception handler (provided or default)
                     exc_handler = handler or _get_default_handler()

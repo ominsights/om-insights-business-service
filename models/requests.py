@@ -29,6 +29,8 @@ class RegisterBusinessRequest(BaseModel):
         json_schema_extra={
             "example": {
                 "business_name": "Drunken Monkey Cafe",
+                "domain": "food_beverage",
+                "subdomain": "cafe",
                 "category": "cafe",
                 "city": "Hyderabad",
                 "area": "Jubilee Hills",
@@ -48,10 +50,19 @@ class RegisterBusinessRequest(BaseModel):
         description="Name of the business as it should appear to customers",
         examples=["Drunken Monkey Cafe", "Apollo Clinic", "Urban Salon"]
     )
+    domain: str = Field(
+        ...,
+        description="Business domain for tool loading (e.g., food_beverage, healthcare, services)",
+        examples=["food_beverage", "healthcare", "beauty_wellness", "retail", "services", "education", "hospitality"]
+    )
+    subdomain: str = Field(
+        ...,
+        description="Business subdomain for specific tool loading (e.g., cafe, restaurant, clinic)",
+        examples=["cafe", "restaurant", "clinic", "salon", "hotel", "motel"]
+    )
     category: str = Field(
         ...,
-        description="Business category - determines which tools are available. "
-                    "Options: cafe, restaurant, bar, clinic, salon, gym, etc.",
+        description="Business category (legacy field, same as subdomain)",
         examples=["cafe", "restaurant", "clinic", "salon"]
     )
     city: str = Field(

@@ -90,8 +90,17 @@ class RegistrationService:
             business_id = f"{base_id}_{counter:03d}"
             counter += 1
 
-        # Map category to domain/subdomain
-        domain, subdomain = self._map_category(request.category)
+        # Use domain/subdomain from request (sent by UI)
+        # Fall back to category mapping only if not provided
+        if hasattr(request, 'domain') and request.domain:
+            domain = request.domain
+        else:
+            domain, _ = self._map_category(request.category)
+        
+        if hasattr(request, 'subdomain') and request.subdomain:
+            subdomain = request.subdomain
+        else:
+            _, subdomain = self._map_category(request.category)
 
         # Create business entity
         business = Business(business_id=business_id, business_name=request.business_name, domain=domain,

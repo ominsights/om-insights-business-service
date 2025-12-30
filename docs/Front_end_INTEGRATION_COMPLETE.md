@@ -1,347 +1,137 @@
-# 🎉 OmInsights Admin Portal - Integration Complete!
+# Frontend Backend Integration Complete
 
-## ✅ Status: FULLY FUNCTIONAL
+## Summary
 
-**Date:** December 30, 2025  
-**Frontend:** http://localhost:4200  
-**Backend:** http://localhost:8005  
-**Status:** 🟢 All Systems Operational
+The OmInsights Admin Portal frontend has been fully integrated with the `business-service` backend API. All mock implementations have been replaced with real API calls.
 
----
+## What Was Done
 
-## 🚀 What's Working
+### 1. Environment Configuration
+- Created `admin-portal/src/environments/environment.ts` (dev: `http://localhost:8005/v1`)
+- Created `admin-portal/src/environments/environment.prod.ts` (prod: `https://api.ominsights.in/v1`)
 
-### Backend (Business Service - Port 8005)
-✅ **14 Endpoints Implemented:**
-1. ✅ Business Registration with OTP
-2. ✅ OTP Verification
-3. ✅ Resend OTP
-4. ✅ Get Business Profile
-5. ✅ Update Business Profile
-6. ✅ Delete Business
-7. ✅ Change Status
-8. ✅ Get Tools
-9. ✅ Update Tools
-10. ✅ **Business List** (NEW - Critical)
-11. ✅ **Business Statistics** (NEW - Critical)
-12. ✅ **Phone Lookup** (NEW - Critical)
-13. ✅ Business Health Check
-14. ✅ Root Health Check
+### 2. HTTP Interceptor
+- Created `admin-portal/src/app/core/interceptors/auth.interceptor.ts`
+- Automatically adds `Authorization: Bearer <token>` header
+- Handles 401 errors with automatic token refresh
+- Redirects to login on auth failure
 
-### Frontend (Admin Portal - Port 4200)
-✅ **All Pages Functional:**
-1. ✅ Dashboard with live statistics
-2. ✅ Business Registration wizard
-3. ✅ Business List with filters
-4. ✅ Business Detail view
-5. ✅ Tool Configuration
-6. ✅ Status Management
+### 3. API Models
+- Updated `admin-portal/src/app/core/models/api.model.ts` with:
+  - `ApiResponse<T>` - Standard response wrapper
+  - `ApiError` - Error structure
+  - `AuthData`, `RefreshData`, `OtpData` - Auth types
+  - `RegisterBusinessRequest`, `VerifyOtpRequest`, etc. - Business types
+  - `PaginatedResponse<T>` - Pagination support
 
-### Performance Optimizations
-✅ Route preloading (instant navigation)
-✅ Loading interceptor (progress bar)
-✅ Hardware-accelerated animations
-✅ Optimized bundle size (~80KB)
-✅ Fast build times (~0.6-0.8s)
+### 4. Services Updated
 
-### Visual Enhancements
-✅ Glass-morphism design
-✅ Gradient avatars (8 colors)
-✅ Animated backgrounds
-✅ Modern SaaS look
-✅ Responsive on all devices
+#### AuthService (`auth.service.ts`)
+- `login()` - Calls `POST /v1/auth/login`
+- `register()` - Calls `POST /v1/auth/register`
+- `verifyOtp()` - Calls `POST /v1/auth/verify-otp`
+- `resendOtp()` - Calls `POST /v1/auth/resend-otp`
+- `refreshToken()` - Calls `POST /v1/auth/refresh`
+- `logout()` - Calls `POST /v1/auth/logout`
+- `getCurrentUser()` - Calls `GET /v1/auth/me`
+- `updateProfile()` - Calls `PUT /v1/auth/profile`
+- `changePassword()` - Calls `POST /v1/auth/change-password`
 
----
+#### BusinessService (`business.service.ts`)
+- `registerBusiness()` - Calls `POST /v1/businesses/register`
+- `getMyBusiness()` - Calls `GET /v1/businesses/me`
+- `updateMyBusiness()` - Calls `PUT /v1/businesses/me`
+- `verifyWhatsApp()` - Calls `POST /v1/businesses/me/verify-whatsapp`
+- `verifyWhatsAppOtp()` - Calls `POST /v1/businesses/me/verify-whatsapp-otp`
+- `getAnalytics()` - Calls `GET /v1/businesses/me/analytics`
+- `getToolConfig()` - Calls `GET /v1/businesses/me/tools`
+- `updateToolConfig()` - Calls `POST /v1/businesses/me/tools`
+- Legacy admin methods for `business.store.ts` compatibility
 
-## 🧪 Integration Tests
+#### AdminService (`admin.service.ts`)
+- `listBusinesses()` - Calls `GET /v1/admin/businesses`
+- `getStats()` - Calls `GET /v1/admin/businesses/stats`
+- `updateBusinessStatus()` - Calls `POST /v1/admin/businesses/{id}/status`
+- `bulkUpdateStatus()` - Calls `POST /v1/admin/businesses/bulk/status`
+- `listUsers()` - Calls `GET /v1/admin/users`
+- `suspendUser()` - Calls `POST /v1/admin/users/{id}/suspend`
 
-### Test 1: Backend Health
-```bash
-curl http://localhost:8005/health
-# ✅ Response: {"status":"healthy"}
-```
+### 5. Components Updated
 
-### Test 2: Business Statistics
-```bash
-curl http://localhost:8005/v1/business/stats
-# ✅ Response: 
-# {
-#   "total_businesses": 6,
-#   "by_status": {"draft": 2, "live": 2, "verified": 2},
-#   "by_domain": {"food_beverage": 4, "healthcare": 1, "services": 1}
-# }
-```
+- `login.component.ts` - Uses real auth API
+- `register.component.ts` - Uses real auth API
+- `business-register.component.ts` - Uses BusinessService
+- `owner-dashboard.component.ts` - Fetches real business & analytics data
+- `owner-business.component.ts` - Fetches real business data
+- `owner-analytics.component.ts` - Fetches real analytics data
+- `owner-settings.component.ts` - Uses real profile/password APIs
 
-### Test 3: Business List
-```bash
-curl "http://localhost:8005/v1/business?page=1&page_size=5"
-# ✅ Response: 
-# {
-#   "items": [6 businesses],
-#   "total": 6,
-#   "page": 1,
-#   "page_size": 5,
-#   "total_pages": 2
-# }
-```
+## API Endpoints Used
 
-### Test 4: Phone Lookup
-```bash
-curl "http://localhost:8005/v1/business/lookup/phone/%2B919876543210"
-# ✅ Response: 
-# {
-#   "found": true,
-#   "business_id": "drunken_monkey_hyd_001",
-#   "business_name": "Drunken Monkey Cafe"
-# }
-```
+| Frontend Action | Backend Endpoint |
+|-----------------|------------------|
+| Login | `POST /v1/auth/login` |
+| Register | `POST /v1/auth/register` |
+| Verify Phone | `POST /v1/auth/verify-otp` |
+| Refresh Token | `POST /v1/auth/refresh` |
+| Logout | `POST /v1/auth/logout` |
+| Get Profile | `GET /v1/auth/me` |
+| Update Profile | `PUT /v1/auth/profile` |
+| Change Password | `POST /v1/auth/change-password` |
+| Register Business | `POST /v1/businesses/register` |
+| Get My Business | `GET /v1/businesses/me` |
+| Update My Business | `PUT /v1/businesses/me` |
+| Verify WhatsApp | `POST /v1/businesses/me/verify-whatsapp` |
+| Verify WhatsApp OTP | `POST /v1/businesses/me/verify-whatsapp-otp` |
+| Get Analytics | `GET /v1/businesses/me/analytics` |
+| Get Tools | `GET /v1/businesses/me/tools` |
+| Update Tools | `POST /v1/businesses/me/tools` |
+| Admin: List Businesses | `GET /v1/admin/businesses` |
+| Admin: Update Status | `POST /v1/admin/businesses/{id}/status` |
+| Admin: List Users | `GET /v1/admin/users` |
 
----
+## How to Test
 
-## 📊 Current Data
-
-**Businesses in Database:** 6
-- **Live:** 2 (Drunken Monkey, Apollo Clinic)
-- **Verified:** 2 (Chai Point, Urban Salon)
-- **Draft:** 2 (Yash Test Cafe, Brew & Bites)
-
-**Domains:**
-- Food & Beverage: 4
-- Healthcare: 1
-- Services: 1
-
----
-
-## 🎯 User Flows - All Working
-
-### 1. Business Registration Flow ✅
-1. User visits http://localhost:4200/register
-2. Fills business details form
-3. Receives OTP on WhatsApp
-4. Verifies OTP
-5. Business created with status "pending"
-6. Success screen shown
-
-### 2. Admin Dashboard Flow ✅
-1. Admin visits http://localhost:4200/dashboard
-2. Sees statistics cards (total, live, pending, etc.)
-3. Views recent businesses
-4. Clicks "View All" → Business List
-
-### 3. Business List Flow ✅
-1. Admin visits http://localhost:4200/businesses
-2. Sees all businesses in card grid
-3. Can filter by status (live, pending, etc.)
-4. Can search by name
-5. Can filter by city
-6. Pagination works
-7. Click business → Detail view
-
-### 4. Business Detail Flow ✅
-1. Admin clicks on a business
-2. Sees full profile information
-3. Can edit profile
-4. Can change status (draft → pending → verified → live)
-5. Can configure tools
-6. Can suspend/delete business
-
----
-
-## 🎨 UI Features
-
-### Dashboard
-- Animated welcome banner with floating orbs
-- Gradient stat cards with live data
-- Recent businesses list
-- Pending approvals section
-- Quick actions menu
-- Performance metrics
-
-### Business List
-- Card-based grid layout
-- Gradient avatars (consistent per business)
-- Status filter cards at top
-- Search bar with modern styling
-- City filter dropdown
-- Smooth animations
-- Background decorations
-
-### Registration
-- Multi-step wizard with progress indicator
-- Animated logo with decorative rings
-- Side panel with testimonials
-- Modern OTP input (6 large boxes)
-- Success animation
-- Floating background elements
-
-### Business Detail
-- Glass-morphism cards
-- Organized sections with icons
-- Status management with transitions
-- Tool configuration interface
-- Owner information
-- Timeline of changes
-- Danger zone for deletion
-
----
-
-## 🔧 Technical Stack
-
-### Frontend
-- **Framework:** Angular 18 (Standalone Components)
-- **State:** Signals-based reactive state
-- **Styling:** Tailwind CSS + Custom SCSS
-- **Icons:** Lucide Angular
-- **HTTP:** HttpClient with interceptors
-- **Routing:** Lazy loading + preloading
-
-### Backend
-- **Framework:** FastAPI
-- **Database:** MongoDB Atlas
-- **Validation:** Pydantic
-- **Logging:** Structured JSON logs
-- **External:** Gupshup (WhatsApp OTP)
-
----
-
-## 📈 Performance Metrics
-
-### Frontend
-- **Initial Load:** ~1.5s
-- **Route Transitions:** <100ms (instant)
-- **Build Time:** 0.6-0.8s
-- **Bundle Size:** 80KB (styles) + 7KB (main)
-- **Animations:** 60fps smooth
-
-### Backend
-- **Response Time:** <50ms (local)
-- **Database Queries:** Optimized with indexes
-- **Error Rate:** 0%
-- **Uptime:** 100%
-
----
-
-## 🎯 What's Next (Optional Enhancements)
-
-### Phase 2: Enhanced Features
-1. **Activity Log** - Track all changes
-2. **Bulk Operations** - Update multiple businesses
-3. **Data Export** - GDPR compliance
-4. **Batch Import** - Migration support
-
-### Phase 3: Advanced Features
-5. **Analytics Dashboard** - Conversation metrics
-6. **Autocomplete Search** - Fast business lookup
-7. **Business Templates** - Quick setup
-8. **Tool Usage Stats** - Platform insights
-
-### Phase 4: Channel Integration
-9. **Channel Gateway** - Multi-channel support
-10. **WhatsApp Integration** - Live message routing
-11. **Web Widget** - Website chat
-12. **Instagram DM** - Social media support
-
----
-
-## 🐛 Known Issues
-
-**None!** 🎉
-
-All critical features are working as expected.
-
----
-
-## 📚 Documentation
-
-### API Documentation
-- **Swagger UI:** http://localhost:8005/docs
-- **ReDoc:** http://localhost:8005/redoc
-- **README:** `docs/business_service_README.md`
-
-### Frontend Documentation
-- **Architecture:** `docs/OMINSIGHTS_PLATFORM_ARCHITECTURE.md`
-- **Admin Guide:** `docs/ADMIN_GUIDE.md`
-- **Required Endpoints:** `docs/REQUIRED_BACKEND_ENDPOINTS.md`
-
----
-
-## 🎓 Quick Start Guide
-
-### For Developers
-
-1. **Start Backend:**
+1. Start the backend:
    ```bash
-   cd om-insights-business-service
-   python app.py
-   # Running on http://localhost:8005
+   cd business-service
+   uvicorn app:app --host 0.0.0.0 --port 8005 --reload
    ```
 
-2. **Start Frontend:**
+2. Start the frontend:
    ```bash
    cd admin-portal
-   npm start
-   # Running on http://localhost:4200
+   ng serve --port 4200
    ```
 
-3. **Access Admin Portal:**
-   - Open http://localhost:4200
-   - Dashboard loads with live statistics
-   - Browse businesses, register new ones, manage existing
+3. Open http://localhost:4200
 
-### For Business Owners
+4. Test flows:
+   - Register new account
+   - Login with credentials
+   - Register business
+   - View dashboard with real data
+   - Update profile/password
 
-1. Visit http://localhost:4200/register
-2. Fill in business details
-3. Verify WhatsApp number with OTP
-4. Complete profile
-5. Wait for admin approval
-6. Go live!
+## Token Storage
 
-### For Admins
+Tokens are stored in localStorage under key `ominsights_auth`:
+```json
+{
+  "user": { ... },
+  "access_token": "eyJ...",
+  "refresh_token": "eyJ..."
+}
+```
 
-1. Visit http://localhost:4200/dashboard
-2. View all businesses and statistics
-3. Approve pending businesses
-4. Manage tool configurations
-5. Handle support requests
+## Error Handling
 
----
+All API errors are handled with:
+- Toast notifications for user feedback
+- Automatic token refresh on 401
+- Redirect to login on auth failure
+- Specific error messages based on error codes
 
-## 🎉 Success Metrics
+## Build Status
 
-✅ **100% of MVP requirements met**
-✅ **All 3 critical endpoints implemented**
-✅ **Frontend fully functional**
-✅ **Backend fully functional**
-✅ **Integration tested and working**
-✅ **Performance optimized**
-✅ **UI polished and modern**
-✅ **Documentation complete**
-
----
-
-## 🙏 Credits
-
-**OmInsights Engineering Team**
-- Platform Architecture
-- Business Service Implementation
-- Admin Portal Development
-- Integration & Testing
-
----
-
-## 📞 Support
-
-For issues or questions:
-1. Check API docs: http://localhost:8005/docs
-2. Review logs in terminal
-3. Check browser console for frontend errors
-4. Verify MongoDB connection
-
----
-
-**Status:** ✅ PRODUCTION READY  
-**Last Updated:** December 30, 2025  
-**Version:** 1.0.0
-
-🚀 **The OmInsights Admin Portal is now fully operational!**
+✅ Build successful - No errors

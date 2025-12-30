@@ -58,6 +58,15 @@ class ToolConfig(BaseModel):
     )
 
 
+class DataSources(BaseModel):
+    """Data source tracking for a business."""
+    
+    website_crawled: bool = Field(default=False, description="Website data crawled")
+    google_maps_synced: bool = Field(default=False, description="Google Maps data synced")
+    manual_entry: bool = Field(default=False, description="Manual data entry")
+    last_crawl: Optional[datetime] = Field(None, description="Last crawl timestamp")
+
+
 class Business(BaseModel):
     """
     Core business entity.
@@ -104,12 +113,8 @@ class Business(BaseModel):
     )
     
     # Data Sources (for tracking where data came from)
-    data_sources: Dict[str, bool] = Field(
-        default_factory=lambda: {
-            "website_crawled": False,
-            "google_maps_synced": False,
-            "manual_entry": False,
-        },
+    data_sources: DataSources = Field(
+        default_factory=DataSources,
         description="Data source tracking"
     )
     
@@ -146,6 +151,9 @@ class Business(BaseModel):
         """Create from MongoDB document."""
         if "_id" in data:
             data["business_id"] = data.pop("_id")
+        # Handle data_sources as dict from MongoDB
+        if "data_sources" in data and isinstance(data["data_sources"], dict):
+            data["data_sources"] = DataSources(**data["data_sources"])
         return cls(**data)
 
     def can_transition_to(self, new_status: BusinessStatus) -> bool:

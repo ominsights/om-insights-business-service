@@ -72,17 +72,18 @@ set_default_handler(exception_handler)
 # Register centralized exception handlers with FastAPI
 register_exception_handlers(app, handler=exception_handler)
 
-# Add logging middleware (trace_id injection)
-app.add_middleware(LoggingMiddleware)
-
-# Add CORS middleware
+# Add CORS middleware FIRST (executes last, wrapping all responses)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],  # Configure appropriately for production
     allow_credentials=True,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     allow_headers=["*"],
+    expose_headers=["*"],
 )
+
+# Add logging middleware (trace_id injection)
+app.add_middleware(LoggingMiddleware)
 
 # Include routes
 # Legacy business routes (existing functionality)

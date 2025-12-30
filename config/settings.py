@@ -27,12 +27,17 @@ class Settings(BaseSettings):
 
     # MongoDB Configuration
     mongodb_uri: str
-    mongodb_database: str = "summarization"
+    mongodb_database: str = "ominsights_business"  # Business service database
 
-    # Collection Names
+    # Collection Names - Business Domain
     businesses_collection: str = "businesses"
     verifications_collection: str = "verifications"
     phone_mapping_collection: str = "phone_mapping"
+    
+    # Collection Names - User/Auth Domain
+    users_collection: str = "users"
+    sessions_collection: str = "sessions"
+    otp_codes_collection: str = "otp_codes"
 
     # Gupshup Configuration (WhatsApp OTP)
     gupshup_api_key: str
@@ -50,6 +55,14 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 1440  # 24 hours
     refresh_token_expire_days: int = 7
+
+    # Email Configuration (SMTP)
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_user: Optional[str] = None
+    smtp_password: Optional[str] = None
+    from_email: str = "noreply@ominsights.in"
+    from_name: str = "OmInsights"
 
     # Business Configuration
     default_domain: str = "food_beverage"

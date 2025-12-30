@@ -564,3 +564,59 @@ GUPSHUP_APP_NAME=xxx
 ---
 
 *Document maintained by OmInsights Engineering Team*
+
+
+# OmInsights Test Credentials
+
+> **Environment:** Development / Testing  
+> **Last Updated:** December 30, 2025
+
+---
+
+## Admin Users
+
+| Role | Email | Password | Access |
+|------|-------|----------|--------|
+| Super Admin | `admin@demo.ominsights.in` | `Demo@Admin123` | Full platform access |
+| Admin | `support@demo.ominsights.in` | `Demo@Admin123` | Admin dashboard, business management |
+
+---
+
+## Business Owner Users
+
+| Email | Password |
+|-------|----------|
+| `owner@demo.ominsights.in` | `Demo@Owner123` |
+| `owner2@demo.ominsights.in` | `Demo@Owner123` |
+| `owner3@demo.ominsights.in` | `Demo@Owner123` |
+| `owner4@demo.ominsights.in` | `Demo@Owner123` |
+
+---
+
+## Usage
+
+### Login to Admin Portal
+```
+URL: http://localhost:4200/login
+```
+
+### API Authentication
+```bash
+# Login as admin
+curl -X POST "http://localhost:8005/v1/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{"email": "admin@demo.ominsights.in", "password": "Demo@Admin123"}'
+
+# Login as business owner
+curl -X POST "http://localhost:8005/v1/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{"email": "owner@demo.ominsights.in", "password": "Demo@Owner123"}'
+```
+
+---
+
+## Notes
+
+- These credentials are for **development/testing only**
+- Do NOT use these in production
+- All users are pre-seeded in MongoDB via `seed_test_data.py` script

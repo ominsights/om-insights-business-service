@@ -1,27 +1,52 @@
 """
 API Routes for Business Service.
 
-All endpoints are prefixed with /v1/business
+All endpoints are prefixed with /v1/business.
+Uses shared_layer for centralized exception handling and logging.
 """
 
-import logging
+import sys
+sys.path.insert(0, '..')
+
 from datetime import datetime
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from models.requests import (RegisterBusinessRequest, RegisterBusinessResponse, VerifyOTPRequest, VerifyOTPResponse,
-                             UpdateBusinessRequest, BusinessResponse, ChangeStatusRequest, ChangeStatusResponse,
-                             ToolConfigRequest, ToolsResponse, ErrorResponse, HealthResponse, )
+from models.requests import (
+    RegisterBusinessRequest,
+    RegisterBusinessResponse,
+    VerifyOTPRequest,
+    VerifyOTPResponse,
+    UpdateBusinessRequest,
+    BusinessResponse,
+    ChangeStatusRequest,
+    ChangeStatusResponse,
+    ToolConfigRequest,
+    ToolsResponse,
+    ErrorResponse,
+    HealthResponse,
+)
 from services.registration_service import RegistrationService
 from services.verification_service import VerificationService
 from services.profile_service import ProfileService
 from services.status_service import StatusService
 from services.tool_service import ToolService
-from .dependencies import (get_registration_service, get_verification_service, get_profile_service, get_status_service,
-                           get_tool_service, get_container, )
+from .dependencies import (
+    get_registration_service,
+    get_verification_service,
+    get_profile_service,
+    get_status_service,
+    get_tool_service,
+)
+from shared_layer.logging import StructuredLogger
+from shared_layer.exceptions import api_handler
+from exceptions import (
+    BusinessNotFoundException,
+    BusinessAlreadyExistsException,
+    InvalidStatusTransitionException,
+)
 
-logger = logging.getLogger(__name__)
+logger = StructuredLogger.get_logger("business-service")
 
 router = APIRouter(prefix="/v1/business", tags=["business"])
 
@@ -33,18 +58,32 @@ router = APIRouter(prefix="/v1/business", tags=["business"])
 @router.get("/health", response_model=HealthResponse)
 async def health_check():
     """Health check endpoint."""
-    return HealthResponse(status="healthy", service="business-service", version="1.0.0", timestamp=datetime.utcnow(), )
+    return HealthResponse(
+        status="healthy",
+        service="business-service",
+        version="1.0.0",
+        timestamp=datetime.utcnow(),
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # REGISTRATION
 # ═══════════════════════════════════════════════════════════════════════════════
 
-@router.post("/register", response_model=RegisterBusinessResponse, status_code=status.HTTP_201_CREATED,
-    responses={400: {"model": ErrorResponse, "description": "Validation error"},
-        409: {"model": ErrorResponse, "description": "Business already exists"}, }, )
-async def register_business(request: RegisterBusinessRequest,
-        service: RegistrationService = Depends(get_registration_service), ):
+@router.post(
+    "/register",
+    response_model=RegisterBusinessResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        400: {"model": ErrorResponse, "description": "Validation error"},
+        409: {"model": ErrorResponse, "description": "Business already exists"},
+    },
+)
+@api_handler()
+async def register_business(
+    request: RegisterBusinessRequest,
+    service: RegistrationService = Depends(get_registration_service),
+):
     """
     Register a new business.
     
@@ -55,45 +94,80 @@ async def register_business(request: RegisterBusinessRequest,
     """
     try:
         response = await service.register(request)
-        logger.info(f"Business registered: {response.business_id}")
+        logger.info(
+            "Business registered",
+            business_id=response.business_id,
+            business_name=request.business_name,
+        )
         return response
 
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e), )
+        raise BusinessAlreadyExistsException(
+            whatsapp_number=request.whatsapp_number,
+            existing_business_name=str(e).split(": ")[-1] if ": " in str(e) else "Unknown",
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # OTP VERIFICATION
 # ═══════════════════════════════════════════════════════════════════════════════
 
-@router.post("/verify-otp", response_model=VerifyOTPResponse,
-    responses={400: {"model": ErrorResponse, "description": "Invalid OTP"},
-        404: {"model": ErrorResponse, "description": "Business not found"}, }, )
-async def verify_otp(request: VerifyOTPRequest, service: VerificationService = Depends(get_verification_service), ):
+@router.post(
+    "/verify-otp",
+    response_model=VerifyOTPResponse,
+    responses={
+        400: {"model": ErrorResponse, "description": "Invalid OTP"},
+        404: {"model": ErrorResponse, "description": "Business not found"},
+    },
+)
+@api_handler()
+async def verify_otp(
+    request: VerifyOTPRequest,
+    service: VerificationService = Depends(get_verification_service),
+):
     """
     Verify WhatsApp OTP.
     
     After successful verification:
     1. Business status changes to PENDING
-    2. Phone mapping is created in DynamoDB
+    2. Phone mapping is created in MongoDB
     3. Welcome message is sent via WhatsApp
     """
     response = await service.verify_otp(request)
 
     if not response.success:
-        logger.warning(f"OTP verification failed for {request.business_id}")
+        logger.warning(
+            "OTP verification failed",
+            business_id=request.business_id,
+            attempts_remaining=response.attempts_remaining,
+        )
 
     return response
 
 
-@router.post("/{business_id}/resend-otp", response_model=dict,
-    responses={404: {"model": ErrorResponse, "description": "Business not found"}, }, )
-async def resend_otp(business_id: str, service: VerificationService = Depends(get_verification_service), ):
+@router.post(
+    "/{business_id}/resend-otp",
+    response_model=dict,
+    responses={
+        404: {"model": ErrorResponse, "description": "Business not found"},
+    },
+)
+@api_handler()
+async def resend_otp(
+    business_id: str,
+    service: VerificationService = Depends(get_verification_service),
+):
     """Resend OTP to business WhatsApp number."""
     success, message = await service.resend_otp(business_id)
 
     if not success:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message, )
+        from exceptions import BusinessServiceException
+        raise BusinessServiceException(
+            message=message,
+            stage="otp_resend",
+            component="VerificationService",
+            details={"business_id": business_id},
+        )
 
     return {"success": True, "message": message}
 
@@ -102,42 +176,68 @@ async def resend_otp(business_id: str, service: VerificationService = Depends(ge
 # PROFILE MANAGEMENT
 # ═══════════════════════════════════════════════════════════════════════════════
 
-@router.get("/{business_id}", response_model=BusinessResponse,
-    responses={404: {"model": ErrorResponse, "description": "Business not found"}, }, )
-async def get_business(business_id: str, service: ProfileService = Depends(get_profile_service), ):
+@router.get(
+    "/{business_id}",
+    response_model=BusinessResponse,
+    responses={
+        404: {"model": ErrorResponse, "description": "Business not found"},
+    },
+)
+@api_handler()
+async def get_business(
+    business_id: str,
+    service: ProfileService = Depends(get_profile_service),
+):
     """Get business profile by ID."""
     profile = service.get_profile(business_id)
 
     if not profile:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Business not found: {business_id}", )
+        raise BusinessNotFoundException(business_id)
 
     return profile
 
 
-@router.put("/{business_id}", response_model=BusinessResponse,
-    responses={404: {"model": ErrorResponse, "description": "Business not found"}, }, )
-async def update_business(business_id: str, request: UpdateBusinessRequest,
-        service: ProfileService = Depends(get_profile_service), ):
+@router.put(
+    "/{business_id}",
+    response_model=BusinessResponse,
+    responses={
+        404: {"model": ErrorResponse, "description": "Business not found"},
+    },
+)
+@api_handler()
+async def update_business(
+    business_id: str,
+    request: UpdateBusinessRequest,
+    service: ProfileService = Depends(get_profile_service),
+):
     """Update business profile."""
     profile = service.update_profile(business_id, request)
 
     if not profile:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Business not found: {business_id}", )
+        raise BusinessNotFoundException(business_id)
 
-    logger.info(f"Business updated: {business_id}")
+    logger.info("Business updated", business_id=business_id)
     return profile
 
 
-@router.delete("/{business_id}",
-    responses={404: {"model": ErrorResponse, "description": "Business not found"}, }, )
-async def delete_business(business_id: str, service: ProfileService = Depends(get_profile_service), ):
+@router.delete(
+    "/{business_id}",
+    responses={
+        404: {"model": ErrorResponse, "description": "Business not found"},
+    },
+)
+@api_handler()
+async def delete_business(
+    business_id: str,
+    service: ProfileService = Depends(get_profile_service),
+):
     """Soft delete a business."""
     deleted = service.delete_profile(business_id)
 
     if not deleted:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Business not found: {business_id}", )
+        raise BusinessNotFoundException(business_id)
 
-    logger.info(f"Business deleted: {business_id}")
+    logger.info("Business deleted", business_id=business_id)
     return {"deleted": True, "business_id": business_id}
 
 
@@ -145,11 +245,20 @@ async def delete_business(business_id: str, service: ProfileService = Depends(ge
 # STATUS MANAGEMENT
 # ═══════════════════════════════════════════════════════════════════════════════
 
-@router.post("/{business_id}/status", response_model=ChangeStatusResponse,
-    responses={400: {"model": ErrorResponse, "description": "Invalid status transition"},
-        404: {"model": ErrorResponse, "description": "Business not found"}, }, )
-async def change_status(business_id: str, request: ChangeStatusRequest,
-        service: StatusService = Depends(get_status_service), ):
+@router.post(
+    "/{business_id}/status",
+    response_model=ChangeStatusResponse,
+    responses={
+        400: {"model": ErrorResponse, "description": "Invalid status transition"},
+        404: {"model": ErrorResponse, "description": "Business not found"},
+    },
+)
+@api_handler()
+async def change_status(
+    business_id: str,
+    request: ChangeStatusRequest,
+    service: StatusService = Depends(get_status_service),
+):
     """
     Change business status.
     
@@ -164,22 +273,43 @@ async def change_status(business_id: str, request: ChangeStatusRequest,
         response = service.change_status(business_id, request)
 
         if not response:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Business not found: {business_id}", )
+            raise BusinessNotFoundException(business_id)
 
-        logger.info(f"Business status changed: {business_id} → {request.new_status}")
+        logger.info(
+            "Business status changed",
+            business_id=business_id,
+            previous_status=response.previous_status.value,
+            new_status=response.new_status.value,
+        )
         return response
 
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e), )
+        # Get current status from the error message
+        error_msg = str(e)
+        current_status = error_msg.split(": ")[1].split(" →")[0] if ": " in error_msg else "unknown"
+        raise InvalidStatusTransitionException(
+            business_id=business_id,
+            current_status=current_status,
+            requested_status=request.new_status.value,
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # TOOL CONFIGURATION
 # ═══════════════════════════════════════════════════════════════════════════════
 
-@router.get("/{business_id}/tools", response_model=ToolsResponse,
-    responses={404: {"model": ErrorResponse, "description": "Business not found"}, }, )
-async def get_tools(business_id: str, service: ToolService = Depends(get_tool_service), ):
+@router.get(
+    "/{business_id}/tools",
+    response_model=ToolsResponse,
+    responses={
+        404: {"model": ErrorResponse, "description": "Business not found"},
+    },
+)
+@api_handler()
+async def get_tools(
+    business_id: str,
+    service: ToolService = Depends(get_tool_service),
+):
     """
     Get tool configuration for a business.
     
@@ -193,15 +323,24 @@ async def get_tools(business_id: str, service: ToolService = Depends(get_tool_se
     tools = service.get_tools(business_id)
 
     if not tools:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Business not found: {business_id}", )
+        raise BusinessNotFoundException(business_id)
 
     return tools
 
 
-@router.post("/{business_id}/tools", response_model=ToolsResponse,
-    responses={404: {"model": ErrorResponse, "description": "Business not found"}, }, )
-async def update_tools(business_id: str, request: ToolConfigRequest,
-        service: ToolService = Depends(get_tool_service), ):
+@router.post(
+    "/{business_id}/tools",
+    response_model=ToolsResponse,
+    responses={
+        404: {"model": ErrorResponse, "description": "Business not found"},
+    },
+)
+@api_handler()
+async def update_tools(
+    business_id: str,
+    request: ToolConfigRequest,
+    service: ToolService = Depends(get_tool_service),
+):
     """
     Update tool configuration for a business.
     
@@ -211,7 +350,7 @@ async def update_tools(business_id: str, request: ToolConfigRequest,
     tools = service.update_tools(business_id, request)
 
     if not tools:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Business not found: {business_id}", )
+        raise BusinessNotFoundException(business_id)
 
-    logger.info(f"Tools updated for business: {business_id}")
+    logger.info("Tools updated", business_id=business_id)
     return tools

@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     # Gupshup Configuration (WhatsApp OTP)
     gupshup_api_key: str
     gupshup_app_name: str = "OmInsights"
+    gupshup_source_number: Optional[str] = None  # WhatsApp number registered with Gupshup
     gupshup_base_url: str = "https://api.gupshup.io/wa/api/v1"
 
     # OTP Configuration

@@ -30,6 +30,7 @@ class GupshupAdapter:
         """Initialize Gupshup adapter."""
         self.api_key = settings.gupshup_api_key
         self.app_name = settings.gupshup_app_name
+        self.source_number = settings.gupshup_source_number  # WhatsApp number registered with Gupshup
         self.base_url = settings.gupshup_base_url
 
         # HTTP client with timeout
@@ -48,6 +49,11 @@ class GupshupAdapter:
         Returns:
             True if message was sent successfully
         """
+        # Check if source number is configured
+        if not self.source_number:
+            logger.error("GUPSHUP_SOURCE_NUMBER not configured - cannot send OTP")
+            return False
+            
         try:
             # Format message
             message = (f"🔐 *OmInsights Verification*\n\n"
@@ -56,10 +62,14 @@ class GupshupAdapter:
                        f"This code expires in 10 minutes.\n"
                        f"Do not share this code with anyone.")
 
-            # Gupshup API payload
-            payload = {"channel": "whatsapp", "source": self.app_name, "destination": phone_number.replace("+", ""),
-                # Remove + for Gupshup
-                "message": message, "src.name": self.app_name, }
+            # Gupshup API payload - use source_number (the registered WhatsApp number)
+            payload = {
+                "channel": "whatsapp",
+                "source": self.source_number,  # WhatsApp number registered with Gupshup
+                "destination": phone_number.replace("+", ""),  # Remove + for Gupshup
+                "message": message,
+                "src.name": self.app_name,
+            }
 
             # Send message
             async with httpx.AsyncClient(timeout=30.0, headers={"apikey": self.api_key,
@@ -93,6 +103,11 @@ class GupshupAdapter:
         Returns:
             True if message was sent successfully
         """
+        # Check if source number is configured
+        if not self.source_number:
+            logger.warning("GUPSHUP_SOURCE_NUMBER not configured - skipping welcome message")
+            return False
+            
         try:
             message = (f"🎉 *Welcome to OmInsights!*\n\n"
                        f"*{business_name}* is now verified and ready to go live.\n\n"
@@ -107,8 +122,13 @@ class GupshupAdapter:
             async with httpx.AsyncClient(timeout=30.0, headers={"apikey": self.api_key,
                 "Content-Type": "application/x-www-form-urlencoded", }, ) as client:
                 response = await client.post(f"{self.base_url}/msg",
-                    data={"channel": "whatsapp", "source": self.app_name, "destination": phone_number.replace("+", ""),
-                        "message": message, "src.name": self.app_name, }, )
+                    data={
+                        "channel": "whatsapp",
+                        "source": self.source_number,
+                        "destination": phone_number.replace("+", ""),
+                        "message": message,
+                        "src.name": self.app_name,
+                    }, )
 
             return response.status_code == 200
 

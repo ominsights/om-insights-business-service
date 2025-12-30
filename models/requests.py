@@ -659,3 +659,190 @@ class PhoneLookupResponse(BaseModel):
     business_name: Optional[str] = Field(None, description="Business name if found")
     status: Optional[BusinessStatus] = Field(None, description="Business status if found")
     whatsapp_verified: Optional[bool] = Field(None, description="Verification status if found")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# ENRICHMENT
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class EnrichmentDataResponse(BaseModel):
+    """Response containing enrichment status and AI-generated data."""
+    
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "status": "completed",
+                "started_at": "2025-01-15T10:30:00Z",
+                "completed_at": "2025-01-15T10:35:00Z",
+                "ai_data": {
+                    "description": "Drunken Monkey is a vibrant cafe...",
+                    "hours": {
+                        "monday": {"open": "09:00", "close": "22:00", "is_24h": False}
+                    },
+                    "services": [
+                        {"name": "Free WiFi", "description": "High-speed internet"}
+                    ],
+                    "faqs": [
+                        {"question": "What are your hours?", "answer": "We're open 9 AM to 10 PM daily."}
+                    ],
+                    "confidence_scores": {
+                        "description": 0.92,
+                        "hours": 0.98
+                    }
+                },
+                "sources": {
+                    "website": {"url": "https://example.com", "status": "completed"},
+                    "google": {"url": "https://google.com/...", "status": "completed"}
+                }
+            }
+        }
+    )
+    
+    status: str = Field(..., description="Enrichment status: pending, in_progress, completed, failed")
+    started_at: Optional[datetime] = Field(None, description="When enrichment started")
+    completed_at: Optional[datetime] = Field(None, description="When enrichment completed")
+    error: Optional[str] = Field(None, description="Error message if failed")
+    progress: Optional[Dict[str, str]] = Field(None, description="Progress of individual tasks")
+    ai_data: Optional[Dict[str, Any]] = Field(None, description="AI-generated business data")
+    sources: Optional[Dict[str, Any]] = Field(None, description="Data source information")
+
+
+class SubmitEnrichmentRequest(BaseModel):
+    """Request to submit user-reviewed enrichment data."""
+    
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "description": "Drunken Monkey is a vibrant cafe known for its smoothies and healthy food options.",
+                "hours": {
+                    "monday": {"open": "09:00", "close": "22:00", "is_24h": False},
+                    "tuesday": {"open": "09:00", "close": "22:00", "is_24h": False}
+                },
+                "services": [
+                    {"name": "Free WiFi", "description": "High-speed internet in all areas"},
+                    {"name": "Outdoor Seating", "description": "Beautiful garden seating"}
+                ],
+                "faqs": [
+                    {"question": "What are your hours?", "answer": "We're open 9 AM to 10 PM daily."},
+                    {"question": "Do you have parking?", "answer": "Yes, free parking available."}
+                ]
+            }
+        }
+    )
+    
+    description: Optional[str] = Field(None, description="Business description")
+    hours: Optional[Dict[str, Any]] = Field(None, description="Operating hours by day")
+    services: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="Services/amenities")
+    menu_items: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="Menu items (for F&B)")
+    faqs: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="FAQs")
+    photos: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="Photo URLs")
+
+
+class SubmitEnrichmentResponse(BaseModel):
+    """Response after submitting enrichment data."""
+    
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "success": True,
+                "message": "Profile verified successfully",
+                "data": {
+                    "business_id": "drunken_monkey_hyd_001",
+                    "status": "verified",
+                    "verified_at": "2025-01-15T11:00:00Z"
+                }
+            }
+        }
+    )
+    
+    success: bool
+    message: str
+    data: Optional[Dict[str, Any]] = None
+
+
+class GoLiveResponse(BaseModel):
+    """Response after activating a business."""
+    
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "success": True,
+                "message": "Your business is now live!",
+                "data": {
+                    "business_id": "drunken_monkey_hyd_001",
+                    "status": "live",
+                    "activated_at": "2025-01-15T11:05:00Z",
+                    "whatsapp_number": "+919876543210"
+                }
+            }
+        }
+    )
+    
+    success: bool
+    message: str
+    data: Optional[Dict[str, Any]] = None
+
+
+class RegisterWithEnrichmentRequest(BaseModel):
+    """
+    Extended registration request with enrichment data sources.
+    
+    Includes website URL, Google Business URL, and optional document uploads.
+    """
+    
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "business_name": "Elysium Studio Suites",
+                "domain": "hospitality",
+                "subdomain": "hotel",
+                "category": "hotel",
+                "city": "Hyderabad",
+                "area": "Madhapur",
+                "address": "Plot 123, Hitech City",
+                "whatsapp_number": "+919876543210",
+                "owner_name": "Yaswanth Muppala",
+                "owner_email": "info@elysiumstudiosuites.com",
+                "website_url": "https://elysiumstudiosuites.com",
+                "google_business_url": "https://google.com/search?q=elysium+studio+suites+madhapur"
+            }
+        }
+    )
+    
+    # Basic Info
+    business_name: str = Field(..., min_length=2, max_length=100)
+    domain: str = Field(..., description="Business domain")
+    subdomain: str = Field(..., description="Business subdomain")
+    category: str = Field(..., description="Business category")
+    city: str = Field(..., min_length=2)
+    area: str = Field(..., min_length=2)
+    address: Optional[str] = Field(None, description="Full street address")
+    
+    # Data Sources (for enrichment)
+    website_url: str = Field(..., description="Business website URL (required for enrichment)")
+    google_business_url: Optional[str] = Field(None, description="Google Business URL")
+    
+    # Contact
+    whatsapp_number: str = Field(..., description="WhatsApp number with country code")
+    email: Optional[str] = Field(None, description="Business email")
+    owner_name: str = Field(..., min_length=2)
+    owner_email: Optional[str] = Field(None)
+
+    @field_validator("whatsapp_number")
+    @classmethod
+    def validate_phone(cls, v: str) -> str:
+        """Validate and normalize phone number."""
+        cleaned = re.sub(r"[\s\-\(\)]", "", v)
+        
+        if not cleaned.startswith("+"):
+            if cleaned.startswith("91") and len(cleaned) == 12:
+                cleaned = "+" + cleaned
+            elif len(cleaned) == 10:
+                cleaned = "+91" + cleaned
+            else:
+                raise ValueError("Invalid phone number format")
+        
+        if not re.match(r"^\+\d{10,15}$", cleaned):
+            raise ValueError("Phone number must be 10-15 digits with country code")
+        
+        return cleaned

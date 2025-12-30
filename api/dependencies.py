@@ -21,6 +21,7 @@ from services.verification_service import VerificationService
 from services.profile_service import ProfileService
 from services.status_service import StatusService
 from services.tool_service import ToolService
+from services.enrichment_service import EnrichmentService
 
 
 class ServiceContainer:
@@ -130,6 +131,12 @@ class ServiceContainer:
             self._tool_service = ToolService(self.business_repo)
         return self._tool_service
 
+    @property
+    def enrichment_service(self) -> EnrichmentService:
+        if not hasattr(self, '_enrichment_service') or self._enrichment_service is None:
+            self._enrichment_service = EnrichmentService(self.business_repo)
+        return self._enrichment_service
+
 
 @lru_cache
 def get_container() -> ServiceContainer:
@@ -166,3 +173,8 @@ def get_status_service() -> StatusService:
 def get_tool_service() -> ToolService:
     """Get tool service."""
     return get_container().tool_service
+
+
+def get_enrichment_service() -> EnrichmentService:
+    """Get enrichment service."""
+    return get_container().enrichment_service

@@ -70,6 +70,21 @@ class Settings(BaseSettings):
 
     # AWS Configuration (for Lambda)
     aws_region: str = "ap-south-1"
+    
+    # OpenAI Configuration (for AI enrichment)
+    openai_api_key: Optional[str] = None
+    openai_model: str = "gpt-4o-mini"
+    
+    # Enrichment Configuration
+    enrichment_timeout_seconds: int = 300
+    max_pages_to_crawl: int = 5
+    max_file_size_mb: int = 10
+    max_files_per_business: int = 5
+    
+    # File Storage
+    file_storage_type: str = "local"  # "s3" or "local"
+    s3_bucket_name: str = "ominsights-documents"
+    local_upload_dir: str = "./uploads/documents"
 
     @property
     def is_production(self) -> bool:

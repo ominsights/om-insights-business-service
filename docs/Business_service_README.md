@@ -1,13 +1,111 @@
 # OmInsights Business Service
 
-> **Version:** 2.0.0  
+> **Version:** 2.1.0  
 > **Status:** Production Ready  
 > **Runtime:** Python 3.11+  
 > **Last Updated:** December 30, 2025
 
 ---
 
-## 🆕 What's New (v2.0.0)
+## 🆕 What's New (v2.1.0) - AI Business Enrichment
+
+### Automatic Business Profile Enrichment
+
+The service now automatically crawls and enriches business profiles using AI when a business registers with a website URL. This dramatically reduces onboarding friction.
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                        ENRICHMENT FLOW                                       │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│  ┌─────────┐    ┌───────────┐    ┌────────────────┐    ┌──────────┐         │
+│  │  DRAFT  │ → │ ENRICHING │ → │ PENDING_REVIEW │ → │ VERIFIED │ → LIVE   │
+│  └─────────┘    └───────────┘    └────────────────┘    └──────────┘         │
+│       │              │                   │                  │               │
+│    Created      AI crawling         User reviews       Data saved          │
+│    minimal      in progress         AI suggestions     to context          │
+│    data                             edits & submits    engine              │
+│                                                                              │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+### New Enrichment Endpoints
+
+| Method | Endpoint | Auth | Description |
+|--------|----------|------|-------------|
+| GET | `/v1/businesses/me/enrichment` | Yes | Get enrichment status & AI data |
+| PUT | `/v1/businesses/me/enrichment` | Yes | Submit reviewed/edited data |
+| POST | `/v1/businesses/me/go-live` | Yes | Activate business |
+| POST | `/v1/businesses/me/enrichment/retry` | Yes | Retry failed enrichment |
+| POST | `/v1/businesses/me/documents` | Yes | Upload documents (PDF, images) |
+
+### What Gets Enriched
+
+| Data | Source | AI Generated |
+|------|--------|--------------|
+| Business Description | Website | ✅ Yes |
+| Operating Hours | Google Business | Extracted |
+| Services/Amenities | Website + Google | ✅ Yes |
+| Menu Items | Website + Documents | ✅ Yes |
+| FAQs | Domain-specific templates | ✅ Yes |
+| Photos | Google Business | Extracted |
+| Reviews Summary | Google Business | Extracted |
+
+### New Files Added
+
+```
+enrichment/
+├── __init__.py          # Module exports
+├── models.py            # Pydantic models (EnrichmentStatus, AIGeneratedData, etc.)
+├── config.py            # Configuration & domain FAQ templates
+├── crawler.py           # Website crawler (httpx + BeautifulSoup)
+├── google_parser.py     # Google Business parser
+├── document_parser.py   # PDF/image parser (PyMuPDF)
+├── ai_enricher.py       # OpenAI integration
+├── orchestrator.py      # Coordinates all tasks
+└── file_storage.py      # S3/local file storage
+
+services/
+└── enrichment_service.py  # Business logic
+
+api/v1/enrichment/
+├── __init__.py
+└── routes.py            # 5 new endpoints
+```
+
+### New Environment Variables
+
+```bash
+# OpenAI (required for AI enrichment)
+OPENAI_API_KEY=sk-your-openai-api-key
+OPENAI_MODEL=gpt-4o-mini
+
+# Enrichment settings
+ENRICHMENT_TIMEOUT_SECONDS=300
+MAX_PAGES_TO_CRAWL=5
+MAX_FILE_SIZE_MB=10
+MAX_FILES_PER_BUSINESS=5
+
+# File storage
+FILE_STORAGE_TYPE=local  # or "s3"
+S3_BUCKET_NAME=ominsights-documents
+LOCAL_UPLOAD_DIR=./uploads/documents
+```
+
+### New Dependencies
+
+```
+openai>=1.0.0
+beautifulsoup4>=4.12.0
+pymupdf>=1.24.0
+pillow>=10.0.0
+python-multipart>=0.0.9
+boto3>=1.34.0
+```
+
+---
+
+## 🔄 Previous Release (v2.0.0)
 
 ### Full Authentication & User Management System
 
@@ -244,7 +342,7 @@ curl -X POST "http://localhost:8005/v1/admin/businesses/drunken_monkey_hyd_001/s
 
 ---
 
-## API Endpoints Summary (35+ Total)
+## API Endpoints Summary (40+ Total)
 
 ### Authentication (`/v1/auth/*`) - 9 endpoints
 | Method | Endpoint | Auth | Description |
@@ -259,12 +357,17 @@ curl -X POST "http://localhost:8005/v1/admin/businesses/drunken_monkey_hyd_001/s
 | PUT | `/profile` | Yes | Update profile |
 | POST | `/change-password` | Yes | Change password |
 
-### User Business (`/v1/businesses/*`) - 8 endpoints
+### User Business (`/v1/businesses/*`) - 13 endpoints
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
 | POST | `/register` | Yes | Register my business |
 | GET | `/me` | Yes | Get my business |
 | PUT | `/me` | Yes | Update my business |
+| GET | `/me/enrichment` | Yes | Get enrichment status & AI data |
+| PUT | `/me/enrichment` | Yes | Submit reviewed data |
+| POST | `/me/go-live` | Yes | Activate business |
+| POST | `/me/enrichment/retry` | Yes | Retry failed enrichment |
+| POST | `/me/documents` | Yes | Upload documents |
 | POST | `/me/verify-whatsapp` | Yes | Start WhatsApp verification |
 | POST | `/me/verify-whatsapp-otp` | Yes | Verify WhatsApp OTP |
 | GET | `/me/tools` | Yes | Get my tools |
@@ -307,10 +410,11 @@ The Business Service is the **single source of truth** for all business data and
 
 - **User Authentication** - Register, login, JWT tokens, password management
 - **Business Registration & Onboarding** - New businesses sign up and get verified
+- **AI Business Enrichment** - Automatically crawl websites and generate business profiles
 - **WhatsApp OTP Verification** - Verify business owner's phone via Gupshup
 - **Profile Management** - CRUD operations for business data
 - **Tool Configuration** - Enable/disable AI tools per business
-- **Status Lifecycle** - Manage business states (Draft → Pending → Verified → Live)
+- **Status Lifecycle** - Manage business states (Draft → Enriching → Pending Review → Verified → Live)
 - **Phone Mapping** - Map WhatsApp numbers to businesses for message routing
 - **Admin Portal Support** - List, search, statistics, and user management
 
@@ -478,6 +582,10 @@ om-insights-business-service/
 | `OTP_LENGTH` | No | `6` | OTP digit length |
 | `OTP_EXPIRY_MINUTES` | No | `10` | OTP validity period |
 | `OTP_MAX_ATTEMPTS` | No | `3` | Max verification attempts |
+| `OPENAI_API_KEY` | For enrichment | - | OpenAI API key |
+| `OPENAI_MODEL` | No | `gpt-4o-mini` | OpenAI model |
+| `FILE_STORAGE_TYPE` | No | `local` | `s3` or `local` |
+| `S3_BUCKET_NAME` | If S3 | `ominsights-documents` | S3 bucket |
 | `ENVIRONMENT` | No | `dev` | dev/staging/prod |
 | `LOG_LEVEL` | No | `INFO` | Logging level |
 
@@ -486,24 +594,25 @@ om-insights-business-service/
 ## Business Status Lifecycle
 
 ```
-┌─────────┐    ┌──────────┐    ┌──────────┐    ┌──────┐
-│  DRAFT  │───▶│ PENDING  │───▶│ VERIFIED │───▶│ LIVE │
-└─────────┘    └──────────┘    └──────────┘    └──────┘
-     │              │               │              │
-     └──────────────┴───────────────┴──────────────┘
-                           │
-                           ▼
-                    ┌─────────────┐
-                    │  SUSPENDED  │
-                    └─────────────┘
+┌─────────┐    ┌───────────┐    ┌────────────────┐    ┌──────────┐    ┌──────┐
+│  DRAFT  │───▶│ ENRICHING │───▶│ PENDING_REVIEW │───▶│ VERIFIED │───▶│ LIVE │
+└─────────┘    └───────────┘    └────────────────┘    └──────────┘    └──────┘
+     │              │                   │                  │              │
+     └──────────────┴───────────────────┴──────────────────┴──────────────┘
+                                        │
+                                        ▼
+                                 ┌─────────────┐
+                                 │  SUSPENDED  │
+                                 └─────────────┘
 ```
 
 | Status | Description | Trigger |
 |--------|-------------|---------|
 | `draft` | Initial state | Business registered |
-| `pending` | Awaiting review | OTP verified |
-| `verified` | Ready to go live | Profile reviewed |
-| `live` | Active, AI serving customers | Admin approval |
+| `enriching` | AI crawling in progress | Registration with website URL |
+| `pending_review` | AI data ready for review | Enrichment completed |
+| `verified` | User reviewed and submitted | User submits enrichment data |
+| `live` | Active, AI serving customers | User clicks "Go Live" |
 | `suspended` | Temporarily disabled | Admin action |
 
 ---
@@ -639,7 +748,7 @@ this.http.get('/v1/businesses/me').subscribe(business => {
 ---
 
 **Service:** OmInsights Business Service  
-**Version:** 2.0.0  
+**Version:** 2.1.0  
 **Port:** 8005  
-**Endpoints:** 35+ (Auth, User, Admin, Legacy)  
+**Endpoints:** 40+ (Auth, User, Admin, Enrichment, Legacy)  
 **Status:** ✅ Production Ready

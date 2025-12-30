@@ -2,6 +2,7 @@
 
 from .business import Business, BusinessStatus, Location, Contact, ToolConfig
 from .verification import OTPVerification, VerificationStatus
+from .user import User, UserRole, UserStatus, Session, OTPCode
 from .requests import (
     RegisterBusinessRequest,
     RegisterBusinessResponse,
@@ -13,6 +14,14 @@ from .requests import (
     ToolConfigRequest,
     ToolsResponse,
 )
+from .auth import (
+    RegisterUserRequest,
+    LoginRequest,
+    UserResponse,
+    AuthResponse,
+    ChangePasswordRequest,
+    UpdateProfileRequest,
+)
 
 __all__ = [
     # Business models
@@ -21,6 +30,12 @@ __all__ = [
     "Location",
     "Contact",
     "ToolConfig",
+    # User models
+    "User",
+    "UserRole",
+    "UserStatus",
+    "Session",
+    "OTPCode",
     # Verification models
     "OTPVerification",
     "VerificationStatus",
@@ -34,4 +49,11 @@ __all__ = [
     "ChangeStatusRequest",
     "ToolConfigRequest",
     "ToolsResponse",
+    # Auth models
+    "RegisterUserRequest",
+    "LoginRequest",
+    "UserResponse",
+    "AuthResponse",
+    "ChangePasswordRequest",
+    "UpdateProfileRequest",
 ]

@@ -1,197 +1,487 @@
 # OmInsights Business Service
 
-> **Version:** 1.0.0  
+> **Version:** 2.0.0  
 > **Status:** Production Ready  
-> **Runtime:** Python 3.11+
+> **Runtime:** Python 3.11+  
+> **Last Updated:** December 30, 2025
+
+---
+
+## 🆕 What's New (v2.0.0)
+
+### Full Authentication & User Management System
+
+A complete backend architecture with JWT authentication, role-based access control, and clear separation of concerns:
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                           NEW API STRUCTURE                                  │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│  /v1/auth/*           Authentication & User Account Management               │
+│  ├── POST /register   Register new user account                              │
+│  ├── POST /login      User login (returns JWT tokens)                        │
+│  ├── POST /logout     Invalidate session                                     │
+│  ├── POST /refresh    Refresh access token                                   │
+│  ├── POST /verify-otp Verify phone with OTP                                  │
+│  ├── POST /resend-otp Resend OTP (rate limited)                              │
+│  ├── GET  /me         Get current user profile                               │
+│  ├── PUT  /profile    Update user profile                                    │
+│  └── POST /change-password  Change password                                  │
+│                                                                              │
+│  /v1/businesses/*     User's Own Business Management (Authenticated)         │
+│  ├── POST /register   Register business for current user                     │
+│  ├── GET  /me         Get my business                                        │
+│  ├── PUT  /me         Update my business                                     │
+│  ├── POST /me/verify-whatsapp      Initiate WhatsApp verification            │
+│  ├── POST /me/verify-whatsapp-otp  Verify WhatsApp OTP                       │
+│  ├── GET  /me/tools   Get my tool configuration                              │
+│  ├── POST /me/tools   Update my tool configuration                           │
+│  └── GET  /me/analytics  Get my business analytics                           │
+│                                                                              │
+│  /v1/admin/*          Admin-Only Platform Management                         │
+│  ├── GET  /businesses       List all businesses (paginated)                  │
+│  ├── GET  /businesses/stats Platform statistics                              │
+│  ├── POST /businesses/{id}/status  Change business status                    │
+│  ├── POST /businesses/bulk/status  Bulk status update                        │
+│  ├── GET  /users            List all users                                   │
+│  └── POST /users/{id}/suspend  Suspend user account                          │
+│                                                                              │
+│  /v1/business/*       Legacy/Public Business Operations (Existing)           │
+│  └── (All existing endpoints preserved)                                      │
+│                                                                              │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Key Features Added
+
+| Feature | Description |
+|---------|-------------|
+| **JWT Authentication** | Access tokens (24h) + Refresh tokens (7 days) |
+| **Password Security** | bcrypt hashing with salt |
+| **Role-Based Access** | `business_owner`, `admin`, `super_admin` |
+| **OTP Verification** | Phone verification via WhatsApp |
+| **Session Management** | MongoDB-backed sessions with invalidation |
+| **Rate Limiting** | OTP requests limited to 3/hour |
+
+### New Files Added
+
+```
+models/
+├── user.py              # User, Session, OTPCode models
+└── auth.py              # Auth request/response models
+
+repositories/
+└── user_repository.py   # User, Session, OTP database operations
+
+services/
+└── auth_service.py      # JWT, password, OTP logic
+
+api/v1/
+├── router.py            # Main v1 router
+├── auth/
+│   ├── routes.py        # 9 auth endpoints
+│   └── dependencies.py  # Auth dependencies & middleware
+├── admin/
+│   └── routes.py        # 6 admin endpoints
+└── user/
+    └── routes.py        # 8 user business endpoints
+```
+
+### New MongoDB Collections
+
+```javascript
+// users collection
+{
+  "_id": "user_rahul_abc123",
+  "email": "rahul@example.com",
+  "phone": "+919876543210",
+  "password_hash": "$2b$12$...",
+  "name": "Rahul Sharma",
+  "role": "business_owner",
+  "business_id": "drunken_monkey_hyd_001",
+  "status": "verified",
+  "is_verified": true,
+  "created_at": ISODate("..."),
+  "last_login": ISODate("...")
+}
+
+// sessions collection
+{
+  "_id": "sess_xyz789",
+  "user_id": "user_rahul_abc123",
+  "refresh_token_hash": "sha256...",
+  "is_valid": true,
+  "expires_at": ISODate("...")
+}
+
+// otp_codes collection
+{
+  "phone": "+919876543210",
+  "otp_hash": "$2b$12$...",
+  "purpose": "phone_verification",
+  "attempts": 0,
+  "expires_at": ISODate("...")
+}
+```
+
+### New Environment Variables
+
+```bash
+# JWT Configuration (add to .env)
+JWT_SECRET_KEY=your-super-secret-key-change-in-production
+JWT_ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=1440  # 24 hours
+REFRESH_TOKEN_EXPIRE_DAYS=7
+```
+
+### New Dependencies
+
+```
+PyJWT>=2.8.0
+bcrypt>=4.1.0
+```
+
+---
+
+## Authentication Flow
+
+### 1. User Registration
+```bash
+curl -X POST "http://localhost:8005/v1/auth/register" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Rahul Sharma",
+    "email": "rahul@example.com",
+    "phone": "+919876543210",
+    "password": "SecurePass123!"
+  }'
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "Registration successful. Please verify your phone.",
+  "data": {
+    "user": {
+      "user_id": "user_rahul_abc123",
+      "email": "rahul@example.com",
+      "name": "Rahul Sharma",
+      "role": "business_owner",
+      "is_verified": false
+    },
+    "access_token": "eyJhbGciOiJIUzI1NiIs...",
+    "refresh_token": "eyJhbGciOiJIUzI1NiIs...",
+    "expires_in": 86400
+  }
+}
+```
+
+### 2. Verify Phone
+```bash
+curl -X POST "http://localhost:8005/v1/auth/verify-otp" \
+  -H "Content-Type: application/json" \
+  -d '{"phone": "+919876543210", "otp": "123456"}'
+```
+
+### 3. Login
+```bash
+curl -X POST "http://localhost:8005/v1/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{"email": "rahul@example.com", "password": "SecurePass123!"}'
+```
+
+### 4. Use Protected Endpoints
+```bash
+# Get my business
+curl "http://localhost:8005/v1/businesses/me" \
+  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIs..."
+
+# Register my business
+curl -X POST "http://localhost:8005/v1/businesses/register" \
+  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIs..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "business_name": "My Cafe",
+    "category": "cafe",
+    "city": "Mumbai",
+    "area": "Bandra",
+    "whatsapp_number": "+919876543210",
+    "owner_name": "Rahul Sharma"
+  }'
+```
+
+### 5. Refresh Token
+```bash
+curl -X POST "http://localhost:8005/v1/auth/refresh" \
+  -H "Content-Type: application/json" \
+  -d '{"refresh_token": "eyJhbGciOiJIUzI1NiIs..."}'
+```
+
+### 6. Admin Operations (Admin Role Required)
+```bash
+# List all businesses
+curl "http://localhost:8005/v1/admin/businesses" \
+  -H "Authorization: Bearer <admin_token>"
+
+# Change business status
+curl -X POST "http://localhost:8005/v1/admin/businesses/drunken_monkey_hyd_001/status" \
+  -H "Authorization: Bearer <admin_token>" \
+  -H "Content-Type: application/json" \
+  -d '{"new_status": "live", "reason": "Approved"}'
+```
+
+---
+
+## Role-Based Access Control
+
+| Role | Access |
+|------|--------|
+| `business_owner` | `/v1/auth/*`, `/v1/businesses/me/*` (own business only) |
+| `admin` | All above + `/v1/admin/*` (all businesses) |
+| `super_admin` | Full platform access |
+
+---
+
+## API Endpoints Summary (35+ Total)
+
+### Authentication (`/v1/auth/*`) - 9 endpoints
+| Method | Endpoint | Auth | Description |
+|--------|----------|------|-------------|
+| POST | `/register` | No | Register new user |
+| POST | `/login` | No | Login, get tokens |
+| POST | `/logout` | No | Invalidate session |
+| POST | `/refresh` | No | Refresh access token |
+| POST | `/verify-otp` | No | Verify phone OTP |
+| POST | `/resend-otp` | No | Resend OTP |
+| GET | `/me` | Yes | Get current user |
+| PUT | `/profile` | Yes | Update profile |
+| POST | `/change-password` | Yes | Change password |
+
+### User Business (`/v1/businesses/*`) - 8 endpoints
+| Method | Endpoint | Auth | Description |
+|--------|----------|------|-------------|
+| POST | `/register` | Yes | Register my business |
+| GET | `/me` | Yes | Get my business |
+| PUT | `/me` | Yes | Update my business |
+| POST | `/me/verify-whatsapp` | Yes | Start WhatsApp verification |
+| POST | `/me/verify-whatsapp-otp` | Yes | Verify WhatsApp OTP |
+| GET | `/me/tools` | Yes | Get my tools |
+| POST | `/me/tools` | Yes | Update my tools |
+| GET | `/me/analytics` | Yes | Get my analytics |
+
+### Admin (`/v1/admin/*`) - 6 endpoints
+| Method | Endpoint | Auth | Description |
+|--------|----------|------|-------------|
+| GET | `/businesses` | Admin | List all businesses |
+| GET | `/businesses/stats` | Admin | Platform statistics |
+| POST | `/businesses/{id}/status` | Admin | Change status |
+| POST | `/businesses/bulk/status` | Admin | Bulk status update |
+| GET | `/users` | Admin | List all users |
+| POST | `/users/{id}/suspend` | Admin | Suspend user |
+
+### Legacy Business (`/v1/business/*`) - 12 endpoints
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/` | List businesses |
+| GET | `/stats` | Statistics |
+| GET | `/lookup/phone/{phone}` | Phone lookup |
+| POST | `/register` | Register business |
+| POST | `/verify-otp` | Verify OTP |
+| POST | `/{id}/resend-otp` | Resend OTP |
+| GET | `/{id}` | Get business |
+| PUT | `/{id}` | Update business |
+| DELETE | `/{id}` | Delete business |
+| POST | `/{id}/status` | Change status |
+| GET | `/{id}/tools` | Get tools |
+| POST | `/{id}/tools` | Update tools |
+
+---
 
 ## Overview
 
-The Business Service is the **single source of truth** for all business data and lifecycle management in the OmInsights platform. It is one of the core microservices that powers the AI-driven customer support system for SMBs.
-
-### Platform Context
-
-OmInsights is a multi-tenant AI platform that enables SMBs (cafes, restaurants, clinics, salons, etc.) to deploy AI-powered customer assistants via WhatsApp and other channels.
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                    OMINSIGHTS PLATFORM                           │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐              │
-│  │  Channel    │  │  Context    │  │    MCP      │              │
-│  │  Gateway    │  │  Engine     │  │   Server    │              │
-│  │ (WhatsApp)  │  │ (LLM/AI)    │  │  (Tools)    │              │
-│  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘              │
-│         │                │                │                      │
-│         └────────────────┼────────────────┘                      │
-│                          │                                       │
-│                          ▼                                       │
-│              ┌───────────────────────┐                          │
-│              │   BUSINESS SERVICE    │  ◀── YOU ARE HERE        │
-│              │   (This Repository)   │                          │
-│              │                       │                          │
-│              │  • Registration       │                          │
-│              │  • OTP Verification   │                          │
-│              │  • Profile Management │                          │
-│              │  • Tool Configuration │                          │
-│              │  • Status Lifecycle   │                          │
-│              └───────────────────────┘                          │
-│                          │                                       │
-│                          ▼                                       │
-│              ┌───────────────────────┐                          │
-│              │     MongoDB Atlas     │                          │
-│              └───────────────────────┘                          │
-│                                                                  │
-└─────────────────────────────────────────────────────────────────┘
-```
+The Business Service is the **single source of truth** for all business data and lifecycle management in the OmInsights platform. It powers the AI-driven customer support system for SMBs (cafes, restaurants, clinics, salons, etc.).
 
 ### What This Service Does
 
+- **User Authentication** - Register, login, JWT tokens, password management
 - **Business Registration & Onboarding** - New businesses sign up and get verified
 - **WhatsApp OTP Verification** - Verify business owner's phone via Gupshup
 - **Profile Management** - CRUD operations for business data
 - **Tool Configuration** - Enable/disable AI tools per business
 - **Status Lifecycle** - Manage business states (Draft → Pending → Verified → Live)
 - **Phone Mapping** - Map WhatsApp numbers to businesses for message routing
+- **Admin Portal Support** - List, search, statistics, and user management
+
+### Platform Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                    OMINSIGHTS PLATFORM                           │
+├─────────────────────────────────────────────────────────────────┤
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐              │
+│  │  Channel    │  │  Context    │  │    MCP      │              │
+│  │  Gateway    │  │  Engine     │  │   Server    │              │
+│  │ (WhatsApp)  │  │ (LLM/AI)    │  │  (Tools)    │              │
+│  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘              │
+│         └────────────────┼────────────────┘                      │
+│                          ▼                                       │
+│              ┌───────────────────────┐                          │
+│              │   BUSINESS SERVICE    │  ◀── YOU ARE HERE        │
+│              │   (This Repository)   │                          │
+│              └───────────────────────┘                          │
+│                          ▼                                       │
+│              ┌───────────────────────┐                          │
+│              │     MongoDB Atlas     │                          │
+│              └───────────────────────┘                          │
+└─────────────────────────────────────────────────────────────────┘
+```
 
 ### Related Documentation
 
 | Document | Description |
 |----------|-------------|
+| [API Architecture](docs/API_ARCHITECTURE.md) | Complete API structure & auth flow |
 | [Platform Architecture](docs/OMINSIGHTS_PLATFORM_ARCHITECTURE.md) | Overall OmInsights platform design |
 | [WhatsApp Integration](docs/WHATSAPP_INTEGRATION_ARCHITECTURE.md) | WhatsApp/Gupshup integration details |
 | [Hierarchical Tool Loading](docs/HIERARCHICAL_TOOL_LOADING.md) | How tools are assigned to businesses |
 | [Admin Guide](docs/ADMIN_GUIDE.md) | Platform administration |
 | [Business Guide](docs/BUSINESS_GUIDE.md) | Guide for business owners |
 
-### MVP Limitations
-
-> ⚠️ **Current MVP only supports WhatsApp Business App numbers.**
-> 
-> Personal WhatsApp numbers are NOT supported. See [WhatsApp Integration Architecture](docs/WHATSAPP_INTEGRATION_ARCHITECTURE.md) for details.
-
 ---
 
-## Service Architecture
+## Quick Start
 
+### 1. Install & Configure
+
+```bash
+# Clone and setup
+git clone <repo-url>
+cd om-insights-business-service
+python -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+
+# Configure environment
+cp .env.example .env
+# Edit .env with your MongoDB URI, Gupshup API key, and JWT secret
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                      BUSINESS SERVICE                            │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│  FastAPI Application (app.py)                                    │
-│      │                                                           │
-│      ├── /v1/business/register      → RegistrationService        │
-│      ├── /v1/business/verify-otp    → VerificationService        │
-│      ├── /v1/business/{id}          → ProfileService             │
-│      ├── /v1/business/{id}/status   → StatusService              │
-│      └── /v1/business/{id}/tools    → ToolService                │
-│                                                                  │
-│  Repositories (Data Access Layer)                                │
-│      ├── BusinessRepository         → businesses collection      │
-│      ├── VerificationRepository     → verifications collection   │
-│      └── PhoneMappingRepository     → phone_mapping collection   │
-│                                                                  │
-│  External Adapters                                               │
-│      └── GupshupAdapter             → WhatsApp OTP delivery      │
-│                                                                  │
-│  Shared Layer (from shared_layer/)                               │
-│      ├── MongoDBAdapter             → Database operations        │
-│      ├── StructuredLogger           → JSON logging               │
-│      └── LoggingMiddleware          → Request tracing            │
-│                                                                  │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-                    ┌─────────────────┐
-                    │  MongoDB Atlas  │
-                    │  ─────────────  │
-                    │  • businesses   │
-                    │  • verifications│
-                    │  • phone_mapping│
-                    └─────────────────┘
+
+### 2. Run the Service
+
+```bash
+# Start server on port 8005
+uvicorn app:app --host 0.0.0.0 --port 8005 --reload
+
+# Or simply
+python app.py
 ```
+
+### 3. Test Endpoints
+
+```bash
+# Health check
+curl http://localhost:8005/health
+
+# Test auth flow
+curl -X POST "http://localhost:8005/v1/auth/register" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Test","email":"test@test.com","phone":"+919999999999","password":"Test1234!"}'
+```
+
+### 4. View API Documentation
+
+- **Swagger UI:** http://localhost:8005/docs
+- **ReDoc:** http://localhost:8005/redoc
+
+---
 
 ## Project Structure
 
 ```
 om-insights-business-service/
-├── app.py                      # FastAPI application entry point
-├── handler.py                  # AWS Lambda handler (if deploying to Lambda)
-├── requirements.txt            # Python dependencies
-├── pytest.ini                  # Test configuration
-├── .env.example                # Environment variables template
-├── .env                        # Your local environment (not in git)
+├── app.py                      # FastAPI entry point
+├── handler.py                  # AWS Lambda handler
+├── requirements.txt            # Dependencies
+├── pytest.ini                  # Test config
+├── .env.example                # Environment template
 │
 ├── api/
-│   ├── __init__.py
-│   ├── routes.py               # All API endpoints
-│   └── dependencies.py         # Dependency injection container
+│   ├── routes.py               # Legacy business endpoints
+│   ├── dependencies.py         # Shared dependency injection
+│   └── v1/                     # New organized API structure
+│       ├── router.py           # Main v1 router
+│       ├── auth/               # Authentication domain
+│       │   ├── routes.py       # Auth endpoints
+│       │   └── dependencies.py # Auth middleware
+│       ├── admin/              # Admin domain
+│       │   └── routes.py       # Admin-only endpoints
+│       └── user/               # User business domain
+│           └── routes.py       # User's business endpoints
 │
 ├── models/
-│   ├── __init__.py
 │   ├── business.py             # Business entity & enums
-│   ├── requests.py             # API request/response models
-│   └── verification.py         # OTP verification models
+│   ├── user.py                 # User, Session, OTPCode entities
+│   ├── auth.py                 # Auth request/response models
+│   ├── requests.py             # Business request/response models
+│   └── verification.py         # OTP models
 │
 ├── services/
-│   ├── __init__.py
+│   ├── auth_service.py         # Authentication & JWT logic
 │   ├── registration_service.py # Business registration flow
-│   ├── verification_service.py # OTP send/verify logic
-│   ├── profile_service.py      # Profile CRUD operations
-│   ├── status_service.py       # Status lifecycle transitions
-│   └── tool_service.py         # Tool enable/disable logic
+│   ├── verification_service.py # OTP logic
+│   ├── profile_service.py      # Profile CRUD + list/stats
+│   ├── status_service.py       # Status transitions
+│   └── tool_service.py         # Tool configuration
 │
 ├── repositories/
-│   ├── __init__.py
-│   ├── business_repository.py      # Business CRUD in MongoDB
-│   ├── verification_repository.py  # OTP records in MongoDB
-│   └── phone_mapping_repository.py # Phone→Business lookup
+│   ├── user_repository.py      # User, Session, OTP database ops
+│   ├── business_repository.py  # Business CRUD + list/stats
+│   ├── verification_repository.py
+│   └── phone_mapping_repository.py
 │
 ├── adapters/
-│   ├── __init__.py
-│   └── gupshup_adapter.py      # WhatsApp OTP via Gupshup API
+│   └── gupshup_adapter.py      # WhatsApp OTP via Gupshup
 │
 ├── config/
-│   ├── __init__.py
-│   └── settings.py             # Pydantic settings from env vars
+│   └── settings.py             # Environment config
 │
 ├── scripts/
-│   └── seed_test_data.py       # Seed sample businesses for testing
+│   ├── seed_test_data.py       # Seed sample data
+│   └── test_new_endpoints.py   # Test admin endpoints
 │
-├── shared_layer/               # ⚠️ REQUIRED - Copy from main repo
-│   ├── __init__.py
-│   ├── adapters/
-│   │   └── mongodb_adapter.py  # MongoDB operations
-│   └── logging/
-│       ├── __init__.py
-│       ├── structured_logger.py
-│       └── middleware.py
+├── shared_layer/               # MongoDB, logging
+│
+├── docs/                       # Documentation
+│   ├── API_ARCHITECTURE.md     # API structure guide
+│   └── ...
 │
 └── tests/                      # Unit & integration tests
-    └── ...
 ```
 
-## API Endpoints
+---
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/v1/business/register` | Register new business, sends OTP |
-| `POST` | `/v1/business/verify-otp` | Verify WhatsApp OTP |
-| `POST` | `/v1/business/{id}/resend-otp` | Resend OTP |
-| `GET` | `/v1/business/{id}` | Get business profile |
-| `PUT` | `/v1/business/{id}` | Update business profile |
-| `DELETE` | `/v1/business/{id}` | Soft delete business |
-| `POST` | `/v1/business/{id}/status` | Change business status |
-| `GET` | `/v1/business/{id}/tools` | Get tool configuration |
-| `POST` | `/v1/business/{id}/tools` | Update tool configuration |
-| `GET` | `/v1/business/health` | Health check |
-| `GET` | `/health` | Root health check |
+## Environment Variables
 
-### API Documentation
-When running locally:
-- Swagger UI: http://localhost:8001/docs
-- ReDoc: http://localhost:8001/redoc
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `MONGODB_URI` | ✅ | - | MongoDB Atlas connection string |
+| `MONGODB_DATABASE` | No | `summarization` | Database name |
+| `GUPSHUP_API_KEY` | ✅ | - | Gupshup API key for WhatsApp |
+| `GUPSHUP_APP_NAME` | ✅ | - | Gupshup app name |
+| `GUPSHUP_SOURCE_NUMBER` | ✅ | - | WhatsApp source number |
+| `JWT_SECRET_KEY` | ✅ | - | Secret key for JWT signing |
+| `JWT_ALGORITHM` | No | `HS256` | JWT algorithm |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | No | `1440` | Access token expiry (24h) |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | No | `7` | Refresh token expiry |
+| `OTP_LENGTH` | No | `6` | OTP digit length |
+| `OTP_EXPIRY_MINUTES` | No | `10` | OTP validity period |
+| `OTP_MAX_ATTEMPTS` | No | `3` | Max verification attempts |
+| `ENVIRONMENT` | No | `dev` | dev/staging/prod |
+| `LOG_LEVEL` | No | `INFO` | Logging level |
+
+---
 
 ## Business Status Lifecycle
 
@@ -206,105 +496,50 @@ When running locally:
                     ┌─────────────┐
                     │  SUSPENDED  │
                     └─────────────┘
-
-Transitions:
-• DRAFT → PENDING: After OTP verification
-• PENDING → VERIFIED: After profile review
-• VERIFIED → LIVE: Business goes active
-• Any → SUSPENDED: Admin action
-• SUSPENDED → Any: Reactivation
 ```
 
-## Quick Start
+| Status | Description | Trigger |
+|--------|-------------|---------|
+| `draft` | Initial state | Business registered |
+| `pending` | Awaiting review | OTP verified |
+| `verified` | Ready to go live | Profile reviewed |
+| `live` | Active, AI serving customers | Admin approval |
+| `suspended` | Temporarily disabled | Admin action |
 
-### 1. Clone & Install
+---
 
-```bash
-git clone <repo-url>
-cd om-insights-business-service
+## Error Handling
 
-# Create virtual environment
-python -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+### Error Response Format
 
-# Install dependencies
-pip install -r requirements.txt
+```json
+{
+  "success": false,
+  "error": {
+    "code": "ERROR_CODE",
+    "message": "Human-readable message"
+  }
+}
 ```
 
-### 2. Configure Environment
+### Common Error Codes
 
-```bash
-cp .env.example .env
-```
+| Code | HTTP | Description |
+|------|------|-------------|
+| `EMAIL_EXISTS` | 409 | Email already registered |
+| `PHONE_EXISTS` | 409 | Phone already registered |
+| `INVALID_CREDENTIALS` | 401 | Wrong email/password |
+| `INVALID_TOKEN` | 401 | Invalid or expired token |
+| `MISSING_TOKEN` | 401 | No authorization header |
+| `ACCOUNT_SUSPENDED` | 403 | Account suspended |
+| `NOT_ADMIN` | 403 | Admin access required |
+| `NO_BUSINESS` | 404 | User has no business |
+| `BUSINESS_EXISTS` | 400 | User already has a business |
+| `RATE_LIMITED` | 429 | Too many requests |
+| `INVALID_OTP` | 400 | Wrong OTP |
+| `OTP_EXPIRED` | 400 | OTP has expired |
 
-Edit `.env` with your values:
-```env
-# Required
-MONGODB_URI=mongodb+srv://user:pass@cluster.mongodb.net/
-GUPSHUP_API_KEY=your-gupshup-api-key
-
-# Optional (defaults shown)
-MONGODB_DATABASE=summarization
-ENVIRONMENT=dev
-LOG_LEVEL=INFO
-```
-
-### 3. Run Locally
-
-```bash
-# Start the server
-python app.py
-
-# Or with uvicorn directly
-uvicorn app:app --reload --port 8001
-```
-
-Server runs at http://localhost:8001
-
-### 4. Seed Test Data (Optional)
-
-```bash
-python scripts/seed_test_data.py
-```
-
-This creates sample businesses:
-- Drunken Monkey Cafe (Hyderabad) - LIVE
-- Apollo Clinic Banjara (Hyderabad) - LIVE
-- Urban Salon & Spa (Mumbai) - VERIFIED
-- Chai Point Koramangala (Bangalore) - PENDING
-
-## Environment Variables
-
-| Variable | Required | Default | Description |
-|----------|----------|---------|-------------|
-| `MONGODB_URI` | ✅ Yes | - | MongoDB Atlas connection string |
-| `MONGODB_DATABASE` | No | `summarization` | Database name |
-| `BUSINESSES_COLLECTION` | No | `businesses` | Business profiles collection |
-| `VERIFICATIONS_COLLECTION` | No | `verifications` | OTP records collection |
-| `PHONE_MAPPING_COLLECTION` | No | `phone_mapping` | Phone lookup collection |
-| `GUPSHUP_API_KEY` | ✅ Yes | - | Gupshup API key for WhatsApp OTP |
-| `GUPSHUP_APP_NAME` | ✅ Yes | - | Gupshup app name (from dashboard) |
-| `GUPSHUP_SOURCE_NUMBER` | ✅ Yes* | - | WhatsApp number registered with Gupshup (*required for OTP) |
-| `GUPSHUP_BASE_URL` | No | `https://api.gupshup.io/wa/api/v1` | Gupshup API URL |
-| `OTP_LENGTH` | No | `6` | OTP digit length |
-| `OTP_EXPIRY_MINUTES` | No | `10` | OTP validity period |
-| `OTP_MAX_ATTEMPTS` | No | `3` | Max verification attempts |
-| `ENVIRONMENT` | No | `dev` | Environment (dev/staging/prod) |
-| `LOG_LEVEL` | No | `INFO` | Logging level |
-| `SERVICE_NAME` | No | `business-service` | Service identifier |
-| `AWS_REGION` | No | `ap-south-1` | AWS region (for Lambda) |
-
-### Gupshup Setup
-
-To enable WhatsApp OTP verification:
-
-1. Create account at [gupshup.io](https://www.gupshup.io)
-2. Go to WhatsApp → Create App
-3. Complete "Embedded Signup" to register a WhatsApp number
-4. Copy API Key and App Name to `.env`
-5. Add the registered phone number as `GUPSHUP_SOURCE_NUMBER`
-
-See [WhatsApp Integration Architecture](docs/WHATSAPP_INTEGRATION_ARCHITECTURE.md) for detailed setup guide.
+---
 
 ## Testing
 
@@ -312,765 +547,99 @@ See [WhatsApp Integration Architecture](docs/WHATSAPP_INTEGRATION_ARCHITECTURE.m
 # Run all tests
 pytest
 
-# Run with coverage
+# Test with coverage
 pytest --cov=. --cov-report=html
 
-# Run specific test file
-pytest tests/test_registration.py -v
+# Test admin endpoints
+python scripts/test_new_endpoints.py
 ```
 
-## MongoDB Collections
-
-### businesses
-Primary business data store.
-```json
-{
-  "_id": "drunken_monkey_hyd_001",
-  "business_name": "Drunken Monkey Cafe",
-  "domain": "food_beverage",
-  "subdomain": "cafe",
-  "category": "cafe",
-  "location": { "city": "Hyderabad", "area": "Jubilee Hills", ... },
-  "contact": { "phone": "+919876543210", "whatsapp": "+919876543210", ... },
-  "owner_name": "Rahul Sharma",
-  "status": "live",
-  "whatsapp_verified": true,
-  "tool_config": { "custom_tools": [], "disabled_tools": [] },
-  "is_active": true,
-  "created_at": "2025-01-01T10:00:00Z",
-  "updated_at": "2025-01-15T12:00:00Z"
-}
-```
-
-### phone_mapping
-Fast lookup for routing incoming WhatsApp messages.
-```json
-{
-  "_id": "+919876543210",
-  "business_id": "drunken_monkey_hyd_001",
-  "business_name": "Drunken Monkey Cafe",
-  "status": "active",
-  "created_at": "2025-01-05T14:30:00Z"
-}
-```
-
-### verifications
-Temporary OTP records (auto-expire).
-```json
-{
-  "_id": "drunken_monkey_hyd_001",
-  "phone_number": "+919876543210",
-  "otp_hash": "sha256...",
-  "status": "pending",
-  "attempts": 0,
-  "expires_at": "2025-01-15T10:10:00Z"
-}
-```
-
-## Dependencies
-
-### Required
-- **shared_layer/** - Must be copied to this repo (contains MongoDBAdapter, StructuredLogger, LoggingMiddleware)
-- **MongoDB Atlas** - Database
-- **Gupshup API** - WhatsApp OTP delivery
-
-### Python Packages
-See `requirements.txt`:
-- FastAPI + Uvicorn (web framework)
-- Pydantic + pydantic-settings (validation & config)
-- PyMongo (MongoDB driver)
-- httpx (async HTTP client for Gupshup)
-- pytest (testing)
+---
 
 ## Deployment
 
 ### Local Development
+
 ```bash
-python app.py
+uvicorn app:app --host 0.0.0.0 --port 8005 --reload
 ```
 
-### AWS Lambda
-```bash
-# Package
-pip install -r requirements.txt -t package/
-cp -r api models services repositories adapters config shared_layer app.py handler.py package/
-cd package && zip -r ../function.zip .
+### Docker
 
-# Deploy
-aws lambda update-function-code \
-  --function-name ominsights-business-service \
-  --zip-file fileb://function.zip
-```
-
-### Docker (optional)
 ```dockerfile
 FROM python:3.11-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 COPY . .
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8001"]
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8005"]
 ```
 
-## Tool Configuration
-
-Tools are organized in layers and automatically assigned based on business domain:
-
-| Layer | Example Tools | Assignment |
-|-------|---------------|------------|
-| Universal | `get_business_info`, `search_faqs`, `get_policies` | All businesses |
-| Domain | `search_menu` (food_beverage), `search_products` (retail) | Based on domain |
-| Subdomain | `wifi_info` (cafe), `reservations` (restaurant) | Based on subdomain |
-| Custom | Business-specific tools | Manually added |
-
-## Category → Domain Mapping
-
-| Category | Domain | Subdomain |
-|----------|--------|-----------|
-| cafe, coffee shop | food_beverage | cafe |
-| restaurant | food_beverage | restaurant |
-| bar, pub | food_beverage | bar |
-| clinic, dental clinic | healthcare | clinic |
-| hospital | healthcare | hospital |
-| salon | services | salon |
-| gym, fitness center | services | gym |
-
----
-
-**Questions?** Check the `/docs` endpoint when running locally for interactive API documentation.
-
-
----
-
-## Detailed API Reference
-
-### 1. Register Business
-
-**Endpoint:** `POST /v1/business/register`
-
-**What it does:**
-1. Validates the input data (phone number format, required fields)
-2. Checks if WhatsApp number is already registered (returns 409 if exists)
-3. Generates a unique `business_id` from business name + city (e.g., `drunken_monkey_hyd_001`)
-4. Maps the category to domain/subdomain (e.g., "cafe" → food_beverage/cafe)
-5. Creates business record in MongoDB with status `DRAFT`
-6. Sends OTP to WhatsApp number via Gupshup API
-7. Creates verification record with hashed OTP
-
-**Request:**
-```json
-{
-  "business_name": "Drunken Monkey Cafe",
-  "category": "cafe",
-  "city": "Hyderabad",
-  "area": "Jubilee Hills",
-  "whatsapp_number": "+919876543210",
-  "owner_name": "Rahul Sharma",
-  "owner_email": "rahul@example.com",
-  "website_url": "https://drunkenmonkey.in",
-  "google_maps_url": "https://maps.google.com/?cid=123"
-}
-```
-
-| Field | Required | Description |
-|-------|----------|-------------|
-| business_name | ✅ | Display name (2-100 chars) |
-| category | ✅ | Business type: cafe, restaurant, clinic, salon, etc. |
-| city | ✅ | City name |
-| area | ✅ | Locality/area within city |
-| whatsapp_number | ✅ | Phone with country code (+91...) |
-| owner_name | ✅ | Owner's full name |
-| owner_email | ❌ | Owner's email |
-| website_url | ❌ | Business website |
-| google_maps_url | ❌ | Google Maps link |
-
-**Response (201 Created):**
-```json
-{
-  "business_id": "drunken_monkey_hyd_001",
-  "status": "draft",
-  "next_step": "otp_verification",
-  "otp_sent_to": "+919876543210",
-  "message": "Registration started for Drunken Monkey Cafe. Please verify your WhatsApp number with the OTP sent to +919876543210."
-}
-```
-
-**Error Responses:**
-- `409 Conflict` - WhatsApp number already registered
-- `422 Validation Error` - Invalid input data
-
----
-
-### 2. Verify OTP
-
-**Endpoint:** `POST /v1/business/verify-otp`
-
-**What it does:**
-1. Retrieves verification record for the business
-2. Checks if OTP is expired (10 min validity)
-3. Checks if max attempts exceeded (3 attempts)
-4. Compares hashed OTP
-5. On success:
-   - Marks `whatsapp_verified = true`
-   - Updates status to `PENDING`
-   - Creates phone mapping in `phone_mapping` collection
-   - Sends welcome message via WhatsApp
-6. On failure: Increments attempt counter
-
-**Request:**
-```json
-{
-  "business_id": "drunken_monkey_hyd_001",
-  "otp": "123456"
-}
-```
-
-**Response (Success):**
-```json
-{
-  "success": true,
-  "business_id": "drunken_monkey_hyd_001",
-  "status": "pending",
-  "message": "WhatsApp number verified successfully! Please complete your business profile.",
-  "next_step": "complete_profile",
-  "attempts_remaining": null
-}
-```
-
-**Response (Failure):**
-```json
-{
-  "success": false,
-  "business_id": "drunken_monkey_hyd_001",
-  "status": "draft",
-  "message": "Invalid OTP. 2 attempts remaining.",
-  "next_step": null,
-  "attempts_remaining": 2
-}
-```
-
----
-
-### 3. Resend OTP
-
-**Endpoint:** `POST /v1/business/{business_id}/resend-otp`
-
-**What it does:**
-1. Checks if business exists
-2. Checks if WhatsApp is already verified (returns error if yes)
-3. Generates new OTP and replaces old verification record
-4. Sends new OTP via WhatsApp
-
-**Response:**
-```json
-{
-  "success": true,
-  "message": "OTP sent to +919876543210"
-}
-```
-
----
-
-### 4. Get Business Profile
-
-**Endpoint:** `GET /v1/business/{business_id}`
-
-**What it does:**
-1. Retrieves business from MongoDB by `business_id`
-2. Only returns active businesses (`is_active = true`)
-3. Returns 404 if not found or soft-deleted
-
-**Response (200 OK):**
-```json
-{
-  "business_id": "drunken_monkey_hyd_001",
-  "business_name": "Drunken Monkey Cafe",
-  "category": "cafe",
-  "domain": "food_beverage",
-  "subdomain": "cafe",
-  "location": {
-    "city": "Hyderabad",
-    "area": "Jubilee Hills",
-    "address": "Road No. 36, Jubilee Hills",
-    "landmark": "Near KBR Park",
-    "pincode": "500033",
-    "state": null,
-    "coordinates": null,
-    "google_maps_url": null
-  },
-  "contact": {
-    "phone": "+919876543210",
-    "whatsapp": "+919876543210",
-    "email": "hello@drunkenmonkey.in",
-    "website": "https://drunkenmonkey.in"
-  },
-  "owner_name": "Rahul Sharma",
-  "owner_email": "rahul@drunkenmonkey.in",
-  "status": "live",
-  "whatsapp_verified": true,
-  "tool_config": {
-    "custom_tools": [],
-    "disabled_tools": []
-  },
-  "plan": "free",
-  "created_at": "2025-01-01T10:00:00",
-  "updated_at": "2025-01-15T12:00:00",
-  "activated_at": "2025-01-05T14:30:00"
-}
-```
-
----
-
-### 5. Update Business Profile
-
-**Endpoint:** `PUT /v1/business/{business_id}`
-
-**What it does:**
-1. Accepts partial updates (only provided fields are updated)
-2. Updates nested fields (location.address, contact.email, etc.)
-3. Sets `data_sources.manual_entry = true`
-4. Updates `updated_at` timestamp
-5. Returns updated business profile
-
-**Request (all fields optional):**
-```json
-{
-  "business_name": "Drunken Monkey Cafe & Lounge",
-  "category": "cafe",
-  "city": "Hyderabad",
-  "area": "Jubilee Hills",
-  "address": "Road No. 36, Jubilee Hills",
-  "landmark": "Near KBR Park",
-  "pincode": "500033",
-  "phone": "+919876543210",
-  "email": "hello@drunkenmonkey.in",
-  "website": "https://drunkenmonkey.in",
-  "owner_name": "Rahul Sharma",
-  "owner_email": "rahul@drunkenmonkey.in"
-}
-```
-
-**Response:** Same as Get Business Profile (with updated values)
-
----
-
-### 6. Delete Business
-
-**Endpoint:** `DELETE /v1/business/{business_id}`
-
-**What it does:**
-1. Performs soft delete (sets `is_active = false`)
-2. Sets `deleted_at` timestamp
-3. Business data is preserved but hidden from queries
-4. Returns 404 if business not found
-
-**Response:**
-```json
-{
-  "deleted": true,
-  "business_id": "drunken_monkey_hyd_001"
-}
-```
-
----
-
-### 7. Change Business Status
-
-**Endpoint:** `POST /v1/business/{business_id}/status`
-
-**What it does:**
-1. Validates status transition is allowed (see lifecycle diagram)
-2. Updates business status
-3. Special handling for certain transitions:
-   - `→ LIVE`: Sets `activated_at`, activates phone mapping
-   - `→ SUSPENDED`: Suspends phone mapping
-4. Returns previous and new status
-
-**Request:**
-```json
-{
-  "new_status": "live",
-  "reason": "Profile complete and verified"
-}
-```
-
-| Status | Description |
-|--------|-------------|
-| `draft` | Initial state, awaiting OTP verification |
-| `pending` | OTP verified, awaiting profile review |
-| `verified` | Profile reviewed, ready to go live |
-| `live` | Active, AI assistant is serving customers |
-| `suspended` | Temporarily disabled |
-
-**Response:**
-```json
-{
-  "business_id": "drunken_monkey_hyd_001",
-  "previous_status": "verified",
-  "new_status": "live",
-  "changed_at": "2025-01-15T11:00:00",
-  "message": "Business is live! Your AI assistant is now active."
-}
-```
-
-**Error:** `400 Bad Request` if transition is invalid
-
----
-
-### 8. Get Tool Configuration
-
-**Endpoint:** `GET /v1/business/{business_id}/tools`
-
-**What it does:**
-1. Calculates available tools based on business domain/subdomain
-2. Adds universal tools (all businesses)
-3. Adds domain-specific tools (food_beverage, healthcare, etc.)
-4. Adds subdomain-specific tools (cafe, restaurant, clinic, etc.)
-5. Applies custom tools and disabled tools from business config
-
-**Response:**
-```json
-{
-  "business_id": "drunken_monkey_hyd_001",
-  "domain": "food_beverage",
-  "subdomain": "cafe",
-  "available_tools": [
-    {
-      "name": "get_business_info",
-      "description": "Get business location, hours, contact, and amenities",
-      "layer": "universal",
-      "enabled": true
-    },
-    {
-      "name": "search_faqs",
-      "description": "Search frequently asked questions",
-      "layer": "universal",
-      "enabled": true
-    },
-    {
-      "name": "get_policies",
-      "description": "Get business policies (refund, delivery, etc.)",
-      "layer": "universal",
-      "enabled": true
-    },
-    {
-      "name": "get_promotions",
-      "description": "Get current offers and discounts",
-      "layer": "universal",
-      "enabled": true
-    },
-    {
-      "name": "search_menu",
-      "description": "Search menu items by category, price, dietary requirements",
-      "layer": "domain",
-      "enabled": true
-    },
-    {
-      "name": "wifi_info",
-      "description": "Get WiFi network name and password",
-      "layer": "subdomain",
-      "enabled": true
-    },
-    {
-      "name": "loyalty_points",
-      "description": "Get loyalty program details",
-      "layer": "subdomain",
-      "enabled": true
-    }
-  ],
-  "custom_tools": [],
-  "disabled_tools": [],
-  "total_enabled": 7
-}
-```
-
----
-
-### 9. Update Tool Configuration
-
-**Endpoint:** `POST /v1/business/{business_id}/tools`
-
-**What it does:**
-1. Enables tools: Removes from `disabled_tools`, adds to `custom_tools` if not standard
-2. Disables tools: Adds to `disabled_tools`
-3. Returns updated tool configuration
-
-**Request:**
-```json
-{
-  "enable_tools": ["custom_loyalty_program", "reservations"],
-  "disable_tools": ["wifi_info"]
-}
-```
-
-**Response:** Same as Get Tool Configuration (with updated values)
-
----
-
-### 10. Health Check
-
-**Endpoints:** 
-- `GET /health` (root level)
-- `GET /v1/business/health` (API level)
-
-**Response:**
-```json
-{
-  "status": "healthy",
-  "service": "business-service",
-  "version": "1.0.0",
-  "timestamp": "2025-01-15T10:30:00"
-}
-```
-
----
-
-## Error Response Format
-
-All errors follow this format:
-
-```json
-{
-  "error": "validation_error",
-  "message": "Invalid phone number format",
-  "details": {
-    "field": "whatsapp_number",
-    "value": "12345"
-  }
-}
-```
-
-| Error Type | HTTP Code | Description |
-|------------|-----------|-------------|
-| `validation_error` | 422 | Invalid input data |
-| `not_found` | 404 | Business not found |
-| `conflict` | 409 | Resource already exists |
-| `bad_request` | 400 | Invalid operation (e.g., invalid status transition) |
-| `internal_server_error` | 500 | Unexpected server error |
-
-
----
-
-## Logging & Exception Handling
-
-This service uses the centralized `shared_layer` for consistent logging and exception handling across all OmInsights services.
-
-### Structured Logging
-
-All logs are output as JSON with automatic trace_id correlation for distributed tracing.
-
-```python
-from shared_layer.logging import StructuredLogger
-
-logger = StructuredLogger.get_logger("business-service")
-
-# Basic logging
-logger.info("Business registered", business_id="abc_123")
-logger.warning("OTP verification failed", business_id="abc_123", attempts_remaining=2)
-logger.error("Database connection failed", exc_info=exception)
-```
-
-**Log Output Format:**
-```json
-{
-  "timestamp": "2025-01-15T10:30:00.123456+00:00",
-  "level": "INFO",
-  "service": "business-service",
-  "trace_id": "abc-123-xyz",
-  "message": "Business registered",
-  "business_id": "drunken_monkey_hyd_001"
-}
-```
-
-### Centralized Exception Handling
-
-The service uses `shared_layer.exceptions` for consistent error responses.
-
-**Setup in `app.py`:**
-```python
-from shared_layer.exceptions import (
-    register_exception_handlers,
-    create_exception_handler,
-    set_default_handler,
-)
-
-# Create handler with debug mode from settings
-exception_handler = create_exception_handler(
-    debug_mode=settings.debug,
-    logger=logger,
-)
-
-# Set as default for @api_handler decorator
-set_default_handler(exception_handler)
-
-# Register with FastAPI
-register_exception_handlers(app, handler=exception_handler)
-```
-
-**Using in Routes:**
-```python
-from shared_layer.exceptions import api_handler
-from exceptions import BusinessNotFoundException
-
-@router.get("/{business_id}")
-@api_handler()  # Automatically catches and formats exceptions
-async def get_business(business_id: str):
-    profile = service.get_profile(business_id)
-    if not profile:
-        raise BusinessNotFoundException(business_id)
-    return profile
-```
-
-### Custom Business Service Exceptions
-
-Defined in `exceptions.py` with automatic error code and HTTP status mapping:
-
-| Exception | Error Code | HTTP Status | When to Use |
-|-----------|------------|-------------|-------------|
-| `BusinessNotFoundException` | BS-NFD-001 | 404 | Business ID not found in database |
-| `BusinessAlreadyExistsException` | BS-CNF-001 | 409 | WhatsApp number already registered |
-| `InvalidStatusTransitionException` | BS-VAL-001 | 400 | Invalid status change (e.g., LIVE → DRAFT) |
-| `OTPVerificationException` | BS-OTP-001 | 400 | Generic OTP verification failure |
-| `OTPExpiredException` | BS-OTP-002 | 400 | OTP has expired (>10 min) |
-| `OTPMaxAttemptsException` | BS-OTP-003 | 400 | Max verification attempts exceeded |
-| `WhatsAppAlreadyVerifiedException` | BS-OTP-004 | 400 | Trying to verify already verified number |
-| `GupshupException` | BS-EXT-001 | 502 | WhatsApp API (Gupshup) failure |
-| `BusinessServiceException` | BS-GEN-001 | 400 | Generic business service error |
-
-**Creating Custom Exceptions:**
-```python
-from exceptions import BusinessNotFoundException, InvalidStatusTransitionException
-
-# Simple usage
-raise BusinessNotFoundException("drunken_monkey_hyd_001")
-
-# With context
-raise InvalidStatusTransitionException(
-    business_id="drunken_monkey_hyd_001",
-    current_status="live",
-    requested_status="draft",
-)
-```
-
-### Error Response Format
-
-All errors return a consistent JSON structure:
-
-```json
-{
-  "success": false,
-  "error_code": "BS-NFD-001",
-  "message": "Business not found: drunken_monkey_hyd_001",
-  "trace_id": "abc-123-xyz",
-  "timestamp": "2025-01-15T10:30:00.123456+00:00",
-  "error_context": {
-    "stage": "business_lookup",
-    "component": "BusinessRepository",
-    "location": "api/routes.py:get_business:195",
-    "details": {
-      "business_id": "drunken_monkey_hyd_001"
-    }
-  }
-}
-```
-
-**Error Code Format:** `XX-YYY-NNN`
-- `XX`: Service prefix (BS = Business Service)
-- `YYY`: Category (NFD=NotFound, VAL=Validation, OTP=OTP, EXT=External, GEN=Generic, CNF=Conflict)
-- `NNN`: Sequence number (001-999)
-
-### Adding New Exceptions
-
-1. Create the exception class in `exceptions.py`:
-```python
-class MyNewException(BusinessServiceException):
-    def __init__(self, some_id: str):
-        super().__init__(
-            message=f"Something went wrong with {some_id}",
-            stage="my_operation",
-            component="MyService",
-            details={"some_id": some_id},
-        )
-```
-
-2. Register it with an error code:
-```python
-def register_business_exceptions():
-    ErrorCodeRegistry.register_batch({
-        # ... existing exceptions ...
-        MyNewException: ("BS-NEW-001", 400),  # Format: XX-YYY-NNN
-    })
-```
-
-3. Use it in routes:
-```python
-from exceptions import MyNewException
-
-@router.post("/my-endpoint")
-@api_handler()
-async def my_endpoint():
-    if something_wrong:
-        raise MyNewException("abc_123")
-```
-
----
-
-## For New Developers
-
-### Quick Setup Checklist
-
-1. **Clone the repo** and create virtual environment
-2. **Copy `.env.example` to `.env`** and fill in MongoDB URI and Gupshup API key
-3. **Ensure `shared_layer/` exists** - copy from main OmInsights repo if missing
-4. **Install dependencies:** `pip install -r requirements.txt`
-5. **Seed test data:** `python scripts/seed_test_data.py`
-6. **Run the server:** `python app.py`
-7. **Test the API:** `python scripts/test_api.py`
-
-### Key Files to Understand
-
-| File | Purpose |
-|------|---------|
-| `app.py` | FastAPI app setup, middleware, exception handler registration |
-| `api/routes.py` | All API endpoints |
-| `api/dependencies.py` | Dependency injection container |
-| `exceptions.py` | Custom exceptions with error codes |
-| `services/*.py` | Business logic layer |
-| `repositories/*.py` | Data access layer (MongoDB) |
-| `models/*.py` | Pydantic models for entities and API contracts |
-| `config/settings.py` | Environment configuration |
-
-### Architecture Pattern
-
-```
-Request → Routes → Services → Repositories → MongoDB
-                      ↓
-                  Adapters (Gupshup)
-```
-
-- **Routes**: HTTP handling, validation, response formatting
-- **Services**: Business logic, orchestration
-- **Repositories**: Data access, MongoDB operations
-- **Adapters**: External service integrations
-
-### Testing Locally
+### AWS Lambda
 
 ```bash
-# Start server
-python app.py
-
-# In another terminal, run test script
-python scripts/test_api.py
-
-# Or use curl
-curl http://localhost:8001/v1/business/drunken_monkey_hyd_001
+pip install -r requirements.txt -t package/
+cp -r api models services repositories adapters config shared_layer app.py handler.py package/
+cd package && zip -r ../function.zip .
+aws lambda update-function-code --function-name ominsights-business-service --zip-file fileb://function.zip
 ```
 
-### Common Issues
+---
+
+## Frontend Integration
+
+### Angular Auth Service Example
+
+```typescript
+// Login
+this.http.post('/v1/auth/login', { email, password })
+  .subscribe(response => {
+    localStorage.setItem('access_token', response.data.access_token);
+    localStorage.setItem('refresh_token', response.data.refresh_token);
+  });
+
+// Protected request with interceptor
+export const authInterceptor: HttpInterceptorFn = (req, next) => {
+  const token = localStorage.getItem('access_token');
+  if (token) {
+    req = req.clone({
+      setHeaders: { Authorization: `Bearer ${token}` }
+    });
+  }
+  return next(req);
+};
+
+// Get my business
+this.http.get('/v1/businesses/me').subscribe(business => {
+  console.log(business);
+});
+```
+
+---
+
+## Troubleshooting
 
 | Issue | Solution |
 |-------|----------|
 | `ModuleNotFoundError: shared_layer` | Copy `shared_layer/` folder from main repo |
 | `MongoDB connection failed` | Check `MONGODB_URI` in `.env` |
-| `Port 8001 already in use` | Kill existing process: `lsof -ti:8001 \| xargs kill` |
+| `Port 8005 already in use` | `lsof -ti:8005 \| xargs kill` |
 | `Gupshup OTP not sending` | Check `GUPSHUP_API_KEY` in `.env` |
+| `JWT decode error` | Check `JWT_SECRET_KEY` in `.env` |
+| `401 Unauthorized` | Token expired, use refresh endpoint |
+
+---
+
+## Support
+
+- **API Docs:** http://localhost:8005/docs
+- **Health Check:** `curl http://localhost:8005/health`
+- **Logs:** Check `server.log` for errors
+
+---
+
+**Service:** OmInsights Business Service  
+**Version:** 2.0.0  
+**Port:** 8005  
+**Endpoints:** 35+ (Auth, User, Admin, Legacy)  
+**Status:** ✅ Production Ready

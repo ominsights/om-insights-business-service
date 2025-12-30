@@ -204,3 +204,135 @@ class BusinessRepository:
         """Check if a business exists."""
         doc = self._mongodb.find_one(self._collection, {"_id": business_id, "is_active": True}, projection={"_id": 1}, )
         return doc is not None
+
+    def list_businesses(
+        self,
+        status: Optional[str] = None,
+        domain: Optional[str] = None,
+        city: Optional[str] = None,
+        search: Optional[str] = None,
+        page: int = 1,
+        page_size: int = 10,
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+    ) -> tuple[List[Dict[str, Any]], int]:
+        """
+        List businesses with filters and pagination.
+        
+        Args:
+            status: Filter by status
+            domain: Filter by domain
+            city: Filter by city
+            search: Search by business name or ID
+            page: Page number (1-indexed)
+            page_size: Items per page
+            sort_by: Field to sort by
+            sort_order: Sort order (asc or desc)
+            
+        Returns:
+            Tuple of (businesses list, total count)
+        """
+        query = {"is_active": True}
+        
+        if status:
+            query["status"] = status
+        if domain:
+            query["domain"] = domain
+        if city:
+            query["location.city"] = {"$regex": city, "$options": "i"}
+        if search:
+            # Search in business name or business ID
+            query["$or"] = [
+                {"business_name": {"$regex": search, "$options": "i"}},
+                {"_id": {"$regex": search, "$options": "i"}},
+            ]
+        
+        # Get total count
+        all_docs = self._mongodb.find_many(self._collection, query, limit=10000)
+        total = len(all_docs)
+        
+        # Calculate pagination
+        skip = (page - 1) * page_size
+        
+        # Get paginated results with sorting
+        sort_direction = -1 if sort_order == "desc" else 1
+        
+        # MongoDB adapter doesn't support skip/sort directly, so we'll do it in Python
+        sorted_docs = sorted(
+            all_docs,
+            key=lambda x: x.get(sort_by, datetime.min),
+            reverse=(sort_direction == -1)
+        )
+        
+        paginated_docs = sorted_docs[skip:skip + page_size]
+        
+        logger.info(
+            "Listed businesses",
+            total=total,
+            page=page,
+            page_size=page_size,
+            filters={"status": status, "domain": domain, "city": city, "search": search}
+        )
+        
+        return paginated_docs, total
+
+    def get_statistics(self) -> Dict[str, Any]:
+        """
+        Get business statistics for dashboard.
+        
+        Returns:
+            Dictionary with statistics
+        """
+        # Get all active businesses
+        all_businesses = self._mongodb.find_many(
+            self._collection,
+            {"is_active": True},
+            limit=10000
+        )
+        
+        # Count by status
+        by_status = {}
+        for status in BusinessStatus:
+            count = sum(1 for b in all_businesses if b.get("status") == status.value)
+            by_status[status.value] = count
+        
+        # Count by domain
+        by_domain = {}
+        for business in all_businesses:
+            domain = business.get("domain", "unknown")
+            by_domain[domain] = by_domain.get(domain, 0) + 1
+        
+        # Recent registrations
+        now = datetime.utcnow()
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        week_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        week_start = week_start.replace(day=week_start.day - week_start.weekday())
+        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        
+        today_count = sum(
+            1 for b in all_businesses 
+            if b.get("created_at") and b["created_at"] >= today_start
+        )
+        week_count = sum(
+            1 for b in all_businesses 
+            if b.get("created_at") and b["created_at"] >= week_start
+        )
+        month_count = sum(
+            1 for b in all_businesses 
+            if b.get("created_at") and b["created_at"] >= month_start
+        )
+        
+        stats = {
+            "total_businesses": len(all_businesses),
+            "by_status": by_status,
+            "by_domain": by_domain,
+            "recent_registrations": {
+                "today": today_count,
+                "this_week": week_count,
+                "this_month": month_count,
+            }
+        }
+        
+        logger.info("Generated business statistics", total=len(all_businesses))
+        
+        return stats

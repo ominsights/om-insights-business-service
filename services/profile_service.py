@@ -154,3 +154,102 @@ class ProfileService:
             updated_at=business.updated_at,
             activated_at=business.activated_at,
         )
+
+    def list_businesses(
+        self,
+        status: Optional[str] = None,
+        domain: Optional[str] = None,
+        city: Optional[str] = None,
+        search: Optional[str] = None,
+        page: int = 1,
+        page_size: int = 10,
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+    ) -> dict:
+        """
+        List businesses with filters and pagination.
+        
+        Args:
+            status: Filter by status
+            domain: Filter by domain
+            city: Filter by city
+            search: Search by business name or ID
+            page: Page number (1-indexed)
+            page_size: Items per page
+            sort_by: Field to sort by
+            sort_order: Sort order (asc or desc)
+            
+        Returns:
+            Dictionary with businesses list and pagination info
+        """
+        from models.requests import BusinessListItem
+        
+        businesses, total = self._business_repo.list_businesses(
+            status=status,
+            domain=domain,
+            city=city,
+            search=search,
+            page=page,
+            page_size=page_size,
+            sort_by=sort_by,
+            sort_order=sort_order,
+        )
+        
+        # Convert to list items
+        items = []
+        for doc in businesses:
+            items.append(BusinessListItem(
+                business_id=doc["_id"],
+                business_name=doc["business_name"],
+                category=doc["category"],
+                domain=doc["domain"],
+                subdomain=doc["subdomain"],
+                city=doc["location"]["city"],
+                area=doc["location"]["area"],
+                whatsapp=doc["contact"]["whatsapp"],
+                status=doc["status"],
+                whatsapp_verified=doc["whatsapp_verified"],
+                created_at=doc["created_at"],
+            ))
+        
+        total_pages = (total + page_size - 1) // page_size
+        
+        return {
+            "items": items,
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+        }
+
+    def get_statistics(self) -> dict:
+        """
+        Get business statistics for dashboard.
+        
+        Returns:
+            Dictionary with statistics
+        """
+        return self._business_repo.get_statistics()
+
+    def lookup_by_phone(self, phone_number: str) -> Optional[dict]:
+        """
+        Lookup business by phone number.
+        
+        Args:
+            phone_number: WhatsApp number to search
+            
+        Returns:
+            Business info if found, None otherwise
+        """
+        business = self._business_repo.get_by_whatsapp(phone_number)
+        
+        if not business:
+            return None
+        
+        return {
+            "found": True,
+            "business_id": business.business_id,
+            "business_name": business.business_name,
+            "status": business.status,
+            "whatsapp_verified": business.whatsapp_verified,
+        }

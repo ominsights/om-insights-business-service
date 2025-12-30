@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     otp_expiry_minutes: int = 10
     otp_max_attempts: int = 3
 
+    # JWT Configuration
+    jwt_secret_key: str = "your-super-secret-key-change-in-production"
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 1440  # 24 hours
+    refresh_token_expire_days: int = 7
+
     # Business Configuration
     default_domain: str = "food_beverage"
     default_subdomain: str = "cafe"

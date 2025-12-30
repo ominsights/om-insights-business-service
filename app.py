@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from api.routes import router
+from api.v1.router import api_router
 from config.settings import get_settings
 from shared_layer.logging import StructuredLogger, LoggingMiddleware
 from shared_layer.exceptions import (
@@ -84,7 +85,14 @@ app.add_middleware(
 )
 
 # Include routes
+# Legacy business routes (existing functionality)
 app.include_router(router)
+
+# New v1 API routes with clear separation
+# - /v1/auth/*       - Authentication & user management
+# - /v1/businesses/* - User's own business management
+# - /v1/admin/*      - Admin-only operations
+app.include_router(api_router)
 
 
 # Root endpoint

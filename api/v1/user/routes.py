@@ -68,8 +68,25 @@ async def register_business(
     enrichment_service: EnrichmentService = Depends(get_enrichment_service),
 ):
     """Register a new business for the current user."""
+    logger.info(
+        "Registration request received",
+        component="UserRoutes",
+        operation="register_business",
+        user_id=current_user.get("sub"),
+        has_business_id=bool(current_user.get("business_id")),
+        domain=request.domain,
+        subdomain=request.subdomain
+    )
+    
     # Check if user already has a business
     if current_user.get("business_id"):
+        logger.warning(
+            "User already has a business",
+            component="UserRoutes",
+            operation="register_business_rejected",
+            user_id=current_user.get("sub"),
+            existing_business_id=current_user.get("business_id")
+        )
         raise HTTPException(
             status_code=400,
             detail={
@@ -93,13 +110,15 @@ async def register_business(
         
         logger.info(
             "User registered business",
+            component="UserRoutes",
+            operation="register_business_complete",
             user_id=current_user["sub"],
             business_id=response.business_id,
         )
         
         # Trigger enrichment if website_url is provided
         website_url = getattr(request, 'website_url', None)
-        google_url = getattr(request, 'google_maps_url', None) or getattr(request, 'google_business_url', None)
+        google_url = getattr(request, 'google_business_url', None)
         
         if website_url:
             enrichment_service.trigger_enrichment(
@@ -109,6 +128,8 @@ async def register_business(
             )
             logger.info(
                 "Enrichment triggered for business",
+                component="UserRoutes",
+                operation="enrichment_triggered",
                 business_id=response.business_id,
             )
         
@@ -132,6 +153,13 @@ async def register_business(
         }
         
     except ValueError as e:
+        logger.error(
+            "Registration failed - business already exists",
+            component="UserRoutes",
+            operation="register_business_failed",
+            user_id=current_user.get("sub"),
+            error_message=str(e)[:200]
+        )
         raise BusinessAlreadyExistsException(
             whatsapp_number=request.whatsapp_number,
             existing_business_name=str(e).split(": ")[-1] if ": " in str(e) else "Unknown",

@@ -8,14 +8,23 @@ Best-effort approach - Google's HTML structure changes frequently.
 import re
 from datetime import datetime
 from typing import Optional, Dict, List, Any
-import logging
+from urllib.parse import urlparse
 
 import httpx
 from bs4 import BeautifulSoup
 
 from .models import CrawlResult, TaskStatus, OperatingHours, ReviewsSummary
 
-logger = logging.getLogger(__name__)
+# Use shared_layer for logging and exceptions
+from shared_layer.logging import StructuredLogger, log_operation
+from shared_layer.exceptions import OmInsightsException
+
+logger = StructuredLogger.get_logger("enrichment")
+
+
+class GoogleParserException(OmInsightsException):
+    """Exception raised during Google Business parsing."""
+    pass
 
 
 class GoogleBusinessParser:
@@ -35,6 +44,7 @@ class GoogleBusinessParser:
             "Accept-Language": "en-US,en;q=0.5",
         }
 
+    @log_operation(component="GoogleParser")
     async def parse(self, url: str) -> CrawlResult:
         """
         Parse Google Business page and extract information.
@@ -49,6 +59,17 @@ class GoogleBusinessParser:
             url=url,
             status=TaskStatus.IN_PROGRESS,
             crawled_at=datetime.utcnow()
+        )
+
+        # Safe URL for logging (domain only, no query params)
+        url_domain = urlparse(url).netloc if url else "unknown"
+        
+        logger.info(
+            "Starting Google Business parse",
+            component="GoogleParser",
+            operation="parse_start",
+            url_domain=url_domain,
+            timeout=self.timeout
         )
 
         try:
@@ -79,14 +100,44 @@ class GoogleBusinessParser:
                 result.raw_content = self._create_summary(extracted)
                 result.status = TaskStatus.COMPLETED
                 
-                logger.info(f"Successfully parsed Google Business data from {url}")
+                # Log extraction results (no PII)
+                logger.info(
+                    "Google Business parse completed",
+                    component="GoogleParser",
+                    operation="parse_complete",
+                    has_rating=extracted.get("rating") is not None,
+                    reviews_count=extracted.get("reviews_count", 0),
+                    has_hours=extracted.get("hours") is not None,
+                    photos_count=len(extracted.get("photos", [])),
+                    highlights_count=len(extracted.get("highlights", []))
+                )
 
         except httpx.TimeoutException:
-            logger.error(f"Timeout parsing Google page {url}")
+            logger.error(
+                "Google parse timeout",
+                component="GoogleParser",
+                operation="parse_timeout",
+                timeout_seconds=self.timeout
+            )
             result.status = TaskStatus.FAILED
             result.error = "Request timed out"
+        except httpx.HTTPStatusError as e:
+            logger.error(
+                "Google parse HTTP error",
+                component="GoogleParser",
+                operation="parse_http_error",
+                status_code=e.response.status_code
+            )
+            result.status = TaskStatus.FAILED
+            result.error = f"HTTP {e.response.status_code}"
         except Exception as e:
-            logger.error(f"Google parse failed for {url}: {e}")
+            logger.error(
+                "Google parse failed",
+                component="GoogleParser",
+                operation="parse_error",
+                error_type=type(e).__name__,
+                error_message=str(e)[:200]
+            )
             result.status = TaskStatus.FAILED
             result.error = str(e)
 
@@ -98,14 +149,13 @@ class GoogleBusinessParser:
         days = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
         
         # Try to find hours in various formats
-        # Pattern 1: Look for day names followed by times
         for day in days:
             pattern = rf'{day}[:\s]+(\d{{1,2}}(?::\d{{2}})?\s*(?:am|pm|AM|PM)?\s*[-–]\s*\d{{1,2}}(?::\d{{2}})?\s*(?:am|pm|AM|PM)?)'
             match = re.search(pattern, html, re.IGNORECASE)
             if match:
                 hours[day] = {"raw": match.group(1)}
 
-        # Pattern 2: Look for "Open 24 hours"
+        # Pattern: Look for "Open 24 hours"
         if re.search(r'open\s*24\s*hours', html, re.IGNORECASE):
             for day in days:
                 hours[day] = {"is_24h": True}
@@ -114,7 +164,6 @@ class GoogleBusinessParser:
 
     def _extract_rating(self, soup: BeautifulSoup, html: str) -> Optional[float]:
         """Extract average rating."""
-        # Pattern: "4.5" or "4.5 stars" or "Rating: 4.5"
         patterns = [
             r'(\d\.\d)\s*(?:stars?|rating)',
             r'rating[:\s]+(\d\.\d)',
@@ -133,7 +182,6 @@ class GoogleBusinessParser:
 
     def _extract_reviews_count(self, soup: BeautifulSoup, html: str) -> int:
         """Extract total review count."""
-        # Pattern: "(123 reviews)" or "123 reviews"
         patterns = [
             r'\((\d+(?:,\d+)?)\s*reviews?\)',
             r'(\d+(?:,\d+)?)\s*reviews?',
@@ -152,8 +200,6 @@ class GoogleBusinessParser:
 
     def _extract_address(self, soup: BeautifulSoup, html: str) -> Optional[str]:
         """Extract business address."""
-        # Look for address patterns
-        # Common patterns in Google results
         address_patterns = [
             r'Address[:\s]+([^<\n]+)',
             r'Located at[:\s]+([^<\n]+)',
@@ -163,17 +209,16 @@ class GoogleBusinessParser:
             match = re.search(pattern, html, re.IGNORECASE)
             if match:
                 address = match.group(1).strip()
-                if len(address) > 10:  # Reasonable address length
+                if len(address) > 10:
                     return address
         
         return None
 
     def _extract_phone(self, soup: BeautifulSoup, html: str) -> Optional[str]:
         """Extract phone number."""
-        # Indian phone patterns
         patterns = [
-            r'(?:\+91|91)?[\s-]?([6-9]\d{9})',  # Indian mobile
-            r'(\d{2,4}[\s-]?\d{6,8})',  # Landline
+            r'(?:\+91|91)?[\s-]?([6-9]\d{9})',
+            r'(\d{2,4}[\s-]?\d{6,8})',
         ]
         
         for pattern in patterns:
@@ -187,20 +232,18 @@ class GoogleBusinessParser:
         """Extract photo URLs."""
         photos = []
         
-        # Look for image tags with Google photo URLs
         for img in soup.find_all("img"):
             src = img.get("src", "") or img.get("data-src", "")
             if "googleusercontent" in src or "gstatic" in src:
                 if src.startswith("http"):
                     photos.append(src)
         
-        return photos[:10]  # Limit to 10 photos
+        return photos[:10]
 
     def _extract_highlights(self, soup: BeautifulSoup, html: str) -> List[str]:
         """Extract review highlights/keywords."""
         highlights = []
         
-        # Common highlight patterns
         highlight_keywords = [
             "clean", "friendly", "great service", "good food", "nice ambiance",
             "parking", "wifi", "air conditioning", "outdoor seating",
@@ -216,7 +259,6 @@ class GoogleBusinessParser:
 
     def _extract_business_type(self, soup: BeautifulSoup, html: str) -> Optional[str]:
         """Extract business type/category."""
-        # Look for category patterns
         patterns = [
             r'(?:Category|Type)[:\s]+([^<\n,]+)',
         ]

@@ -7,7 +7,6 @@ Coordinates all enrichment tasks for a business.
 import asyncio
 from datetime import datetime
 from typing import Optional, List, Dict, Any, Callable
-import logging
 
 from .models import (
     EnrichmentStatus,
@@ -22,7 +21,16 @@ from .google_parser import GoogleBusinessParser
 from .document_parser import DocumentParser
 from .ai_enricher import AIEnricher
 
-logger = logging.getLogger(__name__)
+# Use shared_layer for logging and exceptions
+from shared_layer.logging import StructuredLogger, log_operation
+from shared_layer.exceptions import OmInsightsException
+
+logger = StructuredLogger.get_logger("enrichment")
+
+
+class OrchestratorException(OmInsightsException):
+    """Exception raised during enrichment orchestration."""
+    pass
 
 
 class EnrichmentOrchestrator:
@@ -64,6 +72,7 @@ class EnrichmentOrchestrator:
         self.on_progress = on_progress
         self.on_complete = on_complete
 
+    @log_operation(component="EnrichmentOrchestrator")
     async def enrich_business(
         self,
         business_id: str,
@@ -96,12 +105,22 @@ class EnrichmentOrchestrator:
             progress=EnrichmentProgress()
         )
 
-        logger.info(f"Starting enrichment for business {business_id}")
+        logger.info(
+            "Starting enrichment",
+            component="EnrichmentOrchestrator",
+            operation="enrichment_start",
+            business_id=business_id,
+            domain=domain,
+            subdomain=subdomain,
+            has_website_url=bool(website_url),
+            has_google_url=bool(google_url),
+            documents_count=len(documents) if documents else 0
+        )
 
         try:
             # Step 1: Crawl all sources in parallel
             website_result, google_result, docs_result = await self._crawl_sources(
-                website_url, google_url, documents, result
+                website_url, google_url, documents, result, business_id
             )
 
             # Update progress callback
@@ -134,10 +153,24 @@ class EnrichmentOrchestrator:
             result.status = EnrichmentStatus.COMPLETED
             result.completed_at = datetime.utcnow()
 
-            logger.info(f"Enrichment completed for business {business_id}")
+            logger.info(
+                "Enrichment completed",
+                component="EnrichmentOrchestrator",
+                operation="enrichment_complete",
+                business_id=business_id,
+                domain=domain,
+                status=result.status.value
+            )
 
         except Exception as e:
-            logger.error(f"Enrichment failed for business {business_id}: {e}")
+            logger.error(
+                "Enrichment failed",
+                component="EnrichmentOrchestrator",
+                operation="enrichment_failed",
+                business_id=business_id,
+                error_type=type(e).__name__,
+                error_message=str(e)[:200]
+            )
             result.status = EnrichmentStatus.FAILED
             result.error = str(e)
             result.progress.ai_generation = TaskStatus.FAILED
@@ -153,7 +186,8 @@ class EnrichmentOrchestrator:
         website_url: Optional[str],
         google_url: Optional[str],
         documents: Optional[List[Dict[str, Any]]],
-        result: EnrichmentResult
+        result: EnrichmentResult,
+        business_id: str
     ) -> tuple[Optional[CrawlResult], Optional[CrawlResult], Optional[List[Dict]]]:
         """Crawl all data sources in parallel."""
         
@@ -182,6 +216,15 @@ class EnrichmentOrchestrator:
         else:
             result.progress.document_parse = TaskStatus.SKIPPED
 
+        logger.debug(
+            "Starting parallel crawl tasks",
+            component="EnrichmentOrchestrator",
+            operation="crawl_sources_start",
+            business_id=business_id,
+            task_count=len(tasks),
+            tasks=task_names
+        )
+
         # Run all tasks in parallel
         if tasks:
             results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -197,7 +240,15 @@ class EnrichmentOrchestrator:
             task_name = task_names[i]
 
             if isinstance(task_result, Exception):
-                logger.error(f"{task_name} task failed: {task_result}")
+                logger.error(
+                    "Crawl task failed",
+                    component="EnrichmentOrchestrator",
+                    operation="crawl_task_failed",
+                    business_id=business_id,
+                    task_name=task_name,
+                    error_type=type(task_result).__name__,
+                    error_message=str(task_result)[:200]
+                )
                 if task_name == "website":
                     result.progress.website_crawl = TaskStatus.FAILED
                 elif task_name == "google":
@@ -226,6 +277,16 @@ class EnrichmentOrchestrator:
                     docs_result = task_result
                     result.progress.document_parse = TaskStatus.COMPLETED
                     result.crawl_results["documents"] = task_result
+
+        logger.info(
+            "Crawl sources completed",
+            component="EnrichmentOrchestrator",
+            operation="crawl_sources_complete",
+            business_id=business_id,
+            website_status=result.progress.website_crawl.value,
+            google_status=result.progress.google_parse.value,
+            documents_status=result.progress.document_parse.value
+        )
 
         return website_result, google_result, docs_result
 
@@ -279,12 +340,43 @@ def run_enrichment_background(
         on_complete: Callback when enrichment completes
     """
     import threading
+    from urllib.parse import urlparse
+
+    # Log safe URL domains (no full URLs which might contain PII)
+    website_domain = urlparse(website_url).netloc if website_url else None
+    google_domain = urlparse(google_url).netloc if google_url else None
 
     def _run():
+        logger.info(
+            "Background thread started",
+            component="EnrichmentOrchestrator",
+            operation="background_thread_start",
+            business_id=business_id,
+            website_domain=website_domain,
+            google_domain=google_domain,
+            domain=domain,
+            subdomain=subdomain
+        )
+        
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         try:
+            logger.info(
+                "Creating orchestrator",
+                component="EnrichmentOrchestrator",
+                operation="create_orchestrator",
+                business_id=business_id
+            )
+            
             orchestrator = EnrichmentOrchestrator(on_complete=on_complete)
+            
+            logger.info(
+                "Starting enrichment",
+                component="EnrichmentOrchestrator",
+                operation="start_enrichment",
+                business_id=business_id
+            )
+            
             result = loop.run_until_complete(
                 orchestrator.enrich_business(
                     business_id=business_id,
@@ -296,16 +388,47 @@ def run_enrichment_background(
                     business_name=business_name,
                 )
             )
-            logger.info(f"Background enrichment completed for {business_id}: {result.status.value}")
+            logger.info(
+                "Background enrichment completed",
+                component="EnrichmentOrchestrator",
+                operation="background_complete",
+                business_id=business_id,
+                status=result.status.value,
+                has_ai_data=bool(result.ai_data),
+                error=result.error[:100] if result.error else None
+            )
         except Exception as e:
-            logger.error(f"Background enrichment failed for {business_id}: {e}")
+            import traceback
+            logger.error(
+                "Background enrichment failed",
+                component="EnrichmentOrchestrator",
+                operation="background_failed",
+                business_id=business_id,
+                error_type=type(e).__name__,
+                error_message=str(e)[:200],
+                traceback=traceback.format_exc()[:500]
+            )
         finally:
             loop.close()
+            logger.info(
+                "Background thread finished",
+                component="EnrichmentOrchestrator",
+                operation="background_thread_end",
+                business_id=business_id
+            )
 
     thread = threading.Thread(target=_run, daemon=True)
     thread.start()
     
-    logger.info(f"Started background enrichment for {business_id}")
+    logger.info(
+        "Started background enrichment",
+        component="EnrichmentOrchestrator",
+        operation="background_start",
+        business_id=business_id,
+        domain=domain,
+        website_domain=website_domain,
+        google_domain=google_domain
+    )
     return thread
 
 

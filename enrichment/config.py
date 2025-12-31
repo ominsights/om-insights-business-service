@@ -7,27 +7,37 @@ Settings and constants for the enrichment module.
 import os
 from typing import Dict, List
 
+# Import settings to ensure .env is loaded
+try:
+    from config.settings import get_settings
+    _settings = get_settings()
+    OPENAI_API_KEY = _settings.openai_api_key
+    OPENAI_MODEL = _settings.openai_model
+    ENRICHMENT_TIMEOUT_SECONDS = _settings.enrichment_timeout_seconds
+    MAX_PAGES_TO_CRAWL = _settings.max_pages_to_crawl
+    MAX_FILE_SIZE_MB = _settings.max_file_size_mb
+    MAX_FILES_PER_BUSINESS = _settings.max_files_per_business
+    FILE_STORAGE_TYPE = _settings.file_storage_type
+    S3_BUCKET_NAME = _settings.s3_bucket_name
+    LOCAL_UPLOAD_DIR = _settings.local_upload_dir
+except Exception:
+    # Fallback to environment variables if settings not available
+    OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+    OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    ENRICHMENT_TIMEOUT_SECONDS = int(os.getenv("ENRICHMENT_TIMEOUT_SECONDS", "300"))
+    MAX_PAGES_TO_CRAWL = int(os.getenv("MAX_PAGES_TO_CRAWL", "5"))
+    MAX_FILE_SIZE_MB = int(os.getenv("MAX_FILE_SIZE_MB", "10"))
+    MAX_FILES_PER_BUSINESS = int(os.getenv("MAX_FILES_PER_BUSINESS", "5"))
+    FILE_STORAGE_TYPE = os.getenv("FILE_STORAGE_TYPE", "local")
+    S3_BUCKET_NAME = os.getenv("S3_BUCKET_NAME", "ominsights-documents")
+    LOCAL_UPLOAD_DIR = os.getenv("LOCAL_UPLOAD_DIR", "./uploads/documents")
+
 # ═══════════════════════════════════════════════════════════════════════════════
-# Environment Configuration
+# Additional Configuration
 # ═══════════════════════════════════════════════════════════════════════════════
 
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-
-# Timeouts
-ENRICHMENT_TIMEOUT_SECONDS = int(os.getenv("ENRICHMENT_TIMEOUT_SECONDS", "300"))
 CRAWL_TIMEOUT_SECONDS = int(os.getenv("CRAWL_TIMEOUT_SECONDS", "30"))
-MAX_PAGES_TO_CRAWL = int(os.getenv("MAX_PAGES_TO_CRAWL", "5"))
-
-# File upload limits
-MAX_FILE_SIZE_MB = int(os.getenv("MAX_FILE_SIZE_MB", "10"))
-MAX_FILES_PER_BUSINESS = int(os.getenv("MAX_FILES_PER_BUSINESS", "5"))
 ALLOWED_FILE_TYPES = ["application/pdf", "image/png", "image/jpeg", "image/jpg"]
-
-# Storage
-FILE_STORAGE_TYPE = os.getenv("FILE_STORAGE_TYPE", "local")  # "s3" or "local"
-S3_BUCKET_NAME = os.getenv("S3_BUCKET_NAME", "ominsights-documents")
-LOCAL_UPLOAD_DIR = os.getenv("LOCAL_UPLOAD_DIR", "./uploads/documents")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

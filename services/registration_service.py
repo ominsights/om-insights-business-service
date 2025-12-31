@@ -103,12 +103,41 @@ class RegistrationService:
             _, subdomain = self._map_category(request.category)
 
         # Create business entity
-        business = Business(business_id=business_id, business_name=request.business_name, domain=domain,
-            subdomain=subdomain, category=request.category, location=Location(city=request.city, area=request.area, ),
-            contact=Contact(phone=request.whatsapp_number, whatsapp=request.whatsapp_number,
-                website=request.website_url, ), owner_name=request.owner_name, owner_phone=request.whatsapp_number,
-            owner_email=request.owner_email, tool_config=ToolConfig(), status=BusinessStatus.DRAFT,
-            data_sources={"website_crawled": False, "google_maps_synced": False, "manual_entry": True, }, )
+        # Get website and google URLs from request
+        website_url = getattr(request, 'website_url', None)
+        google_business_url = getattr(request, 'google_business_url', None)
+        address = getattr(request, 'address', None)
+        
+        # Use email or owner_email
+        owner_email = getattr(request, 'email', None) or getattr(request, 'owner_email', None)
+        
+        business = Business(
+            business_id=business_id,
+            business_name=request.business_name,
+            domain=domain,
+            subdomain=subdomain,
+            category=request.category,
+            location=Location(city=request.city, area=request.area, address=address),
+            contact=Contact(
+                phone=request.whatsapp_number,
+                whatsapp=request.whatsapp_number,
+                website=website_url,
+                email=owner_email,
+            ),
+            owner_name=request.owner_name,
+            owner_phone=request.whatsapp_number,
+            owner_email=owner_email,
+            tool_config=ToolConfig(),
+            status=BusinessStatus.DRAFT,
+            data_sources={
+                "website_url": website_url,
+                "google_business_url": google_business_url,
+                "website_crawled": False,
+                "google_maps_synced": False,
+                "manual_entry": False,
+                "documents": [],
+            },
+        )
 
         # Save to database
         self._business_repo.create(business)

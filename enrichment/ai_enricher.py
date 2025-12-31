@@ -5,7 +5,6 @@ Uses OpenAI to generate business description, FAQs, and enhance data.
 """
 
 import json
-import logging
 from typing import Optional, List, Dict, Any
 
 from openai import AsyncOpenAI
@@ -30,7 +29,25 @@ from .config import (
     MENU_PROMPT,
 )
 
-logger = logging.getLogger(__name__)
+# Use shared_layer for logging and exceptions
+from shared_layer.logging import StructuredLogger, log_operation
+from shared_layer.exceptions import OmInsightsException
+
+logger = StructuredLogger.get_logger("enrichment")
+
+
+class AIEnricherException(OmInsightsException):
+    """Exception raised during AI enrichment."""
+    
+    def __init__(
+        self,
+        message: str,
+        error_code: Optional[str] = None,
+        **kwargs
+    ):
+        """Initialize with optional error_code for API responses."""
+        self.error_code = error_code
+        super().__init__(message=message, **kwargs)
 
 
 class AIEnricher:
@@ -49,11 +66,24 @@ class AIEnricher:
         self.api_key = api_key or OPENAI_API_KEY
         self.model = model
         
+        logger.info(
+            "Initializing AI Enricher",
+            component="AIEnricher",
+            operation="init",
+            has_api_key=bool(self.api_key),
+            model=self.model
+        )
+        
         if not self.api_key:
-            raise ValueError("OpenAI API key is required. Set OPENAI_API_KEY environment variable.")
+            raise AIEnricherException(
+                message="OpenAI API key is required",
+                details={"hint": "Set OPENAI_API_KEY environment variable"},
+                component="AIEnricher"
+            )
         
         self.client = AsyncOpenAI(api_key=self.api_key)
 
+    @log_operation(component="AIEnricher")
     async def generate_content(
         self,
         website_data: Optional[CrawlResult],
@@ -87,14 +117,25 @@ class AIEnricher:
 
         try:
             # Generate description
-            logger.info(f"Generating description for {business_name}")
+            logger.info(
+                "Generating description",
+                component="AIEnricher",
+                operation="generate_description",
+                domain=domain,
+                subdomain=subdomain
+            )
             result.description = await self._generate_description(
                 context, business_name, domain, subdomain
             )
             result.confidence_scores["description"] = 0.9
 
             # Extract/enhance services
-            logger.info(f"Extracting services for {business_name}")
+            logger.info(
+                "Extracting services",
+                component="AIEnricher",
+                operation="extract_services",
+                domain=domain
+            )
             result.services = await self._extract_services(
                 context, business_name, domain, subdomain
             )
@@ -102,12 +143,22 @@ class AIEnricher:
 
             # Extract menu items (if food/beverage)
             if domain == "food_beverage":
-                logger.info(f"Extracting menu for {business_name}")
+                logger.info(
+                    "Extracting menu items",
+                    component="AIEnricher",
+                    operation="extract_menu",
+                    domain=domain
+                )
                 result.menu_items = await self._extract_menu(context, business_name)
                 result.confidence_scores["menu_items"] = 0.8
 
             # Generate FAQs
-            logger.info(f"Generating FAQs for {business_name}")
+            logger.info(
+                "Generating FAQs",
+                component="AIEnricher",
+                operation="generate_faqs",
+                domain=domain
+            )
             result.faqs = await self._generate_faqs(
                 context, domain, subdomain, business_name
             )
@@ -125,11 +176,32 @@ class AIEnricher:
             if google_data and google_data.extracted_data:
                 result.reviews_summary = self._parse_reviews(google_data.extracted_data)
 
-            logger.info(f"AI enrichment completed for {business_name}")
+            logger.info(
+                "AI enrichment completed",
+                component="AIEnricher",
+                operation="enrichment_complete",
+                domain=domain,
+                subdomain=subdomain,
+                has_description=bool(result.description),
+                services_count=len(result.services),
+                faqs_count=len(result.faqs)
+            )
 
         except Exception as e:
-            logger.error(f"AI enrichment failed for {business_name}: {e}")
-            raise
+            logger.error(
+                "AI enrichment failed",
+                component="AIEnricher",
+                operation="enrichment_failed",
+                error_type=type(e).__name__,
+                error_message=str(e)[:200],
+                domain=domain
+            )
+            raise AIEnricherException(
+                message=f"AI enrichment failed: {str(e)[:200]}",
+                details={"domain": domain, "subdomain": subdomain},
+                component="AIEnricher",
+                cause=e
+            ) from e
 
         return result
 
@@ -203,7 +275,12 @@ class AIEnricher:
             services_data = json.loads(response)
             return [ServiceItem(**s) for s in services_data if isinstance(s, dict)]
         except json.JSONDecodeError:
-            logger.warning(f"Failed to parse services JSON: {response[:200]}")
+            logger.warning(
+                "Failed to parse services JSON",
+                component="AIEnricher",
+                operation="parse_services_failed",
+                response_preview=response[:100] if response else "empty"
+            )
             return []
 
     async def _extract_menu(self, context: str, business_name: str) -> List[MenuItem]:
@@ -219,7 +296,12 @@ class AIEnricher:
             menu_data = json.loads(response)
             return [MenuItem(**m) for m in menu_data if isinstance(m, dict)]
         except json.JSONDecodeError:
-            logger.warning(f"Failed to parse menu JSON: {response[:200]}")
+            logger.warning(
+                "Failed to parse menu JSON",
+                component="AIEnricher",
+                operation="parse_menu_failed",
+                response_preview=response[:100] if response else "empty"
+            )
             return []
 
     async def _generate_faqs(
@@ -256,7 +338,12 @@ class AIEnricher:
             faqs_data = json.loads(response)
             return [FAQ(**faq) for faq in faqs_data if isinstance(faq, dict)]
         except json.JSONDecodeError:
-            logger.warning(f"Failed to parse FAQs JSON: {response[:200]}")
+            logger.warning(
+                "Failed to parse FAQs JSON",
+                component="AIEnricher",
+                operation="parse_faqs_failed",
+                response_preview=response[:100] if response else "empty"
+            )
             return []
 
     def _parse_hours(self, google_data: Dict[str, Any]) -> Optional[Dict[str, OperatingHours]]:
@@ -328,8 +415,20 @@ class AIEnricher:
             )
             return response.choices[0].message.content or ""
         except Exception as e:
-            logger.error(f"OpenAI API call failed: {e}")
-            raise
+            logger.error(
+                "OpenAI API call failed",
+                component="AIEnricher",
+                operation="llm_call_failed",
+                error_type=type(e).__name__,
+                error_message=str(e)[:200],
+                model=self.model
+            )
+            raise AIEnricherException(
+                message=f"OpenAI API call failed: {str(e)[:200]}",
+                details={"model": self.model, "error_type": type(e).__name__},
+                component="AIEnricher",
+                cause=e
+            ) from e
 
 
 # Convenience function

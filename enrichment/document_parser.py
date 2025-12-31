@@ -7,11 +7,20 @@ Extracts text content from uploaded documents (PDFs, images).
 import os
 from datetime import datetime
 from typing import Optional, List, Dict, Any
-import logging
 
 from .models import TaskStatus
 
-logger = logging.getLogger(__name__)
+# Use shared_layer for logging and exceptions
+from shared_layer.logging import StructuredLogger, log_operation
+from shared_layer.exceptions import OmInsightsException
+
+logger = StructuredLogger.get_logger("enrichment")
+
+
+class DocumentParserException(OmInsightsException):
+    """Exception raised during document parsing."""
+    pass
+
 
 # Try to import PDF library
 try:
@@ -19,7 +28,13 @@ try:
     PYMUPDF_AVAILABLE = True
 except ImportError:
     PYMUPDF_AVAILABLE = False
-    logger.warning("PyMuPDF not installed. PDF parsing will be limited.")
+    logger.warning(
+        "PyMuPDF not installed",
+        component="DocumentParser",
+        operation="import_check",
+        library="pymupdf",
+        impact="PDF parsing will be limited"
+    )
 
 # Try to import PIL for images
 try:
@@ -27,7 +42,13 @@ try:
     PIL_AVAILABLE = True
 except ImportError:
     PIL_AVAILABLE = False
-    logger.warning("Pillow not installed. Image parsing will be limited.")
+    logger.warning(
+        "Pillow not installed",
+        component="DocumentParser",
+        operation="import_check",
+        library="pillow",
+        impact="Image parsing will be limited"
+    )
 
 
 class DocumentParser:
@@ -44,6 +65,7 @@ class DocumentParser:
             "image/jpg": self._parse_image,
         }
 
+    @log_operation(component="DocumentParser")
     async def parse_all(self, documents: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """
         Parse multiple documents.
@@ -56,6 +78,13 @@ class DocumentParser:
         """
         results = []
         
+        logger.info(
+            "Starting batch document parse",
+            component="DocumentParser",
+            operation="parse_all_start",
+            document_count=len(documents)
+        )
+        
         for doc in documents:
             try:
                 result = await self.parse(
@@ -65,13 +94,30 @@ class DocumentParser:
                 )
                 results.append(result)
             except Exception as e:
-                logger.error(f"Failed to parse document {doc.get('filename')}: {e}")
+                logger.error(
+                    "Failed to parse document",
+                    component="DocumentParser",
+                    operation="parse_document_failed",
+                    error_type=type(e).__name__,
+                    error_message=str(e)[:200]
+                )
                 results.append({
                     "filename": doc.get("filename"),
                     "status": TaskStatus.FAILED.value,
                     "error": str(e),
                     "content": None
                 })
+        
+        # Log summary (no PII)
+        success_count = sum(1 for r in results if r.get("status") == TaskStatus.COMPLETED.value)
+        logger.info(
+            "Batch document parse completed",
+            component="DocumentParser",
+            operation="parse_all_complete",
+            total_documents=len(documents),
+            success_count=success_count,
+            failed_count=len(documents) - success_count
+        )
         
         return results
 
@@ -102,6 +148,14 @@ class DocumentParser:
             "error": None
         }
 
+        logger.debug(
+            "Parsing document",
+            component="DocumentParser",
+            operation="parse_start",
+            content_type=content_type,
+            is_s3=file_path.startswith("s3://") if file_path else False
+        )
+
         try:
             # Get the parser for this content type
             parser = self.supported_types.get(content_type)
@@ -109,6 +163,12 @@ class DocumentParser:
             if not parser:
                 result["status"] = TaskStatus.SKIPPED.value
                 result["error"] = f"Unsupported content type: {content_type}"
+                logger.warning(
+                    "Unsupported content type",
+                    component="DocumentParser",
+                    operation="parse_skipped",
+                    content_type=content_type
+                )
                 return result
 
             # Handle S3 URLs - download first
@@ -122,10 +182,24 @@ class DocumentParser:
             result["pages"] = pages
             result["status"] = TaskStatus.COMPLETED.value
             
-            logger.info(f"Successfully parsed {filename}: {pages} pages")
+            logger.info(
+                "Document parsed successfully",
+                component="DocumentParser",
+                operation="parse_complete",
+                content_type=content_type,
+                pages=pages,
+                content_length=len(content) if content else 0
+            )
 
         except Exception as e:
-            logger.error(f"Document parse failed for {filename}: {e}")
+            logger.error(
+                "Document parse failed",
+                component="DocumentParser",
+                operation="parse_error",
+                error_type=type(e).__name__,
+                error_message=str(e)[:200],
+                content_type=content_type
+            )
             result["status"] = TaskStatus.FAILED.value
             result["error"] = str(e)
 
@@ -134,7 +208,12 @@ class DocumentParser:
     async def _parse_pdf(self, file_path: str) -> tuple[str, int]:
         """Parse PDF document using PyMuPDF."""
         if not PYMUPDF_AVAILABLE:
-            raise ImportError("PyMuPDF is not installed. Run: pip install pymupdf")
+            raise DocumentParserException(
+                message="PyMuPDF is not installed",
+                component="DocumentParser",
+                stage="pdf_parse",
+                details={"install_command": "pip install pymupdf"}
+            )
 
         content_parts = []
         page_count = 0
@@ -151,7 +230,12 @@ class DocumentParser:
             doc.close()
 
         except Exception as e:
-            raise Exception(f"Failed to parse PDF: {e}")
+            raise DocumentParserException(
+                message="Failed to parse PDF",
+                component="DocumentParser",
+                stage="pdf_parse",
+                cause=e
+            )
 
         content = "\n\n".join(content_parts)
         
@@ -169,7 +253,12 @@ class DocumentParser:
         This is a placeholder that returns image metadata.
         """
         if not PIL_AVAILABLE:
-            raise ImportError("Pillow is not installed. Run: pip install pillow")
+            raise DocumentParserException(
+                message="Pillow is not installed",
+                component="DocumentParser",
+                stage="image_parse",
+                details={"install_command": "pip install pillow"}
+            )
 
         try:
             with Image.open(file_path) as img:
@@ -179,19 +268,26 @@ class DocumentParser:
                 # Return metadata as content (OCR would go here)
                 content = f"Image: {format_type}, Size: {width}x{height}"
                 
-                # Note: For actual OCR, you'd use pytesseract:
-                # import pytesseract
-                # content = pytesseract.image_to_string(img)
-                
                 return content, 1
 
         except Exception as e:
-            raise Exception(f"Failed to parse image: {e}")
+            raise DocumentParserException(
+                message="Failed to parse image",
+                component="DocumentParser",
+                stage="image_parse",
+                cause=e
+            )
 
     async def _download_from_s3(self, s3_url: str) -> str:
         """Download file from S3 to temp location."""
         import tempfile
         import boto3
+        
+        logger.debug(
+            "Downloading from S3",
+            component="DocumentParser",
+            operation="s3_download_start"
+        )
         
         # Parse S3 URL: s3://bucket/key
         parts = s3_url.replace("s3://", "").split("/", 1)
@@ -204,11 +300,25 @@ class DocumentParser:
         temp_path = temp_file.name
         temp_file.close()
         
-        # Download from S3
-        s3 = boto3.client("s3")
-        s3.download_file(bucket, key, temp_path)
-        
-        return temp_path
+        try:
+            # Download from S3
+            s3 = boto3.client("s3")
+            s3.download_file(bucket, key, temp_path)
+            
+            logger.debug(
+                "S3 download completed",
+                component="DocumentParser",
+                operation="s3_download_complete"
+            )
+            
+            return temp_path
+        except Exception as e:
+            raise DocumentParserException(
+                message="Failed to download from S3",
+                component="DocumentParser",
+                stage="s3_download",
+                cause=e
+            )
 
 
 # Convenience function

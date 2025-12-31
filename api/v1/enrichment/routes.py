@@ -24,7 +24,8 @@ from services.enrichment_service import EnrichmentService
 from api.v1.auth.dependencies import get_current_user
 from api.dependencies import get_enrichment_service
 from shared_layer.logging import StructuredLogger
-from shared_layer.exceptions import api_handler
+from shared_layer.exceptions import api_handler, OmInsightsException
+from enrichment.file_storage import FileStorageException
 
 logger = StructuredLogger.get_logger("business-service")
 
@@ -71,9 +72,22 @@ async def get_enrichment_data(
     """
     business_id = _get_business_id(current_user)
     
+    logger.info(
+        "Getting enrichment status",
+        component="EnrichmentRoutes",
+        operation="get_enrichment_data",
+        business_id=business_id
+    )
+    
     result = service.get_enrichment_status(business_id)
     
     if not result:
+        logger.warning(
+            "Enrichment data not found",
+            component="EnrichmentRoutes",
+            operation="get_enrichment_data",
+            business_id=business_id
+        )
         raise HTTPException(
             status_code=404,
             detail={
@@ -110,12 +124,25 @@ async def submit_enrichment_data(
     """
     business_id = _get_business_id(current_user)
     
+    logger.info(
+        "Submitting enrichment data",
+        component="EnrichmentRoutes",
+        operation="submit_enrichment_data",
+        business_id=business_id
+    )
+    
     result = service.submit_verified_data(
         business_id=business_id,
         verified_data=request.model_dump(exclude_none=True),
     )
     
     if not result:
+        logger.error(
+            "Failed to submit verified data",
+            component="EnrichmentRoutes",
+            operation="submit_enrichment_data_failed",
+            business_id=business_id
+        )
         raise HTTPException(
             status_code=400,
             detail={
@@ -125,8 +152,9 @@ async def submit_enrichment_data(
         )
     
     logger.info(
-        "Enrichment data submitted",
-        user_id=current_user["sub"],
+        "Enrichment data submitted successfully",
+        component="EnrichmentRoutes",
+        operation="submit_enrichment_data_complete",
         business_id=business_id,
     )
     
@@ -165,9 +193,22 @@ async def go_live(
     """
     business_id = _get_business_id(current_user)
     
+    logger.info(
+        "Go live request",
+        component="EnrichmentRoutes",
+        operation="go_live",
+        business_id=business_id
+    )
+    
     result = service.go_live(business_id)
     
     if not result:
+        logger.error(
+            "Go live failed",
+            component="EnrichmentRoutes",
+            operation="go_live_failed",
+            business_id=business_id
+        )
         raise HTTPException(
             status_code=400,
             detail={
@@ -178,7 +219,8 @@ async def go_live(
     
     logger.info(
         "Business went live",
-        user_id=current_user["sub"],
+        component="EnrichmentRoutes",
+        operation="go_live_complete",
         business_id=business_id,
     )
     
@@ -213,9 +255,22 @@ async def retry_enrichment(
     """
     business_id = _get_business_id(current_user)
     
+    logger.info(
+        "Retry enrichment request",
+        component="EnrichmentRoutes",
+        operation="retry_enrichment",
+        business_id=business_id
+    )
+    
     success = service.retry_enrichment(business_id)
     
     if not success:
+        logger.error(
+            "Retry enrichment failed",
+            component="EnrichmentRoutes",
+            operation="retry_enrichment_failed",
+            business_id=business_id
+        )
         raise HTTPException(
             status_code=400,
             detail={
@@ -226,7 +281,8 @@ async def retry_enrichment(
     
     logger.info(
         "Enrichment retry started",
-        user_id=current_user["sub"],
+        component="EnrichmentRoutes",
+        operation="retry_enrichment_started",
         business_id=business_id,
     )
     
@@ -268,6 +324,14 @@ async def upload_document(
     """
     business_id = _get_business_id(current_user)
     
+    logger.info(
+        "Document upload request",
+        component="EnrichmentRoutes",
+        operation="upload_document",
+        business_id=business_id,
+        content_type=file.content_type
+    )
+    
     # Read file content
     content = await file.read()
     
@@ -280,10 +344,12 @@ async def upload_document(
         )
         
         logger.info(
-            "Document uploaded",
-            user_id=current_user["sub"],
+            "Document uploaded successfully",
+            component="EnrichmentRoutes",
+            operation="upload_document_complete",
             business_id=business_id,
             document_id=document.document_id,
+            size_bytes=document.size_bytes
         )
         
         return {
@@ -297,7 +363,31 @@ async def upload_document(
             }
         }
         
-    except ValueError as e:
+    except FileStorageException as e:
+        logger.warning(
+            "Document upload failed",
+            component="EnrichmentRoutes",
+            operation="upload_document_failed",
+            business_id=business_id,
+            error_code=e.error_code,
+            error_message=str(e)[:200]
+        )
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": e.error_code or "UPLOAD_FAILED",
+                "message": str(e)
+            }
+        )
+    except Exception as e:
+        logger.error(
+            "Document upload error",
+            component="EnrichmentRoutes",
+            operation="upload_document_error",
+            business_id=business_id,
+            error_type=type(e).__name__,
+            error_message=str(e)[:200]
+        )
         raise HTTPException(
             status_code=400,
             detail={

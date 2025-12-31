@@ -4,12 +4,10 @@ File Storage Service.
 Handles file uploads with S3 (preferred) or local storage (fallback).
 """
 
-import os
 import uuid
 from pathlib import Path
 from datetime import datetime
-from typing import Optional, BinaryIO
-import logging
+from typing import Optional
 
 from .models import UploadedDocument
 from .config import (
@@ -20,7 +18,28 @@ from .config import (
     ALLOWED_FILE_TYPES,
 )
 
-logger = logging.getLogger(__name__)
+# Use shared_layer for logging and exceptions
+from shared_layer.logging import StructuredLogger, log_operation
+from shared_layer.exceptions import OmInsightsException
+
+logger = StructuredLogger.get_logger("enrichment")
+
+
+class FileStorageException(OmInsightsException):
+    """Exception raised during file storage operations."""
+    
+    def __init__(
+        self,
+        message: str,
+        error_code: Optional[str] = None,
+        **kwargs
+    ):
+        """Initialize with optional error_code for API responses."""
+        self.error_code = error_code
+        # Map 'context' to 'details' for OmInsightsException compatibility
+        if 'context' in kwargs:
+            kwargs['details'] = kwargs.pop('context')
+        super().__init__(message=message, **kwargs)
 
 # Try to import boto3 for S3
 try:
@@ -60,7 +79,11 @@ class FileStorageService:
         # Check if S3 is available
         if self.storage_type == "s3":
             if not BOTO3_AVAILABLE:
-                logger.warning("boto3 not available, falling back to local storage")
+                logger.warning(
+                    "boto3 not available, falling back to local storage",
+                    component="FileStorageService",
+                    operation="init_fallback"
+                )
                 self.storage_type = "local"
             else:
                 # Try to create S3 client
@@ -68,16 +91,32 @@ class FileStorageService:
                     self.s3_client = boto3.client("s3")
                     # Test connection
                     self.s3_client.head_bucket(Bucket=self.s3_bucket)
-                    logger.info(f"Using S3 storage: {self.s3_bucket}")
+                    logger.info(
+                        "Using S3 storage",
+                        component="FileStorageService",
+                        operation="init_s3",
+                        bucket=self.s3_bucket
+                    )
                 except Exception as e:
-                    logger.warning(f"S3 not available ({e}), falling back to local storage")
+                    logger.warning(
+                        "S3 not available, falling back to local storage",
+                        component="FileStorageService",
+                        operation="init_fallback",
+                        error_type=type(e).__name__
+                    )
                     self.storage_type = "local"
         
         # Ensure local directory exists
         if self.storage_type == "local":
             self.local_dir.mkdir(parents=True, exist_ok=True)
-            logger.info(f"Using local storage: {self.local_dir}")
+            logger.info(
+                "Using local storage",
+                component="FileStorageService",
+                operation="init_local",
+                storage_path=str(self.local_dir)
+            )
 
+    @log_operation(component="FileStorageService")
     async def upload_file(
         self,
         file_content: bytes,
@@ -98,17 +137,39 @@ class FileStorageService:
             UploadedDocument with URL and metadata
 
         Raises:
-            ValueError: If file type not allowed or too large
+            FileStorageException: If file type not allowed or too large
         """
         # Validate content type
         if content_type not in ALLOWED_FILE_TYPES:
-            raise ValueError(f"File type not allowed: {content_type}. Allowed: {ALLOWED_FILE_TYPES}")
+            logger.warning(
+                "File type not allowed",
+                component="FileStorageService",
+                operation="upload_validation_failed",
+                content_type=content_type,
+                allowed_types=list(ALLOWED_FILE_TYPES)
+            )
+            raise FileStorageException(
+                message="File type not allowed",
+                error_code="FILE_TYPE_NOT_ALLOWED",
+                context={"content_type": content_type, "allowed": list(ALLOWED_FILE_TYPES)}
+            )
 
         # Validate file size
         size_bytes = len(file_content)
         max_bytes = MAX_FILE_SIZE_MB * 1024 * 1024
         if size_bytes > max_bytes:
-            raise ValueError(f"File too large: {size_bytes / 1024 / 1024:.1f}MB. Max: {MAX_FILE_SIZE_MB}MB")
+            logger.warning(
+                "File too large",
+                component="FileStorageService",
+                operation="upload_validation_failed",
+                size_mb=round(size_bytes / 1024 / 1024, 2),
+                max_size_mb=MAX_FILE_SIZE_MB
+            )
+            raise FileStorageException(
+                message="File too large",
+                error_code="FILE_TOO_LARGE",
+                context={"size_mb": round(size_bytes / 1024 / 1024, 2), "max_mb": MAX_FILE_SIZE_MB}
+            )
 
         # Generate unique document ID
         document_id = f"doc_{uuid.uuid4().hex[:12]}"
@@ -125,6 +186,16 @@ class FileStorageService:
             url = await self._upload_to_local(
                 file_content, document_id, ext, business_id
             )
+
+        logger.info(
+            "File uploaded successfully",
+            component="FileStorageService",
+            operation="upload_complete",
+            document_id=document_id,
+            content_type=content_type,
+            size_bytes=size_bytes,
+            storage_type=self.storage_type
+        )
 
         return UploadedDocument(
             document_id=document_id,
@@ -155,12 +226,28 @@ class FileStorageService:
             )
             
             url = f"s3://{self.s3_bucket}/{key}"
-            logger.info(f"Uploaded to S3: {url}")
+            logger.debug(
+                "Uploaded to S3",
+                component="FileStorageService",
+                operation="s3_upload",
+                document_id=document_id,
+                bucket=self.s3_bucket
+            )
             return url
             
         except ClientError as e:
-            logger.error(f"S3 upload failed: {e}")
-            raise
+            logger.error(
+                "S3 upload failed",
+                component="FileStorageService",
+                operation="s3_upload_failed",
+                document_id=document_id,
+                error_type=type(e).__name__
+            )
+            raise FileStorageException(
+                message="S3 upload failed",
+                error_code="S3_UPLOAD_ERROR",
+                context={"document_id": document_id}
+            ) from e
 
     async def _upload_to_local(
         self,
@@ -179,9 +266,15 @@ class FileStorageService:
         filepath.write_bytes(content)
         
         url = str(filepath.absolute())
-        logger.info(f"Uploaded to local: {url}")
+        logger.debug(
+            "Uploaded to local storage",
+            component="FileStorageService",
+            operation="local_upload",
+            document_id=document_id
+        )
         return url
 
+    @log_operation(component="FileStorageService")
     async def delete_file(self, url: str) -> bool:
         """
         Delete a file from storage.
@@ -200,20 +293,34 @@ class FileStorageService:
                 key = parts[1] if len(parts) > 1 else ""
                 
                 self.s3_client.delete_object(Bucket=bucket, Key=key)
-                logger.info(f"Deleted from S3: {url}")
+                logger.info(
+                    "Deleted from S3",
+                    component="FileStorageService",
+                    operation="s3_delete"
+                )
             else:
                 # Local file
                 filepath = Path(url)
                 if filepath.exists():
                     filepath.unlink()
-                    logger.info(f"Deleted local file: {url}")
+                    logger.info(
+                        "Deleted local file",
+                        component="FileStorageService",
+                        operation="local_delete"
+                    )
             
             return True
             
         except Exception as e:
-            logger.error(f"Failed to delete file {url}: {e}")
+            logger.error(
+                "Failed to delete file",
+                component="FileStorageService",
+                operation="delete_failed",
+                error_type=type(e).__name__
+            )
             return False
 
+    @log_operation(component="FileStorageService")
     async def get_file(self, url: str) -> Optional[bytes]:
         """
         Get file content from storage.
@@ -241,7 +348,12 @@ class FileStorageService:
                 return None
                 
         except Exception as e:
-            logger.error(f"Failed to get file {url}: {e}")
+            logger.error(
+                "Failed to get file",
+                component="FileStorageService",
+                operation="get_failed",
+                error_type=type(e).__name__
+            )
             return None
 
     def _get_extension(self, content_type: str) -> str:

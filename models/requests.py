@@ -34,11 +34,12 @@ class RegisterBusinessRequest(BaseModel):
                 "category": "cafe",
                 "city": "Hyderabad",
                 "area": "Jubilee Hills",
+                "address": "Road No. 36, Jubilee Hills",
                 "whatsapp_number": "+919876543210",
                 "owner_name": "Rahul Sharma",
-                "owner_email": "rahul@drunkenmonkey.in",
+                "email": "rahul@drunkenmonkey.in",
                 "website_url": "https://drunkenmonkey.in",
-                "google_maps_url": "https://maps.google.com/?cid=123456789"
+                "google_business_url": "https://google.com/search?q=drunken+monkey+cafe+hyderabad"
             }
         }
     )
@@ -77,6 +78,11 @@ class RegisterBusinessRequest(BaseModel):
         description="Area/locality within the city",
         examples=["Jubilee Hills", "Bandra West", "Koramangala"]
     )
+    address: Optional[str] = Field(
+        None,
+        description="Full street address",
+        examples=["Plot 123, Road No. 36, Jubilee Hills"]
+    )
     whatsapp_number: str = Field(
         ...,
         description="WhatsApp number for customer communication. "
@@ -96,15 +102,22 @@ class RegisterBusinessRequest(BaseModel):
         description="Owner's email address for account notifications",
         examples=["owner@business.com"]
     )
-    website_url: Optional[str] = Field(
+    email: Optional[str] = Field(
         None, 
-        description="Business website URL (will be crawled for data)",
-        examples=["https://mybusiness.com"]
+        description="Business email (alias for owner_email)",
+        examples=["info@business.com"]
     )
-    google_maps_url: Optional[str] = Field(
-        None, 
-        description="Google Maps URL for location data sync",
-        examples=["https://maps.google.com/?cid=123456789"]
+    
+    # Data Sources for Enrichment (Required for AI enrichment)
+    website_url: str = Field(
+        ...,
+        description="Business website URL (required for AI enrichment)",
+        examples=["https://mybusiness.com", "https://drunkenmonkey.in"]
+    )
+    google_business_url: str = Field(
+        ...,
+        description="Google Business URL for hours, reviews, photos extraction (required)",
+        examples=["https://google.com/search?q=my+business", "https://maps.google.com/?cid=123456789"]
     )
 
     @field_validator("whatsapp_number")
@@ -674,6 +687,12 @@ class EnrichmentDataResponse(BaseModel):
                 "status": "completed",
                 "started_at": "2025-01-15T10:30:00Z",
                 "completed_at": "2025-01-15T10:35:00Z",
+                "progress": {
+                    "website_crawl": {"status": "completed"},
+                    "google_parse": {"status": "completed"},
+                    "document_parse": {"status": "skipped"},
+                    "ai_generation": {"status": "completed"}
+                },
                 "ai_data": {
                     "description": "Drunken Monkey is a vibrant cafe...",
                     "hours": {
@@ -702,7 +721,7 @@ class EnrichmentDataResponse(BaseModel):
     started_at: Optional[datetime] = Field(None, description="When enrichment started")
     completed_at: Optional[datetime] = Field(None, description="When enrichment completed")
     error: Optional[str] = Field(None, description="Error message if failed")
-    progress: Optional[Dict[str, str]] = Field(None, description="Progress of individual tasks")
+    progress: Optional[Dict[str, Dict[str, str]]] = Field(None, description="Progress of individual tasks with status objects")
     ai_data: Optional[Dict[str, Any]] = Field(None, description="AI-generated business data")
     sources: Optional[Dict[str, Any]] = Field(None, description="Data source information")
 

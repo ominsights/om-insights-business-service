@@ -22,9 +22,15 @@ from enrichment.models import (
 )
 from enrichment.orchestrator import run_enrichment_background, EnrichmentOrchestrator
 from enrichment.file_storage import get_file_storage
-from shared_layer.logging import StructuredLogger
+from shared_layer.logging import StructuredLogger, log_operation
+from shared_layer.exceptions import OmInsightsException
 
 logger = StructuredLogger.get_logger("business-service")
+
+
+class EnrichmentServiceException(OmInsightsException):
+    """Exception raised during enrichment service operations."""
+    pass
 
 
 class EnrichmentService:
@@ -43,6 +49,7 @@ class EnrichmentService:
         self._business_repo = business_repo
         self._file_storage = get_file_storage()
 
+    @log_operation(component="EnrichmentService")
     def trigger_enrichment(
         self,
         business_id: str,
@@ -67,7 +74,12 @@ class EnrichmentService:
         # Get business
         business = self._business_repo.get_by_id(business_id)
         if not business:
-            logger.error(f"Business not found for enrichment: {business_id}")
+            logger.error(
+                "Business not found for enrichment",
+                component="EnrichmentService",
+                operation="trigger_enrichment_failed",
+                business_id=business_id
+            )
             return False
 
         # Update status to enriching
@@ -98,9 +110,11 @@ class EnrichmentService:
         
         logger.info(
             "Starting enrichment",
+            component="EnrichmentService",
+            operation="trigger_enrichment",
             business_id=business_id,
-            website_url=website_url,
-            google_url=google_url,
+            has_website_url=bool(website_url),
+            has_google_url=bool(google_url),
             documents_count=len(documents) if documents else 0,
         )
 
@@ -130,16 +144,35 @@ class EnrichmentService:
             # Update status based on result
             if result.status == EnrichmentStatus.COMPLETED:
                 update_data["status"] = "pending_review"
-                logger.info(f"Enrichment completed for {business_id}")
+                logger.info(
+                    "Enrichment completed",
+                    component="EnrichmentService",
+                    operation="enrichment_complete",
+                    business_id=business_id
+                )
             else:
                 update_data["status"] = "draft"  # Allow retry
-                logger.error(f"Enrichment failed for {business_id}: {result.error}")
+                logger.error(
+                    "Enrichment failed",
+                    component="EnrichmentService",
+                    operation="enrichment_failed",
+                    business_id=business_id,
+                    error=result.error[:200] if result.error else None
+                )
 
             self._business_repo.update(business_id, update_data)
 
         except Exception as e:
-            logger.error(f"Failed to save enrichment result for {business_id}: {e}")
+            logger.error(
+                "Failed to save enrichment result",
+                component="EnrichmentService",
+                operation="save_result_failed",
+                business_id=business_id,
+                error_type=type(e).__name__,
+                error_message=str(e)[:200]
+            )
 
+    @log_operation(component="EnrichmentService")
     def get_enrichment_status(self, business_id: str) -> Optional[Dict[str, Any]]:
         """
         Get enrichment status and data for a business.
@@ -165,13 +198,33 @@ class EnrichmentService:
 
         enrichment = doc.get("enrichment", {})
         data_sources = doc.get("data_sources", {})
+        
+        # Get progress with proper structure for frontend
+        raw_progress = enrichment.get("progress", {})
+        progress = {}
+        for key in ["website_crawl", "google_parse", "document_parse", "ai_generation"]:
+            status_value = raw_progress.get(key, "pending")
+            # Ensure each progress item has a status field for frontend compatibility
+            if isinstance(status_value, dict):
+                progress[key] = status_value
+            else:
+                progress[key] = {"status": status_value}
+
+        logger.info(
+            "Returning enrichment status",
+            component="EnrichmentService",
+            operation="get_enrichment_status",
+            business_id=business_id,
+            status=enrichment.get("status", "pending"),
+            progress=progress
+        )
 
         return {
             "status": enrichment.get("status", "pending"),
             "started_at": enrichment.get("started_at"),
             "completed_at": enrichment.get("completed_at"),
             "error": enrichment.get("error"),
-            "progress": enrichment.get("progress", {}),
+            "progress": progress,
             "ai_data": enrichment.get("ai_data"),
             "sources": {
                 "website": {
@@ -186,6 +239,7 @@ class EnrichmentService:
             },
         }
 
+    @log_operation(component="EnrichmentService")
     def submit_verified_data(
         self,
         business_id: str,
@@ -205,7 +259,12 @@ class EnrichmentService:
         """
         business = self._business_repo.get_by_id(business_id)
         if not business:
-            logger.error(f"Business not found for verification: {business_id}")
+            logger.error(
+                "Business not found for verification",
+                component="EnrichmentService",
+                operation="submit_verified_failed",
+                business_id=business_id
+            )
             return None
 
         # Prepare verified data
@@ -229,7 +288,12 @@ class EnrichmentService:
         result = self._business_repo.update(business_id, update_data)
 
         if result:
-            logger.info(f"Verified data submitted for {business_id}")
+            logger.info(
+                "Verified data submitted",
+                component="EnrichmentService",
+                operation="submit_verified_complete",
+                business_id=business_id
+            )
             return {
                 "business_id": business_id,
                 "status": "verified",
@@ -238,6 +302,7 @@ class EnrichmentService:
 
         return None
 
+    @log_operation(component="EnrichmentService")
     def go_live(self, business_id: str) -> Optional[Dict[str, Any]]:
         """
         Activate a business (change status to LIVE).
@@ -250,7 +315,12 @@ class EnrichmentService:
         """
         business = self._business_repo.get_by_id(business_id)
         if not business:
-            logger.error(f"Business not found for go-live: {business_id}")
+            logger.error(
+                "Business not found for go-live",
+                component="EnrichmentService",
+                operation="go_live_failed",
+                business_id=business_id
+            )
             return None
 
         # Check if business has verified data
@@ -260,7 +330,12 @@ class EnrichmentService:
         )
 
         if not doc or not doc.get("verified_data"):
-            logger.error(f"Business {business_id} has no verified data")
+            logger.error(
+                "Business has no verified data",
+                component="EnrichmentService",
+                operation="go_live_failed",
+                business_id=business_id
+            )
             return None
 
         # Update status to live
@@ -274,7 +349,12 @@ class EnrichmentService:
         result = self._business_repo.update(business_id, update_data)
 
         if result:
-            logger.info(f"Business {business_id} is now live")
+            logger.info(
+                "Business is now live",
+                component="EnrichmentService",
+                operation="go_live_complete",
+                business_id=business_id
+            )
             return {
                 "business_id": business_id,
                 "status": "live",
@@ -284,6 +364,7 @@ class EnrichmentService:
 
         return None
 
+    @log_operation(component="EnrichmentService")
     async def upload_document(
         self,
         business_id: str,
@@ -312,13 +393,17 @@ class EnrichmentService:
 
         logger.info(
             "Document uploaded",
+            component="EnrichmentService",
+            operation="upload_document_complete",
             business_id=business_id,
             document_id=document.document_id,
-            filename=filename,
+            content_type=content_type,
+            size_bytes=document.size_bytes
         )
 
         return document
 
+    @log_operation(component="EnrichmentService")
     def retry_enrichment(self, business_id: str) -> bool:
         """
         Retry failed enrichment for a business.

@@ -679,7 +679,11 @@ class PhoneLookupResponse(BaseModel):
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class EnrichmentDataResponse(BaseModel):
-    """Response containing enrichment status and AI-generated data."""
+    """
+    Response containing enrichment status and AI-generated data.
+    
+    Contract Version: 1.0.0 (2025-12-31)
+    """
     
     model_config = ConfigDict(
         json_schema_extra={
@@ -694,24 +698,39 @@ class EnrichmentDataResponse(BaseModel):
                     "ai_generation": {"status": "completed"}
                 },
                 "ai_data": {
-                    "description": "Drunken Monkey is a vibrant cafe...",
+                    "description": "Elysium Studio Suites in Madhapur offers comfortable studio apartments...",
+                    "tagline": "Your home away from home",
                     "hours": {
-                        "monday": {"open": "09:00", "close": "22:00", "is_24h": False}
+                        "monday": {"open": "00:00", "close": "23:59", "is_closed": False}
                     },
                     "services": [
-                        {"name": "Free WiFi", "description": "High-speed internet"}
+                        {"name": "Studio Suite", "description": "Spacious studio", "price": 2500, "price_unit": "per night", "category": "Rooms"}
                     ],
+                    "products": None,
                     "faqs": [
-                        {"question": "What are your hours?", "answer": "We're open 9 AM to 10 PM daily."}
+                        {"question": "What is check-in time?", "answer": "Check-in is at 2 PM."}
                     ],
-                    "confidence_scores": {
-                        "description": 0.92,
-                        "hours": 0.98
-                    }
+                    "reviews": {
+                        "rating": 4.3,
+                        "total_count": 89,
+                        "highlights": ["Clean Rooms", "Great Location"]
+                    },
+                    "photos": [
+                        {"url": "https://...", "caption": "Lobby", "source": "google"}
+                    ],
+                    "amenities": ["Free WiFi", "Parking", "AC"],
+                    "payment_methods": ["Cash", "Card", "UPI"],
+                    "policies": [
+                        {"title": "Cancellation", "description": "Free cancellation up to 24 hours..."}
+                    ],
+                    "social_links": {
+                        "instagram": "https://instagram.com/elysiumsuites"
+                    },
+                    "highlights": ["5 minutes from HITEC City", "Long-stay discounts"]
                 },
                 "sources": {
-                    "website": {"url": "https://example.com", "status": "completed"},
-                    "google": {"url": "https://google.com/...", "status": "completed"}
+                    "website": {"url": "https://example.com", "pages_crawled": 5, "crawled_at": "2025-01-15T10:31:00Z"},
+                    "google": {"url": "https://google.com/...", "parsed_at": "2025-01-15T10:32:00Z"}
                 }
             }
         }
@@ -722,39 +741,71 @@ class EnrichmentDataResponse(BaseModel):
     completed_at: Optional[datetime] = Field(None, description="When enrichment completed")
     error: Optional[str] = Field(None, description="Error message if failed")
     progress: Optional[Dict[str, Dict[str, str]]] = Field(None, description="Progress of individual tasks with status objects")
-    ai_data: Optional[Dict[str, Any]] = Field(None, description="AI-generated business data")
+    ai_data: Optional[Dict[str, Any]] = Field(None, description="AI-generated business data (contract v1.0.0)")
     sources: Optional[Dict[str, Any]] = Field(None, description="Data source information")
 
 
 class SubmitEnrichmentRequest(BaseModel):
-    """Request to submit user-reviewed enrichment data."""
+    """
+    Request to submit user-reviewed enrichment data.
+    
+    Contract Version: 1.0.0 (2025-12-31)
+    All fields are optional - only provided fields will be saved.
+    """
     
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
-                "description": "Drunken Monkey is a vibrant cafe known for its smoothies and healthy food options.",
+                "description": "Elysium Studio Suites in Madhapur offers comfortable studio apartments...",
+                "tagline": "Your home away from home",
                 "hours": {
-                    "monday": {"open": "09:00", "close": "22:00", "is_24h": False},
-                    "tuesday": {"open": "09:00", "close": "22:00", "is_24h": False}
+                    "monday": {"open": "00:00", "close": "23:59", "is_closed": False},
+                    "tuesday": {"open": "00:00", "close": "23:59", "is_closed": False}
                 },
                 "services": [
-                    {"name": "Free WiFi", "description": "High-speed internet in all areas"},
-                    {"name": "Outdoor Seating", "description": "Beautiful garden seating"}
+                    {"name": "Studio Suite", "description": "Spacious studio", "price": 2500, "price_unit": "per night", "category": "Rooms"}
                 ],
+                "products": [],
                 "faqs": [
-                    {"question": "What are your hours?", "answer": "We're open 9 AM to 10 PM daily."},
-                    {"question": "Do you have parking?", "answer": "Yes, free parking available."}
-                ]
+                    {"question": "What is check-in time?", "answer": "Check-in is at 2 PM."}
+                ],
+                "amenities": ["Free WiFi", "Parking", "AC"],
+                "payment_methods": ["Cash", "Card", "UPI"],
+                "policies": [
+                    {"title": "Cancellation", "description": "Free cancellation up to 24 hours..."}
+                ],
+                "highlights": ["5 minutes from HITEC City", "Long-stay discounts"]
             }
         }
     )
     
-    description: Optional[str] = Field(None, description="Business description")
+    # Core info
+    description: Optional[str] = Field(None, description="Business description (2-3 sentences)")
+    tagline: Optional[str] = Field(None, description="Short catchy tagline")
+    
+    # Operating hours
     hours: Optional[Dict[str, Any]] = Field(None, description="Operating hours by day")
-    services: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="Services/amenities")
-    menu_items: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="Menu items (for F&B)")
+    
+    # Services & Products
+    services: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="Services offered")
+    products: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="Products sold")
+    menu_items: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="Menu items (legacy, use products)")
+    
+    # FAQs
     faqs: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="FAQs")
+    
+    # Photos (read-only, but can be submitted)
     photos: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="Photo URLs")
+    
+    # Amenities & Payment
+    amenities: Optional[List[str]] = Field(default_factory=list, description="Amenities/facilities")
+    payment_methods: Optional[List[str]] = Field(default_factory=list, description="Accepted payment methods")
+    
+    # Policies
+    policies: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="Business policies")
+    
+    # Highlights
+    highlights: Optional[List[str]] = Field(default_factory=list, description="Business highlights/USPs")
 
 
 class SubmitEnrichmentResponse(BaseModel):

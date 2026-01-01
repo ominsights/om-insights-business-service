@@ -210,7 +210,7 @@ IMPORTANT_PAGE_KEYWORDS = [
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# LLM Prompts
+# LLM Prompts (Contract v1.0.0)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 DESCRIPTION_PROMPT = """Based on the following information about {business_name}, write a professional 2-3 sentence description.
@@ -225,8 +225,40 @@ Information:
 Write only the description, nothing else:"""
 
 
-SERVICES_PROMPT = """Extract all services, amenities, or features offered by this business from the following information.
-Return as a JSON array with objects containing "name" and "description" fields.
+TAGLINE_PROMPT = """Create a short, catchy tagline (5-8 words) for this business.
+It should capture the essence of what makes them special.
+
+Business: {business_name}
+Type: {domain} / {subdomain}
+Description: {description}
+
+Write only the tagline, nothing else:"""
+
+
+SERVICES_PROMPT = """Extract all services offered by this business from the following information.
+Return as a JSON array with objects containing these fields:
+- "name": Service name (required)
+- "description": Brief description (optional)
+- "price": Number only, no currency symbol (optional, use null if unknown)
+- "price_unit": e.g., "per night", "per session", "per hour" (optional)
+- "category": For grouping, e.g., "Rooms", "Spa", "Food" (optional)
+
+Business: {business_name}
+Type: {domain} / {subdomain}
+
+Information:
+{context}
+
+Return ONLY valid JSON array, no other text:"""
+
+
+PRODUCTS_PROMPT = """Extract products/menu items sold by this business from the following information.
+Return as a JSON array with objects containing these fields:
+- "name": Product name (required)
+- "description": Brief description (optional)
+- "price": Number only, no currency symbol (optional, use null if unknown)
+- "category": For grouping, e.g., "Pizza", "Beverages", "Electronics" (optional)
+- "available": true/false (default true)
 
 Business: {business_name}
 Type: {domain} / {subdomain}
@@ -263,3 +295,66 @@ Information:
 {context}
 
 Return ONLY valid JSON array, no other text:"""
+
+
+AMENITIES_PROMPT = """Extract all amenities and facilities offered by this business.
+Return as a JSON array of strings.
+
+Common amenities to look for:
+- Free WiFi, Parking, AC, Power Backup
+- Pool, Gym, Spa (for hotels)
+- Outdoor Seating, Delivery, Takeaway (for restaurants)
+- Card Payment, UPI (payment related)
+
+Business: {business_name}
+Type: {domain} / {subdomain}
+
+Information:
+{context}
+
+Return ONLY valid JSON array of strings, no other text:"""
+
+
+POLICIES_PROMPT = """Extract business policies from the following information.
+Return as a JSON array with objects containing "title" and "description" fields.
+
+Look for:
+- Cancellation policy
+- Return/refund policy
+- Pet policy
+- Guest policy
+- Reservation policy
+
+Business: {business_name}
+Type: {domain} / {subdomain}
+
+Information:
+{context}
+
+Return ONLY valid JSON array, no other text:"""
+
+
+HIGHLIGHTS_PROMPT = """Extract 3-5 unique selling points or highlights about this business.
+Return as a JSON array of short strings (each under 50 characters).
+
+Examples:
+- "5 minutes from HITEC City"
+- "Open 24 hours"
+- "Home delivery available"
+- "Free parking"
+- "Award-winning chef"
+
+Business: {business_name}
+Type: {domain} / {subdomain}
+
+Information:
+{context}
+
+Return ONLY valid JSON array of strings, no other text:"""
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Default Payment Methods by Domain
+# ═══════════════════════════════════════════════════════════════════════════════
+
+DEFAULT_PAYMENT_METHODS = ["Cash", "Card", "UPI"]

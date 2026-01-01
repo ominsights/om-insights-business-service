@@ -13,20 +13,29 @@ from .models import (
     AIGeneratedData,
     FAQ,
     ServiceItem,
+    ProductItem,
     MenuItem,
     CrawlResult,
     OperatingHours,
     ReviewsSummary,
     Photo,
+    Policy,
+    SocialLinks,
 )
 from .config import (
     OPENAI_API_KEY,
     OPENAI_MODEL,
     DOMAIN_FAQ_TEMPLATES,
     DESCRIPTION_PROMPT,
+    TAGLINE_PROMPT,
     SERVICES_PROMPT,
+    PRODUCTS_PROMPT,
     FAQ_PROMPT,
     MENU_PROMPT,
+    AMENITIES_PROMPT,
+    POLICIES_PROMPT,
+    HIGHLIGHTS_PROMPT,
+    DEFAULT_PAYMENT_METHODS,
 )
 
 # Use shared_layer for logging and exceptions
@@ -95,6 +104,14 @@ class AIEnricher:
     ) -> AIGeneratedData:
         """
         Generate AI content from crawled data.
+        
+        Generates all fields per contract v1.0.0:
+        - description, tagline
+        - services, products
+        - faqs
+        - amenities, payment_methods
+        - policies, highlights
+        - hours, reviews, photos (from Google)
 
         Args:
             website_data: Website crawl result
@@ -105,7 +122,7 @@ class AIEnricher:
             business_name: Business name
 
         Returns:
-            AIGeneratedData with description, FAQs, etc.
+            AIGeneratedData with all contract fields
         """
         result = AIGeneratedData()
 
@@ -116,7 +133,9 @@ class AIEnricher:
         )
 
         try:
-            # Generate description
+            # ─────────────────────────────────────────────────────────────────
+            # 1. Generate description
+            # ─────────────────────────────────────────────────────────────────
             logger.info(
                 "Generating description",
                 component="AIEnricher",
@@ -129,7 +148,23 @@ class AIEnricher:
             )
             result.confidence_scores["description"] = 0.9
 
-            # Extract/enhance services
+            # ─────────────────────────────────────────────────────────────────
+            # 2. Generate tagline
+            # ─────────────────────────────────────────────────────────────────
+            if result.description:
+                logger.info(
+                    "Generating tagline",
+                    component="AIEnricher",
+                    operation="generate_tagline"
+                )
+                result.tagline = await self._generate_tagline(
+                    business_name, domain, subdomain, result.description
+                )
+                result.confidence_scores["tagline"] = 0.8
+
+            # ─────────────────────────────────────────────────────────────────
+            # 3. Extract/enhance services
+            # ─────────────────────────────────────────────────────────────────
             logger.info(
                 "Extracting services",
                 component="AIEnricher",
@@ -141,18 +176,28 @@ class AIEnricher:
             )
             result.confidence_scores["services"] = 0.85
 
-            # Extract menu items (if food/beverage)
-            if domain == "food_beverage":
+            # ─────────────────────────────────────────────────────────────────
+            # 4. Extract products (for retail/F&B)
+            # ─────────────────────────────────────────────────────────────────
+            if domain in ["food_beverage", "retail"]:
                 logger.info(
-                    "Extracting menu items",
+                    "Extracting products",
                     component="AIEnricher",
-                    operation="extract_menu",
+                    operation="extract_products",
                     domain=domain
                 )
-                result.menu_items = await self._extract_menu(context, business_name)
-                result.confidence_scores["menu_items"] = 0.8
+                result.products = await self._extract_products(
+                    context, business_name, domain, subdomain
+                )
+                result.confidence_scores["products"] = 0.8
+                
+                # Also populate legacy menu_items for backward compatibility
+                if domain == "food_beverage":
+                    result.menu_items = await self._extract_menu(context, business_name)
 
-            # Generate FAQs
+            # ─────────────────────────────────────────────────────────────────
+            # 5. Generate FAQs
+            # ─────────────────────────────────────────────────────────────────
             logger.info(
                 "Generating FAQs",
                 component="AIEnricher",
@@ -164,17 +209,67 @@ class AIEnricher:
             )
             result.confidence_scores["faqs"] = 0.75
 
-            # Extract hours from Google data
+            # ─────────────────────────────────────────────────────────────────
+            # 6. Extract amenities
+            # ─────────────────────────────────────────────────────────────────
+            logger.info(
+                "Extracting amenities",
+                component="AIEnricher",
+                operation="extract_amenities"
+            )
+            result.amenities = await self._extract_amenities(
+                context, business_name, domain, subdomain
+            )
+            result.confidence_scores["amenities"] = 0.85
+
+            # ─────────────────────────────────────────────────────────────────
+            # 7. Set default payment methods
+            # ─────────────────────────────────────────────────────────────────
+            result.payment_methods = DEFAULT_PAYMENT_METHODS.copy()
+
+            # ─────────────────────────────────────────────────────────────────
+            # 8. Extract policies
+            # ─────────────────────────────────────────────────────────────────
+            logger.info(
+                "Extracting policies",
+                component="AIEnricher",
+                operation="extract_policies"
+            )
+            result.policies = await self._extract_policies(
+                context, business_name, domain, subdomain
+            )
+            result.confidence_scores["policies"] = 0.7
+
+            # ─────────────────────────────────────────────────────────────────
+            # 9. Generate highlights
+            # ─────────────────────────────────────────────────────────────────
+            logger.info(
+                "Generating highlights",
+                component="AIEnricher",
+                operation="generate_highlights"
+            )
+            result.highlights = await self._generate_highlights(
+                context, business_name, domain, subdomain
+            )
+            result.confidence_scores["highlights"] = 0.75
+
+            # ─────────────────────────────────────────────────────────────────
+            # 10. Extract from Google data (hours, reviews, photos, social)
+            # ─────────────────────────────────────────────────────────────────
             if google_data and google_data.extracted_data:
                 result.hours = self._parse_hours(google_data.extracted_data)
                 result.confidence_scores["hours"] = 0.95
+                
+                result.reviews = self._parse_reviews(google_data.extracted_data)
+                # Also set legacy field
+                result.reviews_summary = result.reviews
 
             # Extract photos
             result.photos = self._extract_photos(website_data, google_data)
 
-            # Extract reviews summary
-            if google_data and google_data.extracted_data:
-                result.reviews_summary = self._parse_reviews(google_data.extracted_data)
+            # Extract social links from website
+            if website_data and website_data.extracted_data:
+                result.social_links = self._extract_social_links(website_data.extracted_data)
 
             logger.info(
                 "AI enrichment completed",
@@ -183,8 +278,12 @@ class AIEnricher:
                 domain=domain,
                 subdomain=subdomain,
                 has_description=bool(result.description),
+                has_tagline=bool(result.tagline),
                 services_count=len(result.services),
-                faqs_count=len(result.faqs)
+                products_count=len(result.products) if result.products else 0,
+                faqs_count=len(result.faqs),
+                amenities_count=len(result.amenities) if result.amenities else 0,
+                highlights_count=len(result.highlights) if result.highlights else 0
             )
 
         except Exception as e:
@@ -254,6 +353,24 @@ class AIEnricher:
         response = await self._call_llm(prompt)
         return response.strip()
 
+    async def _generate_tagline(
+        self,
+        business_name: str,
+        domain: str,
+        subdomain: str,
+        description: str
+    ) -> str:
+        """Generate a catchy tagline using LLM."""
+        prompt = TAGLINE_PROMPT.format(
+            business_name=business_name,
+            domain=domain,
+            subdomain=subdomain,
+            description=description
+        )
+
+        response = await self._call_llm(prompt)
+        return response.strip().strip('"').strip("'")
+
     async def _extract_services(
         self,
         context: str,
@@ -261,7 +378,7 @@ class AIEnricher:
         domain: str,
         subdomain: str
     ) -> List[ServiceItem]:
-        """Extract services/amenities from content."""
+        """Extract services from content (contract v1.0.0 format)."""
         prompt = SERVICES_PROMPT.format(
             business_name=business_name,
             domain=domain,
@@ -279,6 +396,35 @@ class AIEnricher:
                 "Failed to parse services JSON",
                 component="AIEnricher",
                 operation="parse_services_failed",
+                response_preview=response[:100] if response else "empty"
+            )
+            return []
+
+    async def _extract_products(
+        self,
+        context: str,
+        business_name: str,
+        domain: str,
+        subdomain: str
+    ) -> List[ProductItem]:
+        """Extract products from content (for retail/F&B)."""
+        prompt = PRODUCTS_PROMPT.format(
+            business_name=business_name,
+            domain=domain,
+            subdomain=subdomain,
+            context=context[:6000]
+        )
+
+        response = await self._call_llm(prompt)
+
+        try:
+            products_data = json.loads(response)
+            return [ProductItem(**p) for p in products_data if isinstance(p, dict)]
+        except json.JSONDecodeError:
+            logger.warning(
+                "Failed to parse products JSON",
+                component="AIEnricher",
+                operation="parse_products_failed",
                 response_preview=response[:100] if response else "empty"
             )
             return []
@@ -392,11 +538,117 @@ class AIEnricher:
 
         if rating or reviews_count:
             return ReviewsSummary(
-                average_rating=rating,
-                total_reviews=reviews_count,
+                rating=rating,
+                total_count=reviews_count,
                 highlights=highlights
             )
         return None
+
+    async def _extract_amenities(
+        self,
+        context: str,
+        business_name: str,
+        domain: str,
+        subdomain: str
+    ) -> List[str]:
+        """Extract amenities/facilities from content."""
+        prompt = AMENITIES_PROMPT.format(
+            business_name=business_name,
+            domain=domain,
+            subdomain=subdomain,
+            context=context[:6000]
+        )
+
+        response = await self._call_llm(prompt)
+
+        try:
+            amenities = json.loads(response)
+            if isinstance(amenities, list):
+                return [str(a) for a in amenities if a]
+            return []
+        except json.JSONDecodeError:
+            logger.warning(
+                "Failed to parse amenities JSON",
+                component="AIEnricher",
+                operation="parse_amenities_failed",
+                response_preview=response[:100] if response else "empty"
+            )
+            return []
+
+    async def _extract_policies(
+        self,
+        context: str,
+        business_name: str,
+        domain: str,
+        subdomain: str
+    ) -> List[Policy]:
+        """Extract business policies from content."""
+        prompt = POLICIES_PROMPT.format(
+            business_name=business_name,
+            domain=domain,
+            subdomain=subdomain,
+            context=context[:6000]
+        )
+
+        response = await self._call_llm(prompt)
+
+        try:
+            policies_data = json.loads(response)
+            return [Policy(**p) for p in policies_data if isinstance(p, dict) and "title" in p and "description" in p]
+        except json.JSONDecodeError:
+            logger.warning(
+                "Failed to parse policies JSON",
+                component="AIEnricher",
+                operation="parse_policies_failed",
+                response_preview=response[:100] if response else "empty"
+            )
+            return []
+
+    async def _generate_highlights(
+        self,
+        context: str,
+        business_name: str,
+        domain: str,
+        subdomain: str
+    ) -> List[str]:
+        """Generate business highlights/USPs."""
+        prompt = HIGHLIGHTS_PROMPT.format(
+            business_name=business_name,
+            domain=domain,
+            subdomain=subdomain,
+            context=context[:6000]
+        )
+
+        response = await self._call_llm(prompt)
+
+        try:
+            highlights = json.loads(response)
+            if isinstance(highlights, list):
+                return [str(h) for h in highlights if h]
+            return []
+        except json.JSONDecodeError:
+            logger.warning(
+                "Failed to parse highlights JSON",
+                component="AIEnricher",
+                operation="parse_highlights_failed",
+                response_preview=response[:100] if response else "empty"
+            )
+            return []
+
+    def _extract_social_links(self, website_data: Dict[str, Any]) -> Optional[SocialLinks]:
+        """Extract social media links from website data."""
+        social = website_data.get("social_links", {})
+        
+        if not social:
+            return None
+        
+        return SocialLinks(
+            instagram=social.get("instagram"),
+            facebook=social.get("facebook"),
+            youtube=social.get("youtube"),
+            twitter=social.get("twitter"),
+            linkedin=social.get("linkedin")
+        )
 
     async def _call_llm(self, prompt: str) -> str:
         """Call OpenAI API."""

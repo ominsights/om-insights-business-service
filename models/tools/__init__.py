@@ -1,17 +1,17 @@
 """
-Pivot Models Package
+Tools Models Package
 ====================
 
-New data models for the OmInsights pivot to Professional Intelligence Tools.
+Data models for OmInsights intelligent tools platform.
 
 Collections:
-- users: User accounts & subscriptions (updated)
+- users: User accounts & subscriptions
 - documents: Document metadata
 - document_chunks: Chunked & embedded content
 - tool_requests: User tool requests
 """
 
-from models.pivot.user import (
+from models.tools.user import (
     User,
     UserRole,
     UserStatus,
@@ -22,14 +22,14 @@ from models.pivot.user import (
     OTPCode
 )
 
-from models.pivot.document import (
+from models.tools.document import (
     Document,
     DocumentStatus,
     DocumentMetadata,
     DocumentChunk
 )
 
-from models.pivot.tool_request import (
+from models.tools.tool_request import (
     ToolRequest,
     ToolRequestStatus
 )

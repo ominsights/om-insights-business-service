@@ -1,23 +1,23 @@
 """
-User Models for Pivot
-=====================
+User Models
+===========
 
-Updated user model for Professional Intelligence Tools pivot.
-Users are now professionals (lawyers, CAs, consultants) not business owners.
+User model for OmInsights platform.
+Users are business owners who use AI tools to manage their business.
 """
 
 from datetime import datetime
 from enum import Enum
 from typing import Optional, Dict, Any, List
 
-from pydantic import BaseModel, Field, EmailStr
+from pydantic import BaseModel, Field
 
 
 class UserRole(str, Enum):
     """User role types."""
-    PROFESSIONAL = "professional"  # Standard user (lawyer, CA, etc.)
-    ADMIN = "admin"                # Platform admin
-    SUPER_ADMIN = "super_admin"    # Full platform access
+    BUSINESS_OWNER = "business_owner"  # Standard user (SMB owner)
+    ADMIN = "admin"                     # Platform admin
+    SUPER_ADMIN = "super_admin"         # Full platform access
 
 
 class UserStatus(str, Enum):
@@ -92,12 +92,12 @@ class Usage(BaseModel):
         return (self.storage_used_mb + file_size_mb) <= self.storage_limit_mb
 
 
-
 class User(BaseModel):
     """
-    User account entity for pivot.
+    User account entity.
     
-    Represents a professional user (lawyer, CA, consultant) who:
+    Represents a business owner who:
+    - Registers their business
     - Uploads documents
     - Uses AI tools to query their data
     - Has a subscription tier
@@ -113,27 +113,19 @@ class User(BaseModel):
     name: str = Field(..., description="User's full name")
     avatar_url: Optional[str] = Field(None, description="Profile picture URL")
     
-    # Professional Info (NEW for pivot)
+    # Business Info
+    business_id: Optional[str] = Field(
+        None,
+        description="Associated business ID"
+    )
     vertical: str = Field(
-        default="legal",
-        description="Professional vertical: legal, ca, consulting, etc."
-    )
-    practice_area: Optional[str] = Field(
-        None,
-        description="Specialization: litigation, corporate, property, etc."
-    )
-    firm_name: Optional[str] = Field(
-        None,
-        description="Firm or practice name"
-    )
-    firm_size: Optional[str] = Field(
-        None,
-        description="Firm size: solo, small, medium"
+        default="general",
+        description="Business vertical: food_beverage, healthcare, retail, etc."
     )
     
     # Role & Permissions
     role: UserRole = Field(
-        default=UserRole.PROFESSIONAL,
+        default=UserRole.BUSINESS_OWNER,
         description="User role"
     )
     

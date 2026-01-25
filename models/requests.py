@@ -21,25 +21,26 @@ class RegisterBusinessRequest(BaseModel):
     """
     Request to register a new business.
     
-    This is the first step in the business onboarding flow. After registration,
-    an OTP will be sent to the WhatsApp number for verification.
+    SIMPLIFIED FLOW (Jan 2026):
+    - Business is set to ACTIVE immediately after registration
+    - User gets immediate access to Query Interface + Tools
+    - Website URL is optional
     """
     
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
-                "business_name": "Drunken Monkey Cafe",
-                "domain": "food_beverage",
-                "subdomain": "cafe",
-                "category": "cafe",
-                "city": "Hyderabad",
-                "area": "Jubilee Hills",
-                "address": "Road No. 36, Jubilee Hills",
+                "business_name": "Kumar & Associates Law Firm",
+                "domain": "legal",
+                "subdomain": "litigation",
+                "category": "litigation",
+                "city": "Mumbai",
+                "area": "Andheri West",
+                "address": "Office 501, Trade Center",
                 "whatsapp_number": "+919876543210",
-                "owner_name": "Rahul Sharma",
-                "email": "rahul@drunkenmonkey.in",
-                "website_url": "https://drunkenmonkey.in",
-                "google_business_url": "https://google.com/search?q=drunken+monkey+cafe+hyderabad"
+                "owner_name": "Advocate Kumar",
+                "email": "kumar@lawfirm.in",
+                "website_url": "https://kumarlaw.in"
             }
         }
     )
@@ -53,18 +54,18 @@ class RegisterBusinessRequest(BaseModel):
     )
     domain: str = Field(
         ...,
-        description="Business domain for tool loading (e.g., food_beverage, healthcare, services)",
-        examples=["food_beverage", "healthcare", "beauty_wellness", "retail", "services", "education", "hospitality"]
+        description="Business domain for tool loading (e.g., legal, ca, consulting)",
+        examples=["legal", "ca", "consulting"]
     )
     subdomain: str = Field(
         ...,
-        description="Business subdomain for specific tool loading (e.g., cafe, restaurant, clinic)",
-        examples=["cafe", "restaurant", "clinic", "salon", "hotel", "motel"]
+        description="Business subdomain for specific tool loading (e.g., litigation, audit, tax)",
+        examples=["litigation", "corporate", "audit", "tax", "advisory"]
     )
     category: str = Field(
         ...,
         description="Business category (legacy field, same as subdomain)",
-        examples=["cafe", "restaurant", "clinic", "salon"]
+        examples=["litigation", "corporate", "audit", "tax"]
     )
     city: str = Field(
         ..., 
@@ -108,15 +109,15 @@ class RegisterBusinessRequest(BaseModel):
         examples=["info@business.com"]
     )
     
-    # Data Sources for Enrichment (Required for AI enrichment)
-    website_url: str = Field(
-        ...,
-        description="Business website URL (required for AI enrichment)",
+    # Data Sources (Optional - for future use)
+    website_url: Optional[str] = Field(
+        None,
+        description="Business website URL (optional)",
         examples=["https://mybusiness.com", "https://drunkenmonkey.in"]
     )
-    google_business_url: str = Field(
-        ...,
-        description="Google Business URL for hours, reviews, photos extraction (required)",
+    google_business_url: Optional[str] = Field(
+        None,
+        description="Google Business URL (optional)",
         examples=["https://google.com/search?q=my+business", "https://maps.google.com/?cid=123456789"]
     )
 
@@ -144,16 +145,21 @@ class RegisterBusinessRequest(BaseModel):
 
 
 class RegisterBusinessResponse(BaseModel):
-    """Response after business registration."""
+    """
+    Response after business registration.
+    
+    SIMPLIFIED FLOW (Jan 2026):
+    - Business is set to ACTIVE immediately
+    - User gets immediate access to Query Interface + Tools
+    """
     
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
-                "business_id": "drunken_monkey_hyd_001",
-                "status": "draft",
-                "next_step": "otp_verification",
-                "otp_sent_to": "+919876543210",
-                "message": "Registration started for Drunken Monkey Cafe. Please verify your WhatsApp number with the OTP sent to +919876543210."
+                "business_id": "kumar_law_mum_001",
+                "status": "active",
+                "next_step": "dashboard",
+                "message": "Welcome! Your business is ready. Start using AI tools now."
             }
         }
     )
@@ -161,24 +167,24 @@ class RegisterBusinessResponse(BaseModel):
     business_id: str = Field(
         ..., 
         description="Generated unique business ID (format: name_city_sequence)",
-        examples=["drunken_monkey_hyd_001"]
+        examples=["kumar_law_mum_001"]
     )
     status: BusinessStatus = Field(
         ..., 
-        description="Initial status (always 'draft' after registration)"
+        description="Business status (always 'active' in simplified flow)"
     )
     next_step: str = Field(
         ..., 
-        description="Next step in onboarding flow",
-        examples=["otp_verification", "complete_profile"]
+        description="Next step (always 'dashboard' in simplified flow)",
+        examples=["dashboard"]
     )
-    otp_sent_to: str = Field(
-        ..., 
-        description="Phone number OTP was sent to"
+    otp_sent_to: Optional[str] = Field(
+        None, 
+        description="Phone number OTP was sent to (deprecated)"
     )
     message: str = Field(
         ..., 
-        description="User-friendly message explaining next steps"
+        description="User-friendly welcome message"
     )
 
 

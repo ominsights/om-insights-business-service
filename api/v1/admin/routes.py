@@ -303,3 +303,52 @@ async def bulk_status_update(
         "success": True,
         "data": results
     }
+
+
+@router.delete(
+    "/businesses/{business_id}",
+    summary="Delete business (Admin)",
+    description="Permanently delete a business. Use with caution!",
+)
+@api_handler()
+async def delete_business(
+    business_id: str,
+    current_admin: dict = Depends(get_current_admin),
+    service: ProfileService = Depends(get_profile_service),
+):
+    """Delete a business permanently."""
+    from api.dependencies import get_container
+    
+    container = get_container()
+    
+    # Get business first to find owner
+    business = service.get_profile(business_id)
+    if not business:
+        raise BusinessNotFoundException(business_id)
+    
+    # Delete from businesses collection
+    deleted = container.mongodb.delete_one("businesses", {"business_id": business_id})
+    
+    if not deleted:
+        raise BusinessNotFoundException(business_id)
+    
+    # Also unlink from user if owner exists
+    owner_user_id = getattr(business, 'owner_user_id', None)
+    if owner_user_id:
+        container.mongodb.update_one("users", {"user_id": owner_user_id}, {"business_id": None})
+    
+    # Delete related data using db directly for delete_many
+    container.mongodb.db["phone_mappings"].delete_many({"business_id": business_id})
+    container.mongodb.db["verifications"].delete_many({"business_id": business_id})
+    container.mongodb.db["enrichments"].delete_many({"business_id": business_id})
+    
+    logger.info(
+        "Admin deleted business",
+        admin_id=current_admin["sub"],
+        business_id=business_id,
+    )
+    
+    return {
+        "success": True,
+        "message": f"Business {business_id} has been deleted"
+    }

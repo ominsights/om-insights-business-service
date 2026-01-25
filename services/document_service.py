@@ -21,7 +21,7 @@ import hashlib
 from datetime import datetime
 from typing import Optional, Dict, Any, List, Tuple
 
-from models.pivot.document import Document, DocumentChunk, DocumentStatus, DocumentMetadata
+from models.tools.document import Document, DocumentChunk, DocumentStatus, DocumentMetadata
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("business-service")

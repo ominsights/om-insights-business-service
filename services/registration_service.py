@@ -22,27 +22,39 @@ from shared_layer.logging import StructuredLogger
 logger = StructuredLogger.get_logger("business-service")
 
 # Category to domain/subdomain mapping
-CATEGORY_MAPPING = {# Food & Beverage
-    "cafe": ("food_beverage", "cafe"), "coffee shop": ("food_beverage", "cafe"),
-    "restaurant": ("food_beverage", "restaurant"), "bar": ("food_beverage", "bar"), "pub": ("food_beverage", "bar"),
-    "cloud kitchen": ("food_beverage", "cloud_kitchen"), "bakery": ("food_beverage", "bakery"),
-    "juice bar": ("food_beverage", "cafe"), "smoothie bar": ("food_beverage", "cafe"),
-
-    # Healthcare
-    "clinic": ("healthcare", "clinic"), "hospital": ("healthcare", "hospital"), "pharmacy": ("healthcare", "pharmacy"),
-    "diagnostic center": ("healthcare", "diagnostic"), "dental clinic": ("healthcare", "clinic"),
-
-    # Services
-    "salon": ("services", "salon"), "spa": ("services", "spa"), "gym": ("services", "gym"),
-    "fitness center": ("services", "gym"),
-
-    # Retail
-    "fashion store": ("retail", "fashion"), "electronics store": ("retail", "electronics"),
-    "grocery store": ("retail", "grocery"),
-
-    # Professional Services
-    "consultant": ("professional", "consultant"), "ca": ("professional", "consultant"),
-    "lawyer": ("professional", "legal"), "tax consultant": ("professional", "consultant"), }
+# Primary verticals: Legal (lawyers) and CA (chartered accountants)
+# These are the professionals who benefit most from RAG + customized tools
+CATEGORY_MAPPING = {
+    # Legal Vertical (Primary)
+    "lawyer": ("legal", "litigation"),
+    "advocate": ("legal", "litigation"),
+    "law firm": ("legal", "litigation"),
+    "legal consultant": ("legal", "corporate"),
+    "corporate lawyer": ("legal", "corporate"),
+    "litigation lawyer": ("legal", "litigation"),
+    "criminal lawyer": ("legal", "litigation"),
+    "civil lawyer": ("legal", "litigation"),
+    "property lawyer": ("legal", "property"),
+    "family lawyer": ("legal", "family"),
+    "tax lawyer": ("legal", "tax"),
+    "ip lawyer": ("legal", "ip"),
+    "legal": ("legal", "litigation"),
+    
+    # CA Vertical (Primary)
+    "ca": ("ca", "audit"),
+    "chartered accountant": ("ca", "audit"),
+    "ca firm": ("ca", "audit"),
+    "tax consultant": ("ca", "tax"),
+    "auditor": ("ca", "audit"),
+    "accountant": ("ca", "accounting"),
+    "gst consultant": ("ca", "tax"),
+    "financial advisor": ("ca", "advisory"),
+    
+    # Consulting (Future)
+    "consultant": ("consulting", "general"),
+    "management consultant": ("consulting", "management"),
+    "business consultant": ("consulting", "business"),
+}
 
 
 class RegistrationService:
@@ -196,6 +208,6 @@ class RegistrationService:
         if category_lower in CATEGORY_MAPPING:
             return CATEGORY_MAPPING[category_lower]
 
-        # Default to food_beverage/cafe for unknown categories
-        logger.warning("Unknown category, defaulting to food_beverage/cafe", category=category, )
-        return ("food_beverage", "cafe")
+        # Default to legal/litigation for unknown categories (our primary vertical)
+        logger.warning("Unknown category, defaulting to legal/litigation", category=category, )
+        return ("legal", "litigation")

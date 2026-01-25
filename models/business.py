@@ -12,15 +12,28 @@ from pydantic import BaseModel, Field
 
 
 class BusinessStatus(str, Enum):
-    """Business lifecycle status."""
+    """
+    Business lifecycle status.
     
-    DRAFT = "draft"           # Initial registration, data incomplete
-    ENRICHING = "enriching"   # AI is crawling and processing data
-    PENDING = "pending"       # OTP verified, awaiting data review (legacy)
-    PENDING_REVIEW = "pending_review"  # AI data ready, waiting for user review
-    VERIFIED = "verified"     # Data verified, ready to go live
-    LIVE = "live"             # Active and serving customers
-    SUSPENDED = "suspended"   # Temporarily disabled
+    SIMPLIFIED FLOW (Jan 2026):
+    - DRAFT: Brief initial state during registration
+    - ACTIVE: Primary state - business can use all tools immediately
+    - SUSPENDED: Admin suspended
+    
+    DEPRECATED (kept for backward compatibility):
+    - ENRICHING, PENDING, PENDING_REVIEW, VERIFIED, LIVE
+    """
+    
+    DRAFT = "draft"           # Initial registration (brief)
+    ACTIVE = "active"         # PRIMARY STATE - business is ready to use tools
+    SUSPENDED = "suspended"   # Temporarily disabled by admin
+    
+    # DEPRECATED - kept for backward compatibility with existing data
+    ENRICHING = "enriching"   # (deprecated) AI is crawling and processing data
+    PENDING = "pending"       # (deprecated) OTP verified, awaiting data review
+    PENDING_REVIEW = "pending_review"  # (deprecated) AI data ready, waiting for user review
+    VERIFIED = "verified"     # (deprecated) Data verified, ready to go live
+    LIVE = "live"             # (deprecated) Alias for ACTIVE
 
 
 class Location(BaseModel):
@@ -162,13 +175,23 @@ class Business(BaseModel):
         return cls(**data)
 
     def can_transition_to(self, new_status: BusinessStatus) -> bool:
-        """Check if status transition is valid."""
+        """
+        Check if status transition is valid.
+        
+        SIMPLIFIED FLOW:
+        - DRAFT → ACTIVE (normal registration)
+        - ACTIVE → SUSPENDED (admin action)
+        - SUSPENDED → ACTIVE (admin reactivation)
+        """
         valid_transitions = {
-            BusinessStatus.DRAFT: [BusinessStatus.PENDING, BusinessStatus.SUSPENDED],
-            BusinessStatus.PENDING: [BusinessStatus.VERIFIED, BusinessStatus.SUSPENDED],
-            BusinessStatus.VERIFIED: [BusinessStatus.LIVE, BusinessStatus.SUSPENDED],
-            BusinessStatus.LIVE: [BusinessStatus.SUSPENDED],
-            BusinessStatus.SUSPENDED: [BusinessStatus.DRAFT, BusinessStatus.PENDING, 
-                                       BusinessStatus.VERIFIED, BusinessStatus.LIVE],
+            BusinessStatus.DRAFT: [BusinessStatus.ACTIVE, BusinessStatus.SUSPENDED],
+            BusinessStatus.ACTIVE: [BusinessStatus.SUSPENDED],
+            BusinessStatus.SUSPENDED: [BusinessStatus.ACTIVE, BusinessStatus.DRAFT],
+            # Legacy transitions (for backward compatibility)
+            BusinessStatus.PENDING: [BusinessStatus.ACTIVE, BusinessStatus.VERIFIED, BusinessStatus.SUSPENDED],
+            BusinessStatus.VERIFIED: [BusinessStatus.ACTIVE, BusinessStatus.LIVE, BusinessStatus.SUSPENDED],
+            BusinessStatus.LIVE: [BusinessStatus.ACTIVE, BusinessStatus.SUSPENDED],
+            BusinessStatus.ENRICHING: [BusinessStatus.ACTIVE, BusinessStatus.PENDING_REVIEW, BusinessStatus.SUSPENDED],
+            BusinessStatus.PENDING_REVIEW: [BusinessStatus.ACTIVE, BusinessStatus.VERIFIED, BusinessStatus.SUSPENDED],
         }
         return new_status in valid_transitions.get(self.status, [])

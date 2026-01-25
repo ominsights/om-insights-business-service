@@ -1,8 +1,9 @@
 """
-Tool Request Models for Pivot
-=============================
+Tool Request Models
+===================
 
 Models for user tool requests (the feedback flywheel).
+Users request tools they need, we aggregate and build based on demand.
 """
 
 from datetime import datetime
@@ -27,11 +28,17 @@ class ToolRequest(BaseModel):
     
     This is the feedback flywheel - users request tools,
     we aggregate similar requests, and build what's needed.
+    
+    Design Decision: Tied to business_id because:
+    - Tools are business-specific (based on domain/subdomain)
+    - Allows aggregation across businesses in same vertical
+    - User can have multiple businesses in future
     """
     
     # Identity
     request_id: str = Field(..., description="Unique request ID")
     user_id: str = Field(..., description="Requesting user ID")
+    business_id: str = Field(..., description="Business ID this request is for")
     
     # Request Details
     request_text: str = Field(

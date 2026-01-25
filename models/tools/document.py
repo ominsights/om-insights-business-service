@@ -1,8 +1,9 @@
 """
-Document Models for Pivot
-=========================
+Document Models
+===============
 
 Models for document upload, processing, and chunking.
+Used for business document management and RAG queries.
 """
 
 from datetime import datetime
@@ -34,7 +35,7 @@ class DocumentMetadata(BaseModel):
     )
     document_type: Optional[str] = Field(
         None,
-        description="Detected type: case_file, contract, notice, etc."
+        description="Detected type: menu, price_list, policy, etc."
     )
     date_mentioned: Optional[str] = Field(
         None,
@@ -53,6 +54,7 @@ class Document(BaseModel):
     # Identity
     document_id: str = Field(..., description="Unique document ID")
     user_id: str = Field(..., description="Owner user ID")
+    business_id: Optional[str] = Field(None, description="Associated business ID")
     
     # File Info
     filename: str = Field(..., description="Stored filename")
@@ -146,6 +148,7 @@ class DocumentChunk(BaseModel):
     chunk_id: str = Field(..., description="Unique chunk ID")
     document_id: str = Field(..., description="Parent document ID")
     user_id: str = Field(..., description="Owner user ID (denormalized)")
+    business_id: Optional[str] = Field(None, description="Business ID (denormalized)")
     
     # Chunk Content
     chunk_index: int = Field(..., description="Order in document")

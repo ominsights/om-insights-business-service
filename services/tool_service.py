@@ -19,31 +19,60 @@ from shared_layer.logging import StructuredLogger
 logger = StructuredLogger.get_logger("business-service")
 
 # Tool definitions by layer
+# NOTE: These are FALLBACK tools when MongoDB tools collection is empty.
+# In production, tools are loaded from MongoDB (Tools as Data pattern).
+# See: scripts/seed_tools.py for the actual tool definitions.
+
 UNIVERSAL_TOOLS = [
-    ToolInfo(name="get_business_info", description="Get business location, hours, contact, and amenities",
+    ToolInfo(name="document_search", description="Search across all your uploaded documents",
              layer="universal", enabled=True, ),
-    ToolInfo(name="search_faqs", description="Search frequently asked questions", layer="universal", enabled=True, ),
-    ToolInfo(name="get_policies", description="Get business policies (refund, delivery, etc.)", layer="universal",
-             enabled=True, ),
-    ToolInfo(name="get_promotions", description="Get current offers and discounts", layer="universal",
-             enabled=True, ), ]
+    ToolInfo(name="document_summary", description="Get a concise summary of any document",
+             layer="universal", enabled=True, ),
+    ToolInfo(name="client_lookup", description="Find information about a specific client",
+             layer="universal", enabled=True, ),
+]
 
-DOMAIN_TOOLS = {"food_beverage": [
-    ToolInfo(name="search_menu", description="Search menu items by category, price, dietary requirements",
-             layer="domain", enabled=True, ), ], "retail": [
-    ToolInfo(name="search_products", description="Search products by category, price, availability", layer="domain",
-             enabled=True, ), ], "healthcare": [
-    ToolInfo(name="search_services", description="Search medical services and treatments", layer="domain",
-             enabled=True, ), ], }
+# Domain-specific tools (Legal and CA verticals)
+DOMAIN_TOOLS = {
+    "legal": [
+        ToolInfo(name="precedent_finder", description="Find relevant case precedents and judgments",
+                 layer="domain", enabled=True, ),
+        ToolInfo(name="statute_lookup", description="Find relevant sections of law and statutes",
+                 layer="domain", enabled=True, ),
+        ToolInfo(name="contract_analyzer", description="Analyze contracts for key clauses and risks",
+                 layer="domain", enabled=True, ),
+        ToolInfo(name="draft_generator", description="Generate legal document drafts",
+                 layer="domain", enabled=True, ),
+    ],
+    "ca": [
+        ToolInfo(name="gst_lookup", description="Find GST rules, rates, and compliance requirements",
+                 layer="domain", enabled=True, ),
+        ToolInfo(name="income_tax_lookup", description="Find income tax provisions and deductions",
+                 layer="domain", enabled=True, ),
+        ToolInfo(name="compliance_tracker", description="Track compliance deadlines for filings",
+                 layer="domain", enabled=True, ),
+        ToolInfo(name="financial_analyzer", description="Analyze financial statements",
+                 layer="domain", enabled=True, ),
+    ],
+}
 
-SUBDOMAIN_TOOLS = {"food_beverage/cafe": [
-    ToolInfo(name="wifi_info", description="Get WiFi network name and password", layer="subdomain", enabled=True, ),
-    ToolInfo(name="loyalty_points", description="Get loyalty program details", layer="subdomain", enabled=True, ), ],
-    "food_beverage/restaurant": [
-        ToolInfo(name="reservations", description="Check reservation availability", layer="subdomain",
-                 enabled=True, ), ], "healthcare/clinic": [
-        ToolInfo(name="appointment_booking", description="Check appointment availability", layer="subdomain",
-                 enabled=True, ), ], }
+# Subdomain/specialty-specific tools
+SUBDOMAIN_TOOLS = {
+    "legal/litigation": [
+        ToolInfo(name="limitation_lookup", description="Find limitation periods for legal actions",
+                 layer="subdomain", enabled=True, ),
+        ToolInfo(name="case_timeline", description="Build chronological timeline from case documents",
+                 layer="subdomain", enabled=True, ),
+    ],
+    "legal/corporate": [
+        ToolInfo(name="compliance_checker", description="Check corporate compliance requirements",
+                 layer="subdomain", enabled=True, ),
+    ],
+    "ca/audit": [
+        ToolInfo(name="audit_checklist", description="Generate comprehensive audit checklists",
+                 layer="subdomain", enabled=True, ),
+    ],
+}
 
 
 class ToolService:

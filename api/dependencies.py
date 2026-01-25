@@ -3,6 +3,10 @@ Dependency injection for API routes.
 
 Provides service instances to route handlers.
 Uses shared_layer for MongoDB adapter and logging.
+
+SIMPLIFIED FLOW (Jan 2026):
+- Removed EnrichmentService (no longer used in main flow)
+- Business goes active immediately after registration
 """
 
 import sys
@@ -21,7 +25,8 @@ from services.verification_service import VerificationService
 from services.profile_service import ProfileService
 from services.status_service import StatusService
 from services.tool_service import ToolService
-from services.enrichment_service import EnrichmentService
+from services.tool_request_service import ToolRequestService
+from repositories.tool_request_repository import ToolRequestRepository
 
 
 class ServiceContainer:
@@ -46,6 +51,8 @@ class ServiceContainer:
         self._profile_service = None
         self._status_service = None
         self._tool_service = None
+        self._tool_request_repo = None
+        self._tool_request_service = None
 
     @property
     def mongodb(self) -> MongoDBAdapter:
@@ -132,10 +139,22 @@ class ServiceContainer:
         return self._tool_service
 
     @property
-    def enrichment_service(self) -> EnrichmentService:
-        if not hasattr(self, '_enrichment_service') or self._enrichment_service is None:
-            self._enrichment_service = EnrichmentService(self.business_repo)
-        return self._enrichment_service
+    def tool_request_repo(self) -> ToolRequestRepository:
+        if self._tool_request_repo is None:
+            self._tool_request_repo = ToolRequestRepository(
+                self.mongodb,
+                collection_name="tool_requests"
+            )
+        return self._tool_request_repo
+
+    @property
+    def tool_request_service(self) -> ToolRequestService:
+        if self._tool_request_service is None:
+            self._tool_request_service = ToolRequestService(
+                tool_request_repo=self.tool_request_repo,
+                business_repo=self.business_repo
+            )
+        return self._tool_request_service
 
 
 @lru_cache
@@ -175,6 +194,6 @@ def get_tool_service() -> ToolService:
     return get_container().tool_service
 
 
-def get_enrichment_service() -> EnrichmentService:
-    """Get enrichment service."""
-    return get_container().enrichment_service
+def get_tool_request_service() -> ToolRequestService:
+    """Get tool request service."""
+    return get_container().tool_request_service

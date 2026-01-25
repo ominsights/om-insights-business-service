@@ -642,9 +642,9 @@ class AuthService:
         """Create JWT access token."""
         now = datetime.utcnow()
         
-        # Get subscription tier (pivot enhancement)
+        # Get subscription tier for tool access control
         tier = "free"
-        vertical = "legal"
+        vertical = "general"
         if hasattr(user, 'subscription') and user.subscription:
             tier = user.subscription.tier.value if hasattr(user.subscription.tier, 'value') else str(user.subscription.tier)
         if hasattr(user, 'vertical'):
@@ -655,7 +655,7 @@ class AuthService:
             "email": user.email,
             "role": user.role.value,
             "business_id": user.business_id,
-            # Pivot additions
+            # Tool access fields
             "tier": tier,
             "vertical": vertical,
             "type": "access",

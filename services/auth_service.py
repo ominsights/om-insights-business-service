@@ -641,11 +641,23 @@ class AuthService:
     def _create_access_token(self, user: User) -> str:
         """Create JWT access token."""
         now = datetime.utcnow()
+        
+        # Get subscription tier (pivot enhancement)
+        tier = "free"
+        vertical = "legal"
+        if hasattr(user, 'subscription') and user.subscription:
+            tier = user.subscription.tier.value if hasattr(user.subscription.tier, 'value') else str(user.subscription.tier)
+        if hasattr(user, 'vertical'):
+            vertical = user.vertical
+        
         payload = {
             "sub": user.user_id,
             "email": user.email,
             "role": user.role.value,
             "business_id": user.business_id,
+            # Pivot additions
+            "tier": tier,
+            "vertical": vertical,
             "type": "access",
             "iat": now,
             "exp": now + self._access_token_expire,

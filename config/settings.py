@@ -27,7 +27,7 @@ class Settings(BaseSettings):
 
     # MongoDB Configuration
     mongodb_uri: str
-    mongodb_database: str = "ominsights_business"  # Business service database
+    mongodb_database: str = "business-service"  # Business service owns this database
 
     # Collection Names - Business Domain
     businesses_collection: str = "businesses"

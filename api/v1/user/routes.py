@@ -44,6 +44,7 @@ from api.dependencies import (
     get_profile_service,
     get_tool_service,
     get_tool_request_service,
+    get_document_service,
 )
 from api.v1.auth.dependencies import get_current_user, get_auth_container
 from shared_layer.logging import StructuredLogger
@@ -1153,6 +1154,269 @@ def _get_default_tools(user_tier: str, domain: str) -> list:
         ])
     
     return tools
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# DOCUMENTS (Upload, List, Delete)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+from fastapi import File, UploadFile
+from services.document_service import DocumentService
+
+
+@router.post(
+    "/me/documents",
+    status_code=status.HTTP_201_CREATED,
+    summary="Upload document",
+    description="Upload a document for RAG processing. Supported: PDF, DOC, DOCX, TXT (max 10MB).",
+)
+@api_handler()
+async def upload_document(
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+    service: DocumentService = Depends(get_document_service),
+):
+    """
+    Upload a document for the current business.
+    
+    Documents are stored in S3 (or local storage in dev) and metadata
+    is saved to MongoDB. Documents will be processed for RAG.
+    """
+    business_id = current_user.get("business_id")
+    
+    if not business_id:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "NO_BUSINESS",
+                "message": "You need to register a business first"
+            }
+        )
+    
+    # Validate file type
+    allowed_types = [
+        "application/pdf",
+        "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "text/plain"
+    ]
+    allowed_extensions = [".pdf", ".doc", ".docx", ".txt"]
+    
+    filename = file.filename or "document"
+    file_ext = "." + filename.split(".")[-1].lower() if "." in filename else ""
+    
+    if file.content_type not in allowed_types and file_ext not in allowed_extensions:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "INVALID_FILE_TYPE",
+                "message": "Only PDF, DOC, DOCX, and TXT files are supported"
+            }
+        )
+    
+    # Read file content
+    content = await file.read()
+    
+    # Validate file size (10MB max)
+    max_size = 10 * 1024 * 1024  # 10MB
+    if len(content) > max_size:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "FILE_TOO_LARGE",
+                "message": "File size exceeds 10MB limit"
+            }
+        )
+    
+    try:
+        result = service.upload_document(
+            business_id=business_id,
+            filename=filename,
+            content=content,
+            mime_type=file.content_type or "application/octet-stream",
+        )
+        
+        logger.info(
+            "Document uploaded",
+            user_id=current_user.get("sub"),
+            business_id=business_id,
+            document_id=result["document_id"],
+            filename=filename
+        )
+        
+        return {
+            "success": True,
+            "message": "Document uploaded successfully",
+            "data": result
+        }
+        
+    except Exception as e:
+        logger.error(
+            "Document upload failed",
+            user_id=current_user.get("sub"),
+            business_id=business_id,
+            error=str(e)
+        )
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "code": "UPLOAD_FAILED",
+                "message": "Failed to upload document"
+            }
+        )
+
+
+@router.get(
+    "/me/documents",
+    summary="List documents",
+    description="List all documents for the current business.",
+)
+@api_handler()
+async def list_documents(
+    page: int = 1,
+    page_size: int = 20,
+    current_user: dict = Depends(get_current_user),
+    service: DocumentService = Depends(get_document_service),
+):
+    """List documents for current business."""
+    business_id = current_user.get("business_id")
+    
+    if not business_id:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "NO_BUSINESS",
+                "message": "You need to register a business first"
+            }
+        )
+    
+    result = service.list_documents(
+        business_id=business_id,
+        page=page,
+        page_size=min(page_size, 50)
+    )
+    
+    return {
+        "success": True,
+        "data": result
+    }
+
+
+@router.get(
+    "/me/documents/{document_id}",
+    summary="Get document",
+    description="Get details of a specific document.",
+)
+@api_handler()
+async def get_document(
+    document_id: str,
+    current_user: dict = Depends(get_current_user),
+    service: DocumentService = Depends(get_document_service),
+):
+    """Get document details."""
+    business_id = current_user.get("business_id")
+    
+    if not business_id:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "NO_BUSINESS",
+                "message": "You need to register a business first"
+            }
+        )
+    
+    doc = service.get_document(document_id, business_id)
+    
+    if not doc:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "NOT_FOUND",
+                "message": "Document not found"
+            }
+        )
+    
+    return {
+        "success": True,
+        "data": doc
+    }
+
+
+@router.delete(
+    "/me/documents/{document_id}",
+    summary="Delete document",
+    description="Delete a document.",
+)
+@api_handler()
+async def delete_document(
+    document_id: str,
+    current_user: dict = Depends(get_current_user),
+    service: DocumentService = Depends(get_document_service),
+):
+    """Delete a document."""
+    business_id = current_user.get("business_id")
+    
+    if not business_id:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "NO_BUSINESS",
+                "message": "You need to register a business first"
+            }
+        )
+    
+    deleted = service.delete_document(document_id, business_id)
+    
+    if not deleted:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "NOT_FOUND",
+                "message": "Document not found"
+            }
+        )
+    
+    logger.info(
+        "Document deleted",
+        user_id=current_user.get("sub"),
+        business_id=business_id,
+        document_id=document_id
+    )
+    
+    return {
+        "success": True,
+        "message": "Document deleted"
+    }
+
+
+@router.get(
+    "/me/storage",
+    summary="Get storage usage",
+    description="Get storage usage for the current business.",
+)
+@api_handler()
+async def get_storage_usage(
+    current_user: dict = Depends(get_current_user),
+    service: DocumentService = Depends(get_document_service),
+):
+    """Get storage usage for current business."""
+    business_id = current_user.get("business_id")
+    
+    if not business_id:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "NO_BUSINESS",
+                "message": "You need to register a business first"
+            }
+        )
+    
+    usage = service.get_storage_usage(business_id)
+    
+    return {
+        "success": True,
+        "data": usage
+    }
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

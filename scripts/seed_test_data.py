@@ -18,7 +18,7 @@ from datetime import datetime
 
 # Configure environment
 os.environ.setdefault('MONGODB_URI', 'mongodb+srv://ominsights1:xIbYfjmt4lvQebmP@ominsightscluster1.x9cy7ib.mongodb.net/')
-os.environ.setdefault('MONGODB_DATABASE', 'summarization')
+os.environ.setdefault('MONGODB_DATABASE', 'business-service')
 os.environ.setdefault('GUPSHUP_API_KEY', 'not_needed_for_seed')
 os.environ.setdefault('GUPSHUP_APP_NAME', 'OmInsights')
 

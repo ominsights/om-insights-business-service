@@ -38,7 +38,7 @@ load_dotenv()
 
 # Configuration
 MONGODB_URI = os.getenv("MONGODB_URI")
-DATABASE_NAME = os.getenv("MONGODB_DATABASE", "ominsights_business")
+DATABASE_NAME = os.getenv("MONGODB_DATABASE", "business-service")
 
 print(f"🔧 Connecting to MongoDB...")
 print(f"   Database: {DATABASE_NAME}")
@@ -114,6 +114,15 @@ def create_collections_and_indexes():
     db.phone_mapping.create_index([("business_id", ASCENDING)])
     db.phone_mapping.create_index([("status", ASCENDING)])
     print("   ✅ phone_mapping collection ready")
+    
+    # 7. Chat Sessions collection
+    print("   Creating 'chat_sessions' collection...")
+    if "chat_sessions" not in db.list_collection_names():
+        db.create_collection("chat_sessions")
+    db.chat_sessions.create_index([("business_id", ASCENDING), ("user_id", ASCENDING)])
+    db.chat_sessions.create_index([("session_id", ASCENDING)], unique=True)
+    db.chat_sessions.create_index([("business_id", ASCENDING), ("user_id", ASCENDING), ("updated_at", DESCENDING)])
+    print("   ✅ chat_sessions collection ready")
     
     print("\n✅ All collections and indexes created!")
 

@@ -357,7 +357,7 @@ om-insights-business-service/
 ```bash
 # MongoDB
 MONGODB_URI=mongodb+srv://...
-MONGODB_DATABASE=summarization
+MONGODB_DATABASE=business-service
 
 # JWT
 JWT_SECRET_KEY=your-secret-key

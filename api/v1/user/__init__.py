@@ -4,6 +4,13 @@ User API Package.
 User-specific endpoints for business owners to manage their own business.
 """
 
-from .routes import router
+from fastapi import APIRouter
+from .routes import router as business_router
+from .session_routes import router as session_router
+
+# Combine routers
+router = APIRouter()
+router.include_router(business_router)
+router.include_router(session_router)
 
 __all__ = ["router"]

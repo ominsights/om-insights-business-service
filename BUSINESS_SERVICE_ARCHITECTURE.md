@@ -38,11 +38,11 @@ The **Business Service** is the core backend API for the OmInsights platform. It
 
 The platform is designed for **professional services**:
 
-| Vertical | Domain Code | Subdomains |
-|----------|-------------|------------|
-| **Legal** | `legal` | litigation, corporate, property, family, tax, ip |
-| **Chartered Accountants** | `ca` | audit, tax, accounting, advisory |
-| **Consulting** (Future) | `consulting` | management, business, general |
+| Vertical                  | Domain Code  | Subdomains                                       |
+|---------------------------|--------------|--------------------------------------------------|
+| **Legal**                 | `legal`      | litigation, corporate, property, family, tax, ip |
+| **Chartered Accountants** | `ca`         | audit, tax, accounting, advisory                 |
+| **Consulting** (Future)   | `consulting` | management, business, general                    |
 
 ### Simplified Flow (Jan 2026)
 
@@ -70,28 +70,28 @@ The platform is designed for **professional services**:
 
 ### Why This Service Exists
 
-| Capability | Business Value |
-|------------|----------------|
-| **User Authentication** | Secure access control, JWT-based sessions |
-| **Business Registration** | Onboard professional service providers |
-| **Tool Catalog** | Show available AI tools based on domain/tier |
-| **Tool Requests** | Feedback flywheel - users request tools, we prioritize by demand |
-| **Document Upload** | Enable RAG - users upload case files, contracts for AI context |
-| **Admin Dashboard** | Platform operators manage businesses, users, analytics |
+| Capability                | Business Value                                                   |
+|---------------------------|------------------------------------------------------------------|
+| **User Authentication**   | Secure access control, JWT-based sessions                        |
+| **Business Registration** | Onboard professional service providers                           |
+| **Tool Catalog**          | Show available AI tools based on domain/tier                     |
+| **Tool Requests**         | Feedback flywheel - users request tools, we prioritize by demand |
+| **Document Upload**       | Enable RAG - users upload case files, contracts for AI context   |
+| **Admin Dashboard**       | Platform operators manage businesses, users, analytics           |
 
 ### Target Users
 
 1. **Business Owners** (Lawyers, CAs)
-   - Register their practice
-   - Upload documents for AI context
-   - Use Query Interface for research
-   - Request new tools
+    - Register their practice
+    - Upload documents for AI context
+    - Use Query Interface for research
+    - Request new tools
 
 2. **Platform Admins**
-   - Manage all businesses
-   - Suspend/activate accounts
-   - View platform statistics
-   - Manage users
+    - Manage all businesses
+    - Suspend/activate accounts
+    - View platform statistics
+    - Manage users
 
 ---
 
@@ -144,16 +144,16 @@ The platform is designed for **professional services**:
 
 ### Service Layer Components
 
-| Service | Responsibility |
-|---------|----------------|
-| `AuthService` | User registration, login, JWT tokens, OTP |
-| `RegistrationService` | Business registration, ID generation |
-| `ProfileService` | Business profile CRUD, listing, statistics |
-| `StatusService` | Business status transitions |
-| `ToolService` | Tool configuration per business |
-| `ToolCatalogService` | Read tool catalog from MongoDB |
-| `ToolRequestService` | Tool request CRUD, upvoting |
-| `DocumentService` | Document upload to S3, metadata |
+| Service               | Responsibility                             |
+|-----------------------|--------------------------------------------|
+| `AuthService`         | User registration, login, JWT tokens, OTP  |
+| `RegistrationService` | Business registration, ID generation       |
+| `ProfileService`      | Business profile CRUD, listing, statistics |
+| `StatusService`       | Business status transitions                |
+| `ToolService`         | Tool configuration per business            |
+| `ToolCatalogService`  | Read tool catalog from MongoDB             |
+| `ToolRequestService`  | Tool request CRUD, upvoting                |
+| `DocumentService`     | Document upload to S3, metadata            |
 
 ---
 
@@ -161,80 +161,80 @@ The platform is designed for **professional services**:
 
 ### 4.1 Authentication APIs (`/v1/auth/*`)
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/v1/auth/register` | Register new user account |
-| `POST` | `/v1/auth/login` | Login with email/password |
-| `POST` | `/v1/auth/logout` | Invalidate refresh token |
-| `POST` | `/v1/auth/refresh` | Refresh access token |
-| `POST` | `/v1/auth/verify-otp` | Verify email OTP |
-| `POST` | `/v1/auth/resend-otp` | Resend OTP |
-| `GET` | `/v1/auth/me` | Get current user profile |
-| `PUT` | `/v1/auth/profile` | Update user profile |
-| `POST` | `/v1/auth/change-password` | Change password |
+| Method | Endpoint                   | Description               |
+|--------|----------------------------|---------------------------|
+| `POST` | `/v1/auth/register`        | Register new user account |
+| `POST` | `/v1/auth/login`           | Login with email/password |
+| `POST` | `/v1/auth/logout`          | Invalidate refresh token  |
+| `POST` | `/v1/auth/refresh`         | Refresh access token      |
+| `POST` | `/v1/auth/verify-otp`      | Verify email OTP          |
+| `POST` | `/v1/auth/resend-otp`      | Resend OTP                |
+| `GET`  | `/v1/auth/me`              | Get current user profile  |
+| `PUT`  | `/v1/auth/profile`         | Update user profile       |
+| `POST` | `/v1/auth/change-password` | Change password           |
 
 ### 4.2 Business APIs (`/v1/businesses/*`)
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/v1/businesses/register` | Register new business |
-| `GET` | `/v1/businesses/me` | Get my business profile |
-| `PUT` | `/v1/businesses/me` | Update my business |
-| `GET` | `/v1/businesses/me/tools` | Get my tool configuration |
-| `POST` | `/v1/businesses/me/tools` | Update tool configuration |
-| `GET` | `/v1/businesses/me/analytics` | Get my analytics |
-| `GET` | `/v1/businesses/me/tool-catalog` | Get available tools |
-| `GET` | `/v1/businesses/me/tool-catalog/{slug}` | Get tool details |
+| Method | Endpoint                                | Description               |
+|--------|-----------------------------------------|---------------------------|
+| `POST` | `/v1/businesses/register`               | Register new business     |
+| `GET`  | `/v1/businesses/me`                     | Get my business profile   |
+| `PUT`  | `/v1/businesses/me`                     | Update my business        |
+| `GET`  | `/v1/businesses/me/tools`               | Get my tool configuration |
+| `POST` | `/v1/businesses/me/tools`               | Update tool configuration |
+| `GET`  | `/v1/businesses/me/analytics`           | Get my analytics          |
+| `GET`  | `/v1/businesses/me/tool-catalog`        | Get available tools       |
+| `GET`  | `/v1/businesses/me/tool-catalog/{slug}` | Get tool details          |
 
 ### 4.3 Tool Request APIs (`/v1/businesses/*`)
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/v1/businesses/me/tool-requests` | Submit tool request |
-| `GET` | `/v1/businesses/me/tool-requests` | List my tool requests |
-| `GET` | `/v1/businesses/me/tool-requests/{id}` | Get tool request details |
-| `DELETE` | `/v1/businesses/me/tool-requests/{id}` | Delete pending request |
-| `GET` | `/v1/businesses/tool-requests/discover` | Discover all requests |
-| `POST` | `/v1/businesses/tool-requests/{id}/upvote` | Upvote a request |
-| `DELETE` | `/v1/businesses/tool-requests/{id}/upvote` | Remove upvote |
+| Method   | Endpoint                                   | Description              |
+|----------|--------------------------------------------|--------------------------|
+| `POST`   | `/v1/businesses/me/tool-requests`          | Submit tool request      |
+| `GET`    | `/v1/businesses/me/tool-requests`          | List my tool requests    |
+| `GET`    | `/v1/businesses/me/tool-requests/{id}`     | Get tool request details |
+| `DELETE` | `/v1/businesses/me/tool-requests/{id}`     | Delete pending request   |
+| `GET`    | `/v1/businesses/tool-requests/discover`    | Discover all requests    |
+| `POST`   | `/v1/businesses/tool-requests/{id}/upvote` | Upvote a request         |
+| `DELETE` | `/v1/businesses/tool-requests/{id}/upvote` | Remove upvote            |
 
 ### 4.4 Document APIs (`/v1/businesses/me/*`)
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/v1/businesses/me/documents` | Upload document |
-| `GET` | `/v1/businesses/me/documents` | List my documents |
-| `GET` | `/v1/businesses/me/documents/{id}` | Get document details |
-| `DELETE` | `/v1/businesses/me/documents/{id}` | Delete document |
-| `GET` | `/v1/businesses/me/storage` | Get storage usage |
+| Method   | Endpoint                           | Description          |
+|----------|------------------------------------|----------------------|
+| `POST`   | `/v1/businesses/me/documents`      | Upload document      |
+| `GET`    | `/v1/businesses/me/documents`      | List my documents    |
+| `GET`    | `/v1/businesses/me/documents/{id}` | Get document details |
+| `DELETE` | `/v1/businesses/me/documents/{id}` | Delete document      |
+| `GET`    | `/v1/businesses/me/storage`        | Get storage usage    |
 
 ### 4.5 Admin APIs (`/v1/admin/*`)
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/v1/admin/businesses` | List all businesses |
-| `GET` | `/v1/admin/businesses/stats` | Platform statistics |
-| `POST` | `/v1/admin/businesses/{id}/status` | Change business status |
-| `DELETE` | `/v1/admin/businesses/{id}` | Delete business |
-| `POST` | `/v1/admin/businesses/bulk/status` | Bulk status update |
-| `GET` | `/v1/admin/users` | List all users |
-| `POST` | `/v1/admin/users/{id}/suspend` | Suspend user |
+| Method   | Endpoint                           | Description            |
+|----------|------------------------------------|------------------------|
+| `GET`    | `/v1/admin/businesses`             | List all businesses    |
+| `GET`    | `/v1/admin/businesses/stats`       | Platform statistics    |
+| `POST`   | `/v1/admin/businesses/{id}/status` | Change business status |
+| `DELETE` | `/v1/admin/businesses/{id}`        | Delete business        |
+| `POST`   | `/v1/admin/businesses/bulk/status` | Bulk status update     |
+| `GET`    | `/v1/admin/users`                  | List all users         |
+| `POST`   | `/v1/admin/users/{id}/suspend`     | Suspend user           |
 
 ### 4.6 Legacy APIs (`/v1/business/*`)
 
 These are older endpoints maintained for backward compatibility:
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/v1/business` | List businesses |
-| `GET` | `/v1/business/stats` | Statistics |
-| `POST` | `/v1/business/register` | Register (legacy) |
-| `GET` | `/v1/business/{id}` | Get business |
-| `PUT` | `/v1/business/{id}` | Update business |
-| `DELETE` | `/v1/business/{id}` | Delete business |
-| `POST` | `/v1/business/{id}/status` | Change status |
-| `GET` | `/v1/business/{id}/tools` | Get tools |
-| `POST` | `/v1/business/{id}/tools` | Update tools |
+| Method   | Endpoint                   | Description       |
+|----------|----------------------------|-------------------|
+| `GET`    | `/v1/business`             | List businesses   |
+| `GET`    | `/v1/business/stats`       | Statistics        |
+| `POST`   | `/v1/business/register`    | Register (legacy) |
+| `GET`    | `/v1/business/{id}`        | Get business      |
+| `PUT`    | `/v1/business/{id}`        | Update business   |
+| `DELETE` | `/v1/business/{id}`        | Delete business   |
+| `POST`   | `/v1/business/{id}/status` | Change status     |
+| `GET`    | `/v1/business/{id}/tools`  | Get tools         |
+| `POST`   | `/v1/business/{id}/tools`  | Update tools      |
 
 ---
 
@@ -242,19 +242,20 @@ These are older endpoints maintained for backward compatibility:
 
 ### Database: `business-service`
 
-| Collection | Purpose | Primary Key |
-|------------|---------|-------------|
-| `businesses` | Business profiles | `business_id` |
-| `users` | User accounts | `user_id` |
-| `sessions` | Active sessions | `session_id` |
-| `otp_codes` | OTP verification | `email` |
-| `tool_requests` | User tool requests | `request_id` |
-| `documents` | Document metadata | `document_id` |
-| `tools` | Tool definitions (READ-ONLY) | `slug` |
+| Collection      | Purpose                      | Primary Key   |
+|-----------------|------------------------------|---------------|
+| `businesses`    | Business profiles            | `business_id` |
+| `users`         | User accounts                | `user_id`     |
+| `sessions`      | Active sessions              | `session_id`  |
+| `otp_codes`     | OTP verification             | `email`       |
+| `tool_requests` | User tool requests           | `request_id`  |
+| `documents`     | Document metadata            | `document_id` |
+| `tools`         | Tool definitions (READ-ONLY) | `slug`        |
 
 ### Collection Schemas
 
 #### `businesses`
+
 ```javascript
 {
   _id: "kumar_law_mum_001",           // business_id
@@ -296,6 +297,7 @@ These are older endpoints maintained for backward compatibility:
 ```
 
 #### `users`
+
 ```javascript
 {
   _id: "usr_abc123def456",             // user_id
@@ -313,6 +315,7 @@ These are older endpoints maintained for backward compatibility:
 ```
 
 #### `tools` (READ-ONLY - Owned by MCP Server)
+
 ```javascript
 {
   _id: "precedent_finder",             // slug
@@ -342,6 +345,7 @@ These are older endpoints maintained for backward compatibility:
 ```
 
 #### `tool_requests`
+
 ```javascript
 {
   _id: "req_abc123def456",             // request_id
@@ -361,6 +365,7 @@ These are older endpoints maintained for backward compatibility:
 ```
 
 #### `documents`
+
 ```javascript
 {
   _id: "doc_abc123def456",             // document_id
@@ -382,11 +387,11 @@ These are older endpoints maintained for backward compatibility:
 
 ### External Dependencies
 
-| Dependency | Purpose | Required |
-|------------|---------|----------|
-| **MongoDB Atlas** | Primary database | ✅ Yes |
-| **AWS S3** | Document storage | ✅ Yes (or local) |
-| **SMTP Server** | Email notifications | ⚠️ Optional |
+| Dependency        | Purpose             | Required         |
+|-------------------|---------------------|------------------|
+| **MongoDB Atlas** | Primary database    | ✅ Yes            |
+| **AWS S3**        | Document storage    | ✅ Yes (or local) |
+| **SMTP Server**   | Email notifications | ⚠️ Optional      |
 
 ### Python Dependencies
 
@@ -405,12 +410,12 @@ httpx>=0.26.0
 
 ### Internal Dependencies (shared_layer)
 
-| Module | Purpose |
-|--------|---------|
-| `MongoDBAdapter` | MongoDB connection and operations |
-| `StructuredLogger` | JSON structured logging |
-| `ExceptionHandler` | Centralized error handling |
-| `api_handler` | Decorator for route error handling |
+| Module             | Purpose                            |
+|--------------------|------------------------------------|
+| `MongoDBAdapter`   | MongoDB connection and operations  |
+| `StructuredLogger` | JSON structured logging            |
+| `ExceptionHandler` | Centralized error handling         |
+| `api_handler`      | Decorator for route error handling |
 
 ---
 
@@ -421,16 +426,19 @@ httpx>=0.26.0
 **Relationship:** Business Service does NOT call Context Engine directly.
 
 **Data Flow:**
+
 ```
 UI → Context Engine (for queries)
 UI → Business Service (for business/auth/tools)
 ```
 
 **Shared Data:**
+
 - `business_id` - Used to identify business context
 - `tools` collection - Context Engine reads tool definitions
 
 **Contract:**
+
 - Context Engine expects `business_id` in query requests
 - Context Engine reads `tools` collection for available tools
 
@@ -439,17 +447,20 @@ UI → Business Service (for business/auth/tools)
 **Relationship:** MCP Server OWNS the `tools` collection.
 
 **Data Flow:**
+
 ```
 MCP Server → MongoDB (writes tool definitions)
 Business Service → MongoDB (reads tool definitions)
 ```
 
 **Contract:**
+
 - MCP Server seeds and manages `tools` collection
 - Business Service only READS from `tools` collection
 - Tool schema must match expected format (see `tools` collection schema)
 
 **Assumptions:**
+
 1. MCP Server has seeded tools before Business Service reads them
 2. Tool `slug` is unique and stable
 3. Tool `vertical` matches business `domain` for filtering
@@ -460,12 +471,14 @@ Business Service → MongoDB (reads tool definitions)
 **Relationship:** UI is the primary consumer of Business Service APIs.
 
 **Data Flow:**
+
 ```
 UI → Business Service (all business/auth operations)
 UI → Context Engine (query interface only)
 ```
 
 **Contract:**
+
 - UI sends JWT token in `Authorization: Bearer <token>` header
 - UI expects standard response format: `{ success: true, data: {...} }`
 - UI handles error format: `{ success: false, error: { code, message } }`
@@ -475,6 +488,7 @@ UI → Context Engine (query interface only)
 **Relationship:** Will process uploaded documents for RAG.
 
 **Data Flow:**
+
 ```
 Business Service → S3 (upload document)
 Business Service → MongoDB (save metadata)
@@ -484,6 +498,7 @@ Context Engine → MongoDB (read chunks for RAG)
 ```
 
 **Assumptions:**
+
 1. Documents are uploaded to S3 with key: `documents/{business_id}/{document_id}.{ext}`
 2. Document metadata is in `documents` collection
 3. File Processing will update `status` field after processing
@@ -541,43 +556,44 @@ OTP_CODES_COLLECTION = "otp_codes"
 
 ### 9.1 Tool Catalog Assumptions
 
-| Assumption | Description |
-|------------|-------------|
+| Assumption                     | Description                                                 |
+|--------------------------------|-------------------------------------------------------------|
 | **Tools seeded by MCP Server** | Business Service expects `tools` collection to be populated |
-| **Tool slug is stable** | Once created, tool slug should not change |
-| **Vertical filtering** | Tool `vertical` must match business `domain` or be "all" |
-| **Tier hierarchy** | free < pro < enterprise (higher tiers include lower) |
+| **Tool slug is stable**        | Once created, tool slug should not change                   |
+| **Vertical filtering**         | Tool `vertical` must match business `domain` or be "all"    |
+| **Tier hierarchy**             | free < pro < enterprise (higher tiers include lower)        |
 
 ### 9.2 Authentication Contracts
 
-| Contract | Description |
-|----------|-------------|
-| **JWT in header** | All authenticated endpoints expect `Authorization: Bearer <token>` |
-| **Token contains user_id** | JWT `sub` claim contains `user_id` |
-| **Token contains business_id** | JWT `business_id` claim (if user has business) |
-| **Token expiry** | Access token: 24 hours, Refresh token: 7 days |
+| Contract                       | Description                                                        |
+|--------------------------------|--------------------------------------------------------------------|
+| **JWT in header**              | All authenticated endpoints expect `Authorization: Bearer <token>` |
+| **Token contains user_id**     | JWT `sub` claim contains `user_id`                                 |
+| **Token contains business_id** | JWT `business_id` claim (if user has business)                     |
+| **Token expiry**               | Access token: 24 hours, Refresh token: 7 days                      |
 
 ### 9.3 Business Registration Contract
 
-| Contract | Description |
-|----------|-------------|
+| Contract                 | Description                                 |
+|--------------------------|---------------------------------------------|
 | **Immediate activation** | Business status set to `active` immediately |
-| **No enrichment** | Website crawling/enrichment removed |
-| **Domain required** | `domain` and `subdomain` must be provided |
-| **Phone required** | `phone` is required for registration |
+| **No enrichment**        | Website crawling/enrichment removed         |
+| **Domain required**      | `domain` and `subdomain` must be provided   |
+| **Phone required**       | `phone` is required for registration        |
 
 ### 9.4 Document Upload Contract
 
-| Contract | Description |
-|----------|-------------|
-| **Supported types** | PDF, DOC, DOCX, TXT |
-| **Max size** | 10MB per file |
-| **Storage key format** | `documents/{business_id}/{document_id}.{ext}` |
+| Contract                | Description                                        |
+|-------------------------|----------------------------------------------------|
+| **Supported types**     | PDF, DOC, DOCX, TXT                                |
+| **Max size**            | 10MB per file                                      |
+| **Storage key format**  | `documents/{business_id}/{document_id}.{ext}`      |
 | **Metadata in MongoDB** | Document metadata stored in `documents` collection |
 
 ### 9.5 Response Format Contract
 
 **Success Response:**
+
 ```json
 {
   "success": true,
@@ -587,6 +603,7 @@ OTP_CODES_COLLECTION = "otp_codes"
 ```
 
 **Error Response:**
+
 ```json
 {
   "success": false,
@@ -610,11 +627,11 @@ OTP_CODES_COLLECTION = "otp_codes"
 
 ### 10.2 Authorization
 
-| Role | Permissions |
-|------|-------------|
+| Role             | Permissions                                 |
+|------------------|---------------------------------------------|
 | `business_owner` | Own business CRUD, documents, tool requests |
-| `admin` | All businesses read, status changes |
-| `super_admin` | All operations including user management |
+| `admin`          | All businesses read, status changes         |
+| `super_admin`    | All operations including user management    |
 
 ### 10.3 Data Protection
 
@@ -624,11 +641,11 @@ OTP_CODES_COLLECTION = "otp_codes"
 
 ### 10.4 Rate Limiting
 
-| Endpoint | Limit |
-|----------|-------|
-| `/auth/login` | 5 attempts per 15 minutes |
-| `/auth/resend-otp` | 3 per hour |
-| `/businesses/me/documents` | 10 uploads per hour |
+| Endpoint                   | Limit                     |
+|----------------------------|---------------------------|
+| `/auth/login`              | 5 attempts per 15 minutes |
+| `/auth/resend-otp`         | 3 per hour                |
+| `/businesses/me/documents` | 10 uploads per hour       |
 
 ---
 
@@ -654,19 +671,19 @@ OTP_CODES_COLLECTION = "otp_codes"
 
 ## Appendix B: Error Codes
 
-| Code | HTTP Status | Description |
-|------|-------------|-------------|
-| `INVALID_CREDENTIALS` | 401 | Wrong email/password |
-| `EMAIL_EXISTS` | 409 | Email already registered |
-| `PHONE_EXISTS` | 409 | Phone already registered |
-| `BUSINESS_EXISTS` | 409 | Business already registered |
-| `NO_BUSINESS` | 404 | User has no business |
-| `BUSINESS_NOT_FOUND` | 404 | Business ID not found |
-| `INVALID_STATUS_TRANSITION` | 400 | Invalid status change |
-| `INVALID_FILE_TYPE` | 400 | Unsupported file type |
-| `FILE_TOO_LARGE` | 400 | File exceeds size limit |
-| `RATE_LIMITED` | 429 | Too many requests |
-| `ACCOUNT_SUSPENDED` | 403 | Account is suspended |
+| Code                        | HTTP Status | Description                 |
+|-----------------------------|-------------|-----------------------------|
+| `INVALID_CREDENTIALS`       | 401         | Wrong email/password        |
+| `EMAIL_EXISTS`              | 409         | Email already registered    |
+| `PHONE_EXISTS`              | 409         | Phone already registered    |
+| `BUSINESS_EXISTS`           | 409         | Business already registered |
+| `NO_BUSINESS`               | 404         | User has no business        |
+| `BUSINESS_NOT_FOUND`        | 404         | Business ID not found       |
+| `INVALID_STATUS_TRANSITION` | 400         | Invalid status change       |
+| `INVALID_FILE_TYPE`         | 400         | Unsupported file type       |
+| `FILE_TOO_LARGE`            | 400         | File exceeds size limit     |
+| `RATE_LIMITED`              | 429         | Too many requests           |
+| `ACCOUNT_SUSPENDED`         | 403         | Account is suspended        |
 
 ---
 

@@ -5,56 +5,50 @@ Sends OTP and notification emails via SMTP or AWS SES.
 """
 
 import smtplib
-from email.mime.text import MIMEText
+import sys
 from email.mime.multipart import MIMEMultipart
-from typing import Optional
+from email.mime.text import MIMEText
 
 from config.settings import Settings
 
-import sys
 sys.path.insert(0, '..')
 from shared_layer.logging import StructuredLogger
 
-logger = StructuredLogger.get_logger("business-service")
+logger=StructuredLogger.get_logger("business-service")
 
 
 class EmailAdapter:
-    """
-    Email adapter for sending OTPs and notifications.
-    
-    Supports SMTP (for dev) and can be extended for AWS SES (production).
-    """
-
-    def __init__(self, settings: Settings):
-        """Initialize email adapter."""
-        self.smtp_host = getattr(settings, 'smtp_host', 'smtp.gmail.com')
-        self.smtp_port = getattr(settings, 'smtp_port', 587)
-        self.smtp_user = getattr(settings, 'smtp_user', None)
-        self.smtp_password = getattr(settings, 'smtp_password', None)
-        self.from_email = getattr(settings, 'from_email', 'noreply@ominsights.in')
-        self.from_name = getattr(settings, 'from_name', 'OmInsights')
-        self._settings = settings
-
-    async def send_otp(
-        self,
-        email: str,
-        otp: str,
-        user_name: str = "User",
-    ) -> bool:
-        """
-        Send OTP via email.
-        
-        Args:
-            email: Recipient email address
-            otp: The OTP to send
-            user_name: User's name for personalization
-            
-        Returns:
-            True if email was sent successfully
-        """
-        subject = f"Your OmInsights Verification Code: {otp}"
-        
-        html_body = f"""
+	"""
+	Email adapter for sending OTPs and notifications.
+	
+	Supports SMTP (for dev) and can be extended for AWS SES (production).
+	"""
+	
+	def __init__(self, settings: Settings):
+		"""Initialize email adapter."""
+		self.smtp_host=getattr(settings, 'smtp_host', 'smtp.gmail.com')
+		self.smtp_port=getattr(settings, 'smtp_port', 587)
+		self.smtp_user=getattr(settings, 'smtp_user', None)
+		self.smtp_password=getattr(settings, 'smtp_password', None)
+		self.from_email=getattr(settings, 'from_email', 'noreply@ominsights.in')
+		self.from_name=getattr(settings, 'from_name', 'OmInsights')
+		self._settings=settings
+	
+	async def send_otp(self, email: str, otp: str, user_name: str = "User", ) -> bool:
+		"""
+		Send OTP via email.
+		
+		Args:
+			email: Recipient email address
+			otp: The OTP to send
+			user_name: User's name for personalization
+			
+		Returns:
+			True if email was sent successfully
+		"""
+		subject=f"Your OmInsights Verification Code: {otp}"
+		
+		html_body=f"""
         <!DOCTYPE html>
         <html>
         <head>
@@ -91,8 +85,8 @@ class EmailAdapter:
         </body>
         </html>
         """
-        
-        text_body = f"""
+		
+		text_body=f"""
         OmInsights Verification Code
         
         Hi {user_name},
@@ -106,18 +100,14 @@ class EmailAdapter:
         Best regards,
         The OmInsights Team
         """
-        
-        return await self._send_email(email, subject, html_body, text_body)
-
-    async def send_welcome_email(
-        self,
-        email: str,
-        user_name: str,
-    ) -> bool:
-        """Send welcome email after successful verification."""
-        subject = "Welcome to OmInsights! 🎉"
-        
-        html_body = f"""
+		
+		return await self._send_email(email, subject, html_body, text_body)
+	
+	async def send_welcome_email(self, email: str, user_name: str, ) -> bool:
+		"""Send welcome email after successful verification."""
+		subject="Welcome to OmInsights! 🎉"
+		
+		html_body=f"""
         <!DOCTYPE html>
         <html>
         <head>
@@ -148,8 +138,8 @@ class EmailAdapter:
         </body>
         </html>
         """
-        
-        text_body = f"""
+		
+		text_body=f"""
         Welcome to OmInsights!
         
         Hi {user_name},
@@ -161,50 +151,40 @@ class EmailAdapter:
         Best regards,
         The OmInsights Team
         """
-        
-        return await self._send_email(email, subject, html_body, text_body)
-
-    async def _send_email(
-        self,
-        to_email: str,
-        subject: str,
-        html_body: str,
-        text_body: str,
-    ) -> bool:
-        """
-        Send email via SMTP.
-        
-        In production, this can be replaced with AWS SES.
-        """
-        # If SMTP not configured, log and return success (dev mode)
-        if not self.smtp_user or not self.smtp_password:
-            logger.warning(
-                "SMTP not configured - email would be sent",
-                to=to_email,
-                subject=subject,
-            )
-            # Return True in dev mode so registration continues
-            return True
-        
-        try:
-            msg = MIMEMultipart('alternative')
-            msg['Subject'] = subject
-            msg['From'] = f"{self.from_name} <{self.from_email}>"
-            msg['To'] = to_email
-            
-            # Attach both plain text and HTML versions
-            msg.attach(MIMEText(text_body, 'plain'))
-            msg.attach(MIMEText(html_body, 'html'))
-            
-            # Send via SMTP
-            with smtplib.SMTP(self.smtp_host, self.smtp_port) as server:
-                server.starttls()
-                server.login(self.smtp_user, self.smtp_password)
-                server.sendmail(self.from_email, to_email, msg.as_string())
-            
-            logger.info("Email sent successfully", to=to_email, subject=subject)
-            return True
-            
-        except Exception as e:
-            logger.error("Failed to send email", to=to_email, error=str(e))
-            return False
+		
+		return await self._send_email(email, subject, html_body, text_body)
+	
+	async def _send_email(self, to_email: str, subject: str, html_body: str, text_body: str, ) -> bool:
+		"""
+		Send email via SMTP.
+		
+		In production, this can be replaced with AWS SES.
+		"""
+		# If SMTP not configured, log and return success (dev mode)
+		if not self.smtp_user or not self.smtp_password:
+			logger.warning("SMTP not configured - email would be sent", to=to_email, subject=subject, )
+			# Return True in dev mode so registration continues
+			return True
+		
+		try:
+			msg=MIMEMultipart('alternative')
+			msg['Subject']=subject
+			msg['From']=f"{self.from_name} <{self.from_email}>"
+			msg['To']=to_email
+			
+			# Attach both plain text and HTML versions
+			msg.attach(MIMEText(text_body, 'plain'))
+			msg.attach(MIMEText(html_body, 'html'))
+			
+			# Send via SMTP
+			with smtplib.SMTP(self.smtp_host, self.smtp_port) as server:
+				server.starttls()
+				server.login(self.smtp_user, self.smtp_password)
+				server.sendmail(self.from_email, to_email, msg.as_string())
+			
+			logger.info("Email sent successfully", to=to_email, subject=subject)
+			return True
+		
+		except Exception as e:
+			logger.error("Failed to send email", to=to_email, error=str(e))
+			return False

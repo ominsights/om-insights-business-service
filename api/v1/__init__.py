@@ -10,4 +10,4 @@ Organizes routes by domain with clear separation of concerns:
 
 from .router import api_router
 
-__all__ = ["api_router"]
+__all__=["api_router"]

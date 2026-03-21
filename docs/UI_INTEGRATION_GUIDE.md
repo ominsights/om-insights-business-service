@@ -9,6 +9,7 @@
 ## Overview
 
 This document describes the Business Service APIs that the Admin Portal UI should use. It covers:
+
 1. What's available and working
 2. What's new (tool requests, tool catalog)
 3. What UI needs to change
@@ -17,6 +18,7 @@ This document describes the Business Service APIs that the Admin Portal UI shoul
 **Primary Verticals:** Legal (Lawyers) and CA (Chartered Accountants)
 
 These are professionals who benefit most from RAG + customized tools:
+
 - Lawyers: Document search, precedent finder, contract analyzer, draft generator
 - CAs: GST lookup, income tax lookup, compliance tracker, financial analyzer
 
@@ -43,16 +45,17 @@ These are professionals who benefit most from RAG + customized tools:
 
 ## Base URLs
 
-| Service | Local | Production |
-|---------|-------|------------|
-| Business Service | `http://localhost:8005` | `https://api.ominsights.in` |
-| Context Engine | `http://localhost:8000` | `https://context.ominsights.in` |
+| Service          | Local                   | Production                      |
+|------------------|-------------------------|---------------------------------|
+| Business Service | `http://localhost:8005` | `https://api.ominsights.in`     |
+| Context Engine   | `http://localhost:8000` | `https://context.ominsights.in` |
 
 ---
 
 ## Authentication
 
 All authenticated endpoints require JWT token in header:
+
 ```
 Authorization: Bearer <access_token>
 ```
@@ -65,42 +68,42 @@ Token is obtained from `/v1/auth/login` response.
 
 ### 1. Authentication (Existing - No Changes)
 
-| Endpoint | Method | Auth | Description |
-|----------|--------|------|-------------|
-| `/v1/auth/register` | POST | No | Register new user |
-| `/v1/auth/login` | POST | No | Login, get tokens |
-| `/v1/auth/refresh` | POST | No | Refresh access token |
-| `/v1/auth/me` | GET | Yes | Get current user |
-| `/v1/auth/logout` | POST | No | Invalidate session |
+| Endpoint            | Method | Auth | Description          |
+|---------------------|--------|------|----------------------|
+| `/v1/auth/register` | POST   | No   | Register new user    |
+| `/v1/auth/login`    | POST   | No   | Login, get tokens    |
+| `/v1/auth/refresh`  | POST   | No   | Refresh access token |
+| `/v1/auth/me`       | GET    | Yes  | Get current user     |
+| `/v1/auth/logout`   | POST   | No   | Invalidate session   |
 
 ### 2. Business Management (Existing - No Changes)
 
-| Endpoint | Method | Auth | Description |
-|----------|--------|------|-------------|
-| `/v1/businesses/register` | POST | Yes | Register business |
-| `/v1/businesses/me` | GET | Yes | Get my business |
-| `/v1/businesses/me` | PUT | Yes | Update my business |
-| `/v1/businesses/me/tools` | GET | Yes | Get tool config (old) |
-| `/v1/businesses/me/analytics` | GET | Yes | Get analytics |
+| Endpoint                      | Method | Auth | Description           |
+|-------------------------------|--------|------|-----------------------|
+| `/v1/businesses/register`     | POST   | Yes  | Register business     |
+| `/v1/businesses/me`           | GET    | Yes  | Get my business       |
+| `/v1/businesses/me`           | PUT    | Yes  | Update my business    |
+| `/v1/businesses/me/tools`     | GET    | Yes  | Get tool config (old) |
+| `/v1/businesses/me/analytics` | GET    | Yes  | Get analytics         |
 
 ### 3. Tool Requests (NEW)
 
-| Endpoint | Method | Auth | Description |
-|----------|--------|------|-------------|
-| `/v1/businesses/me/tool-requests` | POST | Yes | Submit tool request |
-| `/v1/businesses/me/tool-requests` | GET | Yes | List my requests |
-| `/v1/businesses/me/tool-requests/{id}` | GET | Yes | Get request details |
-| `/v1/businesses/me/tool-requests/{id}` | DELETE | Yes | Delete pending request |
-| `/v1/businesses/tool-requests/discover` | GET | Yes | Discover all requests |
-| `/v1/businesses/tool-requests/{id}/upvote` | POST | Yes | Upvote a request |
-| `/v1/businesses/tool-requests/{id}/upvote` | DELETE | Yes | Remove upvote |
+| Endpoint                                   | Method | Auth | Description            |
+|--------------------------------------------|--------|------|------------------------|
+| `/v1/businesses/me/tool-requests`          | POST   | Yes  | Submit tool request    |
+| `/v1/businesses/me/tool-requests`          | GET    | Yes  | List my requests       |
+| `/v1/businesses/me/tool-requests/{id}`     | GET    | Yes  | Get request details    |
+| `/v1/businesses/me/tool-requests/{id}`     | DELETE | Yes  | Delete pending request |
+| `/v1/businesses/tool-requests/discover`    | GET    | Yes  | Discover all requests  |
+| `/v1/businesses/tool-requests/{id}/upvote` | POST   | Yes  | Upvote a request       |
+| `/v1/businesses/tool-requests/{id}/upvote` | DELETE | Yes  | Remove upvote          |
 
 ### 4. Tool Catalog (NEW)
 
-| Endpoint | Method | Auth | Description |
-|----------|--------|------|-------------|
-| `/v1/businesses/me/tool-catalog` | GET | Yes | Get available tools |
-| `/v1/businesses/me/tool-catalog/{slug}` | GET | Yes | Get tool details |
+| Endpoint                                | Method | Auth | Description         |
+|-----------------------------------------|--------|------|---------------------|
+| `/v1/businesses/me/tool-catalog`        | GET    | Yes  | Get available tools |
+| `/v1/businesses/me/tool-catalog/{slug}` | GET    | Yes  | Get tool details    |
 
 ---
 
@@ -113,6 +116,7 @@ Token is obtained from `/v1/auth/login` response.
 Submit a request for a new tool.
 
 **Request:**
+
 ```json
 {
   "request_text": "I need a tool to compare two contracts and highlight differences",
@@ -123,6 +127,7 @@ Submit a request for a new tool.
 ```
 
 **Response:**
+
 ```json
 {
   "success": true,
@@ -144,6 +149,7 @@ Submit a request for a new tool.
 ```
 
 **Validation:**
+
 - `request_text`: Required, 10-1000 characters
 - `use_case`: Optional, max 500 characters
 - `frequency`: Optional, one of: daily, weekly, monthly, occasionally
@@ -156,11 +162,13 @@ Submit a request for a new tool.
 **GET** `/v1/businesses/me/tool-requests?status=pending&page=1&page_size=20`
 
 **Query Parameters:**
+
 - `status`: Filter by status (pending, reviewing, approved, rejected, implemented)
 - `page`: Page number (default: 1)
 - `page_size`: Items per page (default: 20, max: 50)
 
 **Response:**
+
 ```json
 {
   "success": true,
@@ -202,6 +210,7 @@ Use this to let users discover and upvote requests they also want.
 Upvote a tool request (can't upvote your own).
 
 **Response:**
+
 ```json
 {
   "success": true,
@@ -215,6 +224,7 @@ Upvote a tool request (can't upvote your own).
 ```
 
 **Errors:**
+
 - `400 ALREADY_UPVOTED`: Already upvoted this request
 - `400 INVALID_OPERATION`: Can't upvote your own request
 
@@ -235,9 +245,11 @@ Remove your upvote from a request.
 Get all available tools for the business.
 
 **Query Parameters:**
+
 - `category`: Filter by category (search, analysis, info, generation)
 
 **Response:**
+
 ```json
 {
   "success": true,
@@ -277,6 +289,7 @@ Get all available tools for the business.
 ```
 
 **Key Fields:**
+
 - `available`: Whether the business can use this tool (based on tier)
 - `tier`: Tool's tier requirement (free, pro, enterprise)
 - `business_tier`: Current business's tier
@@ -290,6 +303,7 @@ Get all available tools for the business.
 Get detailed information about a specific tool.
 
 **Response:**
+
 ```json
 {
   "success": true,
@@ -330,27 +344,31 @@ Get detailed information about a specific tool.
 ### 1. Dashboard Changes
 
 **Add Query Interface:**
+
 - Add a query input box at the top of dashboard
 - Show available tools as selectable chips/cards
 - Call Context Engine directly for query execution
 
 **Add "Request a Tool" Link:**
+
 - Small link/button: "Missing a tool? Request one"
 - Opens tool request form modal
 
 **Add Recent Queries Section:**
+
 - Show last 5 queries (from Context Engine)
 - Quick re-run capability
 
 ### 2. Review Flow Changes
 
 **Add Tool Request Form:**
+
 - During business review step, show: "What tools would help your business?"
 - Form fields:
-  - What tool do you need? (required)
-  - How would you use it? (optional)
-  - How often? (dropdown: daily/weekly/monthly/occasionally)
-  - What do you do currently? (optional)
+    - What tool do you need? (required)
+    - How would you use it? (optional)
+    - How often? (dropdown: daily/weekly/monthly/occasionally)
+    - What do you do currently? (optional)
 
 ### 3. New Tool Catalog Section
 
@@ -358,6 +376,7 @@ Get detailed information about a specific tool.
 **Option B:** Add as section in Dashboard
 
 **Features:**
+
 - Grid of tool cards
 - Filter by category
 - Show locked tools with "Pro" badge
@@ -387,6 +406,7 @@ For query execution, UI calls Context Engine directly:
 ```
 
 **Response:**
+
 ```json
 {
   "success": true,
@@ -403,6 +423,7 @@ For query execution, UI calls Context Engine directly:
 ## Error Handling
 
 All errors follow this format:
+
 ```json
 {
   "detail": {
@@ -413,6 +434,7 @@ All errors follow this format:
 ```
 
 **Common Error Codes:**
+
 - `NO_BUSINESS`: User hasn't registered a business
 - `BUSINESS_NOT_FOUND`: Business doesn't exist
 - `NOT_FOUND`: Resource not found
@@ -490,11 +512,11 @@ interface ToolRequestListResponse {
 
 The `/v1/pivot/*` routes are being deprecated. Use these instead:
 
-| Old Route | New Route |
-|-----------|-----------|
-| `/v1/pivot/tools` | `/v1/businesses/me/tool-catalog` |
-| `/v1/pivot/documents` | Keep for now (TODO) |
-| `/v1/pivot/usage` | Keep for now (TODO) |
+| Old Route             | New Route                        |
+|-----------------------|----------------------------------|
+| `/v1/pivot/tools`     | `/v1/businesses/me/tool-catalog` |
+| `/v1/pivot/documents` | Keep for now (TODO)              |
+| `/v1/pivot/usage`     | Keep for now (TODO)              |
 
 ### UI Service Updates
 
@@ -518,16 +540,19 @@ getToolCatalog(category?: string) {
 ## Summary
 
 **What's New:**
+
 1. Tool Request API - Submit, list, upvote tool requests
 2. Tool Catalog API - Get tools from MongoDB (not hardcoded)
 
 **What UI Needs to Do:**
+
 1. Add query interface to Dashboard
 2. Add tool request form (in Review flow + Dashboard)
 3. Add tool catalog display
 4. Update services to use new endpoints
 
 **What's NOT Changing:**
+
 1. Auth flow
 2. Business registration flow
 3. Enrichment flow
@@ -547,40 +572,42 @@ getToolCatalog(category?: string) {
 
 #### 1. New Angular Services
 
-| Service | File | Purpose |
-|---------|------|---------|
-| `ToolService` | `core/services/tool.service.ts` | Tool catalog & tool requests |
-| `QueryService` | `core/services/query.service.ts` | Context Engine queries |
+| Service        | File                             | Purpose                      |
+|----------------|----------------------------------|------------------------------|
+| `ToolService`  | `core/services/tool.service.ts`  | Tool catalog & tool requests |
+| `QueryService` | `core/services/query.service.ts` | Context Engine queries       |
 
 #### 2. New Angular Models
 
-| Model | File | Purpose |
-|-------|------|---------|
+| Model                       | File                        | Purpose          |
+|-----------------------------|-----------------------------|------------------|
 | `Tool`, `ToolRequest`, etc. | `core/models/tool.model.ts` | Type definitions |
 
 #### 3. New Shared Components
 
-| Component | File | Purpose |
-|-----------|------|---------|
-| `QueryInterfaceComponent` | `shared/components/query-interface/` | AI query input on dashboard |
-| `ToolCatalogComponent` | `shared/components/tool-catalog/` | Display available tools |
+| Component                  | File                                   | Purpose                      |
+|----------------------------|----------------------------------------|------------------------------|
+| `QueryInterfaceComponent`  | `shared/components/query-interface/`   | AI query input on dashboard  |
+| `ToolCatalogComponent`     | `shared/components/tool-catalog/`      | Display available tools      |
 | `ToolRequestFormComponent` | `shared/components/tool-request-form/` | Modal form for tool requests |
 
 #### 4. Updated Components
 
-| Component | Changes |
-|-----------|---------|
+| Component                 | Changes                                                  |
+|---------------------------|----------------------------------------------------------|
 | `OwnerDashboardComponent` | Added Query Interface, Tool Catalog, Tool Request button |
-| `BusinessReviewComponent` | Added Tool Request section during review flow |
+| `BusinessReviewComponent` | Added Tool Request section during review flow            |
 
 ### Environment Configuration
 
 Added to `environments/environment.ts`:
+
 ```typescript
 contextEngineUrl: 'http://localhost:8000'
 ```
 
 Added feature flags:
+
 ```typescript
 features: {
   queryInterface: true,
@@ -601,6 +628,7 @@ The Query Interface is displayed on the dashboard when business is LIVE:
 ```
 
 Features:
+
 - Natural language query input
 - Tool selection chips
 - Response display with latency
@@ -618,6 +646,7 @@ Displays available tools with tier badges:
 ```
 
 Features:
+
 - Grid of tool cards
 - Category filtering
 - Tier badges (free/pro/enterprise)
@@ -638,6 +667,7 @@ Modal form for submitting tool requests:
 ```
 
 Form fields:
+
 - What tool do you need? (required, 10-1000 chars)
 - How would you use it? (optional)
 - How often? (dropdown: daily/weekly/monthly/occasionally)
@@ -696,6 +726,7 @@ Tools displayed in grid
 ## Next Steps
 
 ### Phase 1 (Current) ✅
+
 - [x] Backend: Tool Request API
 - [x] Backend: Tool Catalog API
 - [x] UI: Query Interface component
@@ -705,12 +736,14 @@ Tools displayed in grid
 - [x] UI: Review flow integration
 
 ### Phase 2 (TODO)
+
 - [ ] Tool Request Discovery page (see/upvote others' requests)
 - [ ] Tool Details modal
 - [ ] Query history persistence
 - [ ] Document upload integration
 
 ### Phase 3 (Future)
+
 - [ ] Real-time query streaming
 - [ ] Tool usage analytics
 - [ ] Custom tool configuration

@@ -2,6 +2,4 @@
 
 from .business_repository import BusinessRepository
 
-__all__ = [
-    "BusinessRepository",
-]
+__all__=["BusinessRepository", ]

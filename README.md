@@ -9,7 +9,8 @@
 
 ## What This Is
 
-The Business Service is the **single source of truth** for all business data and user management in OmInsights. It handles:
+The Business Service is the **single source of truth** for all business data and user management in OmInsights. It
+handles:
 
 - User authentication (JWT)
 - Business registration and lifecycle
@@ -22,13 +23,15 @@ The Business Service is the **single source of truth** for all business data and
 ## Business Justification
 
 **Why we built this:**
+
 - Need a central place to manage business data that all other services read from
 - Authentication must be handled securely with proper session management
 - Business onboarding should be frictionless (AI enrichment reduces manual data entry)
 - Status lifecycle ensures businesses go through proper verification before going live
 - Tool configuration allows customization per business type
 
-**Key differentiator:** AI enrichment automatically crawls business websites and Google Business profiles to pre-fill 80% of the business profile, dramatically reducing onboarding time.
+**Key differentiator:** AI enrichment automatically crawls business websites and Google Business profiles to pre-fill
+80% of the business profile, dramatically reducing onboarding time.
 
 ---
 
@@ -36,14 +39,14 @@ The Business Service is the **single source of truth** for all business data and
 
 ### 1. User Authentication System
 
-| Feature | Description |
-|---------|-------------|
-| Registration | Email + phone + password, creates user account |
-| Login | Returns JWT access token (24h) + refresh token (7d) |
-| OTP Verification | 6-digit code sent via email for verification |
-| Token Refresh | Exchange refresh token for new access token |
-| Password Change | Invalidates all sessions on change |
-| Role-Based Access | `business_owner`, `admin`, `super_admin` |
+| Feature           | Description                                         |
+|-------------------|-----------------------------------------------------|
+| Registration      | Email + phone + password, creates user account      |
+| Login             | Returns JWT access token (24h) + refresh token (7d) |
+| OTP Verification  | 6-digit code sent via email for verification        |
+| Token Refresh     | Exchange refresh token for new access token         |
+| Password Change   | Invalidates all sessions on change                  |
+| Role-Based Access | `business_owner`, `admin`, `super_admin`            |
 
 **Code Location:** `services/auth_service.py`, `api/v1/auth/routes.py`
 
@@ -55,14 +58,14 @@ The Business Service is the **single source of truth** for all business data and
 └─────────┘    └───────────┘    └────────────────┘    └──────────┘    └──────┘
 ```
 
-| Status | What Happens |
-|--------|--------------|
-| `draft` | Business just registered, minimal data |
-| `enriching` | AI is crawling website + Google Business |
-| `pending_review` | AI data ready, user reviews and edits |
-| `verified` | User approved the data |
-| `live` | Assistant is active |
-| `suspended` | Admin disabled the business |
+| Status           | What Happens                             |
+|------------------|------------------------------------------|
+| `draft`          | Business just registered, minimal data   |
+| `enriching`      | AI is crawling website + Google Business |
+| `pending_review` | AI data ready, user reviews and edits    |
+| `verified`       | User approved the data                   |
+| `live`           | Assistant is active                      |
+| `suspended`      | Admin disabled the business              |
 
 **Code Location:** `services/registration_service.py`, `services/status_service.py`
 
@@ -76,6 +79,7 @@ When a business registers with a website URL, we automatically:
 4. **Generate AI content** - Create description, FAQs based on business type
 
 **What gets enriched:**
+
 - Business description (AI-generated)
 - Operating hours (from Google)
 - Services/amenities (from website)
@@ -85,6 +89,7 @@ When a business registers with a website URL, we automatically:
 - Reviews summary (from Google)
 
 **Code Location:** `enrichment/` module
+
 - `orchestrator.py` - Coordinates all enrichment tasks
 - `crawler.py` - Website crawling (httpx + BeautifulSoup)
 - `google_parser.py` - Google Business parsing
@@ -103,6 +108,7 @@ Each business can customize which AI tools are enabled:
 ```
 
 Tools are calculated as:
+
 ```
 Enabled = Universal + Domain + Subdomain + custom_tools - disabled_tools
 ```
@@ -111,13 +117,13 @@ Enabled = Universal + Domain + Subdomain + custom_tools - disabled_tools
 
 ### 5. Admin Operations
 
-| Operation | Description |
-|-----------|-------------|
+| Operation       | Description                                 |
+|-----------------|---------------------------------------------|
 | List businesses | Paginated, filterable by status/domain/city |
-| Platform stats | Total businesses, by status, by domain |
-| Change status | Approve, suspend, reactivate businesses |
-| Bulk operations | Update multiple businesses at once |
-| User management | List users, suspend accounts |
+| Platform stats  | Total businesses, by status, by domain      |
+| Change status   | Approve, suspend, reactivate businesses     |
+| Bulk operations | Update multiple businesses at once          |
+| User management | List users, suspend accounts                |
 
 **Code Location:** `api/v1/admin/routes.py`
 
@@ -126,42 +132,45 @@ Enabled = Universal + Domain + Subdomain + custom_tools - disabled_tools
 ## API Endpoints (40+)
 
 ### Authentication (`/v1/auth/*`)
-| Method | Endpoint | Auth | Description |
-|--------|----------|------|-------------|
-| POST | `/register` | No | Register new user |
-| POST | `/login` | No | Login, get tokens |
-| POST | `/logout` | No | Invalidate session |
-| POST | `/refresh` | No | Refresh access token |
-| POST | `/verify-otp` | No | Verify phone OTP |
-| POST | `/resend-otp` | No | Resend OTP |
-| GET | `/me` | Yes | Get current user |
-| PUT | `/profile` | Yes | Update profile |
-| POST | `/change-password` | Yes | Change password |
+
+| Method | Endpoint           | Auth | Description          |
+|--------|--------------------|------|----------------------|
+| POST   | `/register`        | No   | Register new user    |
+| POST   | `/login`           | No   | Login, get tokens    |
+| POST   | `/logout`          | No   | Invalidate session   |
+| POST   | `/refresh`         | No   | Refresh access token |
+| POST   | `/verify-otp`      | No   | Verify phone OTP     |
+| POST   | `/resend-otp`      | No   | Resend OTP           |
+| GET    | `/me`              | Yes  | Get current user     |
+| PUT    | `/profile`         | Yes  | Update profile       |
+| POST   | `/change-password` | Yes  | Change password      |
 
 ### User Business (`/v1/businesses/*`)
-| Method | Endpoint | Auth | Description |
-|--------|----------|------|-------------|
-| POST | `/register` | Yes | Register my business |
-| GET | `/me` | Yes | Get my business |
-| PUT | `/me` | Yes | Update my business |
-| GET | `/me/enrichment` | Yes | Get AI enrichment data |
-| PUT | `/me/enrichment` | Yes | Submit reviewed data |
-| POST | `/me/go-live` | Yes | Activate business |
-| POST | `/me/enrichment/retry` | Yes | Retry failed enrichment |
-| POST | `/me/documents` | Yes | Upload documents |
-| GET | `/me/tools` | Yes | Get tool config |
-| POST | `/me/tools` | Yes | Update tool config |
-| GET | `/me/analytics` | Yes | Get analytics |
+
+| Method | Endpoint               | Auth | Description             |
+|--------|------------------------|------|-------------------------|
+| POST   | `/register`            | Yes  | Register my business    |
+| GET    | `/me`                  | Yes  | Get my business         |
+| PUT    | `/me`                  | Yes  | Update my business      |
+| GET    | `/me/enrichment`       | Yes  | Get AI enrichment data  |
+| PUT    | `/me/enrichment`       | Yes  | Submit reviewed data    |
+| POST   | `/me/go-live`          | Yes  | Activate business       |
+| POST   | `/me/enrichment/retry` | Yes  | Retry failed enrichment |
+| POST   | `/me/documents`        | Yes  | Upload documents        |
+| GET    | `/me/tools`            | Yes  | Get tool config         |
+| POST   | `/me/tools`            | Yes  | Update tool config      |
+| GET    | `/me/analytics`        | Yes  | Get analytics           |
 
 ### Admin (`/v1/admin/*`)
-| Method | Endpoint | Auth | Description |
-|--------|----------|------|-------------|
-| GET | `/businesses` | Admin | List all businesses |
-| GET | `/businesses/stats` | Admin | Platform statistics |
-| POST | `/businesses/{id}/status` | Admin | Change status |
-| POST | `/businesses/bulk/status` | Admin | Bulk status update |
-| GET | `/users` | Admin | List all users |
-| POST | `/users/{id}/suspend` | Admin | Suspend user |
+
+| Method | Endpoint                  | Auth  | Description         |
+|--------|---------------------------|-------|---------------------|
+| GET    | `/businesses`             | Admin | List all businesses |
+| GET    | `/businesses/stats`       | Admin | Platform statistics |
+| POST   | `/businesses/{id}/status` | Admin | Change status       |
+| POST   | `/businesses/bulk/status` | Admin | Bulk status update  |
+| GET    | `/users`                  | Admin | List all users      |
+| POST   | `/users/{id}/suspend`     | Admin | Suspend user        |
 
 ---
 
@@ -170,6 +179,7 @@ Enabled = Universal + Domain + Subdomain + custom_tools - disabled_tools
 ### MongoDB Collections
 
 **users**
+
 ```javascript
 {
   "_id": "user_abc123",
@@ -187,6 +197,7 @@ Enabled = Universal + Domain + Subdomain + custom_tools - disabled_tools
 ```
 
 **businesses**
+
 ```javascript
 {
   "_id": "biz_xyz789",
@@ -244,6 +255,7 @@ Enabled = Universal + Domain + Subdomain + custom_tools - disabled_tools
 ```
 
 **sessions**
+
 ```javascript
 {
   "_id": "sess_xyz789",
@@ -255,6 +267,7 @@ Enabled = Universal + Domain + Subdomain + custom_tools - disabled_tools
 ```
 
 **otp_codes**
+
 ```javascript
 {
   "email": "owner@example.com",
@@ -373,11 +386,11 @@ uvicorn app:app --host 0.0.0.0 --port 8005 --reload
 
 ## Related Services
 
-| Service | Relationship |
-|---------|--------------|
-| **Admin Portal** | Calls this service for all operations |
-| **Context Engine** | Reads business data from here |
-| **MCP Server** | Reads tool config from here |
+| Service            | Relationship                          |
+|--------------------|---------------------------------------|
+| **Admin Portal**   | Calls this service for all operations |
+| **Context Engine** | Reads business data from here         |
+| **MCP Server**     | Reads tool config from here           |
 
 ---
 

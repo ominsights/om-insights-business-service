@@ -5,7 +5,8 @@
 
 ## Overview
 
-The business registration flow has been simplified to provide immediate access to AI tools after registration. The previous multi-step enrichment process has been removed.
+The business registration flow has been simplified to provide immediate access to AI tools after registration. The
+previous multi-step enrichment process has been removed.
 
 ## Old Flow (Deprecated)
 
@@ -14,6 +15,7 @@ Register → Enriching (crawl website) → Pending Review → Verified → Live
 ```
 
 **Problems with old flow:**
+
 - Too many steps before users could use the product
 - Website crawling was unreliable and slow (2-5 minutes)
 - Users felt stuck during "enriching" state
@@ -27,6 +29,7 @@ Register → Active (immediate access to Query Interface + Tools)
 ```
 
 **Benefits:**
+
 - Users get value immediately
 - Simpler UX - no waiting states
 - Reduced complexity in codebase
@@ -39,6 +42,7 @@ Register → Active (immediate access to Query Interface + Tools)
 ### Frontend (Angular Admin Portal)
 
 #### 1. Business Registration Component
+
 **File:** `admin-portal/src/app/features/owner/business-register/business-register.component.ts`
 
 - Simplified to 3 steps: Business Info → Contact → Review
@@ -47,6 +51,7 @@ Register → Active (immediate access to Query Interface + Tools)
 - Removed file upload section
 
 #### 2. Owner Dashboard Component
+
 **File:** `admin-portal/src/app/features/owner/owner-dashboard/owner-dashboard.component.ts`
 
 - Removed `enriching`, `pending_review`, `verified` status handling
@@ -57,6 +62,7 @@ Register → Active (immediate access to Query Interface + Tools)
 - Simplified to: No Business → Has Business (show tools)
 
 #### 3. Business Model
+
 **File:** `admin-portal/src/app/core/models/business.model.ts`
 
 - Added `ACTIVE` as primary status
@@ -68,6 +74,7 @@ Register → Active (immediate access to Query Interface + Tools)
 ### Backend (Business Service)
 
 #### 1. Registration Endpoint
+
 **File:** `api/v1/user/routes.py`
 
 - Removed `EnrichmentService` dependency
@@ -76,18 +83,21 @@ Register → Active (immediate access to Query Interface + Tools)
 - Website URL stored but not processed
 
 #### 2. API Router
+
 **File:** `api/v1/router.py`
 
 - Removed enrichment router import and inclusion
 - Only auth, user, and admin routes remain
 
 #### 3. Dependencies
+
 **File:** `api/dependencies.py`
 
 - Removed `EnrichmentService` from ServiceContainer
 - Removed `get_enrichment_service()` function
 
 #### 4. Request Models
+
 **File:** `models/requests.py`
 
 - Made `website_url` and `google_business_url` optional
@@ -95,6 +105,7 @@ Register → Active (immediate access to Query Interface + Tools)
 - Updated `RegisterBusinessResponse` for simplified flow
 
 #### 5. Business Status Enum
+
 **File:** `models/business.py`
 
 ```python
@@ -115,6 +126,7 @@ class BusinessStatus(str, Enum):
 ## Deleted Files
 
 ### Enrichment Module (Entire folder)
+
 - `enrichment/__init__.py`
 - `enrichment/ai_enricher.py`
 - `enrichment/config.py`
@@ -126,13 +138,16 @@ class BusinessStatus(str, Enum):
 - `enrichment/orchestrator.py`
 
 ### Enrichment Routes
+
 - `api/v1/enrichment/__init__.py`
 - `api/v1/enrichment/routes.py`
 
 ### Enrichment Service
+
 - `services/enrichment_service.py`
 
 ### Test Scripts
+
 - `scripts/test_enrichment.py`
 
 ---
@@ -142,6 +157,7 @@ class BusinessStatus(str, Enum):
 ### POST /v1/businesses/register
 
 **Old Response:**
+
 ```json
 {
   "success": true,
@@ -155,6 +171,7 @@ class BusinessStatus(str, Enum):
 ```
 
 **New Response:**
+
 ```json
 {
   "success": true,
@@ -171,6 +188,7 @@ class BusinessStatus(str, Enum):
 ```
 
 ### Removed Endpoints
+
 - `GET /v1/businesses/me/enrichment` - No longer needed
 - `PUT /v1/businesses/me/enrichment` - No longer needed
 - `POST /v1/businesses/me/go-live` - No longer needed
@@ -184,6 +202,7 @@ class BusinessStatus(str, Enum):
 ### Business Collection
 
 No schema changes required. The `status` field now primarily uses:
+
 - `active` - Business is ready to use tools
 - `suspended` - Business is suspended
 

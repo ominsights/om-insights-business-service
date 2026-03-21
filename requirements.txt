@@ -1,6 +1,11 @@
 # Business Service Dependencies
 # Python 3.11+
 
+# Shared Layer (OmInsights common utilities)
+# Local dev: pip install -e ../ominsights-shared
+# Lambda deploy: pip install ../ominsights-shared -t layer/python/
+-e ../ominsights-shared
+
 # Web Framework
 fastapi>=0.115.0
 uvicorn>=0.34.0

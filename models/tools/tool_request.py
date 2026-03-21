@@ -10,7 +10,9 @@ from datetime import datetime
 from enum import Enum
 from typing import Optional, Dict, Any, List
 
-from pydantic import BaseModel, Field
+from pydantic import Field
+
+from shared_layer.model import MongoModel
 
 
 class ToolRequestStatus(str, Enum):
@@ -22,7 +24,7 @@ class ToolRequestStatus(str, Enum):
     IMPLEMENTED = "implemented"  # Tool has been built
 
 
-class ToolRequest(BaseModel):
+class ToolRequest(MongoModel):
     """
     User request for a new tool.
     
@@ -34,6 +36,8 @@ class ToolRequest(BaseModel):
     - Allows aggregation across businesses in same vertical
     - User can have multiple businesses in future
     """
+
+    _mongo_id_field = "request_id"
     
     # Identity
     request_id: str = Field(..., description="Unique request ID")
@@ -124,19 +128,6 @@ class ToolRequest(BaseModel):
         description="Admin who reviewed"
     )
 
-    def to_mongo_dict(self) -> Dict[str, Any]:
-        """Convert to MongoDB document format."""
-        data = self.model_dump()
-        data["_id"] = self.request_id
-        return data
-
-    @classmethod
-    def from_mongo_dict(cls, data: Dict[str, Any]) -> "ToolRequest":
-        """Create from MongoDB document."""
-        if "_id" in data:
-            data["request_id"] = data.pop("_id")
-        return cls(**data)
-    
     def can_upvote(self, user_id: str) -> bool:
         """Check if user can upvote this request."""
         return user_id not in self.upvoted_by and user_id != self.user_id

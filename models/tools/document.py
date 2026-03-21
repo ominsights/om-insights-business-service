@@ -12,6 +12,8 @@ from typing import Optional, Dict, Any, List
 
 from pydantic import BaseModel, Field
 
+from shared_layer.model import MongoModel
+
 
 class DocumentStatus(str, Enum):
     """Document processing status."""
@@ -43,13 +45,15 @@ class DocumentMetadata(BaseModel):
     )
 
 
-class Document(BaseModel):
+class Document(MongoModel):
     """
     Document metadata entity.
     
     Stores metadata about uploaded documents.
     Actual content is in S3, chunks are in document_chunks collection.
     """
+
+    _mongo_id_field = "document_id"
     
     # Identity
     document_id: str = Field(..., description="Unique document ID")
@@ -113,19 +117,6 @@ class Document(BaseModel):
         description="When processing completed"
     )
 
-    def to_mongo_dict(self) -> Dict[str, Any]:
-        """Convert to MongoDB document format."""
-        data = self.model_dump()
-        data["_id"] = self.document_id
-        return data
-
-    @classmethod
-    def from_mongo_dict(cls, data: Dict[str, Any]) -> "Document":
-        """Create from MongoDB document."""
-        if "_id" in data:
-            data["document_id"] = data.pop("_id")
-        return cls(**data)
-    
     @property
     def size_mb(self) -> float:
         """Get file size in MB."""
@@ -136,13 +127,15 @@ class Document(BaseModel):
         return self.processing_status == DocumentStatus.COMPLETED
 
 
-class DocumentChunk(BaseModel):
+class DocumentChunk(MongoModel):
     """
     Document chunk with embedding.
     
     Documents are split into chunks for RAG.
     Each chunk has its text content and embedding vector.
     """
+
+    _mongo_id_field = "chunk_id"
     
     # Identity
     chunk_id: str = Field(..., description="Unique chunk ID")
@@ -179,16 +172,3 @@ class DocumentChunk(BaseModel):
         default_factory=datetime.utcnow,
         description="Chunk creation timestamp"
     )
-
-    def to_mongo_dict(self) -> Dict[str, Any]:
-        """Convert to MongoDB document format."""
-        data = self.model_dump()
-        data["_id"] = self.chunk_id
-        return data
-
-    @classmethod
-    def from_mongo_dict(cls, data: Dict[str, Any]) -> "DocumentChunk":
-        """Create from MongoDB document."""
-        if "_id" in data:
-            data["chunk_id"] = data.pop("_id")
-        return cls(**data)

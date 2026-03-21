@@ -10,6 +10,8 @@ from typing import Optional, List, Dict, Any
 
 from pydantic import BaseModel, Field
 
+from shared_layer.model import MongoModel
+
 
 class BusinessStatus(str, Enum):
     """
@@ -85,7 +87,7 @@ class DataSources(BaseModel):
     documents: List[Dict[str, Any]] = Field(default_factory=list, description="Uploaded documents")
 
 
-class Business(BaseModel):
+class Business(MongoModel):
     """
     Core business entity.
     
@@ -93,6 +95,8 @@ class Business(BaseModel):
     It contains all the information needed for the AI assistant to
     answer customer queries.
     """
+
+    _mongo_id_field = "business_id"
     
     # Identity
     business_id: str = Field(..., description="Unique business identifier")
@@ -157,22 +161,6 @@ class Business(BaseModel):
     # Soft delete
     is_active: bool = Field(default=True, description="Soft delete flag")
     deleted_at: Optional[datetime] = Field(None, description="Deletion timestamp")
-
-    def to_mongo_dict(self) -> Dict[str, Any]:
-        """Convert to MongoDB document format."""
-        data = self.model_dump()
-        data["_id"] = self.business_id
-        return data
-
-    @classmethod
-    def from_mongo_dict(cls, data: Dict[str, Any]) -> "Business":
-        """Create from MongoDB document."""
-        if "_id" in data:
-            data["business_id"] = data.pop("_id")
-        # Handle data_sources as dict from MongoDB
-        if "data_sources" in data and isinstance(data["data_sources"], dict):
-            data["data_sources"] = DataSources(**data["data_sources"])
-        return cls(**data)
 
     def can_transition_to(self, new_status: BusinessStatus) -> bool:
         """

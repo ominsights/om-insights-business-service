@@ -9,7 +9,9 @@ from datetime import datetime
 from enum import Enum
 from typing import Optional, Dict, Any
 
-from pydantic import BaseModel, Field, EmailStr
+from pydantic import Field, EmailStr
+
+from shared_layer.model import MongoModel
 
 
 class UserRole(str, Enum):
@@ -28,7 +30,7 @@ class UserStatus(str, Enum):
     SUSPENDED = "suspended"                        # Account suspended
 
 
-class User(BaseModel):
+class User(MongoModel):
     """
     User account entity.
     
@@ -36,6 +38,8 @@ class User(BaseModel):
     - Own and manage a business (business_owner role)
     - Administer the platform (admin/super_admin role)
     """
+
+    _mongo_id_field = "user_id"
     
     # Identity
     user_id: str = Field(..., description="Unique user identifier")
@@ -92,19 +96,6 @@ class User(BaseModel):
         description="Additional metadata"
     )
 
-    def to_mongo_dict(self) -> Dict[str, Any]:
-        """Convert to MongoDB document format."""
-        data = self.model_dump()
-        data["_id"] = self.user_id
-        return data
-
-    @classmethod
-    def from_mongo_dict(cls, data: Dict[str, Any]) -> "User":
-        """Create from MongoDB document."""
-        if "_id" in data:
-            data["user_id"] = data.pop("_id")
-        return cls(**data)
-
     def is_admin(self) -> bool:
         """Check if user has admin privileges."""
         return self.role in [UserRole.ADMIN, UserRole.SUPER_ADMIN]
@@ -116,12 +107,14 @@ class User(BaseModel):
         return self.business_id == business_id
 
 
-class Session(BaseModel):
+class Session(MongoModel):
     """
     User session for refresh token management.
     
     Stores refresh tokens with device info for security.
     """
+
+    _mongo_id_field = "session_id"
     
     session_id: str = Field(..., description="Unique session identifier")
     user_id: str = Field(..., description="Associated user ID")
@@ -147,21 +140,7 @@ class Session(BaseModel):
         description="Last token refresh timestamp"
     )
 
-    def to_mongo_dict(self) -> Dict[str, Any]:
-        """Convert to MongoDB document format."""
-        data = self.model_dump()
-        data["_id"] = self.session_id
-        return data
-
-    @classmethod
-    def from_mongo_dict(cls, data: Dict[str, Any]) -> "Session":
-        """Create from MongoDB document."""
-        if "_id" in data:
-            data["session_id"] = data.pop("_id")
-        return cls(**data)
-
-
-class OTPCode(BaseModel):
+class OTPCode(MongoModel):
     """
     OTP code for verification.
     
@@ -188,14 +167,3 @@ class OTPCode(BaseModel):
     
     # Optional user association
     user_id: Optional[str] = Field(None, description="Associated user ID")
-
-    def to_mongo_dict(self) -> Dict[str, Any]:
-        """Convert to MongoDB document format."""
-        return self.model_dump()
-
-    @classmethod
-    def from_mongo_dict(cls, data: Dict[str, Any]) -> "OTPCode":
-        """Create from MongoDB document."""
-        if "_id" in data:
-            del data["_id"]
-        return cls(**data)

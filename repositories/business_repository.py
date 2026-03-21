@@ -37,7 +37,7 @@ class BusinessRepository:
 
     def _ensure_indexes(self) -> None:
         """Create necessary indexes."""
-        indexes = [{"keys": [("business_id", 1)], "unique": True}, {"keys": [("contact.whatsapp", 1)], "unique": False},
+        indexes = [{"keys": [("business_id", 1)], "unique": True}, {"keys": [("contact.phone", 1)], "unique": False},
             {"keys": [("status", 1)], "unique": False},
             {"keys": [("status", 1), ("created_at", -1)], "unique": False}, ]
         self._mongodb.ensure_collection_exists(self._collection, indexes)
@@ -84,17 +84,17 @@ class BusinessRepository:
             return Business.from_mongo_dict(doc)
         return None
 
-    def get_by_whatsapp(self, whatsapp_number: str) -> Optional[Business]:
+    def get_by_phone(self, phone: str) -> Optional[Business]:
         """
-        Get a business by WhatsApp number.
+        Get a business by phone number.
         
         Args:
-            whatsapp_number: WhatsApp number with country code
+            phone: Phone number with country code
             
         Returns:
             Business if found, None otherwise
         """
-        doc = self._mongodb.find_one(self._collection, {"contact.whatsapp": whatsapp_number, "is_active": True}, )
+        doc = self._mongodb.find_one(self._collection, {"contact.phone": phone, "is_active": True})
 
         if doc:
             return Business.from_mongo_dict(doc)
@@ -141,10 +141,6 @@ class BusinessRepository:
             updates["activated_at"] = activated_at
 
         return self.update(business_id, updates)
-
-    def mark_whatsapp_verified(self, business_id: str) -> Optional[Business]:
-        """Mark WhatsApp as verified for a business."""
-        return self.update(business_id, {"whatsapp_verified": True})
 
     def soft_delete(self, business_id: str) -> bool:
         """

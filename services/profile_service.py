@@ -147,7 +147,6 @@ class ProfileService:
             owner_name=business.owner_name,
             owner_email=business.owner_email,
             status=business.status,
-            whatsapp_verified=business.whatsapp_verified,
             tool_config=business.tool_config,
             plan=business.plan,
             created_at=business.created_at,
@@ -206,9 +205,8 @@ class ProfileService:
                 subdomain=doc["subdomain"],
                 city=doc["location"]["city"],
                 area=doc["location"]["area"],
-                whatsapp=doc["contact"]["whatsapp"],
+                phone=doc.get("contact", {}).get("phone", ""),
                 status=doc["status"],
-                whatsapp_verified=doc["whatsapp_verified"],
                 created_at=doc["created_at"],
             ))
         
@@ -236,12 +234,12 @@ class ProfileService:
         Lookup business by phone number.
         
         Args:
-            phone_number: WhatsApp number to search
+            phone_number: Phone number to search
             
         Returns:
             Business info if found, None otherwise
         """
-        business = self._business_repo.get_by_whatsapp(phone_number)
+        business = self._business_repo.get_by_phone(phone_number)
         
         if not business:
             return None
@@ -251,5 +249,4 @@ class ProfileService:
             "business_id": business.business_id,
             "business_name": business.business_name,
             "status": business.status,
-            "whatsapp_verified": business.whatsapp_verified,
         }

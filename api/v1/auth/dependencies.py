@@ -16,7 +16,6 @@ from fastapi import Depends, HTTPException, status, Header
 from config.settings import Settings, get_settings
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.logging import StructuredLogger
-from adapters.gupshup_adapter import GupshupAdapter
 from adapters.email_adapter import EmailAdapter
 from repositories.user_repository import UserRepository, SessionRepository, OTPRepository
 from services.auth_service import AuthService
@@ -32,7 +31,6 @@ class AuthContainer:
     def __init__(self, settings: Settings):
         self.settings = settings
         self._mongodb = None
-        self._gupshup = None
         self._user_repo = None
         self._session_repo = None
         self._otp_repo = None
@@ -46,12 +44,6 @@ class AuthContainer:
                 db_name=self.settings.mongodb_database,
             )
         return self._mongodb
-
-    @property
-    def gupshup(self) -> GupshupAdapter:
-        if self._gupshup is None:
-            self._gupshup = GupshupAdapter(self.settings)
-        return self._gupshup
 
     @property
     def email_adapter(self) -> EmailAdapter:
@@ -93,7 +85,6 @@ class AuthContainer:
                 user_repo=self.user_repo,
                 session_repo=self.session_repo,
                 otp_repo=self.otp_repo,
-                gupshup=self.gupshup,
                 email_adapter=self.email_adapter,
                 settings=self.settings,
             )

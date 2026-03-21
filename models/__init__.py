@@ -1,13 +1,10 @@
 """Data models for Business Service."""
 
 from .business import Business, BusinessStatus, Location, Contact, ToolConfig
-from .verification import OTPVerification, VerificationStatus
 from .user import User, UserRole, UserStatus, Session, OTPCode
 from .requests import (
     RegisterBusinessRequest,
     RegisterBusinessResponse,
-    VerifyOTPRequest,
-    VerifyOTPResponse,
     UpdateBusinessRequest,
     BusinessResponse,
     ChangeStatusRequest,
@@ -36,14 +33,9 @@ __all__ = [
     "UserStatus",
     "Session",
     "OTPCode",
-    # Verification models
-    "OTPVerification",
-    "VerificationStatus",
     # Request/Response models
     "RegisterBusinessRequest",
     "RegisterBusinessResponse",
-    "VerifyOTPRequest",
-    "VerifyOTPResponse",
     "UpdateBusinessRequest",
     "BusinessResponse",
     "ChangeStatusRequest",

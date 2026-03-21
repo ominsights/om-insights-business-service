@@ -4,7 +4,6 @@ User Business API Routes.
 Endpoints for business owners to manage their own business:
 - Register their business
 - View/update their business
-- Verify WhatsApp
 - View analytics
 
 Uses shared_layer for logging and exception handling.
@@ -15,13 +14,11 @@ sys.path.insert(0, '..')
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 
 from models.requests import (
     RegisterBusinessRequest,
     RegisterBusinessResponse,
-    VerifyOTPRequest,
-    VerifyOTPResponse,
     UpdateBusinessRequest,
     BusinessResponse,
     ToolConfigRequest,
@@ -29,7 +26,6 @@ from models.requests import (
     RegisterWithEnrichmentRequest,
 )
 from services.registration_service import RegistrationService
-from services.verification_service import VerificationService
 from services.profile_service import ProfileService
 from services.tool_service import ToolService
 from services.tool_request_service import (
@@ -40,7 +36,6 @@ from services.tool_request_service import (
 )
 from api.dependencies import (
     get_registration_service,
-    get_verification_service,
     get_profile_service,
     get_tool_service,
     get_tool_request_service,
@@ -165,7 +160,7 @@ async def register_business(
             error_message=str(e)[:200]
         )
         raise BusinessAlreadyExistsException(
-            whatsapp_number=request.whatsapp_number,
+            identifier=request.phone,
             existing_business_name=str(e).split(": ")[-1] if ": " in str(e) else "Unknown",
         )
 
@@ -247,84 +242,6 @@ async def update_my_business(
     )
     
     return profile
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# WHATSAPP VERIFICATION
-# ═══════════════════════════════════════════════════════════════════════════════
-
-@router.post(
-    "/me/verify-whatsapp",
-    summary="Initiate WhatsApp verification",
-    description="Send OTP to WhatsApp number for verification.",
-)
-@api_handler()
-async def verify_whatsapp(
-    whatsapp: str,
-    current_user: dict = Depends(get_current_user),
-    service: VerificationService = Depends(get_verification_service),
-):
-    """Initiate WhatsApp verification for user's business."""
-    business_id = current_user.get("business_id")
-    
-    if not business_id:
-        raise HTTPException(
-            status_code=404,
-            detail={
-                "code": "NO_BUSINESS",
-                "message": "You haven't registered a business yet"
-            }
-        )
-    
-    success, message = await service.resend_otp(business_id)
-    
-    if not success:
-        raise HTTPException(status_code=400, detail={"message": message})
-    
-    return {
-        "success": True,
-        "message": "OTP sent to WhatsApp number",
-        "data": {"expires_in": 600}
-    }
-
-
-@router.post(
-    "/me/verify-whatsapp-otp",
-    response_model=VerifyOTPResponse,
-    summary="Verify WhatsApp OTP",
-    description="Verify WhatsApp number with OTP.",
-)
-@api_handler()
-async def verify_whatsapp_otp(
-    request: VerifyOTPRequest,
-    current_user: dict = Depends(get_current_user),
-    service: VerificationService = Depends(get_verification_service),
-):
-    """Verify WhatsApp OTP for user's business."""
-    business_id = current_user.get("business_id")
-    
-    if not business_id:
-        raise HTTPException(
-            status_code=404,
-            detail={
-                "code": "NO_BUSINESS",
-                "message": "You haven't registered a business yet"
-            }
-        )
-    
-    # Override business_id from token
-    request.business_id = business_id
-    
-    response = await service.verify_otp(request)
-    
-    if not response.success:
-        logger.warning(
-            "WhatsApp OTP verification failed",
-            user_id=current_user["sub"],
-            business_id=business_id,
-        )
-    
-    return response
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -446,7 +363,6 @@ async def get_my_analytics(
             "daily_stats": [],
             "top_questions": [],
             "channel_breakdown": {
-                "whatsapp": 0,
                 "web": 0
             }
         }
@@ -1162,6 +1078,7 @@ def _get_default_tools(user_tier: str, domain: str) -> list:
 
 from fastapi import File, UploadFile
 from services.document_service import DocumentService
+from services.document_processing_trigger import trigger_document_processing
 
 
 @router.post(
@@ -1244,9 +1161,21 @@ async def upload_document(
             filename=filename
         )
         
+        # Trigger document processing (local: direct call, prod: SQS)
+        trigger_document_processing({
+            "document_id": result["document_id"],
+            "user_id": current_user.get("sub"),
+            "business_id": business_id,
+            "filename": filename,
+            "mime_type": file.content_type or "application/octet-stream",
+            "storage_key": f"documents/{business_id}/{result['document_id']}.{filename.rsplit('.', 1)[-1] if '.' in filename else 'bin'}",
+            "file_size": len(content),
+            "vertical": current_user.get("vertical", "legal"),
+        })
+        
         return {
             "success": True,
-            "message": "Document uploaded successfully",
+            "message": "Document uploaded successfully. Processing started.",
             "data": result
         }
         
@@ -1463,9 +1392,6 @@ async def dev_delete_my_business(
     container.mongodb.delete_one("businesses", {"business_id": business_id})
     
     # Delete related data
-    # Note: delete_many not available, so we use the db directly
-    container.mongodb.db["phone_mappings"].delete_many({"business_id": business_id})
-    container.mongodb.db["verifications"].delete_many({"business_id": business_id})
     container.mongodb.db["enrichments"].delete_many({"business_id": business_id})
     
     # Unlink business from user

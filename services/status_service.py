@@ -14,7 +14,6 @@ from typing import Optional
 from models.business import Business, BusinessStatus
 from models.requests import ChangeStatusRequest, ChangeStatusResponse
 from repositories.business_repository import BusinessRepository
-from repositories.phone_mapping_repository import PhoneMappingRepository
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("business-service")
@@ -25,19 +24,14 @@ class StatusService:
     Service for business status management.
     
     Handles status transitions following the lifecycle:
-    DRAFT → PENDING → VERIFIED → LIVE
-                ↓         ↓        ↓
-              SUSPENDED ←─────────┘
+    DRAFT → ACTIVE
+    ACTIVE → SUSPENDED
+    SUSPENDED → ACTIVE
     """
     
-    def __init__(
-        self,
-        business_repo: BusinessRepository,
-        phone_mapping_repo: PhoneMappingRepository,
-    ):
+    def __init__(self, business_repo: BusinessRepository):
         """Initialize with dependencies."""
         self._business_repo = business_repo
-        self._phone_mapping_repo = phone_mapping_repo
 
     def change_status(
         self,
@@ -72,15 +66,8 @@ class StatusService:
         
         # Handle special transitions
         activated_at = None
-        if request.new_status == BusinessStatus.LIVE:
+        if request.new_status == BusinessStatus.LIVE or request.new_status == BusinessStatus.ACTIVE:
             activated_at = datetime.utcnow()
-            
-            # Ensure phone mapping is active
-            self._phone_mapping_repo.activate_mapping(business.contact.whatsapp)
-        
-        elif request.new_status == BusinessStatus.SUSPENDED:
-            # Suspend phone mapping
-            self._phone_mapping_repo.suspend_mapping(business.contact.whatsapp)
         
         # Update status
         updated = self._business_repo.update_status(
@@ -114,9 +101,11 @@ class StatusService:
         """Get user-friendly message for status."""
         messages = {
             BusinessStatus.DRAFT: "Business is in draft mode. Complete registration to proceed.",
-            BusinessStatus.PENDING: "Business is pending review. Please complete your profile.",
-            BusinessStatus.VERIFIED: "Business is verified. Ready to go live!",
-            BusinessStatus.LIVE: "Business is live! Your AI assistant is now active.",
+            BusinessStatus.ACTIVE: "Business is active. All tools are available.",
             BusinessStatus.SUSPENDED: "Business is suspended. Contact support for assistance.",
+            # Legacy
+            BusinessStatus.PENDING: "Business is pending review.",
+            BusinessStatus.VERIFIED: "Business is verified. Ready to go live!",
+            BusinessStatus.LIVE: "Business is live!",
         }
         return messages.get(status, "Status updated.")

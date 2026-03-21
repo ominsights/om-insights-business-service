@@ -338,8 +338,6 @@ async def delete_business(
         container.mongodb.update_one("users", {"user_id": owner_user_id}, {"business_id": None})
     
     # Delete related data using db directly for delete_many
-    container.mongodb.db["phone_mappings"].delete_many({"business_id": business_id})
-    container.mongodb.db["verifications"].delete_many({"business_id": business_id})
     container.mongodb.db["enrichments"].delete_many({"business_id": business_id})
     
     logger.info(

@@ -17,6 +17,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
+        extra="ignore",
     )
 
     # Environment
@@ -31,21 +32,13 @@ class Settings(BaseSettings):
 
     # Collection Names - Business Domain
     businesses_collection: str = "businesses"
-    verifications_collection: str = "verifications"
-    phone_mapping_collection: str = "phone_mapping"
     
     # Collection Names - User/Auth Domain
     users_collection: str = "users"
     sessions_collection: str = "sessions"
     otp_codes_collection: str = "otp_codes"
 
-    # Gupshup Configuration (WhatsApp OTP)
-    gupshup_api_key: str
-    gupshup_app_name: str = "OmInsights"
-    gupshup_source_number: Optional[str] = None  # WhatsApp number registered with Gupshup
-    gupshup_base_url: str = "https://api.gupshup.io/wa/api/v1"
-
-    # OTP Configuration
+    # OTP Configuration (email OTP for auth)
     otp_length: int = 6
     otp_expiry_minutes: int = 10
     otp_max_attempts: int = 3

@@ -151,7 +151,7 @@ class OTPCode(MongoModel):
     otp_hash: str = Field(..., description="Hashed OTP code")
     purpose: str = Field(
         ...,
-        description="OTP purpose: phone_verification, password_reset, whatsapp_verification"
+        description="OTP purpose: phone_verification, password_reset, email_verification"
     )
     
     # Attempt tracking

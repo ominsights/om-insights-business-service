@@ -4,8 +4,13 @@ Live API Integration Tests.
 Tests against a RUNNING business-service instance with REAL MongoDB.
 No mocking - this simulates real-world API usage.
 
+Updated for simplified flow (Jan 2026):
+- No WhatsApp/Gupshup/OTP verification
+- Business goes ACTIVE immediately on registration
+- Phone field replaces whatsapp_number
+
 SETUP:
-1. Start the server: uvicorn app:app --port 8001
+1. Start the server: uvicorn app:app --port 8005
 2. Run tests: python tests/test_live_api.py
 
 Or run with pytest: pytest tests/test_live_api.py -v -s
@@ -20,7 +25,7 @@ import time
 from datetime import datetime
 
 # Configuration
-BASE_URL = os.environ.get("API_BASE_URL", "http://localhost:8001")
+BASE_URL = os.environ.get("API_BASE_URL", "http://localhost:8005")
 API_URL = f"{BASE_URL}/v1/business"
 
 
@@ -36,7 +41,7 @@ NEW_BUSINESS = {
     "category": "cafe",
     "city": "Hyderabad",
     "area": "Madhapur",
-    "whatsapp_number": TEST_PHONE,
+    "phone": TEST_PHONE,
     "owner_name": "Test Owner",
     "owner_email": "test@example.com",
 }
@@ -145,12 +150,12 @@ def test_get_tools():
 
 
 def test_registration_flow():
-    """Test complete registration flow with new business."""
-    print_header("REGISTRATION FLOW (New Business)")
+    """Test registration flow with new business (simplified - no OTP)."""
+    print_header("REGISTRATION FLOW (New Business - Simplified)")
     
     print(f"\n  Using phone: {TEST_PHONE}")
     
-    # Step 1: Register
+    # Step 1: Register — business goes ACTIVE immediately
     print("\n  [Step 1] Register new business...")
     r = requests.post(f"{API_URL}/register", json=NEW_BUSINESS)
     
@@ -159,8 +164,6 @@ def test_registration_flow():
         business_id = data["business_id"]
         print_result(True, f"Registered: {business_id}")
         print(f"      Status: {data['status']}")
-        print(f"      OTP sent to: {data['otp_sent_to']}")
-        print(f"      Next step: {data['next_step']}")
     elif r.status_code == 409:
         print_result(False, f"Phone already registered: {r.json()}")
         return None
@@ -188,28 +191,8 @@ def test_registration_flow():
     data = r.json()
     print_result(True, f"Updated address: {data['location']['address']}")
     
-    # Step 4: Try OTP verification (will fail - no real OTP)
-    print("\n  [Step 4] Attempt OTP verification...")
-    r = requests.post(f"{API_URL}/verify-otp", json={
-        "business_id": business_id,
-        "otp": "123456",
-    })
-    assert r.status_code == 200
-    data = r.json()
-    print_result(True, f"OTP response: success={data['success']}")
-    print(f"      Message: {data['message']}")
-    
-    # Step 5: Change status (draft → pending)
-    print("\n  [Step 5] Change status: draft → pending...")
-    r = requests.post(f"{API_URL}/{business_id}/status", json={
-        "new_status": "pending",
-    })
-    assert r.status_code == 200
-    data = r.json()
-    print_result(True, f"Status: {data['previous_status']} → {data['new_status']}")
-    
-    # Step 6: Get tools
-    print("\n  [Step 6] Get available tools...")
+    # Step 4: Get tools
+    print("\n  [Step 4] Get available tools...")
     r = requests.get(f"{API_URL}/{business_id}/tools")
     assert r.status_code == 200
     data = r.json()
@@ -217,8 +200,8 @@ def test_registration_flow():
     print_result(True, f"Tools: {len(tools)} available")
     print(f"      {', '.join(tools)}")
     
-    # Step 7: Disable a tool
-    print("\n  [Step 7] Disable wifi_info tool...")
+    # Step 5: Disable a tool
+    print("\n  [Step 5] Disable wifi_info tool...")
     r = requests.post(f"{API_URL}/{business_id}/tools", json={
         "enable_tools": [],
         "disable_tools": ["wifi_info"],
@@ -228,43 +211,6 @@ def test_registration_flow():
     print_result(True, f"Disabled tools: {data['disabled_tools']}")
     
     return business_id
-
-
-def test_status_transitions():
-    """Test status transitions on existing business."""
-    print_header("STATUS TRANSITIONS")
-    
-    # Use Chai Point which is in 'pending' status
-    business_id = "chai_point_blr_001"
-    
-    # Get current status
-    r = requests.get(f"{API_URL}/{business_id}")
-    if r.status_code != 200:
-        print_result(False, f"Business not found: {business_id}")
-        return
-    
-    current_status = r.json()["status"]
-    print(f"  Current status: {current_status}")
-    
-    # Try valid transition: pending → verified
-    if current_status == "pending":
-        r = requests.post(f"{API_URL}/{business_id}/status", json={
-            "new_status": "verified",
-        })
-        if r.status_code == 200:
-            data = r.json()
-            print_result(True, f"Transition: {data['previous_status']} → {data['new_status']}")
-        else:
-            print_result(False, f"Transition failed: {r.text}")
-    
-    # Try invalid transition: verified → draft (should fail)
-    r = requests.post(f"{API_URL}/{business_id}/status", json={
-        "new_status": "draft",
-    })
-    if r.status_code == 400:
-        print_result(True, "Invalid transition (verified → draft) rejected")
-    else:
-        print_result(False, f"Expected 400, got {r.status_code}")
 
 
 def test_cleanup(business_id):
@@ -318,7 +264,7 @@ def main():
     # Check server
     if not check_server():
         print("\n❌ ERROR: Server not running!")
-        print(f"   Start with: uvicorn app:app --port 8001")
+        print(f"   Start with: uvicorn app:app --port 8005")
         print(f"   Or set API_BASE_URL environment variable")
         return 1
     
@@ -330,7 +276,6 @@ def main():
         test_get_existing_businesses()
         test_get_tools()
         business_id = test_registration_flow()
-        test_status_transitions()
         test_cleanup(business_id)
         test_openapi()
         

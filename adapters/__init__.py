@@ -3,6 +3,6 @@
 Uses shared_layer for common functionality like MongoDB connections.
 """
 
-from .gupshup_adapter import GupshupAdapter
+from .email_adapter import EmailAdapter
 
-__all__ = ["GupshupAdapter"]
+__all__ = ["EmailAdapter"]

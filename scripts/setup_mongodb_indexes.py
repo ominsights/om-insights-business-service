@@ -50,7 +50,7 @@ async def setup_indexes():
     await businesses.create_index("subdomain")
     await businesses.create_index("status")
     await businesses.create_index([("status", 1), ("created_at", -1)])
-    await businesses.create_index("contact.whatsapp")
+    await businesses.create_index("contact.phone")
     print("   ✅ businesses indexes created")
     
     # =========================================================================
@@ -72,23 +72,6 @@ async def setup_indexes():
     await otp_codes.create_index([("phone", 1), ("purpose", 1)])
     await otp_codes.create_index("expires_at", expireAfterSeconds=0)
     print("   ✅ otp_codes indexes created (with TTL)")
-    
-    # =========================================================================
-    # VERIFICATIONS COLLECTION
-    # =========================================================================
-    print("\n📁 Setting up 'verifications' collection indexes...")
-    verifications = db["verifications"]
-    await verifications.create_index("business_id")
-    print("   ✅ verifications indexes created")
-    
-    # =========================================================================
-    # PHONE_MAPPING COLLECTION
-    # =========================================================================
-    print("\n📁 Setting up 'phone_mapping' collection indexes...")
-    phone_mapping = db["phone_mapping"]
-    await phone_mapping.create_index("business_id")
-    await phone_mapping.create_index("status")
-    print("   ✅ phone_mapping indexes created")
     
     # =========================================================================
     # TOOL_REQUESTS COLLECTION

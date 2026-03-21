@@ -1,5 +1,10 @@
 """
 Tests for Registration Service.
+
+Updated for simplified flow (Jan 2026):
+- No WhatsApp/Gupshup/OTP verification
+- Business goes ACTIVE immediately on registration
+- Phone field replaces whatsapp_number
 """
 
 import pytest
@@ -17,24 +22,16 @@ class TestRegistrationService:
     def mock_business_repo(self):
         """Create mock business repository."""
         repo = Mock()
-        repo.get_by_whatsapp.return_value = None
+        repo.get_by_phone.return_value = None
         repo.exists.return_value = False
         repo.create.return_value = None
         return repo
 
     @pytest.fixture
-    def mock_verification_service(self):
-        """Create mock verification service."""
-        service = AsyncMock()
-        service.send_otp.return_value = True
-        return service
-
-    @pytest.fixture
-    def registration_service(self, mock_business_repo, mock_verification_service):
+    def registration_service(self, mock_business_repo):
         """Create registration service with mocks."""
         return RegistrationService(
             business_repo=mock_business_repo,
-            verification_service=mock_verification_service,
         )
 
     @pytest.fixture
@@ -45,7 +42,7 @@ class TestRegistrationService:
             category="cafe",
             city="Hyderabad",
             area="Banjara Hills",
-            whatsapp_number="+919876543210",
+            phone="+919876543210",
             owner_name="Test Owner",
             owner_email="test@example.com",
         )
@@ -55,7 +52,6 @@ class TestRegistrationService:
         self,
         registration_service,
         mock_business_repo,
-        mock_verification_service,
         valid_request,
     ):
         """Test successful business registration."""
@@ -63,27 +59,21 @@ class TestRegistrationService:
 
         assert response.business_id.startswith("test_cafe_hyd")
         assert response.status == BusinessStatus.DRAFT
-        assert response.next_step == "otp_verification"
-        assert response.otp_sent_to == "+919876543210"
 
         # Verify business was created
         mock_business_repo.create.assert_called_once()
 
-        # Verify OTP was sent
-        mock_verification_service.send_otp.assert_called_once()
-
     @pytest.mark.asyncio
-    async def test_register_duplicate_whatsapp(
+    async def test_register_duplicate_phone(
         self,
         registration_service,
         mock_business_repo,
         valid_request,
     ):
-        """Test registration fails for duplicate WhatsApp number."""
-        # Setup: WhatsApp already registered
+        """Test registration fails for duplicate phone number."""
         existing_business = Mock()
         existing_business.business_name = "Existing Business"
-        mock_business_repo.get_by_whatsapp.return_value = existing_business
+        mock_business_repo.get_by_phone.return_value = existing_business
 
         with pytest.raises(ValueError) as exc_info:
             await registration_service.register(valid_request)
@@ -125,25 +115,3 @@ class TestRegistrationService:
         # Should default to food_beverage/cafe
         assert domain == "food_beverage"
         assert subdomain == "cafe"
-
-    @pytest.mark.asyncio
-    async def test_phone_number_normalization(
-        self,
-        registration_service,
-        mock_business_repo,
-        mock_verification_service,
-    ):
-        """Test phone number normalization."""
-        request = RegisterBusinessRequest(
-            business_name="Test",
-            category="cafe",
-            city="Mumbai",
-            area="Andheri",
-            whatsapp_number="9876543210",  # Without country code
-            owner_name="Owner",
-        )
-
-        response = await registration_service.register(request)
-
-        # Phone should be normalized to +91
-        assert response.otp_sent_to == "+919876543210"

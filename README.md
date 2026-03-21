@@ -14,7 +14,6 @@ The Business Service is the **single source of truth** for all business data and
 - User authentication (JWT)
 - Business registration and lifecycle
 - AI-powered business enrichment
-- WhatsApp OTP verification
 - Tool configuration per business
 - Admin operations
 
@@ -41,7 +40,7 @@ The Business Service is the **single source of truth** for all business data and
 |---------|-------------|
 | Registration | Email + phone + password, creates user account |
 | Login | Returns JWT access token (24h) + refresh token (7d) |
-| OTP Verification | 6-digit code sent via WhatsApp (Gupshup) |
+| OTP Verification | 6-digit code sent via email for verification |
 | Token Refresh | Exchange refresh token for new access token |
 | Password Change | Invalidates all sessions on change |
 | Role-Based Access | `business_owner`, `admin`, `super_admin` |
@@ -62,7 +61,7 @@ The Business Service is the **single source of truth** for all business data and
 | `enriching` | AI is crawling website + Google Business |
 | `pending_review` | AI data ready, user reviews and edits |
 | `verified` | User approved the data |
-| `live` | WhatsApp assistant is active |
+| `live` | Assistant is active |
 | `suspended` | Admin disabled the business |
 
 **Code Location:** `services/registration_service.py`, `services/status_service.py`
@@ -92,17 +91,7 @@ When a business registers with a website URL, we automatically:
 - `document_parser.py` - PDF/image extraction (PyMuPDF)
 - `ai_enricher.py` - OpenAI content generation
 
-### 4. WhatsApp OTP Verification
-
-Two verification flows:
-1. **User phone verification** - Verify owner's phone during registration
-2. **Business WhatsApp verification** - Verify the business WhatsApp number
-
-Uses **Gupshup API** to send OTP messages.
-
-**Code Location:** `services/verification_service.py`, `adapters/gupshup_adapter.py`
-
-### 5. Tool Configuration
+### 4. Tool Configuration
 
 Each business can customize which AI tools are enabled:
 
@@ -120,7 +109,7 @@ Enabled = Universal + Domain + Subdomain + custom_tools - disabled_tools
 
 **Code Location:** `services/tool_service.py`
 
-### 6. Admin Operations
+### 5. Admin Operations
 
 | Operation | Description |
 |-----------|-------------|
@@ -160,8 +149,6 @@ Enabled = Universal + Domain + Subdomain + custom_tools - disabled_tools
 | POST | `/me/go-live` | Yes | Activate business |
 | POST | `/me/enrichment/retry` | Yes | Retry failed enrichment |
 | POST | `/me/documents` | Yes | Upload documents |
-| POST | `/me/verify-whatsapp` | Yes | Start WhatsApp verification |
-| POST | `/me/verify-whatsapp-otp` | Yes | Verify WhatsApp OTP |
 | GET | `/me/tools` | Yes | Get tool config |
 | POST | `/me/tools` | Yes | Update tool config |
 | GET | `/me/analytics` | Yes | Get analytics |
@@ -217,7 +204,6 @@ Enabled = Universal + Domain + Subdomain + custom_tools - disabled_tools
   },
   
   "contact": {
-    "whatsapp": "+919876543210",
     "phone": "+919876543210",
     "email": "hello@drunkenmonkey.in"
   },
@@ -271,9 +257,9 @@ Enabled = Universal + Domain + Subdomain + custom_tools - disabled_tools
 **otp_codes**
 ```javascript
 {
-  "phone": "+919876543210",
+  "email": "owner@example.com",
   "otp_hash": "$2b$12$...",
-  "purpose": "phone_verification",
+  "purpose": "email_verification",
   "attempts": 0,
   "expires_at": ISODate
 }
@@ -307,13 +293,11 @@ om-insights-business-service/
 │   ├── business.py             # Business entity
 │   ├── user.py                 # User, Session, OTP
 │   ├── auth.py                 # Auth request/response
-│   ├── requests.py             # Business requests
-│   └── verification.py         # OTP models
+│   └── requests.py             # Business requests
 │
 ├── services/
 │   ├── auth_service.py         # JWT, password, sessions
 │   ├── registration_service.py # Business registration
-│   ├── verification_service.py # OTP logic
 │   ├── profile_service.py      # Profile CRUD
 │   ├── status_service.py       # Status transitions
 │   ├── tool_service.py         # Tool configuration
@@ -321,12 +305,9 @@ om-insights-business-service/
 │
 ├── repositories/
 │   ├── user_repository.py      # User database ops
-│   ├── business_repository.py  # Business database ops
-│   ├── verification_repository.py
-│   └── phone_mapping_repository.py
+│   └── business_repository.py  # Business database ops
 │
 ├── adapters/
-│   ├── gupshup_adapter.py      # WhatsApp OTP
 │   └── email_adapter.py        # Email notifications
 │
 ├── enrichment/                 # AI Enrichment Module
@@ -365,11 +346,6 @@ JWT_ALGORITHM=HS256
 ACCESS_TOKEN_EXPIRE_MINUTES=1440
 REFRESH_TOKEN_EXPIRE_DAYS=7
 
-# Gupshup (WhatsApp)
-GUPSHUP_API_KEY=xxx
-GUPSHUP_APP_NAME=OmInsights
-GUPSHUP_SOURCE_NUMBER=+91xxx
-
 # OpenAI (Enrichment)
 OPENAI_API_KEY=sk-xxx
 OPENAI_MODEL=gpt-4o-mini
@@ -402,7 +378,6 @@ uvicorn app:app --host 0.0.0.0 --port 8005 --reload
 | **Admin Portal** | Calls this service for all operations |
 | **Context Engine** | Reads business data from here |
 | **MCP Server** | Reads tool config from here |
-| **Channel Gateway** | Reads phone mapping from here |
 
 ---
 

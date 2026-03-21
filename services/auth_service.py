@@ -24,7 +24,6 @@ from models.auth import (
     UpdateProfileRequest,
 )
 from repositories.user_repository import UserRepository, SessionRepository, OTPRepository
-from adapters.gupshup_adapter import GupshupAdapter
 from adapters.email_adapter import EmailAdapter
 from config.settings import Settings
 from shared_layer.logging import StructuredLogger
@@ -49,14 +48,12 @@ class AuthService:
         user_repo: UserRepository,
         session_repo: SessionRepository,
         otp_repo: OTPRepository,
-        gupshup: GupshupAdapter,
         email_adapter: EmailAdapter,
         settings: Settings,
     ):
         self._user_repo = user_repo
         self._session_repo = session_repo
         self._otp_repo = otp_repo
-        self._gupshup = gupshup
         self._email_adapter = email_adapter
         self._settings = settings
         
@@ -121,24 +118,15 @@ class AuthService:
         
         self._user_repo.create(user)
         
-        # Try to send OTP to both email and phone
-        # User can verify with either one
+        # Send OTP to email for verification
         otp_sent = False
         try:
-            # Send OTP to email (primary)
             await self._send_otp_email(request.email, request.name, "email_verification", user_id)
             otp_sent = True
         except Exception as e:
             logger.warning("Email OTP send failed", user_id=user_id, error=str(e))
         
-        try:
-            # Send OTP to phone (secondary)
-            await self._send_otp_phone(request.phone, "phone_verification", user_id)
-            otp_sent = True
-        except Exception as e:
-            logger.warning("Phone OTP send failed", user_id=user_id, error=str(e))
-        
-        # If both failed, rollback
+        # If email OTP failed, rollback
         if not otp_sent:
             logger.error("Both OTP channels failed, rolling back user creation", user_id=user_id)
             self._user_repo.delete(user_id)
@@ -158,7 +146,7 @@ class AuthService:
         
         return {
             "success": True,
-            "message": "Registration successful. Please verify your phone.",
+            "message": "Registration successful. Please verify your email.",
             "data": {
                 "user": self._to_user_response(user),
                 "access_token": access_token,
@@ -329,24 +317,15 @@ class AuthService:
 
     async def verify_otp(
         self,
-        phone: str,
+        email: str,
         otp: str,
-        email: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Verify OTP and activate user account.
-        
-        Can verify via phone OR email - whichever the user provides.
+        Verify email OTP and activate user account.
         """
-        # Determine which channel to verify
-        if email:
-            identifier = email.lower()
-            purpose = "email_verification"
-            user = self._user_repo.get_by_email(email)
-        else:
-            identifier = phone
-            purpose = "phone_verification"
-            user = self._user_repo.get_by_phone(phone)
+        identifier = email.lower()
+        purpose = "email_verification"
+        user = self._user_repo.get_by_email(email)
         
         otp_record = self._otp_repo.get_latest(identifier, purpose)
         
@@ -386,7 +365,7 @@ class AuthService:
         # Verify user
         if user:
             self._user_repo.verify_user(user.user_id)
-            logger.info("User verified", user_id=user.user_id, channel="email" if email else "phone")
+            logger.info("User verified", user_id=user.user_id, channel="email")
         
         return {
             "success": True,
@@ -402,27 +381,16 @@ class AuthService:
 
     async def resend_otp(
         self,
-        phone: str,
-        purpose: str = "phone_verification",
-        email: Optional[str] = None,
-        channel: str = "phone",  # "phone" or "email"
+        email: str,
     ) -> Dict[str, Any]:
         """
-        Resend OTP with rate limiting.
+        Resend email OTP with rate limiting.
         
         Args:
-            phone: Phone number (required for phone channel)
-            purpose: OTP purpose
-            email: Email address (required for email channel)
-            channel: "phone" or "email"
+            email: Email address to send OTP to
         """
-        # Determine identifier based on channel
-        if channel == "email" and email:
-            identifier = email.lower()
-            otp_purpose = "email_verification"
-        else:
-            identifier = phone
-            otp_purpose = "phone_verification"
+        identifier = email.lower()
+        otp_purpose = "email_verification"
         
         # Check rate limit (max 3 per hour)
         recent_count = self._otp_repo.count_recent(identifier, otp_purpose, minutes=60)
@@ -436,25 +404,17 @@ class AuthService:
             }
         
         # Get user for tracking
-        if channel == "email" and email:
-            user = self._user_repo.get_by_email(email)
-        else:
-            user = self._user_repo.get_by_phone(phone)
-        
+        user = self._user_repo.get_by_email(email)
         user_id = user.user_id if user else None
         user_name = user.name if user else "User"
         
-        # Send new OTP based on channel
-        if channel == "email" and email:
-            await self._send_otp_email(email, user_name, otp_purpose, user_id)
-        else:
-            await self._send_otp_phone(phone, otp_purpose, user_id)
+        await self._send_otp_email(email, user_name, otp_purpose, user_id)
         
         return {
             "success": True,
-            "message": f"OTP sent to {channel} successfully",
+            "message": "OTP sent to email successfully",
             "data": {
-                "channel": channel,
+                "channel": "email",
                 "expires_in": 600,
                 "resend_available_in": 60
             }
@@ -725,39 +685,6 @@ class AuthService:
         await self._email_adapter.send_otp(email, otp, user_name)
         
         logger.info("Email OTP sent", email=email[:3] + "***", purpose=purpose)
-        
-        return otp
-
-    async def _send_otp_phone(
-        self,
-        phone: str,
-        purpose: str,
-        user_id: Optional[str] = None,
-    ) -> str:
-        """Generate and send OTP via WhatsApp."""
-        # Generate 6-digit OTP
-        otp = ''.join([str(secrets.randbelow(10)) for _ in range(6)])
-        
-        # Hash for storage
-        otp_hash = bcrypt.hashpw(
-            otp.encode('utf-8'),
-            bcrypt.gensalt()
-        ).decode('utf-8')
-        
-        # Store OTP
-        otp_record = OTPCode(
-            phone=phone,
-            otp_hash=otp_hash,
-            purpose=purpose,
-            expires_at=datetime.utcnow() + timedelta(minutes=10),
-            user_id=user_id,
-        )
-        self._otp_repo.create(otp_record)
-        
-        # Send via WhatsApp
-        await self._gupshup.send_otp(phone, otp, "OmInsights")
-        
-        logger.info("Phone OTP sent", phone=phone[-4:], purpose=purpose)
         
         return otp
 

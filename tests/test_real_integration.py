@@ -4,6 +4,11 @@ Real Integration Tests for Business Service APIs.
 Tests against actual MongoDB with Drunken Monkey test data.
 Creates a test database/collections and cleans up after tests.
 
+Updated for simplified flow (Jan 2026):
+- No WhatsApp/Gupshup/OTP verification
+- Business goes ACTIVE immediately on registration
+- Phone field replaces whatsapp_number
+
 Run with: pytest tests/test_real_integration.py -v -s
 
 Environment:
@@ -24,10 +29,6 @@ from typing import Optional
 os.environ['MONGODB_URI'] = 'mongodb+srv://ominsights1:xIbYfjmt4lvQebmP@ominsightscluster1.x9cy7ib.mongodb.net/'
 os.environ['MONGODB_DATABASE'] = 'test_business_service'
 os.environ['BUSINESSES_COLLECTION'] = 'test_businesses'
-os.environ['VERIFICATIONS_COLLECTION'] = 'test_verifications'
-os.environ['PHONE_MAPPING_COLLECTION'] = 'test_phone_mapping'
-os.environ['GUPSHUP_API_KEY'] = 'test_key_not_real'
-os.environ['GUPSHUP_APP_NAME'] = 'TestApp'
 os.environ['ENVIRONMENT'] = 'test'
 os.environ['LOG_LEVEL'] = 'WARNING'
 
@@ -44,7 +45,7 @@ DRUNKEN_MONKEY = {
     "category": "cafe",
     "city": "Hyderabad",
     "area": "Jubilee Hills",
-    "whatsapp_number": "+919876500001",
+    "phone": "+919876500001",
     "owner_name": "Rahul Sharma",
     "owner_email": "rahul@drunkenmonkey.in",
     "website_url": "https://drunkenmonkey.in",
@@ -55,7 +56,7 @@ APOLLO_CLINIC = {
     "category": "clinic",
     "city": "Hyderabad",
     "area": "Banjara Hills",
-    "whatsapp_number": "+919876500002",
+    "phone": "+919876500002",
     "owner_name": "Dr. Priya Patel",
     "owner_email": "priya@apolloclinic.in",
 }
@@ -65,7 +66,7 @@ URBAN_SALON = {
     "category": "salon",
     "city": "Mumbai",
     "area": "Bandra West",
-    "whatsapp_number": "+919876500003",
+    "phone": "+919876500003",
     "owner_name": "Amit Kumar",
 }
 
@@ -89,38 +90,21 @@ _test_state = {
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @pytest.fixture(scope="module")
-def mock_gupshup():
-    """Mock Gupshup to avoid real WhatsApp API calls."""
-    mock = AsyncMock()
-    mock.send_otp.return_value = True
-    mock.send_welcome_message.return_value = True
-    return mock
-
-
-@pytest.fixture(scope="module")
-def client(mock_gupshup):
+def client():
     """
-    Create test client with real MongoDB but mocked Gupshup.
+    Create test client with real MongoDB.
     
     Uses module scope to reuse connection across tests.
     """
-    # Clear any cached settings/containers
     from config.settings import get_settings
     get_settings.cache_clear()
     
     from api.dependencies import get_container
     get_container.cache_clear()
     
-    # Patch only Gupshup (keep real MongoDB)
-    with patch('adapters.gupshup_adapter.httpx.AsyncClient'):
-        from app import app
-        from api.dependencies import get_container
-        
-        # Get container and inject mock gupshup
-        container = get_container()
-        container._gupshup = mock_gupshup
-        
-        yield TestClient(app)
+    from app import app
+    
+    yield TestClient(app)
 
 
 @pytest.fixture(scope="module")
@@ -137,14 +121,8 @@ def setup_and_cleanup(mongodb):
     print("SETTING UP TEST DATABASE")
     print("="*60)
     
-    # Collections to clean
-    collections = [
-        'test_businesses',
-        'test_verifications', 
-        'test_phone_mapping',
-    ]
+    collections = ['test_businesses']
     
-    # Clean before tests
     for coll in collections:
         try:
             mongodb.db[coll].delete_many({})
@@ -156,7 +134,6 @@ def setup_and_cleanup(mongodb):
     
     yield
     
-    # Clean after tests
     print("\n" + "="*60)
     print("CLEANING UP TEST DATABASE")
     print("="*60)
@@ -207,27 +184,23 @@ class TestHealthEndpoints:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# REGISTRATION TESTS
+# REGISTRATION TESTS (Simplified - No OTP)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class TestRegistration:
-    """Test business registration endpoints."""
+    """Test business registration endpoints (simplified flow)."""
     
     def test_register_drunken_monkey(self, client):
         """Test registering Drunken Monkey Cafe."""
         r = client.post("/v1/business/register", json=DRUNKEN_MONKEY)
         
-        assert r.status_code == 201  # Created
+        assert r.status_code == 201
         data = r.json()
         
         assert "drunken_monkey" in data["business_id"]
         assert data["status"] == "draft"
-        assert data["next_step"] == "otp_verification"
-        assert data["otp_sent_to"] == "+919876500001"
         
         print(f"✓ Registered: {data['business_id']}")
-        
-        # Store for later tests
         _test_state["drunken_monkey_id"] = data["business_id"]
     
     def test_register_apollo_clinic(self, client):
@@ -272,77 +245,22 @@ class TestRegistration:
             "category": "cafe",
             "city": "Delhi",
             "area": "Connaught Place",
-            "whatsapp_number": "9876500004",  # Without +91
+            "phone": "9876500004",  # Without +91
             "owner_name": "Test Owner",
         })
         
         assert r.status_code == 201
-        assert r.json()["otp_sent_to"] == "+919876500004"
         print("✓ Phone normalization works")
     
     def test_register_invalid_phone_rejected(self, client):
         """Test invalid phone number is rejected."""
         r = client.post("/v1/business/register", json={
             **DRUNKEN_MONKEY,
-            "whatsapp_number": "123",
+            "phone": "123",
         })
         
         assert r.status_code == 422
         print("✓ Invalid phone rejected")
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# OTP VERIFICATION TESTS
-# ═══════════════════════════════════════════════════════════════════════════════
-
-class TestOTPVerification:
-    """Test OTP verification endpoints."""
-    
-    def test_verify_otp_wrong_code(self, client):
-        """Test OTP verification with wrong code."""
-        business_id = _test_state.get('drunken_monkey_id') or 'drunken_monkey_hyd_001'
-        
-        r = client.post("/v1/business/verify-otp", json={
-            "business_id": business_id,
-            "otp": "000000",  # Wrong OTP
-        })
-        
-        assert r.status_code == 200
-        data = r.json()
-        assert data["success"] is False
-        print(f"✓ Wrong OTP rejected: {data['message'][:40]}...")
-    
-    def test_verify_otp_nonexistent_business(self, client):
-        """Test OTP verification for non-existent business."""
-        r = client.post("/v1/business/verify-otp", json={
-            "business_id": "nonexistent_business_xyz",
-            "otp": "123456",
-        })
-        
-        assert r.status_code == 200
-        data = r.json()
-        assert data["success"] is False
-        assert "no pending" in data["message"].lower()
-        print("✓ Non-existent business handled")
-    
-    def test_resend_otp(self, client):
-        """Test resend OTP endpoint."""
-        business_id = _test_state.get('drunken_monkey_id') or 'drunken_monkey_hyd_001'
-        
-        r = client.post(f"/v1/business/{business_id}/resend-otp")
-        
-        # Should succeed (business exists, not yet verified)
-        # Note: Returns 200 with success=true or 400 with error
-        assert r.status_code in [200, 400]
-        print(f"✓ Resend OTP endpoint works (status: {r.status_code})")
-    
-    def test_resend_otp_not_found(self, client):
-        """Test resend OTP for non-existent business."""
-        r = client.post("/v1/business/nonexistent_xyz/resend-otp")
-        
-        # Returns 400 with "Business not found" message
-        assert r.status_code == 400
-        print("✓ Resend OTP returns 400 for non-existent")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -410,57 +328,23 @@ class TestProfileManagement:
 class TestStatusManagement:
     """Test business status transitions."""
     
-    def test_change_status_draft_to_pending(self, client):
-        """Test changing status from draft to pending."""
+    def test_change_status_draft_to_active(self, client):
+        """Test changing status from draft to active (simplified flow)."""
         business_id = _test_state.get('drunken_monkey_id')
         if not business_id:
             pytest.skip("No business_id from registration test")
         
         r = client.post(f"/v1/business/{business_id}/status", json={
-            "new_status": "pending",
+            "new_status": "active",
         })
         
         assert r.status_code == 200
         data = r.json()
         
         assert data["previous_status"] == "draft"
-        assert data["new_status"] == "pending"
+        assert data["new_status"] == "active"
         
         print(f"✓ Status changed: {data['previous_status']} → {data['new_status']}")
-    
-    def test_change_status_pending_to_verified(self, client):
-        """Test changing status from pending to verified."""
-        business_id = _test_state.get('drunken_monkey_id')
-        if not business_id:
-            pytest.skip("No business_id from registration test")
-        
-        r = client.post(f"/v1/business/{business_id}/status", json={
-            "new_status": "verified",
-        })
-        
-        assert r.status_code == 200
-        data = r.json()
-        
-        assert data["new_status"] == "verified"
-        print(f"✓ Status changed to verified")
-    
-    def test_change_status_verified_to_live(self, client):
-        """Test changing status from verified to live."""
-        business_id = _test_state.get('drunken_monkey_id')
-        if not business_id:
-            pytest.skip("No business_id from registration test")
-        
-        r = client.post(f"/v1/business/{business_id}/status", json={
-            "new_status": "live",
-        })
-        
-        assert r.status_code == 200
-        data = r.json()
-        
-        assert data["new_status"] == "live"
-        assert "live" in data["message"].lower()
-        
-        print(f"✓ Business is now LIVE! 🎉")
     
     def test_change_status_invalid_transition(self, client):
         """Test invalid status transition is rejected."""
@@ -509,7 +393,6 @@ class TestToolConfiguration:
         assert data["subdomain"] == "cafe"
         assert len(data["available_tools"]) > 0
         
-        # Check for expected tools
         tool_names = [t["name"] for t in data["available_tools"]]
         assert "get_business_info" in tool_names  # Universal
         assert "search_menu" in tool_names  # Domain: food_beverage
@@ -634,7 +517,6 @@ class TestOpenAPI:
         
         assert schema["info"]["title"] == "OmInsights Business Service"
         assert "/v1/business/register" in schema["paths"]
-        assert "/v1/business/verify-otp" in schema["paths"]
         
         print(f"✓ OpenAPI schema has {len(schema['paths'])} paths")
     
@@ -659,15 +541,10 @@ class TestSummary:
         print("TEST SUMMARY")
         print("="*60)
         
-        # Count documents in test collections
         businesses = mongodb.db['test_businesses'].count_documents({})
-        verifications = mongodb.db['test_verifications'].count_documents({})
-        phone_mappings = mongodb.db['test_phone_mapping'].count_documents({})
         
         print(f"\nDatabase: test_business_service")
         print(f"  - test_businesses: {businesses} documents")
-        print(f"  - test_verifications: {verifications} documents")
-        print(f"  - test_phone_mapping: {phone_mappings} documents")
         
         print("\n✅ All integration tests completed!")
         print("="*60 + "\n")

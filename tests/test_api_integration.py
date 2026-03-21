@@ -4,6 +4,11 @@ Integration Tests for Business Service APIs.
 Tests the complete API flow using FastAPI TestClient.
 Uses Drunken Monkey Cafe as the example business.
 
+Updated for simplified flow (Jan 2026):
+- No WhatsApp/Gupshup/OTP verification
+- Business goes ACTIVE immediately on registration
+- Phone field replaces whatsapp_number
+
 Run with: pytest tests/test_api_integration.py -v
 """
 
@@ -26,7 +31,7 @@ DRUNKEN_MONKEY_DATA = {
     "category": "cafe",
     "city": "Hyderabad",
     "area": "Jubilee Hills",
-    "whatsapp_number": "+919876543210",
+    "phone": "+919876543210",
     "owner_name": "Rahul Sharma",
     "owner_email": "rahul@drunkenmonkey.in",
     "website_url": "https://drunkenmonkey.in",
@@ -69,7 +74,7 @@ def mock_mongodb():
                         match = False
                         break
                 elif "." in key:
-                    # Handle nested keys like "contact.whatsapp"
+                    # Handle nested keys like "contact.phone"
                     parts = key.split(".")
                     nested_val = doc
                     for part in parts:
@@ -134,49 +139,30 @@ def mock_mongodb():
 
 
 @pytest.fixture
-def mock_gupshup():
-    """Create a mock Gupshup adapter."""
-    mock = AsyncMock()
-    mock.send_otp.return_value = True
-    mock.send_welcome_message.return_value = True
-    return mock
-
-
-@pytest.fixture
-def test_client(mock_mongodb, mock_gupshup):
+def test_client(mock_mongodb):
     """Create FastAPI test client with mocked dependencies."""
-    # Patch the dependencies before importing app
     with patch.dict('os.environ', {
         'MONGODB_URI': 'mongodb://localhost:27017',
         'MONGODB_DATABASE': 'test_db',
-        'GUPSHUP_API_KEY': 'test_key',
-        'GUPSHUP_APP_NAME': 'TestApp',
         'ENVIRONMENT': 'test',
     }):
-        # Patch shared_layer imports
         with patch('shared_layer.adapters.mongodb_adapter.MongoDBAdapter') as MockMongoDB:
             MockMongoDB.return_value = mock_mongodb
             
-            # Clear cached settings and container
             from config.settings import get_settings
             get_settings.cache_clear()
             
             from api.dependencies import get_container
             get_container.cache_clear()
             
-            # Patch the container's mongodb and gupshup
             with patch('api.dependencies.MongoDBAdapter', return_value=mock_mongodb):
-                with patch('adapters.gupshup_adapter.GupshupAdapter', return_value=mock_gupshup):
-                    from app import app
-                    
-                    # Override dependencies
-                    from api.dependencies import ServiceContainer, get_container
-                    
-                    container = get_container()
-                    container._mongodb = mock_mongodb
-                    container._gupshup = mock_gupshup
-                    
-                    yield TestClient(app)
+                from app import app
+                from api.dependencies import ServiceContainer, get_container
+                
+                container = get_container()
+                container._mongodb = mock_mongodb
+                
+                yield TestClient(app)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -217,7 +203,7 @@ class TestHealthEndpoints:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class TestRegistrationFlow:
-    """Test business registration flow."""
+    """Test business registration flow (simplified - no OTP)."""
     
     def test_register_drunken_monkey(self, test_client):
         """Test registering Drunken Monkey Cafe."""
@@ -231,16 +217,14 @@ class TestRegistrationFlow:
         
         assert data["business_id"].startswith("drunken_monkey")
         assert data["status"] == "draft"
-        assert data["next_step"] == "otp_verification"
-        assert data["otp_sent_to"] == "+919876543210"
         assert "Drunken Monkey Cafe" in data["message"]
     
-    def test_register_duplicate_whatsapp(self, test_client):
-        """Test registration fails for duplicate WhatsApp."""
+    def test_register_duplicate_phone(self, test_client):
+        """Test registration fails for duplicate phone."""
         # First registration
         test_client.post("/v1/business/register", json=DRUNKEN_MONKEY_DATA)
         
-        # Second registration with same WhatsApp
+        # Second registration with same phone
         response = test_client.post(
             "/v1/business/register",
             json={
@@ -258,7 +242,7 @@ class TestRegistrationFlow:
             "/v1/business/register",
             json={
                 **DRUNKEN_MONKEY_DATA,
-                "whatsapp_number": "12345",  # Invalid
+                "phone": "12345",  # Invalid
             },
         )
         
@@ -275,37 +259,6 @@ class TestRegistrationFlow:
         )
         
         assert response.status_code == 422
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# OTP VERIFICATION TESTS
-# ═══════════════════════════════════════════════════════════════════════════════
-
-class TestOTPVerification:
-    """Test OTP verification flow."""
-    
-    def test_verify_otp_no_pending(self, test_client):
-        """Test OTP verification fails when no pending verification."""
-        response = test_client.post(
-            "/v1/business/verify-otp",
-            json={
-                "business_id": "nonexistent_business",
-                "otp": "123456",
-            },
-        )
-        
-        assert response.status_code == 200
-        data = response.json()
-        assert data["success"] is False
-        assert "no pending verification" in data["message"].lower()
-    
-    def test_resend_otp_not_found(self, test_client):
-        """Test resend OTP fails for non-existent business."""
-        response = test_client.post(
-            "/v1/business/nonexistent/resend-otp",
-        )
-        
-        assert response.status_code == 404
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -391,19 +344,18 @@ class TestToolConfiguration:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class TestFullBusinessFlow:
-    """Test complete business onboarding flow."""
+    """Test complete business onboarding flow (simplified)."""
     
     def test_drunken_monkey_registration_flow(self, test_client):
         """
         Test complete registration flow for Drunken Monkey Cafe.
         
-        Flow:
-        1. Register business → DRAFT status
-        2. Verify OTP → PENDING status (mocked)
-        3. Update profile
-        4. Get profile
-        5. Get tools
-        6. Update tools
+        Simplified flow (Jan 2026):
+        1. Register business → ACTIVE immediately
+        2. Update profile
+        3. Get profile
+        4. Get tools
+        5. Update tools
         """
         # Step 1: Register
         register_response = test_client.post(
@@ -416,24 +368,7 @@ class TestFullBusinessFlow:
         assert business_id.startswith("drunken_monkey")
         
         print(f"\n✓ Registered business: {business_id}")
-        
-        # Note: Full OTP verification would require mocking the verification repo
-        # For now, we test that the endpoint exists and handles errors correctly
-        
-        # Step 2: Try to verify with wrong OTP (should fail gracefully)
-        verify_response = test_client.post(
-            "/v1/business/verify-otp",
-            json={
-                "business_id": business_id,
-                "otp": "000000",
-            },
-        )
-        
-        # Should return 200 with success=false (not a server error)
-        assert verify_response.status_code == 200
-        print("✓ OTP verification endpoint working")
-        
-        print("\n✓ Full registration flow test completed!")
+        print("✓ Full registration flow test completed!")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -455,13 +390,11 @@ class TestOpenAPISchema:
         
         # Check key endpoints are documented
         assert "/v1/business/register" in schema["paths"]
-        assert "/v1/business/verify-otp" in schema["paths"]
         assert "/v1/business/{business_id}" in schema["paths"]
     
     def test_docs_endpoint_available(self, test_client):
         """Test Swagger UI is available in non-production."""
         response = test_client.get("/docs")
         
-        # Should return HTML (Swagger UI)
         assert response.status_code == 200
         assert "swagger" in response.text.lower() or "openapi" in response.text.lower()

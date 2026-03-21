@@ -31,13 +31,13 @@ class BusinessNotFoundException(BusinessServiceException):
 class BusinessAlreadyExistsException(BusinessServiceException):
     """Raised when trying to register a business that already exists."""
     
-    def __init__(self, whatsapp_number: str, existing_business_name: str):
+    def __init__(self, identifier: str, existing_business_name: str):
         super().__init__(
-            message=f"WhatsApp number {whatsapp_number} is already registered to business: {existing_business_name}",
+            message=f"Business already registered: {existing_business_name}",
             stage="registration",
             component="RegistrationService",
             details={
-                "whatsapp_number": whatsapp_number,
+                "identifier": identifier,
                 "existing_business": existing_business_name,
             },
         )
@@ -59,67 +59,6 @@ class InvalidStatusTransitionException(BusinessServiceException):
         )
 
 
-class OTPVerificationException(BusinessServiceException):
-    """Raised when OTP verification fails."""
-    
-    def __init__(self, business_id: str, reason: str, attempts_remaining: int = None):
-        details = {"business_id": business_id, "reason": reason}
-        if attempts_remaining is not None:
-            details["attempts_remaining"] = attempts_remaining
-            
-        super().__init__(
-            message=f"OTP verification failed: {reason}",
-            stage="otp_verification",
-            component="VerificationService",
-            details=details,
-        )
-
-
-class OTPExpiredException(OTPVerificationException):
-    """Raised when OTP has expired."""
-    
-    def __init__(self, business_id: str):
-        super().__init__(
-            business_id=business_id,
-            reason="OTP has expired. Please request a new OTP.",
-        )
-
-
-class OTPMaxAttemptsException(OTPVerificationException):
-    """Raised when max OTP attempts exceeded."""
-    
-    def __init__(self, business_id: str):
-        super().__init__(
-            business_id=business_id,
-            reason="Maximum verification attempts exceeded. Please request a new OTP.",
-            attempts_remaining=0,
-        )
-
-
-class WhatsAppAlreadyVerifiedException(BusinessServiceException):
-    """Raised when trying to verify an already verified WhatsApp number."""
-    
-    def __init__(self, business_id: str):
-        super().__init__(
-            message="WhatsApp number is already verified",
-            stage="otp_verification",
-            component="VerificationService",
-            details={"business_id": business_id},
-        )
-
-
-class GupshupException(BusinessServiceException):
-    """Raised when Gupshup API call fails."""
-    
-    def __init__(self, operation: str, error_message: str):
-        super().__init__(
-            message=f"WhatsApp API error: {error_message}",
-            stage="whatsapp_messaging",
-            component="GupshupAdapter",
-            details={"operation": operation},
-        )
-
-
 # Register all business service exceptions with appropriate HTTP status codes
 def register_business_exceptions():
     """Register business service exceptions with the error code registry."""
@@ -132,13 +71,6 @@ def register_business_exceptions():
         
         # 400 Bad Request
         InvalidStatusTransitionException: ("BS-VAL-001", 400),
-        OTPVerificationException: ("BS-OTP-001", 400),
-        OTPExpiredException: ("BS-OTP-002", 400),
-        OTPMaxAttemptsException: ("BS-OTP-003", 400),
-        WhatsAppAlreadyVerifiedException: ("BS-OTP-004", 400),
-        
-        # 502 Bad Gateway (external service)
-        GupshupException: ("BS-EXT-001", 502),
         
         # Generic business service error
         BusinessServiceException: ("BS-GEN-001", 400),

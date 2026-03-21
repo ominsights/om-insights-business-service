@@ -125,7 +125,6 @@ The platform is designed for **professional services**:
 │  ┌──────────────────────────────────────────────────────────────────┐   │
 │  │                       REPOSITORY LAYER                            │   │
 │  │  BusinessRepository │ UserRepository │ ToolRequestRepository      │   │
-│  │  VerificationRepository │ PhoneMappingRepository                  │   │
 │  └──────────────────────────────────────────────────────────────────┘   │
 │                                                                          │
 │  ┌──────────────────────────────────────────────────────────────────┐   │
@@ -136,11 +135,11 @@ The platform is designed for **professional services**:
                                     │
                     ┌───────────────┼───────────────┐
                     │               │               │
-                    ▼               ▼               ▼
-            ┌───────────┐   ┌───────────┐   ┌───────────┐
-            │  MongoDB  │   │    S3     │   │  Gupshup  │
-            │ (Atlas)   │   │ (Docs)    │   │ (WhatsApp)│
-            └───────────┘   └───────────┘   └───────────┘
+                    ▼               ▼               │
+            ┌───────────┐   ┌───────────┐           │
+            │  MongoDB  │   │    S3     │           │
+            │ (Atlas)   │   │ (Docs)    │           │
+            └───────────┘   └───────────┘           │
 ```
 
 ### Service Layer Components
@@ -155,7 +154,6 @@ The platform is designed for **professional services**:
 | `ToolCatalogService` | Read tool catalog from MongoDB |
 | `ToolRequestService` | Tool request CRUD, upvoting |
 | `DocumentService` | Document upload to S3, metadata |
-| `VerificationService` | WhatsApp OTP verification |
 
 ---
 
@@ -169,7 +167,7 @@ The platform is designed for **professional services**:
 | `POST` | `/v1/auth/login` | Login with email/password |
 | `POST` | `/v1/auth/logout` | Invalidate refresh token |
 | `POST` | `/v1/auth/refresh` | Refresh access token |
-| `POST` | `/v1/auth/verify-otp` | Verify phone OTP |
+| `POST` | `/v1/auth/verify-otp` | Verify email OTP |
 | `POST` | `/v1/auth/resend-otp` | Resend OTP |
 | `GET` | `/v1/auth/me` | Get current user profile |
 | `PUT` | `/v1/auth/profile` | Update user profile |
@@ -182,8 +180,6 @@ The platform is designed for **professional services**:
 | `POST` | `/v1/businesses/register` | Register new business |
 | `GET` | `/v1/businesses/me` | Get my business profile |
 | `PUT` | `/v1/businesses/me` | Update my business |
-| `POST` | `/v1/businesses/me/verify-whatsapp` | Initiate WhatsApp verification |
-| `POST` | `/v1/businesses/me/verify-whatsapp-otp` | Verify WhatsApp OTP |
 | `GET` | `/v1/businesses/me/tools` | Get my tool configuration |
 | `POST` | `/v1/businesses/me/tools` | Update tool configuration |
 | `GET` | `/v1/businesses/me/analytics` | Get my analytics |
@@ -233,7 +229,6 @@ These are older endpoints maintained for backward compatibility:
 | `GET` | `/v1/business` | List businesses |
 | `GET` | `/v1/business/stats` | Statistics |
 | `POST` | `/v1/business/register` | Register (legacy) |
-| `POST` | `/v1/business/verify-otp` | Verify OTP (legacy) |
 | `GET` | `/v1/business/{id}` | Get business |
 | `PUT` | `/v1/business/{id}` | Update business |
 | `DELETE` | `/v1/business/{id}` | Delete business |
@@ -252,9 +247,7 @@ These are older endpoints maintained for backward compatibility:
 | `businesses` | Business profiles | `business_id` |
 | `users` | User accounts | `user_id` |
 | `sessions` | Active sessions | `session_id` |
-| `otp_codes` | OTP verification | `phone` |
-| `verifications` | WhatsApp verification | `business_id` |
-| `phone_mapping` | Phone → Business mapping | `phone_number` |
+| `otp_codes` | OTP verification | `email` |
 | `tool_requests` | User tool requests | `request_id` |
 | `documents` | Document metadata | `document_id` |
 | `tools` | Tool definitions (READ-ONLY) | `slug` |
@@ -277,14 +270,12 @@ These are older endpoints maintained for backward compatibility:
   },
   contact: {
     phone: "+919876543210",
-    whatsapp: "+919876543210",
     email: "kumar@lawfirm.in",
     website: "https://kumarlaw.in"
   },
   owner_name: "Advocate Kumar",
   owner_email: "kumar@lawfirm.in",
   status: "active",                    // draft, active, suspended
-  whatsapp_verified: true,
   tool_config: {
     custom_tools: [],
     disabled_tools: []
@@ -395,7 +386,6 @@ These are older endpoints maintained for backward compatibility:
 |------------|---------|----------|
 | **MongoDB Atlas** | Primary database | ✅ Yes |
 | **AWS S3** | Document storage | ✅ Yes (or local) |
-| **Gupshup API** | WhatsApp OTP | ⚠️ Optional |
 | **SMTP Server** | Email notifications | ⚠️ Optional |
 
 ### Python Dependencies
@@ -522,11 +512,6 @@ JWT_ALGORITHM=HS256
 ACCESS_TOKEN_EXPIRE_MINUTES=1440       # 24 hours
 REFRESH_TOKEN_EXPIRE_DAYS=7
 
-# Gupshup (WhatsApp)
-GUPSHUP_API_KEY=your-api-key
-GUPSHUP_APP_NAME=OmInsights
-GUPSHUP_SOURCE_NUMBER=+91...
-
 # OTP
 OTP_LENGTH=6
 OTP_EXPIRY_MINUTES=10
@@ -548,8 +533,6 @@ BUSINESSES_COLLECTION = "businesses"
 USERS_COLLECTION = "users"
 SESSIONS_COLLECTION = "sessions"
 OTP_CODES_COLLECTION = "otp_codes"
-VERIFICATIONS_COLLECTION = "verifications"
-PHONE_MAPPING_COLLECTION = "phone_mapping"
 ```
 
 ---
@@ -581,7 +564,7 @@ PHONE_MAPPING_COLLECTION = "phone_mapping"
 | **Immediate activation** | Business status set to `active` immediately |
 | **No enrichment** | Website crawling/enrichment removed |
 | **Domain required** | `domain` and `subdomain` must be provided |
-| **WhatsApp required** | `whatsapp_number` is required for registration |
+| **Phone required** | `phone` is required for registration |
 
 ### 9.4 Document Upload Contract
 

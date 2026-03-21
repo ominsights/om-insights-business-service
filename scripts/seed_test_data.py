@@ -19,8 +19,6 @@ from datetime import datetime
 # Configure environment
 os.environ.setdefault('MONGODB_URI', 'mongodb+srv://ominsights1:xIbYfjmt4lvQebmP@ominsightscluster1.x9cy7ib.mongodb.net/')
 os.environ.setdefault('MONGODB_DATABASE', 'business-service')
-os.environ.setdefault('GUPSHUP_API_KEY', 'not_needed_for_seed')
-os.environ.setdefault('GUPSHUP_APP_NAME', 'OmInsights')
 
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 
@@ -47,7 +45,6 @@ BUSINESSES = [
         },
         "contact": {
             "phone": "+919876543210",
-            "whatsapp": "+919876543210",
             "email": "hello@drunkenmonkey.in",
             "website": "https://drunkenmonkey.in",
         },
@@ -59,7 +56,6 @@ BUSINESSES = [
             "disabled_tools": [],
         },
         "status": "live",
-        "whatsapp_verified": True,
         "plan": "free",
         "data_sources": {
             "website_crawled": True,
@@ -88,7 +84,6 @@ BUSINESSES = [
         },
         "contact": {
             "phone": "+919876543211",
-            "whatsapp": "+919876543211",
             "email": "banjara@apolloclinic.in",
             "website": "https://apolloclinic.in",
         },
@@ -100,7 +95,6 @@ BUSINESSES = [
             "disabled_tools": [],
         },
         "status": "live",
-        "whatsapp_verified": True,
         "plan": "free",
         "data_sources": {
             "website_crawled": True,
@@ -129,7 +123,6 @@ BUSINESSES = [
         },
         "contact": {
             "phone": "+919876543212",
-            "whatsapp": "+919876543212",
             "email": "bandra@urbansalon.in",
             "website": "https://urbansalon.in",
         },
@@ -141,7 +134,6 @@ BUSINESSES = [
             "disabled_tools": [],
         },
         "status": "verified",
-        "whatsapp_verified": True,
         "plan": "free",
         "data_sources": {
             "website_crawled": False,
@@ -170,7 +162,6 @@ BUSINESSES = [
         },
         "contact": {
             "phone": "+919876543213",
-            "whatsapp": "+919876543213",
             "email": "koramangala@chaipoint.in",
             "website": "https://chaipoint.in",
         },
@@ -182,7 +173,6 @@ BUSINESSES = [
             "disabled_tools": ["wifi_info"],
         },
         "status": "pending",
-        "whatsapp_verified": True,
         "plan": "free",
         "data_sources": {
             "website_crawled": False,
@@ -193,36 +183,6 @@ BUSINESSES = [
         "created_at": datetime(2025, 1, 10, 14, 0, 0),
         "updated_at": datetime(2025, 1, 10, 14, 0, 0),
         "activated_at": None,
-    },
-]
-
-PHONE_MAPPINGS = [
-    {
-        "_id": "+919876543210",
-        "phone_number": "+919876543210",
-        "business_id": "drunken_monkey_hyd_001",
-        "business_name": "Drunken Monkey Cafe",
-        "status": "active",
-        "created_at": datetime(2025, 1, 5, 14, 30, 0),
-        "updated_at": datetime(2025, 1, 5, 14, 30, 0),
-    },
-    {
-        "_id": "+919876543211",
-        "phone_number": "+919876543211",
-        "business_id": "apollo_clinic_hyd_001",
-        "business_name": "Apollo Clinic Banjara",
-        "status": "active",
-        "created_at": datetime(2025, 1, 6, 16, 0, 0),
-        "updated_at": datetime(2025, 1, 6, 16, 0, 0),
-    },
-    {
-        "_id": "+919876543212",
-        "phone_number": "+919876543212",
-        "business_id": "urban_salon_mum_001",
-        "business_name": "Urban Salon & Spa",
-        "status": "active",
-        "created_at": datetime(2025, 1, 7, 10, 0, 0),
-        "updated_at": datetime(2025, 1, 7, 10, 0, 0),
     },
 ]
 
@@ -252,29 +212,15 @@ def seed_data():
             mongodb.insert_one(businesses_coll, business)
             print(f"  ✓ Created: {business['business_name']} ({business['status']})")
     
-    # Seed phone mappings
-    print("\n[2] Seeding phone_mapping collection...")
-    phone_coll = "phone_mapping"
-    
-    for mapping in PHONE_MAPPINGS:
-        existing = mongodb.find_one(phone_coll, {"_id": mapping["_id"]})
-        if existing:
-            print(f"  ⏭ Skipping (exists): {mapping['phone_number']}")
-        else:
-            mongodb.insert_one(phone_coll, mapping)
-            print(f"  ✓ Created: {mapping['phone_number']} → {mapping['business_name']}")
-    
     # Summary
     print("\n" + "="*60)
     print("SEED COMPLETE")
     print("="*60)
     
     biz_count = len(mongodb.find_many(businesses_coll, {}, limit=100))
-    phone_count = len(mongodb.find_many(phone_coll, {}, limit=100))
     
     print(f"\nDatabase: {db_name}")
     print(f"  - businesses: {biz_count} documents")
-    print(f"  - phone_mapping: {phone_count} documents")
     print("\nSample businesses:")
     for b in BUSINESSES:
         print(f"  • {b['business_name']} ({b['status']}) - {b['location']['city']}")
@@ -296,11 +242,6 @@ def clear_data():
     for business in BUSINESSES:
         mongodb.delete_one("businesses", {"_id": business["_id"]})
         print(f"  ✓ Deleted: {business['business_name']}")
-    
-    # Delete phone mappings
-    for mapping in PHONE_MAPPINGS:
-        mongodb.delete_one("phone_mapping", {"_id": mapping["_id"]})
-        print(f"  ✓ Deleted mapping: {mapping['phone_number']}")
     
     print("\n✓ All seeded data cleared")
     print("="*60 + "\n")

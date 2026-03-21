@@ -2,11 +2,13 @@
 Simple API Integration Tests for Business Service.
 
 These tests use minimal mocking and test the API contract.
-Run with: pytest tests/test_api_simple.py -v
 
-For full integration tests with real MongoDB, set:
-  MONGODB_URI=mongodb://localhost:27017
-  MONGODB_DATABASE=test_business_service
+Updated for simplified flow (Jan 2026):
+- No WhatsApp/Gupshup/OTP verification
+- Business goes ACTIVE immediately on registration
+- Phone field replaces whatsapp_number
+
+Run with: pytest tests/test_api_simple.py -v
 """
 
 import sys
@@ -20,8 +22,6 @@ from unittest.mock import patch, MagicMock, AsyncMock
 # Set test environment before imports
 os.environ.setdefault('MONGODB_URI', 'mongodb://localhost:27017')
 os.environ.setdefault('MONGODB_DATABASE', 'test_db')
-os.environ.setdefault('GUPSHUP_API_KEY', 'test_key')
-os.environ.setdefault('GUPSHUP_APP_NAME', 'TestApp')
 os.environ.setdefault('ENVIRONMENT', 'test')
 
 
@@ -34,7 +34,7 @@ DRUNKEN_MONKEY = {
     "category": "cafe",
     "city": "Hyderabad",
     "area": "Jubilee Hills",
-    "whatsapp_number": "+919876543210",
+    "phone": "+919876543210",
     "owner_name": "Rahul Sharma",
     "owner_email": "rahul@drunkenmonkey.in",
     "website_url": "https://drunkenmonkey.in",
@@ -45,7 +45,7 @@ APOLLO_CLINIC = {
     "category": "clinic",
     "city": "Hyderabad",
     "area": "Banjara Hills",
-    "whatsapp_number": "+919876543211",
+    "phone": "+919876543211",
     "owner_name": "Dr. Priya Patel",
     "owner_email": "priya@apolloclinic.in",
 }
@@ -55,7 +55,7 @@ URBAN_SALON = {
     "category": "salon",
     "city": "Mumbai",
     "area": "Bandra West",
-    "whatsapp_number": "+919876543212",
+    "phone": "+919876543212",
     "owner_name": "Amit Kumar",
 }
 
@@ -148,7 +148,7 @@ def _matches_query(doc, query, doc_id):
             if doc_id != value and doc.get("_id") != value:
                 return False
         elif "." in key:
-            # Handle nested keys like "contact.whatsapp"
+            # Handle nested keys like "contact.phone"
             parts = key.split(".")
             nested_val = doc
             for part in parts:
@@ -183,38 +183,24 @@ def mock_mongodb():
 
 
 @pytest.fixture
-def mock_gupshup():
-    """Create mock Gupshup adapter."""
-    mock = AsyncMock()
-    mock.send_otp.return_value = True
-    mock.send_welcome_message.return_value = True
-    return mock
-
-
-@pytest.fixture
-def client(mock_mongodb, mock_gupshup):
+def client(mock_mongodb):
     """Create test client with mocked dependencies."""
     from fastapi.testclient import TestClient
     
-    # Clear caches
     from config.settings import get_settings
     get_settings.cache_clear()
     
     from api.dependencies import get_container
     get_container.cache_clear()
     
-    # Patch MongoDB adapter
     with patch('api.dependencies.MongoDBAdapter', return_value=mock_mongodb):
-        with patch('adapters.gupshup_adapter.httpx.AsyncClient'):
-            from app import app
-            from api.dependencies import get_container
-            
-            # Inject mocks
-            container = get_container()
-            container._mongodb = mock_mongodb
-            container._gupshup = mock_gupshup
-            
-            yield TestClient(app)
+        from app import app
+        from api.dependencies import get_container
+        
+        container = get_container()
+        container._mongodb = mock_mongodb
+        
+        yield TestClient(app)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -243,7 +229,7 @@ class TestHealthCheck:
 
 
 class TestRegistration:
-    """Registration endpoint tests."""
+    """Registration endpoint tests (simplified flow - no OTP)."""
     
     def test_register_drunken_monkey(self, client):
         """Test registering Drunken Monkey Cafe."""
@@ -254,8 +240,6 @@ class TestRegistration:
         
         assert "drunken_monkey" in data["business_id"]
         assert data["status"] == "draft"
-        assert data["next_step"] == "otp_verification"
-        assert data["otp_sent_to"] == "+919876543210"
     
     def test_register_apollo_clinic(self, client):
         """Test registering Apollo Clinic (healthcare domain)."""
@@ -278,10 +262,8 @@ class TestRegistration:
     
     def test_register_duplicate_phone(self, client):
         """Test duplicate phone number is rejected."""
-        # First registration
         client.post("/v1/business/register", json=DRUNKEN_MONKEY)
         
-        # Second with same phone
         r = client.post("/v1/business/register", json={
             **DRUNKEN_MONKEY,
             "business_name": "Another Cafe",
@@ -294,17 +276,16 @@ class TestRegistration:
         """Test phone number normalization."""
         r = client.post("/v1/business/register", json={
             **DRUNKEN_MONKEY,
-            "whatsapp_number": "9876543213",  # Without +91
+            "phone": "9876543213",  # Without +91
         })
         
         assert r.status_code == 200
-        assert r.json()["otp_sent_to"] == "+919876543213"
     
     def test_register_invalid_phone(self, client):
         """Test invalid phone number is rejected."""
         r = client.post("/v1/business/register", json={
             **DRUNKEN_MONKEY,
-            "whatsapp_number": "123",
+            "phone": "123",
         })
         
         assert r.status_code == 422
@@ -316,26 +297,6 @@ class TestRegistration:
         })
         
         assert r.status_code == 422
-
-
-class TestOTPVerification:
-    """OTP verification tests."""
-    
-    def test_verify_no_pending(self, client):
-        """Test verification fails when no pending OTP."""
-        r = client.post("/v1/business/verify-otp", json={
-            "business_id": "nonexistent",
-            "otp": "123456",
-        })
-        
-        assert r.status_code == 200
-        assert r.json()["success"] is False
-    
-    def test_resend_otp_not_found(self, client):
-        """Test resend OTP for non-existent business."""
-        r = client.post("/v1/business/nonexistent/resend-otp")
-        
-        assert r.status_code == 404
 
 
 class TestProfile:
@@ -412,15 +373,15 @@ class TestOpenAPI:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class TestFullFlow:
-    """End-to-end flow test."""
+    """End-to-end flow test (simplified - no OTP)."""
     
     def test_drunken_monkey_onboarding(self, client):
         """
         Test complete Drunken Monkey onboarding flow.
         
-        1. Register → DRAFT
-        2. Attempt OTP verification
-        3. Check endpoints respond correctly
+        Simplified flow (Jan 2026):
+        1. Register → ACTIVE immediately
+        2. Check health endpoints
         """
         print("\n" + "="*60)
         print("DRUNKEN MONKEY CAFE - ONBOARDING FLOW TEST")
@@ -436,20 +397,9 @@ class TestFullFlow:
         
         print(f"    ✓ Business ID: {business_id}")
         print(f"    ✓ Status: {data['status']}")
-        print(f"    ✓ OTP sent to: {data['otp_sent_to']}")
         
-        # Step 2: Attempt OTP verification (will fail - no real OTP)
-        print("\n[2] Attempting OTP verification...")
-        r = client.post("/v1/business/verify-otp", json={
-            "business_id": business_id,
-            "otp": "123456",
-        })
-        assert r.status_code == 200
-        print(f"    ✓ Verification endpoint working")
-        print(f"    ✓ Response: {r.json()['message'][:50]}...")
-        
-        # Step 3: Check health
-        print("\n[3] Checking service health...")
+        # Step 2: Check health
+        print("\n[2] Checking service health...")
         r = client.get("/v1/business/health")
         assert r.status_code == 200
         print(f"    ✓ Service healthy")

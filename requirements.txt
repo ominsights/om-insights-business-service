@@ -24,7 +24,7 @@ pymongo>=4.6.0
 certifi>=2024.0.0  # For MongoDB TLS
 
 # HTTP Client
-httpx>=0.27.0  # For Gupshup API calls
+httpx>=0.27.0  # For HTTP API calls
 
 # Utilities
 python-dotenv>=1.0.0

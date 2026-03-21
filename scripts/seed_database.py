@@ -9,11 +9,9 @@ Usage:
 
 Collections created:
     - businesses (Business profiles)
-    - verifications (Business OTP verifications)
-    - phone_mapping (WhatsApp to business mapping)
     - users (User accounts)
     - sessions (JWT refresh token sessions)
-    - otp_codes (User phone verification OTPs)
+    - otp_codes (Email OTP verification codes)
 
 Demo accounts created:
     - Admin: admin@demo.ominsights.in / Demo@Admin123
@@ -91,7 +89,7 @@ def create_collections_and_indexes():
     print("   Creating 'businesses' collection...")
     if "businesses" not in db.list_collection_names():
         db.create_collection("businesses")
-    db.businesses.create_index([("contact.whatsapp", ASCENDING)])
+    db.businesses.create_index([("contact.phone", ASCENDING)])
     db.businesses.create_index([("status", ASCENDING)])
     db.businesses.create_index([("domain", ASCENDING)])
     db.businesses.create_index([("location.city", ASCENDING)])
@@ -99,23 +97,7 @@ def create_collections_and_indexes():
     db.businesses.create_index([("created_at", DESCENDING)])
     print("   ✅ businesses collection ready")
     
-    # 5. Verifications collection
-    print("   Creating 'verifications' collection...")
-    if "verifications" not in db.list_collection_names():
-        db.create_collection("verifications")
-    db.verifications.create_index([("phone_number", ASCENDING)])
-    db.verifications.create_index([("expires_at", ASCENDING)], expireAfterSeconds=0)
-    print("   ✅ verifications collection ready")
-    
-    # 6. Phone Mapping collection
-    print("   Creating 'phone_mapping' collection...")
-    if "phone_mapping" not in db.list_collection_names():
-        db.create_collection("phone_mapping")
-    db.phone_mapping.create_index([("business_id", ASCENDING)])
-    db.phone_mapping.create_index([("status", ASCENDING)])
-    print("   ✅ phone_mapping collection ready")
-    
-    # 7. Chat Sessions collection
+    # 5. Chat Sessions collection
     print("   Creating 'chat_sessions' collection...")
     if "chat_sessions" not in db.list_collection_names():
         db.create_collection("chat_sessions")
@@ -317,7 +299,6 @@ def seed_businesses():
             },
             "contact": {
                 "phone": "+914000000001",
-                "whatsapp": "+912222222221",
                 "email": "cafe@demo.ominsights.in",
                 "website": "https://demo.ominsights.in/cafe"
             },
@@ -325,7 +306,6 @@ def seed_businesses():
             "owner_phone": "+912222222221",
             "owner_email": "owner@demo.ominsights.in",
             "status": "live",
-            "whatsapp_verified": True,
             "tool_config": {
                 "custom_tools": [],
                 "disabled_tools": []
@@ -361,7 +341,6 @@ def seed_businesses():
             },
             "contact": {
                 "phone": "+914000000002",
-                "whatsapp": "+912222222222",
                 "email": "clinic@demo.ominsights.in",
                 "website": "https://demo.ominsights.in/clinic"
             },
@@ -369,7 +348,6 @@ def seed_businesses():
             "owner_phone": "+912222222222",
             "owner_email": "owner2@demo.ominsights.in",
             "status": "live",
-            "whatsapp_verified": True,
             "tool_config": {
                 "custom_tools": ["appointment_booking"],
                 "disabled_tools": []
@@ -404,7 +382,6 @@ def seed_businesses():
             },
             "contact": {
                 "phone": "+918000000001",
-                "whatsapp": "+912222222223",
                 "email": "restaurant@demo.ominsights.in",
                 "website": "https://demo.ominsights.in/restaurant"
             },
@@ -412,7 +389,6 @@ def seed_businesses():
             "owner_phone": "+912222222223",
             "owner_email": "owner3@demo.ominsights.in",
             "status": "verified",
-            "whatsapp_verified": True,
             "tool_config": {
                 "custom_tools": [],
                 "disabled_tools": []
@@ -446,7 +422,6 @@ def seed_businesses():
             },
             "contact": {
                 "phone": "+912200000001",
-                "whatsapp": "+912222222224",
                 "email": "salon@demo.ominsights.in",
                 "website": "https://demo.ominsights.in/salon"
             },
@@ -454,7 +429,6 @@ def seed_businesses():
             "owner_phone": "+912222222224",
             "owner_email": "owner4@demo.ominsights.in",
             "status": "verified",
-            "whatsapp_verified": True,
             "tool_config": {
                 "custom_tools": [],
                 "disabled_tools": []
@@ -488,14 +462,12 @@ def seed_businesses():
             },
             "contact": {
                 "phone": "+911100000001",
-                "whatsapp": "+914444444441",
                 "email": "bakery@demo.ominsights.in"
             },
             "owner_name": "Demo Owner 5",
             "owner_phone": "+914444444441",
             "owner_email": "owner5@demo.ominsights.in",
             "status": "pending",
-            "whatsapp_verified": True,
             "tool_config": {
                 "custom_tools": [],
                 "disabled_tools": []
@@ -529,14 +501,12 @@ def seed_businesses():
             },
             "contact": {
                 "phone": "+914000000003",
-                "whatsapp": "+914444444442",
                 "email": "gym@demo.ominsights.in"
             },
             "owner_name": "Demo Owner 6",
             "owner_phone": "+914444444442",
             "owner_email": "owner6@demo.ominsights.in",
             "status": "draft",
-            "whatsapp_verified": False,
             "tool_config": {
                 "custom_tools": [],
                 "disabled_tools": []
@@ -562,51 +532,6 @@ def seed_businesses():
             print(f"   ⚠️ Error creating {business['business_name']}: {e}")
     
     print(f"\n✅ Seeded {len(businesses)} businesses")
-
-
-def seed_phone_mappings():
-    """Seed phone mappings for verified businesses."""
-    print("\n📱 Seeding phone mappings...")
-    
-    mappings = [
-        {
-            "_id": "+912222222221",
-            "business_id": "demo_cafe_hyd_001",
-            "business_name": "Demo Cafe",
-            "status": "active",
-            "created_at": datetime.utcnow() - timedelta(days=18)
-        },
-        {
-            "_id": "+912222222222",
-            "business_id": "demo_clinic_hyd_001",
-            "business_name": "Demo Clinic",
-            "status": "active",
-            "created_at": datetime.utcnow() - timedelta(days=12)
-        },
-        {
-            "_id": "+912222222223",
-            "business_id": "demo_restaurant_blr_001",
-            "business_name": "Demo Restaurant",
-            "status": "active",
-            "created_at": datetime.utcnow() - timedelta(days=8)
-        },
-        {
-            "_id": "+912222222224",
-            "business_id": "demo_salon_mum_001",
-            "business_name": "Demo Salon",
-            "status": "active",
-            "created_at": datetime.utcnow() - timedelta(days=4)
-        },
-    ]
-    
-    for mapping in mappings:
-        try:
-            db.phone_mapping.replace_one({"_id": mapping["_id"]}, mapping, upsert=True)
-            print(f"   ✅ {mapping['_id']} → {mapping['business_name']}")
-        except Exception as e:
-            print(f"   ⚠️ Error creating mapping: {e}")
-    
-    print(f"\n✅ Seeded {len(mappings)} phone mappings")
 
 
 def print_summary():
@@ -655,7 +580,6 @@ def main():
     # Seed data
     seed_users()
     seed_businesses()
-    seed_phone_mappings()
     
     # Print summary
     print_summary()

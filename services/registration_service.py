@@ -16,7 +16,6 @@ from typing import Tuple
 from models.business import Business, BusinessStatus, Location, Contact, ToolConfig
 from models.requests import RegisterBusinessRequest, RegisterBusinessResponse
 from repositories.business_repository import BusinessRepository
-from .verification_service import VerificationService
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("business-service")
@@ -68,10 +67,9 @@ class RegistrationService:
     4. Trigger OTP verification
     """
 
-    def __init__(self, business_repo: BusinessRepository, verification_service: VerificationService, ):
+    def __init__(self, business_repo: BusinessRepository):
         """Initialize with dependencies."""
         self._business_repo = business_repo
-        self._verification_service = verification_service
 
     async def register(self, request: RegisterBusinessRequest, ) -> RegisterBusinessResponse:
         """
@@ -86,10 +84,10 @@ class RegistrationService:
         Raises:
             ValueError: If validation fails or business already exists
         """
-        # Check if WhatsApp number is already registered
-        existing = self._business_repo.get_by_whatsapp(request.whatsapp_number)
+        # Check if phone number is already registered
+        existing = self._business_repo.get_by_phone(request.phone)
         if existing:
-            raise ValueError(f"WhatsApp number {request.whatsapp_number} is already registered "
+            raise ValueError(f"Phone number {request.phone} is already registered "
                              f"to business: {existing.business_name}")
 
         # Generate business_id
@@ -131,13 +129,12 @@ class RegistrationService:
             category=request.category,
             location=Location(city=request.city, area=request.area, address=address),
             contact=Contact(
-                phone=request.whatsapp_number,
-                whatsapp=request.whatsapp_number,
+                phone=request.phone,
                 website=website_url,
                 email=owner_email,
             ),
             owner_name=request.owner_name,
-            owner_phone=request.whatsapp_number,
+            owner_phone=request.phone,
             owner_email=owner_email,
             tool_config=ToolConfig(),
             status=BusinessStatus.DRAFT,
@@ -156,17 +153,9 @@ class RegistrationService:
 
         logger.info("Created business", business_id=business_id, business_name=request.business_name, )
 
-        # Send OTP for verification
-        otp_sent = await self._verification_service.send_otp(business_id=business_id,
-            phone_number=request.whatsapp_number, business_name=request.business_name, )
-
-        if not otp_sent:
-            logger.warning("Failed to send OTP, but registration continues", business_id=business_id, )
-
-        return RegisterBusinessResponse(business_id=business_id, status=BusinessStatus.DRAFT,
-            next_step="otp_verification", otp_sent_to=request.whatsapp_number,
-            message=(f"Registration started for {request.business_name}. "
-                     f"Please verify your WhatsApp number with the OTP sent to {request.whatsapp_number}."), )
+        return RegisterBusinessResponse(business_id=business_id, status=BusinessStatus.ACTIVE,
+            next_step="dashboard",
+            message=f"Welcome! {request.business_name} is ready. Start using AI tools now.", )
 
     def _generate_business_id(self, business_name: str, city: str) -> str:
         """

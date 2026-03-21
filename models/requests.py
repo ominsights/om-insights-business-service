@@ -37,7 +37,7 @@ class RegisterBusinessRequest(BaseModel):
                 "city": "Mumbai",
                 "area": "Andheri West",
                 "address": "Office 501, Trade Center",
-                "whatsapp_number": "+919876543210",
+                "phone": "+919876543210",
                 "owner_name": "Advocate Kumar",
                 "email": "kumar@lawfirm.in",
                 "website_url": "https://kumarlaw.in"
@@ -84,9 +84,9 @@ class RegisterBusinessRequest(BaseModel):
         description="Full street address",
         examples=["Plot 123, Road No. 36, Jubilee Hills"]
     )
-    whatsapp_number: str = Field(
+    phone: str = Field(
         ...,
-        description="WhatsApp number for customer communication. "
+        description="Business phone number. "
                     "Must include country code (e.g., +91 for India)",
         examples=["+919876543210", "+918765432109"]
     )
@@ -121,7 +121,7 @@ class RegisterBusinessRequest(BaseModel):
         examples=["https://google.com/search?q=my+business", "https://maps.google.com/?cid=123456789"]
     )
 
-    @field_validator("whatsapp_number")
+    @field_validator("phone")
     @classmethod
     def validate_phone(cls, v: str) -> str:
         """Validate and normalize phone number."""
@@ -180,83 +180,11 @@ class RegisterBusinessResponse(BaseModel):
     )
     otp_sent_to: Optional[str] = Field(
         None, 
-        description="Phone number OTP was sent to (deprecated)"
+        description="(deprecated - unused)"
     )
     message: str = Field(
         ..., 
         description="User-friendly welcome message"
-    )
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# OTP VERIFICATION
-# ═══════════════════════════════════════════════════════════════════════════════
-
-class VerifyOTPRequest(BaseModel):
-    """
-    Request to verify OTP sent to WhatsApp.
-    
-    The OTP is valid for 10 minutes and allows 3 attempts.
-    """
-    
-    model_config = ConfigDict(
-        json_schema_extra={
-            "example": {
-                "business_id": "drunken_monkey_hyd_001",
-                "otp": "123456"
-            }
-        }
-    )
-    
-    business_id: str = Field(
-        ..., 
-        description="Business ID received from registration",
-        examples=["drunken_monkey_hyd_001"]
-    )
-    otp: str = Field(
-        ..., 
-        min_length=4, 
-        max_length=8,
-        description="6-digit OTP received on WhatsApp",
-        examples=["123456"]
-    )
-
-
-class VerifyOTPResponse(BaseModel):
-    """Response after OTP verification attempt."""
-    
-    model_config = ConfigDict(
-        json_schema_extra={
-            "examples": [
-                {
-                    "success": True,
-                    "business_id": "drunken_monkey_hyd_001",
-                    "status": "pending",
-                    "message": "WhatsApp number verified successfully! Please complete your business profile.",
-                    "next_step": "complete_profile"
-                },
-                {
-                    "success": False,
-                    "business_id": "drunken_monkey_hyd_001",
-                    "status": "draft",
-                    "message": "Invalid OTP. 2 attempts remaining.",
-                    "attempts_remaining": 2
-                }
-            ]
-        }
-    )
-    
-    success: bool = Field(..., description="Whether verification succeeded")
-    business_id: str = Field(..., description="Business ID")
-    status: BusinessStatus = Field(..., description="Updated business status")
-    message: str = Field(..., description="User-friendly message")
-    next_step: Optional[str] = Field(
-        None, 
-        description="Next step if successful (e.g., 'complete_profile')"
-    )
-    attempts_remaining: Optional[int] = Field(
-        None, 
-        description="Remaining verification attempts if failed"
     )
 
 
@@ -330,13 +258,12 @@ class BusinessResponse(BaseModel):
                 },
                 "contact": {
                     "phone": "+919876543210",
-                    "whatsapp": "+919876543210",
+                    "email": "info@drunkenmonkey.in",
                     "website": "https://drunkenmonkey.in"
                 },
                 "owner_name": "Rahul Sharma",
                 "owner_email": "rahul@drunkenmonkey.in",
                 "status": "live",
-                "whatsapp_verified": True,
                 "tool_config": {
                     "custom_tools": [],
                     "disabled_tools": []
@@ -362,7 +289,6 @@ class BusinessResponse(BaseModel):
     owner_email: Optional[str]
     
     status: BusinessStatus
-    whatsapp_verified: bool
     
     tool_config: ToolConfig
     
@@ -517,7 +443,7 @@ class ErrorResponse(BaseModel):
             "example": {
                 "error": "validation_error",
                 "message": "Invalid phone number format",
-                "details": {"field": "whatsapp_number", "value": "12345"}
+                "details": {"field": "phone", "value": "12345"}
             }
         }
     )
@@ -573,9 +499,8 @@ class BusinessListItem(BaseModel):
     subdomain: str
     city: str
     area: str
-    whatsapp: str
+    phone: str
     status: BusinessStatus
-    whatsapp_verified: bool
     created_at: datetime
 
 
@@ -594,9 +519,8 @@ class ListBusinessesResponse(BaseModel):
                         "subdomain": "cafe",
                         "city": "Hyderabad",
                         "area": "Jubilee Hills",
-                        "whatsapp": "+919876543210",
+                        "phone": "+919876543210",
                         "status": "live",
-                        "whatsapp_verified": True,
                         "created_at": "2025-01-01T10:00:00Z"
                     }
                 ],
@@ -667,8 +591,7 @@ class PhoneLookupResponse(BaseModel):
                 "found": True,
                 "business_id": "drunken_monkey_hyd_001",
                 "business_name": "Drunken Monkey Cafe",
-                "status": "live",
-                "whatsapp_verified": True
+                "status": "live"
             }
         }
     )
@@ -677,7 +600,6 @@ class PhoneLookupResponse(BaseModel):
     business_id: Optional[str] = Field(None, description="Business ID if found")
     business_name: Optional[str] = Field(None, description="Business name if found")
     status: Optional[BusinessStatus] = Field(None, description="Business status if found")
-    whatsapp_verified: Optional[bool] = Field(None, description="Verification status if found")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -847,8 +769,7 @@ class GoLiveResponse(BaseModel):
                 "data": {
                     "business_id": "drunken_monkey_hyd_001",
                     "status": "live",
-                    "activated_at": "2025-01-15T11:05:00Z",
-                    "whatsapp_number": "+919876543210"
+                    "activated_at": "2025-01-15T11:05:00Z"
                 }
             }
         }
@@ -876,7 +797,7 @@ class RegisterWithEnrichmentRequest(BaseModel):
                 "city": "Hyderabad",
                 "area": "Madhapur",
                 "address": "Plot 123, Hitech City",
-                "whatsapp_number": "+919876543210",
+                "phone": "+919876543210",
                 "owner_name": "Yaswanth Muppala",
                 "owner_email": "info@elysiumstudiosuites.com",
                 "website_url": "https://elysiumstudiosuites.com",
@@ -899,12 +820,12 @@ class RegisterWithEnrichmentRequest(BaseModel):
     google_business_url: Optional[str] = Field(None, description="Google Business URL")
     
     # Contact
-    whatsapp_number: str = Field(..., description="WhatsApp number with country code")
+    phone: str = Field(..., description="Phone number with country code")
     email: Optional[str] = Field(None, description="Business email")
     owner_name: str = Field(..., min_length=2)
     owner_email: Optional[str] = Field(None)
 
-    @field_validator("whatsapp_number")
+    @field_validator("phone")
     @classmethod
     def validate_phone(cls, v: str) -> str:
         """Validate and normalize phone number."""

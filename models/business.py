@@ -57,7 +57,6 @@ class Contact(BaseModel):
     """Business contact information."""
     
     phone: str = Field(..., description="Primary phone number")
-    whatsapp: str = Field(..., description="WhatsApp number for customers")
     email: Optional[str] = Field(None, description="Business email")
     website: Optional[str] = Field(None, description="Website URL")
 
@@ -126,12 +125,6 @@ class Business(MongoModel):
     status: BusinessStatus = Field(
         default=BusinessStatus.DRAFT,
         description="Current business status"
-    )
-    
-    # Verification
-    whatsapp_verified: bool = Field(
-        default=False,
-        description="Whether WhatsApp number is verified"
     )
     
     # Data Sources (for tracking where data came from)

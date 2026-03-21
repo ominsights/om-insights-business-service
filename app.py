@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from api.routes import router
 from api.v1.router import api_router
 from config.settings import get_settings
-from shared_layer.logging import StructuredLogger, LoggingMiddleware
+from shared_layer.logging import StructuredLogger, LoggingMiddleware, DevLoggingMiddleware
 from shared_layer.exceptions import (register_exception_handlers, create_exception_handler, set_default_handler, )
 
 # Initialize structured logger
@@ -65,6 +65,10 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"],  # Configure appropriate
 
 # Add logging middleware (trace_id injection)
 app.add_middleware(LoggingMiddleware)
+
+# Add dev request/response logging (local only — logs full bodies)
+if not settings.is_production:
+	app.add_middleware(DevLoggingMiddleware, service_name="business-service")
 
 # Include routes
 # Legacy business routes (existing functionality)

@@ -35,13 +35,14 @@ class RegisterBusinessRequest(BaseModel):
 	
 	business_name: str=Field(..., min_length=2, max_length=100,
 		description="Name of the business as it should appear to customers",
-		examples=["Drunken Monkey Cafe", "Apollo Clinic", "Urban Salon"])
+		examples=["Kumar & Associates Law Firm", "Sharma CA Firm", "TechConsult"])
 	domain: str=Field(..., description="Business domain for tool loading (e.g., legal, ca, consulting)",
 		examples=["legal", "ca", "consulting"])
-	subdomain: str=Field(..., description="Business subdomain for specific tool loading (e.g., litigation, audit, tax)",
-		examples=["litigation", "corporate", "audit", "tax", "advisory"])
+	subdomain: str=Field(...,
+		description="Business specialization. Legal: general, litigation, corporate, tax_advisory. CA: general, audit, tax, advisory. Consulting: general, management, technology.",
+		examples=["general", "litigation", "corporate", "audit", "tax", "advisory"])
 	category: str=Field(..., description="Business category (legacy field, same as subdomain)",
-		examples=["litigation", "corporate", "audit", "tax"])
+		examples=["general", "litigation", "corporate", "audit"])
 	city: str=Field(..., min_length=2, description="City where the business is located",
 		examples=["Hyderabad", "Mumbai", "Bangalore"])
 	area: str=Field(..., min_length=2, description="Area/locality within the city",
@@ -122,8 +123,8 @@ class UpdateBusinessRequest(BaseModel):
 	"""
 	
 	model_config=ConfigDict(json_schema_extra={
-		"example": {"business_name": "Drunken Monkey Cafe & Lounge", "address": "Road No. 36, Jubilee Hills",
-			"landmark": "Near KBR Park", "pincode": "500033", "website": "https://drunkenmonkey.in"}})
+		"example": {"business_name": "Kumar & Associates Law Firm", "address": "Office 501, Trade Center",
+			"landmark": "Near High Court", "pincode": "400053", "website": "https://kumarlaw.in"}})
 	
 	business_name: Optional[str]=Field(None, min_length=2, max_length=100, description="Updated business name")
 	category: Optional[str]=Field(None, description="Updated category (changes available tools)")
@@ -149,12 +150,12 @@ class BusinessResponse(BaseModel):
 	"""Complete business profile response."""
 	
 	model_config=ConfigDict(json_schema_extra={
-		"example": {"business_id": "drunken_monkey_hyd_001", "business_name": "Drunken Monkey Cafe", "category": "cafe",
-			"domain": "food_beverage", "subdomain": "cafe",
-			"location": {"city": "Hyderabad", "area": "Jubilee Hills", "address": "Road No. 36", "pincode": "500033"},
-			"contact": {"phone": "+919876543210", "email": "info@drunkenmonkey.in",
-				"website": "https://drunkenmonkey.in"}, "owner_name": "Rahul Sharma",
-			"owner_email": "rahul@drunkenmonkey.in", "status": "live",
+		"example": {"business_id": "kumar_associates_mum_001", "business_name": "Kumar & Associates", "category": "litigation",
+			"domain": "legal", "subdomain": "litigation",
+			"location": {"city": "Mumbai", "area": "Andheri West", "address": "Office 501, Trade Center", "pincode": "400053"},
+			"contact": {"phone": "+919876543210", "email": "info@kumarlaw.in",
+				"website": "https://kumarlaw.in"}, "owner_name": "Advocate Kumar",
+			"owner_email": "kumar@kumarlaw.in", "status": "live",
 			"tool_config": {"custom_tools": [], "disabled_tools": []}, "plan": "free",
 			"created_at": "2025-01-15T10:30:00Z", "updated_at": "2025-01-15T12:00:00Z",
 			"activated_at": "2025-01-15T11:00:00Z"}})
@@ -207,7 +208,7 @@ class ChangeStatusResponse(BaseModel):
 	"""Response after status change."""
 	
 	model_config=ConfigDict(json_schema_extra={
-		"example": {"business_id": "drunken_monkey_hyd_001", "previous_status": "verified", "new_status": "live",
+		"example": {"business_id": "kumar_associates_mum_001", "previous_status": "verified", "new_status": "live",
 			"changed_at": "2025-01-15T11:00:00Z", "message": "Business is live! Your AI assistant is now active."}})
 	
 	business_id: str
@@ -227,8 +228,8 @@ class ToolConfigRequest(BaseModel):
 	
 	Tools are organized in layers:
 	- Universal: Available to all businesses
-	- Domain: Based on business domain (food_beverage, healthcare, etc.)
-	- Subdomain: Based on subdomain (cafe, restaurant, clinic, etc.)
+	- Domain: Based on business domain (legal, ca, consulting)
+	- Subdomain: Based on subdomain (litigation, corporate, audit, etc.)
 	- Custom: Business-specific additions
 	"""
 	
@@ -253,12 +254,12 @@ class ToolsResponse(BaseModel):
 	"""Response containing tool configuration."""
 	
 	model_config=ConfigDict(json_schema_extra={
-		"example": {"business_id": "drunken_monkey_hyd_001", "domain": "food_beverage", "subdomain": "cafe",
+		"example": {"business_id": "kumar_associates_mum_001", "domain": "legal", "subdomain": "litigation",
 			"available_tools": [{"name": "get_business_info", "description": "Get business location, hours, contact",
 								 "layer": "universal", "enabled": True},
-				{"name": "search_menu", "description": "Search menu items", "layer": "domain", "enabled": True},
-				{"name": "wifi_info", "description": "Get WiFi details", "layer": "subdomain", "enabled": False}],
-			"custom_tools": [], "disabled_tools": ["wifi_info"], "total_enabled": 2}})
+				{"name": "document_search", "description": "Search uploaded documents", "layer": "domain", "enabled": True},
+				{"name": "case_analysis", "description": "Analyze legal cases", "layer": "subdomain", "enabled": True}],
+			"custom_tools": [], "disabled_tools": [], "total_enabled": 3}})
 	
 	business_id: str
 	domain: str
@@ -323,8 +324,8 @@ class ListBusinessesResponse(BaseModel):
 	"""Response for business list endpoint."""
 	
 	model_config=ConfigDict(json_schema_extra={"example": {"items": [
-		{"business_id": "drunken_monkey_hyd_001", "business_name": "Drunken Monkey Cafe", "category": "cafe",
-			"domain": "food_beverage", "subdomain": "cafe", "city": "Hyderabad", "area": "Jubilee Hills",
+		{"business_id": "kumar_associates_mum_001", "business_name": "Kumar & Associates", "category": "litigation",
+			"domain": "legal", "subdomain": "litigation", "city": "Mumbai", "area": "Andheri West",
 			"phone": "+919876543210", "status": "live", "created_at": "2025-01-01T10:00:00Z"}], "total": 100, "page": 1,
 		"page_size": 10, "total_pages": 10}})
 	
@@ -344,7 +345,7 @@ class BusinessStatsResponse(BaseModel):
 	
 	model_config=ConfigDict(json_schema_extra={"example": {"total_businesses": 24,
 		"by_status": {"draft": 2, "pending": 3, "verified": 5, "live": 18, "suspended": 1},
-		"by_domain": {"food_beverage": 15, "retail": 5, "healthcare": 3, "services": 1},
+		"by_domain": {"legal": 15, "ca": 5, "consulting": 3, "other": 1},
 		"recent_registrations": {"today": 2, "this_week": 8, "this_month": 15}}})
 	
 	total_businesses: int
@@ -361,7 +362,7 @@ class PhoneLookupResponse(BaseModel):
 	"""Response for phone number lookup."""
 	
 	model_config=ConfigDict(json_schema_extra={
-		"example": {"found": True, "business_id": "drunken_monkey_hyd_001", "business_name": "Drunken Monkey Cafe",
+		"example": {"found": True, "business_id": "kumar_associates_mum_001", "business_name": "Kumar & Associates",
 			"status": "live"}})
 	
 	found: bool=Field(..., description="Whether a business was found")
@@ -464,7 +465,7 @@ class SubmitEnrichmentResponse(BaseModel):
 	"""Response after submitting enrichment data."""
 	
 	model_config=ConfigDict(json_schema_extra={"example": {"success": True, "message": "Profile verified successfully",
-		"data": {"business_id": "drunken_monkey_hyd_001", "status": "verified",
+		"data": {"business_id": "kumar_associates_mum_001", "status": "verified",
 			"verified_at": "2025-01-15T11:00:00Z"}}})
 	
 	success: bool
@@ -476,7 +477,7 @@ class GoLiveResponse(BaseModel):
 	"""Response after activating a business."""
 	
 	model_config=ConfigDict(json_schema_extra={"example": {"success": True, "message": "Your business is now live!",
-		"data": {"business_id": "drunken_monkey_hyd_001", "status": "live", "activated_at": "2025-01-15T11:05:00Z"}}})
+		"data": {"business_id": "kumar_associates_mum_001", "status": "live", "activated_at": "2025-01-15T11:05:00Z"}}})
 	
 	success: bool
 	message: str
@@ -491,11 +492,11 @@ class RegisterWithEnrichmentRequest(BaseModel):
 	"""
 	
 	model_config=ConfigDict(json_schema_extra={
-		"example": {"business_name": "Elysium Studio Suites", "domain": "hospitality", "subdomain": "hotel",
-			"category": "hotel", "city": "Hyderabad", "area": "Madhapur", "address": "Plot 123, Hitech City",
-			"phone": "+919876543210", "owner_name": "Yaswanth Muppala", "owner_email": "info@elysiumstudiosuites.com",
-			"website_url": "https://elysiumstudiosuites.com",
-			"google_business_url": "https://google.com/search?q=elysium+studio+suites+madhapur"}})
+		"example": {"business_name": "Sharma & Associates CA Firm", "domain": "ca", "subdomain": "audit",
+			"category": "audit", "city": "Hyderabad", "area": "Madhapur", "address": "Plot 123, Hitech City",
+			"phone": "+919876543210", "owner_name": "CA Sharma", "owner_email": "info@sharmaca.in",
+			"website_url": "https://sharmaca.in",
+			"google_business_url": "https://google.com/search?q=sharma+ca+firm+madhapur"}})
 	
 	# Basic Info
 	business_name: str=Field(..., min_length=2, max_length=100)

@@ -53,8 +53,8 @@ class Settings(BaseSettings):
 	from_name: str="OmInsights"
 	
 	# Business Configuration
-	default_domain: str="food_beverage"
-	default_subdomain: str="cafe"
+	default_domain: str="legal"
+	default_subdomain: str="general"
 	
 	# AWS Configuration (for Lambda)
 	aws_region: str="ap-south-1"

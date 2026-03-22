@@ -23,21 +23,21 @@ logger=StructuredLogger.get_logger("business-service")
 # Primary verticals: Legal (lawyers) and CA (chartered accountants)
 # These are the professionals who benefit most from RAG + customized tools
 CATEGORY_MAPPING={# Legal Vertical (Primary)
-	"lawyer": ("legal", "litigation"), "advocate": ("legal", "litigation"), "law firm": ("legal", "litigation"),
+	"lawyer": ("legal", "general"), "advocate": ("legal", "litigation"), "law firm": ("legal", "general"),
 	"legal consultant": ("legal", "corporate"), "corporate lawyer": ("legal", "corporate"),
 	"litigation lawyer": ("legal", "litigation"), "criminal lawyer": ("legal", "litigation"),
-	"civil lawyer": ("legal", "litigation"), "property lawyer": ("legal", "property"),
-	"family lawyer": ("legal", "family"), "tax lawyer": ("legal", "tax"), "ip lawyer": ("legal", "ip"),
-	"legal": ("legal", "litigation"),
+	"civil lawyer": ("legal", "litigation"), "property lawyer": ("legal", "corporate"),
+	"family lawyer": ("legal", "litigation"), "tax lawyer": ("legal", "tax_advisory"),
+	"ip lawyer": ("legal", "corporate"), "legal": ("legal", "general"),
 	
 	# CA Vertical (Primary)
-	"ca": ("ca", "audit"), "chartered accountant": ("ca", "audit"), "ca firm": ("ca", "audit"),
-	"tax consultant": ("ca", "tax"), "auditor": ("ca", "audit"), "accountant": ("ca", "accounting"),
+	"ca": ("ca", "general"), "chartered accountant": ("ca", "general"), "ca firm": ("ca", "general"),
+	"tax consultant": ("ca", "tax"), "auditor": ("ca", "audit"), "accountant": ("ca", "advisory"),
 	"gst consultant": ("ca", "tax"), "financial advisor": ("ca", "advisory"),
 	
 	# Consulting (Future)
 	"consultant": ("consulting", "general"), "management consultant": ("consulting", "management"),
-	"business consultant": ("consulting", "business"), }
+	"business consultant": ("consulting", "management"), }
 
 
 class RegistrationService:

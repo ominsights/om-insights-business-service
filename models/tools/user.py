@@ -104,7 +104,7 @@ class User(MongoModel):
 	
 	# Business Info
 	business_id: Optional[str]=Field(None, description="Associated business ID")
-	vertical: str=Field(default="general", description="Business vertical: food_beverage, healthcare, retail, etc.")
+	vertical: str=Field(default="general", description="Business vertical: legal, ca, consulting, etc.")
 	
 	# Role & Permissions
 	role: UserRole=Field(default=UserRole.BUSINESS_OWNER, description="User role")

@@ -8,7 +8,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Optional, List, Dict, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from shared_layer.model import MongoModel
 
@@ -54,9 +54,20 @@ class Location(BaseModel):
 class Contact(BaseModel):
 	"""Business contact information."""
 	
-	phone: str=Field(..., description="Primary phone number")
+	phone: str=Field(default="", description="Primary phone number")
 	email: Optional[str]=Field(None, description="Business email")
 	website: Optional[str]=Field(None, description="Website URL")
+	
+	@model_validator(mode='before')
+	@classmethod
+	def migrate_whatsapp_to_phone(cls, data: Any) -> Any:
+		"""Handle old MongoDB docs that have 'whatsapp' instead of 'phone'."""
+		if isinstance(data, dict):
+			if not data.get('phone') and data.get('whatsapp'):
+				data['phone'] = data.pop('whatsapp')
+			elif 'whatsapp' in data:
+				data.pop('whatsapp', None)
+		return data
 
 
 class ToolConfig(BaseModel):
@@ -94,9 +105,9 @@ class Business(MongoModel):
 	business_name: str=Field(..., description="Display name of the business")
 	
 	# Classification (for MCP tool filtering)
-	domain: str=Field(..., description="Business domain (e.g., food_beverage)")
-	subdomain: str=Field(..., description="Business subdomain (e.g., cafe)")
-	category: str=Field(..., description="User-friendly category (e.g., Cafe)")
+	domain: str=Field(..., description="Business domain (e.g., legal, ca, consulting)")
+	subdomain: str=Field(..., description="Business subdomain (e.g., litigation, audit, management)")
+	category: str=Field(..., description="User-friendly category (e.g., Litigation)")
 	
 	# Location & Contact
 	location: Location=Field(..., description="Business location")
@@ -104,7 +115,7 @@ class Business(MongoModel):
 	
 	# Owner Information
 	owner_name: str=Field(..., description="Business owner name")
-	owner_phone: str=Field(..., description="Owner's phone number")
+	owner_phone: str=Field(default="", description="Owner's phone number")
 	owner_email: Optional[str]=Field(None, description="Owner's email")
 	
 	# Tool Configuration

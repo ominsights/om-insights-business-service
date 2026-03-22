@@ -35,7 +35,8 @@ API_URL=f"{BASE_URL}/v1/business"
 # Use unique phone numbers to avoid conflicts with seeded data
 TEST_PHONE=f"+9198765{int(time.time()) % 100000:05d}"
 
-NEW_BUSINESS={"business_name": "Test Cafe Live", "category": "cafe", "city": "Hyderabad", "area": "Madhapur",
+NEW_BUSINESS={"business_name": "Test Law Firm Live", "category": "litigation", "domain": "legal",
+	"subdomain": "litigation", "city": "Hyderabad", "area": "Madhapur",
 	"phone": TEST_PHONE, "owner_name": "Test Owner", "owner_email": "test@example.com", }
 
 

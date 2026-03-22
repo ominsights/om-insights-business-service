@@ -394,7 +394,7 @@ async def get_tool_catalog(category: Optional[str] = None, current_user: dict = 
 	Get tool catalog for current business.
 	
 	Returns all tools with availability based on:
-	- Business domain (food_beverage, healthcare, etc.)
+	- Business domain (legal, ca, consulting)
 	- Subscription tier (free, pro, enterprise)
 	
 	Tools are loaded from MongoDB (Tools as Data pattern).

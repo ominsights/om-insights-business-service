@@ -36,7 +36,9 @@ class TestRegistrationService:
 	@pytest.fixture
 	def valid_request(self):
 		"""Create a valid registration request."""
-		return RegisterBusinessRequest(business_name="Test Cafe", category="cafe", city="Hyderabad",
+		return RegisterBusinessRequest(business_name="Test Law Firm", category="litigation",
+			domain="legal", subdomain="litigation",
+			city="Hyderabad",
 			area="Banjara Hills", phone="+919876543210", owner_name="Test Owner", owner_email="test@example.com", )
 	
 	@pytest.mark.asyncio
@@ -44,7 +46,7 @@ class TestRegistrationService:
 		"""Test successful business registration."""
 		response=await registration_service.register(valid_request)
 		
-		assert response.business_id.startswith("test_cafe_hyd")
+		assert response.business_id.startswith("test_law_firm_hyd")
 		assert response.status==BusinessStatus.DRAFT
 		
 		# Verify business was created
@@ -76,18 +78,18 @@ class TestRegistrationService:
 	
 	def test_map_category_known(self, registration_service):
 		"""Test category mapping for known categories."""
-		domain, subdomain=registration_service._map_category("cafe")
-		assert domain=="food_beverage"
-		assert subdomain=="cafe"
+		domain, subdomain=registration_service._map_category("lawyer")
+		assert domain=="legal"
+		assert subdomain=="general"
 		
-		domain, subdomain=registration_service._map_category("clinic")
-		assert domain=="healthcare"
-		assert subdomain=="clinic"
+		domain, subdomain=registration_service._map_category("auditor")
+		assert domain=="ca"
+		assert subdomain=="audit"
 	
 	def test_map_category_unknown(self, registration_service):
 		"""Test category mapping for unknown categories."""
 		domain, subdomain=registration_service._map_category("unknown_category")
 		
-		# Should default to food_beverage/cafe
-		assert domain=="food_beverage"
-		assert subdomain=="cafe"
+		# Should default to legal/litigation for unknown categories
+		assert domain=="legal"
+		assert subdomain=="litigation"

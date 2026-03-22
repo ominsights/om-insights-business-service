@@ -33,18 +33,21 @@ os.environ['LOG_LEVEL']='WARNING'
 from fastapi.testclient import TestClient
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# TEST DATA - Drunken Monkey Cafe & Friends
+# TEST DATA - Drunken Monkey Law Firm & Friends
 # ═══════════════════════════════════════════════════════════════════════════════
 
-DRUNKEN_MONKEY={"business_name": "Drunken Monkey Cafe", "category": "cafe", "city": "Hyderabad",
+DRUNKEN_MONKEY={"business_name": "Drunken Monkey Law Firm", "category": "litigation", "domain": "legal",
+	"subdomain": "litigation", "city": "Hyderabad",
 	"area": "Jubilee Hills", "phone": "+919876500001", "owner_name": "Rahul Sharma",
 	"owner_email": "rahul@drunkenmonkey.in", "website_url": "https://drunkenmonkey.in", }
 
-APOLLO_CLINIC={"business_name": "Apollo Clinic Banjara", "category": "clinic", "city": "Hyderabad",
+APOLLO_CLINIC={"business_name": "Apollo Clinic Banjara", "category": "audit", "domain": "ca",
+	"subdomain": "audit", "city": "Hyderabad",
 	"area": "Banjara Hills", "phone": "+919876500002", "owner_name": "Dr. Priya Patel",
 	"owner_email": "priya@apolloclinic.in", }
 
-URBAN_SALON={"business_name": "Urban Salon & Spa", "category": "salon", "city": "Mumbai", "area": "Bandra West",
+URBAN_SALON={"business_name": "Urban Salon & Spa", "category": "management", "domain": "consulting",
+	"subdomain": "management", "city": "Mumbai", "area": "Bandra West",
 	"phone": "+919876500003", "owner_name": "Amit Kumar", }
 
 PROFILE_UPDATE={"address": "Road No. 36, Jubilee Hills", "landmark": "Near KBR Park", "pincode": "500033",
@@ -160,7 +163,7 @@ class TestRegistration:
 	"""Test business registration endpoints (simplified flow)."""
 	
 	def test_register_drunken_monkey(self, client):
-		"""Test registering Drunken Monkey Cafe."""
+		"""Test registering Drunken Monkey Law Firm."""
 		r=client.post("/v1/business/register", json=DRUNKEN_MONKEY)
 		
 		assert r.status_code==201
@@ -173,7 +176,7 @@ class TestRegistration:
 		_test_state["drunken_monkey_id"]=data["business_id"]
 	
 	def test_register_apollo_clinic(self, client):
-		"""Test registering Apollo Clinic (healthcare domain)."""
+		"""Test registering Apollo Clinic (CA domain)."""
 		r=client.post("/v1/business/register", json=APOLLO_CLINIC)
 		
 		assert r.status_code==201
@@ -186,7 +189,7 @@ class TestRegistration:
 		_test_state["apollo_clinic_id"]=data["business_id"]
 	
 	def test_register_urban_salon(self, client):
-		"""Test registering Urban Salon (services domain)."""
+		"""Test registering Urban Salon (consulting domain)."""
 		r=client.post("/v1/business/register", json=URBAN_SALON)
 		
 		assert r.status_code==201
@@ -199,7 +202,7 @@ class TestRegistration:
 	
 	def test_register_duplicate_phone_rejected(self, client):
 		"""Test duplicate phone number is rejected."""
-		r=client.post("/v1/business/register", json={**DRUNKEN_MONKEY, "business_name": "Duplicate Cafe", })
+		r=client.post("/v1/business/register", json={**DRUNKEN_MONKEY, "business_name": "Duplicate Firm", })
 		
 		assert r.status_code==409  # Conflict
 		print("✓ Duplicate phone rejected")
@@ -207,7 +210,8 @@ class TestRegistration:
 	def test_register_phone_normalization(self, client):
 		"""Test phone number normalization (10 digits → +91)."""
 		r=client.post("/v1/business/register",
-					  json={"business_name": "Test Normalization Cafe", "category": "cafe", "city": "Delhi",
+					  json={"business_name": "Test Normalization Firm", "category": "litigation", "domain": "legal",
+						  "subdomain": "litigation", "city": "Delhi",
 						  "area": "Connaught Place", "phone": "9876500004",  # Without +91
 						  "owner_name": "Test Owner", })
 		
@@ -241,9 +245,9 @@ class TestProfileManagement:
 		data=r.json()
 		
 		assert data["business_id"]==business_id
-		assert data["business_name"]=="Drunken Monkey Cafe"
-		assert data["domain"]=="food_beverage"
-		assert data["subdomain"]=="cafe"
+		assert data["business_name"]=="Drunken Monkey Law Firm"
+		assert data["domain"]=="legal"
+		assert data["subdomain"]=="litigation"
 		assert data["status"]=="draft"
 		
 		print(f"✓ Got profile: {data['business_name']}")
@@ -331,8 +335,8 @@ class TestStatusManagement:
 class TestToolConfiguration:
 	"""Test tool configuration endpoints."""
 	
-	def test_get_tools_cafe(self, client):
-		"""Test getting tools for a cafe (food_beverage domain)."""
+	def test_get_tools_legal(self, client):
+		"""Test getting tools for a law firm (legal domain)."""
 		business_id=_test_state.get('drunken_monkey_id')
 		if not business_id:
 			pytest.skip("No business_id from registration test")
@@ -342,19 +346,19 @@ class TestToolConfiguration:
 		assert r.status_code==200
 		data=r.json()
 		
-		assert data["domain"]=="food_beverage"
-		assert data["subdomain"]=="cafe"
+		assert data["domain"]=="legal"
+		assert data["subdomain"]=="litigation"
 		assert len(data["available_tools"]) > 0
 		
 		tool_names=[t["name"] for t in data["available_tools"]]
 		assert "get_business_info" in tool_names  # Universal
-		assert "search_menu" in tool_names  # Domain: food_beverage
+		assert "document_search" in tool_names  # Domain: legal
 		
-		print(f"✓ Got {len(data['available_tools'])} tools for cafe")
+		print(f"✓ Got {len(data['available_tools'])} tools for legal")
 		print(f"  Tools: {', '.join(tool_names)}")
 	
-	def test_get_tools_clinic(self, client):
-		"""Test getting tools for a clinic (healthcare domain)."""
+	def test_get_tools_ca(self, client):
+		"""Test getting tools for an auditor (CA domain)."""
 		business_id=_test_state.get('apollo_clinic_id')
 		if not business_id:
 			pytest.skip("No apollo_clinic_id from registration test")
@@ -364,14 +368,14 @@ class TestToolConfiguration:
 		assert r.status_code==200
 		data=r.json()
 		
-		assert data["domain"]=="healthcare"
-		assert data["subdomain"]=="clinic"
+		assert data["domain"]=="ca"
+		assert data["subdomain"]=="audit"
 		
 		tool_names=[t["name"] for t in data["available_tools"]]
 		assert "get_business_info" in tool_names  # Universal
-		assert "search_services" in tool_names  # Domain: healthcare
+		assert "document_search" in tool_names  # Domain: ca
 		
-		print(f"✓ Got {len(data['available_tools'])} tools for clinic")
+		print(f"✓ Got {len(data['available_tools'])} tools for ca")
 	
 	def test_disable_tool(self, client):
 		"""Test disabling a tool."""

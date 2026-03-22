@@ -25,17 +25,20 @@ os.environ.setdefault('MONGODB_DATABASE', 'test_db')
 os.environ.setdefault('ENVIRONMENT', 'test')
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# TEST DATA - Drunken Monkey Cafe
+# TEST DATA - Drunken Monkey Law Firm
 # ═══════════════════════════════════════════════════════════════════════════════
 
-DRUNKEN_MONKEY={"business_name": "Drunken Monkey Cafe", "category": "cafe", "city": "Hyderabad",
+DRUNKEN_MONKEY={"business_name": "Drunken Monkey Law Firm", "category": "litigation", "domain": "legal",
+	"subdomain": "litigation", "city": "Hyderabad",
 	"area": "Jubilee Hills", "phone": "+919876543210", "owner_name": "Rahul Sharma",
 	"owner_email": "rahul@drunkenmonkey.in", "website_url": "https://drunkenmonkey.in", }
 
-APOLLO_CLINIC={"business_name": "Apollo Clinic", "category": "clinic", "city": "Hyderabad", "area": "Banjara Hills",
+APOLLO_CLINIC={"business_name": "Apollo Clinic", "category": "audit", "domain": "ca",
+	"subdomain": "audit", "city": "Hyderabad", "area": "Banjara Hills",
 	"phone": "+919876543211", "owner_name": "Dr. Priya Patel", "owner_email": "priya@apolloclinic.in", }
 
-URBAN_SALON={"business_name": "Urban Salon & Spa", "category": "salon", "city": "Mumbai", "area": "Bandra West",
+URBAN_SALON={"business_name": "Urban Salon & Spa", "category": "management", "domain": "consulting",
+	"subdomain": "management", "city": "Mumbai", "area": "Bandra West",
 	"phone": "+919876543212", "owner_name": "Amit Kumar", }
 
 
@@ -211,7 +214,7 @@ class TestRegistration:
 	"""Registration endpoint tests (simplified flow - no OTP)."""
 	
 	def test_register_drunken_monkey(self, client):
-		"""Test registering Drunken Monkey Cafe."""
+		"""Test registering Drunken Monkey Law Firm."""
 		r=client.post("/v1/business/register", json=DRUNKEN_MONKEY)
 		
 		assert r.status_code==200
@@ -221,7 +224,7 @@ class TestRegistration:
 		assert data["status"]=="draft"
 	
 	def test_register_apollo_clinic(self, client):
-		"""Test registering Apollo Clinic (healthcare domain)."""
+		"""Test registering Apollo Clinic (CA domain)."""
 		r=client.post("/v1/business/register", json=APOLLO_CLINIC)
 		
 		assert r.status_code==200
@@ -231,7 +234,7 @@ class TestRegistration:
 		assert data["status"]=="draft"
 	
 	def test_register_urban_salon(self, client):
-		"""Test registering Urban Salon (services domain)."""
+		"""Test registering Urban Salon (consulting domain)."""
 		r=client.post("/v1/business/register", json=URBAN_SALON)
 		
 		assert r.status_code==200
@@ -243,7 +246,7 @@ class TestRegistration:
 		"""Test duplicate phone number is rejected."""
 		client.post("/v1/business/register", json=DRUNKEN_MONKEY)
 		
-		r=client.post("/v1/business/register", json={**DRUNKEN_MONKEY, "business_name": "Another Cafe", })
+		r=client.post("/v1/business/register", json={**DRUNKEN_MONKEY, "business_name": "Another Firm", })
 		
 		assert r.status_code==400
 		assert "already registered" in r.json()["message"].lower()
@@ -350,7 +353,7 @@ class TestFullFlow:
 		2. Check health endpoints
 		"""
 		print("\n" + "=" * 60)
-		print("DRUNKEN MONKEY CAFE - ONBOARDING FLOW TEST")
+		print("DRUNKEN MONKEY LAW FIRM - ONBOARDING FLOW TEST")
 		print("=" * 60)
 		
 		# Step 1: Register

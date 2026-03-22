@@ -56,9 +56,18 @@ SUBDOMAIN_TOOLS={"legal/litigation": [
 	ToolInfo(name="case_timeline", description="Build chronological timeline from case documents", layer="subdomain",
 			 enabled=True, ), ], "legal/corporate": [
 	ToolInfo(name="compliance_checker", description="Check corporate compliance requirements", layer="subdomain",
-			 enabled=True, ), ], "ca/audit": [
+			 enabled=True, ), ], "legal/tax_advisory": [], "ca/audit": [
 	ToolInfo(name="audit_checklist", description="Generate comprehensive audit checklists", layer="subdomain",
-			 enabled=True, ), ], }
+			 enabled=True, ), ], "ca/tax": [], "ca/advisory": [], }
+
+# Migration map: old subdomain IDs → new consolidated IDs
+# Existing MongoDB documents may have these old values
+SUBDOMAIN_MIGRATION={"legal": {
+	"criminal": "litigation", "civil": "litigation", "family": "litigation",
+	"property": "corporate", "ip": "corporate",
+	"tax": "tax_advisory", },
+	"ca": {"compliance": "audit", "gst": "tax", "accounting": "advisory", },
+	"consulting": {"business": "management", "it": "technology", "hr": "technology", }, }
 
 
 class ToolService:
@@ -171,10 +180,25 @@ class ToolService:
 		domain_tools=DOMAIN_TOOLS.get(business.domain, [])
 		tools.extend([ToolInfo(**t.model_dump()) for t in domain_tools])
 		
-		# Add subdomain tools
-		subdomain_key=f"{business.domain}/{business.subdomain}"
-		subdomain_tools=SUBDOMAIN_TOOLS.get(subdomain_key, [])
-		tools.extend([ToolInfo(**t.model_dump()) for t in subdomain_tools])
+		# Migrate old subdomain IDs to new consolidated IDs
+		subdomain=business.subdomain
+		migration=SUBDOMAIN_MIGRATION.get(business.domain, {})
+		if subdomain in migration:
+			subdomain=migration[subdomain]
+		
+		# "general" gets ALL subdomain tools for this domain
+		if subdomain=="general":
+			seen_names=set()
+			for key, sub_tools in SUBDOMAIN_TOOLS.items():
+				if key.startswith(f"{business.domain}/") and not key.endswith("/general"):
+					for t in sub_tools:
+						if t.name not in seen_names:
+							tools.append(ToolInfo(**t.model_dump()))
+							seen_names.add(t.name)
+		else:
+			subdomain_key=f"{business.domain}/{subdomain}"
+			subdomain_tools=SUBDOMAIN_TOOLS.get(subdomain_key, [])
+			tools.extend([ToolInfo(**t.model_dump()) for t in subdomain_tools])
 		
 		return tools
 	

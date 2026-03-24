@@ -47,6 +47,7 @@ class ChatSession(BaseModel):
 	messages: List[ChatMessage]=Field(default_factory=list)
 	created_at: datetime
 	updated_at: datetime
+	document_id: Optional[str]=None  # Set for document-scoped chats
 
 
 class SessionListItem(BaseModel):
@@ -57,6 +58,7 @@ class SessionListItem(BaseModel):
 	last_message_preview: Optional[str]=None
 	created_at: datetime
 	updated_at: datetime
+	document_id: Optional[str]=None
 
 
 class SessionListResponse(BaseModel):
@@ -89,6 +91,7 @@ class SaveSessionRequest(BaseModel):
 	messages: List[ChatMessage]
 	created_at: datetime
 	updated_at: datetime
+	document_id: Optional[str]=None  # Document-scoped session
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -98,11 +101,12 @@ class SaveSessionRequest(BaseModel):
 @router.get("", response_model=SessionListResponse, summary="List my chat sessions",
 	description="Get all chat sessions for the current user.", )
 @api_handler()
-async def list_sessions(current_user: dict = Depends(get_current_user), ):
+async def list_sessions(document_id: Optional[str] = None, current_user: dict = Depends(get_current_user), ):
 	"""
 	List all chat sessions for the current user.
 	
 	Sessions are scoped by (business_id, user_id) for privacy.
+	Optionally filter by document_id for document-specific chats.
 	"""
 	from api.dependencies import get_container
 	
@@ -117,7 +121,10 @@ async def list_sessions(current_user: dict = Depends(get_current_user), ):
 	
 	# Query sessions from MongoDB
 	sessions_collection=container.mongodb.db["chat_sessions"]
-	cursor=sessions_collection.find({"business_id": business_id, "user_id": user_id}).sort("updated_at", -1)
+	query_filter={"business_id": business_id, "user_id": user_id}
+	if document_id:
+		query_filter["document_id"]=document_id
+	cursor=sessions_collection.find(query_filter).sort("updated_at", -1)
 	
 	sessions=[]
 	for doc in cursor:
@@ -131,7 +138,7 @@ async def list_sessions(current_user: dict = Depends(get_current_user), ):
 		sessions.append(
 			SessionListItem(id=doc.get("session_id"), title=doc.get("title", "New Chat"), message_count=len(messages),
 				last_message_preview=last_preview, created_at=doc.get("created_at", datetime.utcnow()),
-				updated_at=doc.get("updated_at", datetime.utcnow()), ))
+				updated_at=doc.get("updated_at", datetime.utcnow()), document_id=doc.get("document_id"), ))
 	
 	return SessionListResponse(success=True, sessions=sessions, total=len(sessions))
 
@@ -164,7 +171,8 @@ async def get_session(session_id: str, current_user: dict = Depends(get_current_
 	
 	return SessionResponse(success=True,
 		session=ChatSession(id=doc.get("session_id"), title=doc.get("title", "New Chat"), messages=messages,
-			created_at=doc.get("created_at", datetime.utcnow()), updated_at=doc.get("updated_at", datetime.utcnow()), ))
+			created_at=doc.get("created_at", datetime.utcnow()), updated_at=doc.get("updated_at", datetime.utcnow()),
+			document_id=doc.get("document_id"), ))
 
 
 @router.post("", response_model=SessionResponse, status_code=status.HTTP_201_CREATED, summary="Create chat session",
@@ -229,9 +237,13 @@ async def update_session(session_id: str, request: SaveSessionRequest,
 	now=datetime.utcnow()
 	
 	# Upsert - create if not exists, update if exists
+	set_fields={"title": request.title, "messages": messages_data, "updated_at": now}
+	if request.document_id:
+		set_fields["document_id"]=request.document_id
+	
 	result=sessions_collection.update_one(
 		{"session_id": actual_session_id, "business_id": business_id, "user_id": user_id},
-		{"$set": {"title": request.title, "messages": messages_data, "updated_at": now, },
+		{"$set": set_fields,
 			"$setOnInsert": {"session_id": actual_session_id, "business_id": business_id, "user_id": user_id,
 				"created_at": request.created_at or now, }}, upsert=True)
 	

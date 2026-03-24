@@ -91,8 +91,20 @@ async def root():
 # Health check at root level (for ALB/ECS)
 @app.get("/health")
 async def health():
-	"""Health check endpoint."""
-	return {"status": "healthy"}
+	"""Deep health check — verifies MongoDB connectivity."""
+	from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
+	settings=get_settings()
+	checks={"status": "healthy", "service": "business-service"}
+	try:
+		adapter=MongoDBAdapter(mongo_uri=settings.mongodb_uri, db_name=settings.mongodb_database)
+		adapter.client.admin.command("ping")
+		checks["mongodb"]="connected"
+	except Exception as e:
+		checks["status"]="unhealthy"
+		checks["mongodb"]=f"error: {str(e)[:100]}"
+		from fastapi.responses import JSONResponse
+		return JSONResponse(status_code=503, content=checks)
+	return checks
 
 
 if __name__=="__main__":

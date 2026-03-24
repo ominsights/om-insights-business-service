@@ -420,11 +420,12 @@ async def get_tool_catalog(category: Optional[str] = None, current_user: dict = 
 	# Get domain from business
 	business_domain=getattr(business, 'domain', 'all')
 	
-	# Query tools from MongoDB using db directly for complex queries
+	# Query tools from mcp-server database (tools are owned by MCP Server)
 	container=get_container()
-	tools_collection=container.mongodb.db["tools"]
+	mcp_db=container.mongodb.client["mcp-server"]
+	tools_collection=mcp_db["tools"]
 	
-	# Build query - tools for this domain OR universal tools
+	# Build query - tools for this domain OR universal tools, show ALL (ignore tier for now)
 	query={"enabled": True, "$or": [{"vertical": business_domain}, {"vertical": "all"}]}
 	
 	if category:
@@ -437,28 +438,13 @@ async def get_tool_catalog(category: Optional[str] = None, current_user: dict = 
 	available_count=0
 	locked_count=0
 	
-	tier_hierarchy={"free": ["free"], "pro": ["free", "pro"], "enterprise": ["free", "pro", "enterprise"]}
-	allowed_tiers=tier_hierarchy.get(user_tier, ["free"])
-	
 	for doc in cursor:
-		tool_tier=doc.get("tier", "free")
-		is_available=tool_tier in allowed_tiers
-		
+		# All tools available (tier enforcement disabled for now)
 		tools.append({"tool_id": doc.get("_id", ""), "name": doc.get("name", ""), "slug": doc.get("slug", ""),
 			"description": doc.get("description", ""), "short_description": doc.get("short_description", ""),
-			"category": doc.get("category", ""), "tier": tool_tier, "icon": doc.get("icon", "tool"),
-			"is_featured": doc.get("is_featured", False), "available": is_available, "tags": doc.get("tags", []), })
-		
-		if is_available:
-			available_count+=1
-		else:
-			locked_count+=1
-	
-	# If no tools in DB, return default tools
-	if not tools:
-		tools=_get_default_tools(user_tier, business_domain)
-		available_count=sum(1 for t in tools if t["available"])
-		locked_count=len(tools) - available_count
+			"category": doc.get("category", ""), "tier": doc.get("tier", "free"), "icon": doc.get("icon", "tool"),
+			"is_featured": doc.get("is_featured", False), "available": True, "tags": doc.get("tags", []), })
+		available_count+=1
 	
 	return {"success": True, "tools": tools, "business_tier": user_tier, "business_domain": business_domain,
 		"total_available": available_count, "total_locked": locked_count}
@@ -484,92 +470,25 @@ async def get_tool_details(tool_slug: str, current_user: dict = Depends(get_curr
 	tier_mapping={'starter': 'free', 'professional': 'pro', 'enterprise': 'enterprise'}
 	user_tier=tier_mapping.get(business_tier, 'free')
 	
-	# Query tool from MongoDB using db directly
+	# Query tool from mcp-server database
 	container=get_container()
-	tool=container.mongodb.db["tools"].find_one({"slug": tool_slug, "enabled": True})
+	mcp_db=container.mongodb.client["mcp-server"]
+	tool=mcp_db["tools"].find_one({"slug": tool_slug, "enabled": True})
 	
 	if not tool:
 		raise HTTPException(status_code=404,
 			detail={"code": "TOOL_NOT_FOUND", "message": f"Tool '{tool_slug}' not found"})
 	
-	# Check availability
-	tier_hierarchy={"free": ["free"], "pro": ["free", "pro"], "enterprise": ["free", "pro", "enterprise"]}
-	allowed_tiers=tier_hierarchy.get(user_tier, ["free"])
-	tool_tier=tool.get("tier", "free")
-	is_available=tool_tier in allowed_tiers
-	
 	return {"success": True,
 		"tool": {"tool_id": tool.get("_id", ""), "name": tool.get("name", ""), "slug": tool.get("slug", ""),
 			"description": tool.get("description", ""), "short_description": tool.get("short_description", ""),
-			"category": tool.get("category", ""), "tier": tool_tier, "icon": tool.get("icon", "tool"),
-			"is_featured": tool.get("is_featured", False), "available": is_available, "tags": tool.get("tags", []),
+			"category": tool.get("category", ""), "tier": tool.get("tier", "free"), "icon": tool.get("icon", "tool"),
+			"is_featured": tool.get("is_featured", False), "available": True, "tags": tool.get("tags", []),
 			"input_schema": tool.get("input_schema", {}), "output_schema": tool.get("output_schema", {}),
 			"analytics": {"total_executions": tool.get("analytics", {}).get("total_executions", 0),
 				"success_rate": tool.get("analytics", {}).get("success_rate", 0),
 				"avg_latency_ms": tool.get("analytics", {}).get("avg_latency_ms", 0), }}}
 
-
-def _get_default_tools(user_tier: str, domain: str) -> list:
-	"""
-	Get default tools when MongoDB has no tools seeded.
-	
-	This is a fallback - in production, tools should be in MongoDB.
-	Primary verticals: Legal (lawyers) and CA (chartered accountants)
-	"""
-	tier_hierarchy={"free": ["free"], "pro": ["free", "pro"], "enterprise": ["free", "pro", "enterprise"]}
-	allowed_tiers=tier_hierarchy.get(user_tier, ["free"])
-	
-	# Universal tools (all domains) - FREE TIER
-	tools=[{"tool_id": "tool_document_search", "name": "Document Search", "slug": "document_search",
-		"description": "Search across all your uploaded documents using natural language",
-		"short_description": "Search your documents", "category": "search", "tier": "free", "icon": "search",
-		"is_featured": True, "available": "free" in allowed_tiers, "tags": ["search", "documents", "semantic"]},
-		{"tool_id": "tool_document_summary", "name": "Document Summary", "slug": "document_summary",
-			"description": "Get a concise summary of any document", "short_description": "Summarize documents",
-			"category": "analysis", "tier": "free", "icon": "file-text", "is_featured": True,
-			"available": "free" in allowed_tiers, "tags": ["summary", "documents", "analysis"]},
-		{"tool_id": "tool_client_lookup", "name": "Client Lookup", "slug": "client_lookup",
-			"description": "Find information about a specific client from your documents",
-			"short_description": "Find client info", "category": "lookup", "tier": "free", "icon": "user-search",
-			"is_featured": True, "available": "free" in allowed_tiers, "tags": ["client", "lookup", "search"]}, ]
-	
-	# Domain-specific tools
-	if domain=="legal":
-		tools.extend([{"tool_id": "tool_precedent_finder", "name": "Precedent Finder", "slug": "precedent_finder",
-			"description": "Find relevant case precedents and judgments", "short_description": "Find case precedents",
-			"category": "search", "tier": "pro", "icon": "scale", "is_featured": True,
-			"available": "pro" in allowed_tiers, "tags": ["precedent", "cases", "legal"]},
-			{"tool_id": "tool_statute_lookup", "name": "Statute Lookup", "slug": "statute_lookup",
-				"description": "Find relevant sections of law and statutes",
-				"short_description": "Find legal provisions", "category": "lookup", "tier": "pro", "icon": "book-open",
-				"is_featured": True, "available": "pro" in allowed_tiers, "tags": ["statute", "law", "legal"]},
-			{"tool_id": "tool_contract_analyzer", "name": "Contract Analyzer", "slug": "contract_analyzer",
-				"description": "Analyze contracts for key clauses and risks", "short_description": "Analyze contracts",
-				"category": "analysis", "tier": "pro", "icon": "file-contract", "is_featured": True,
-				"available": "pro" in allowed_tiers, "tags": ["contract", "analysis", "legal"]},
-			{"tool_id": "tool_draft_generator", "name": "Draft Generator", "slug": "draft_generator",
-				"description": "Generate legal document drafts", "short_description": "Generate legal drafts",
-				"category": "generation", "tier": "pro", "icon": "edit", "is_featured": True,
-				"available": "pro" in allowed_tiers, "tags": ["draft", "generation", "legal"]}, ])
-	elif domain=="ca":
-		tools.extend([{"tool_id": "tool_gst_lookup", "name": "GST Rules Lookup", "slug": "gst_lookup",
-			"description": "Find GST rules, rates, and compliance requirements",
-			"short_description": "GST rules & rates", "category": "lookup", "tier": "pro", "icon": "receipt-tax",
-			"is_featured": True, "available": "pro" in allowed_tiers, "tags": ["gst", "tax", "compliance"]},
-			{"tool_id": "tool_income_tax_lookup", "name": "Income Tax Lookup", "slug": "income_tax_lookup",
-				"description": "Find income tax provisions and deductions",
-				"short_description": "Income tax provisions", "category": "lookup", "tier": "pro", "icon": "calculator",
-				"is_featured": True, "available": "pro" in allowed_tiers, "tags": ["income_tax", "tax", "deductions"]},
-			{"tool_id": "tool_compliance_tracker", "name": "Compliance Tracker", "slug": "compliance_tracker",
-				"description": "Track compliance deadlines for filings", "short_description": "Track filing deadlines",
-				"category": "lookup", "tier": "pro", "icon": "calendar-check", "is_featured": True,
-				"available": "pro" in allowed_tiers, "tags": ["compliance", "deadlines", "filing"]},
-			{"tool_id": "tool_financial_analyzer", "name": "Financial Statement Analyzer", "slug": "financial_analyzer",
-				"description": "Analyze financial statements", "short_description": "Analyze financials",
-				"category": "analysis", "tier": "pro", "icon": "chart-line", "is_featured": True,
-				"available": "pro" in allowed_tiers, "tags": ["financial", "analysis", "statements"]}, ])
-	
-	return tools
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -673,6 +592,25 @@ async def get_document(document_id: str, current_user: dict = Depends(get_curren
 		raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Document not found"})
 	
 	return {"success": True, "data": doc}
+
+
+@router.get("/me/documents/{document_id}/parsed", summary="Get parsed document content", description="Get the markdown content of a parsed document.", )
+@api_handler()
+async def get_parsed_document(document_id: str, current_user: dict = Depends(get_current_user),
+		service: DocumentService = Depends(get_document_service), ):
+	"""Get parsed markdown content."""
+	business_id=current_user.get("business_id")
+	
+	if not business_id:
+		raise HTTPException(status_code=404,
+			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+	
+	content = service.get_parsed_content(document_id, business_id)
+	
+	if content is None:
+		raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Parsed content not found or still processing"})
+	
+	return {"success": True, "data": {"content": content}}
 
 
 @router.delete("/me/documents/{document_id}", summary="Delete document", description="Delete a document.", )

@@ -97,6 +97,21 @@ async def setup_indexes():
 	print("   ✅ documents indexes created")
 	
 	# =========================================================================
+	# DOCUMENT_CHUNKS COLLECTION
+	# =========================================================================
+	print("\n📁 Setting up 'document_chunks' collection indexes...")
+	chunks=db["document_chunks"]
+	await chunks.create_index("business_id")
+	await chunks.create_index("document_id")
+	await chunks.create_index([("business_id", 1), ("document_id", 1), ("chunk_index", 1)])
+	# Text index for $text search with stemming (used by MCP Server document_search)
+	await chunks.create_index(
+		[("content", "text"), ("document_filename", "text"), ("heading", "text")],
+		name="content_text_search"
+	)
+	print("   ✅ document_chunks indexes created (with text search)")
+	
+	# =========================================================================
 	# SUMMARY
 	# =========================================================================
 	print("\n" + "=" * 60)

@@ -145,6 +145,39 @@ class DocumentService:
 		return {"document_id": doc.get("document_id"), "filename": doc.get("filename"),
 			"mime_type": doc.get("mime_type"), "size_bytes": doc.get("size_bytes"), "url": doc.get("url"),
 			"status": doc.get("status"), "created_at": doc.get("created_at"), }
+
+	def get_parsed_content(self, document_id: str, business_id: str) -> Optional[str]:
+		"""
+		Get the parsed markdown content for a document from S3/Local storage.
+		
+		Args:
+			document_id: Document ID
+			business_id: Business ID
+			
+		Returns:
+			Markdown string if found, None otherwise
+		"""
+		# First verify document ownership
+		doc = self._db.find_one("documents", {"document_id": document_id, "business_id": business_id})
+		if not doc:
+			return None
+			
+		# Fetch from storage
+		storage_key = f"processed/{business_id}/{document_id}/extracted.md"
+		
+		try:
+			if self._settings.file_storage_type == "s3":
+				response = self._s3_client.get_object(Bucket=self._settings.s3_bucket_name, Key=storage_key)
+				return response['Body'].read().decode('utf-8')
+			else:
+				file_path = os.path.join(self._settings.local_upload_dir, storage_key)
+				if os.path.exists(file_path):
+					with open(file_path, 'r', encoding='utf-8') as f:
+						return f.read()
+				return None
+		except Exception as e:
+			logger.warning("Parsed content not found or error reading", component="DocumentService", operation="get_parsed_content", document_id=document_id, error=str(e))
+			return None
 	
 	def delete_document(self, document_id: str, business_id: str, ) -> bool:
 		"""

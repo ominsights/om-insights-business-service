@@ -24,6 +24,7 @@ from services.status_service import StatusService
 from services.tool_service import ToolService
 from services.tool_request_service import ToolRequestService
 from services.document_service import DocumentService
+from services.project_service import ProjectService
 from repositories.tool_request_repository import ToolRequestRepository
 
 
@@ -48,6 +49,7 @@ class ServiceContainer:
 		self._tool_request_repo=None
 		self._tool_request_service=None
 		self._document_service=None
+		self._project_service=None
 	
 	@property
 	def mongodb(self) -> MongoDBAdapter:
@@ -103,6 +105,12 @@ class ServiceContainer:
 		if self._document_service is None:
 			self._document_service=DocumentService(mongodb_client=self.mongodb, settings=self.settings)
 		return self._document_service
+	
+	@property
+	def project_service(self) -> ProjectService:
+		if self._project_service is None:
+			self._project_service=ProjectService(mongodb_client=self.mongodb)
+		return self._project_service
 
 
 @lru_cache
@@ -145,3 +153,7 @@ def get_tool_request_service() -> ToolRequestService:
 def get_document_service() -> DocumentService:
 	"""Get document service."""
 	return get_container().document_service
+
+def get_project_service() -> ProjectService:
+	"""Get project service."""
+	return get_container().project_service

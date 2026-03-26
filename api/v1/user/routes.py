@@ -24,7 +24,7 @@ from services.profile_service import ProfileService
 from services.tool_service import ToolService
 from services.tool_request_service import (ToolRequestService, CreateToolRequestInput, ToolRequestListResponse)
 from api.dependencies import (get_registration_service, get_profile_service, get_tool_service, get_tool_request_service,
-							  get_document_service, )
+							  get_document_service, get_project_service, )
 from api.v1.auth.dependencies import get_current_user, get_auth_container
 from shared_layer.logging import StructuredLogger
 from shared_layer.exceptions import api_handler
@@ -495,15 +495,16 @@ async def get_tool_details(tool_slug: str, current_user: dict = Depends(get_curr
 # DOCUMENTS (Upload, List, Delete)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-from fastapi import File, UploadFile
+from fastapi import File, UploadFile, Form
 from services.document_service import DocumentService
+from services.project_service import ProjectService
 from services.document_processing_trigger import trigger_document_processing
 
 
 @router.post("/me/documents", status_code=status.HTTP_201_CREATED, summary="Upload document",
 	description="Upload a document for RAG processing. Supported: PDF, DOC, DOCX, TXT (max 10MB).", )
 @api_handler()
-async def upload_document(file: UploadFile = File(...), current_user: dict = Depends(get_current_user),
+async def upload_document(file: UploadFile = File(...), project_id: Optional[str] = Form(None), current_user: dict = Depends(get_current_user),
 		service: DocumentService = Depends(get_document_service), ):
 	"""
 	Upload a document for the current business.
@@ -540,7 +541,7 @@ async def upload_document(file: UploadFile = File(...), current_user: dict = Dep
 	
 	try:
 		result=service.upload_document(business_id=business_id, filename=filename, content=content,
-			mime_type=file.content_type or "application/octet-stream", )
+			mime_type=file.content_type or "application/octet-stream", project_id=project_id)
 		
 		logger.info("Document uploaded", user_id=current_user.get("sub"), business_id=business_id,
 			document_id=result["document_id"], filename=filename)
@@ -632,6 +633,63 @@ async def delete_document(document_id: str, current_user: dict = Depends(get_cur
 	logger.info("Document deleted", user_id=current_user.get("sub"), business_id=business_id, document_id=document_id)
 	
 	return {"success": True, "message": "Document deleted"}
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# PROJECTS (Workspaces for Documents)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+from pydantic import BaseModel
+class CreateProjectRequest(BaseModel):
+	name: str
+	description: str = ""
+	tags: list[str] = []
+
+@router.get("/me/projects/with-documents", summary="List projects with documents", description="List all projects and their associated documents for the current business.", )
+@api_handler()
+async def list_projects_with_documents(current_user: dict = Depends(get_current_user),
+		service: ProjectService = Depends(get_project_service), ):
+	"""List projects and nested documents for current business."""
+	business_id=current_user.get("business_id")
+	
+	if not business_id:
+		raise HTTPException(status_code=404,
+			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+	
+	result=service.list_projects_with_documents(business_id=business_id)
+	return {"success": True, "data": result}
+
+@router.post("/me/projects", status_code=status.HTTP_201_CREATED, summary="Create project", description="Create a new project workspace.", )
+@api_handler()
+async def create_project(request: CreateProjectRequest, current_user: dict = Depends(get_current_user),
+		service: ProjectService = Depends(get_project_service), ):
+	"""Create a new project."""
+	business_id=current_user.get("business_id")
+	
+	if not business_id:
+		raise HTTPException(status_code=404,
+			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+	
+	result=service.create_project(business_id=business_id, name=request.name, description=request.description, tags=request.tags)
+	return {"success": True, "data": result}
+
+@router.delete("/me/projects/{project_id}", summary="Delete project", description="Delete a project workspace.", )
+@api_handler()
+async def delete_project(project_id: str, current_user: dict = Depends(get_current_user),
+		service: ProjectService = Depends(get_project_service), ):
+	"""Delete a project."""
+	business_id=current_user.get("business_id")
+	
+	if not business_id:
+		raise HTTPException(status_code=404,
+			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+	
+	deleted=service.delete_project(project_id, business_id)
+	
+	if not deleted:
+		raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Project not found"})
+	
+	return {"success": True, "message": "Project deleted"}
 
 
 @router.get("/me/storage", summary="Get storage usage", description="Get storage usage for the current business.", )

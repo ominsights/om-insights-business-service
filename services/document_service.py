@@ -59,7 +59,7 @@ class DocumentService:
 		if settings.file_storage_type=="local":
 			os.makedirs(settings.local_upload_dir, exist_ok=True)
 	
-	def upload_document(self, business_id: str, filename: str, content: bytes, mime_type: str, ) -> Dict[str, Any]:
+	def upload_document(self, business_id: str, filename: str, content: bytes, mime_type: str, project_id: Optional[str] = None) -> Dict[str, Any]:
 		"""
 		Upload a document.
 		
@@ -68,6 +68,7 @@ class DocumentService:
 			filename: Original filename
 			content: File content bytes
 			mime_type: MIME type
+			project_id: Optional project to associate with
 		
 		Returns:
 			Dict with document_id, filename, url
@@ -81,14 +82,24 @@ class DocumentService:
 		# Upload to storage
 		url=self._upload_to_storage(storage_key, content, mime_type)
 		
-		# Create document record
+		now = datetime.utcnow().isoformat()
 		document={"_id": document_id, "document_id": document_id, "business_id": business_id, "filename": filename,
 			"storage_key": storage_key, "mime_type": mime_type, "size_bytes": len(content), "url": url,
-			"status": "uploaded", "created_at": datetime.utcnow().isoformat(),
-			"updated_at": datetime.utcnow().isoformat(), }
+			"status": "uploaded", "created_at": now, "updated_at": now}
+		
+		# Only include project_id if provided (no null pollution)
+		if project_id:
+			document["project_id"] = project_id
 		
 		# Save to MongoDB
 		self._db.insert_one("documents", document)
+		
+		# Refresh the project's updated_at timestamp
+		if project_id:
+			self._db.db["projects"].update_one(
+				{"project_id": project_id, "business_id": business_id},
+				{"$set": {"updated_at": now}}
+			)
 		
 		logger.info("Document uploaded", component="DocumentService", operation="upload_document",
 			business_id=business_id, document_id=document_id, filename=filename, size_bytes=len(content))

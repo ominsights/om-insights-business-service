@@ -123,7 +123,13 @@ async def list_sessions(document_id: Optional[str] = None, current_user: dict = 
 	sessions_collection=container.mongodb.db["chat_sessions"]
 	query_filter={"business_id": business_id, "user_id": user_id}
 	if document_id:
+		# Fetch only sessions for this specific document
 		query_filter["document_id"]=document_id
+	else:
+		# Default: exclude document-scoped chat sessions from the main list
+		# Document chats use session_id prefix "doc_chat_" — this is the reliable identifier
+		# (document_id field may not always be set on older sessions)
+		query_filter["session_id"]={"$not": {"$regex": "^doc_chat_"}}
 	cursor=sessions_collection.find(query_filter).sort("updated_at", -1)
 	
 	sessions=[]
@@ -285,6 +291,9 @@ async def sync_sessions(sessions: List[SaveSessionRequest], current_user: dict =
 	Bulk sync sessions from frontend.
 	
 	Used when user logs in to sync localStorage sessions to backend.
+	Only creates sessions that don't already exist — never overwrites
+	existing backend data to prevent stale localStorage from destroying
+	newer messages.
 	"""
 	from api.dependencies import get_container
 	
@@ -306,10 +315,28 @@ async def sync_sessions(sessions: List[SaveSessionRequest], current_user: dict =
 		messages_data=[{"id": msg.id, "role": msg.role, "content": msg.content, "timestamp": msg.timestamp,
 			"tool_used": msg.tool_used} for msg in session.messages if not getattr(msg, 'isLoading', False)]
 		
-		sessions_collection.update_one({"session_id": session.id, "business_id": business_id, "user_id": user_id},
-			{"$set": {"title": session.title, "messages": messages_data, "updated_at": now, },
-				"$setOnInsert": {"session_id": session.id, "business_id": business_id, "user_id": user_id,
-					"created_at": session.created_at or now, }}, upsert=True)
+		# Check if session already exists on backend
+		existing=sessions_collection.find_one(
+			{"session_id": session.id, "business_id": business_id, "user_id": user_id},
+			{"session_id": 1}
+		)
+		
+		if existing:
+			# Session already exists — skip to avoid overwriting newer data
+			logger.info("Sync skipped existing session", session_id=session.id)
+			continue
+		
+		# Session doesn't exist — insert it
+		session_updated_at=session.updated_at or now
+		sessions_collection.insert_one({
+			"session_id": session.id,
+			"business_id": business_id,
+			"user_id": user_id,
+			"title": session.title,
+			"messages": messages_data,
+			"created_at": session.created_at or now,
+			"updated_at": session_updated_at,
+		})
 		synced_count+=1
 	
 	logger.info("Sessions synced", user_id=user_id, business_id=business_id, synced_count=synced_count)

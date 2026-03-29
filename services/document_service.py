@@ -220,6 +220,56 @@ class DocumentService:
 		
 		return True
 	
+	def search_documents(self, business_id: str, query: str, limit: int = 10) -> Dict[str, Any]:
+		"""
+		Search documents by filename for a business.
+		
+		Args:
+			business_id: Business ID
+			query: Search query string (matched against filename, case-insensitive)
+			limit: Maximum number of results (default 10)
+		
+		Returns:
+			Dict with documents list, total count, and query string
+		"""
+		import re
+		
+		# Escape regex special chars in user query to prevent injection
+		escaped_query = re.escape(query)
+		
+		cursor = self._db.db["documents"].find({
+			"business_id": business_id,
+			"status": {"$in": ["processed", "completed"]},
+			"filename": {"$regex": escaped_query, "$options": "i"}
+		}).sort("created_at", -1).limit(limit)
+		
+		documents = []
+		for doc in cursor:
+			# Resolve project name if project_id exists
+			project_name = None
+			if doc.get("project_id"):
+				project = self._db.db["projects"].find_one(
+					{"project_id": doc["project_id"], "business_id": business_id},
+					{"name": 1}
+				)
+				if project:
+					project_name = project.get("name")
+			
+			documents.append({
+				"document_id": doc.get("document_id", str(doc.get("_id", ""))),
+				"filename": doc.get("filename", ""),
+				"project_name": project_name,
+				"uploaded_at": str(doc.get("created_at", "")),
+				"file_size": doc.get("size_bytes", doc.get("file_size", 0)),
+				"status": doc.get("status", "unknown"),
+			})
+		
+		return {
+			"documents": documents,
+			"total": len(documents),
+			"query": query,
+		}
+	
 	def get_storage_usage(self, business_id: str) -> Dict[str, Any]:
 		"""
 		Get storage usage for a business.

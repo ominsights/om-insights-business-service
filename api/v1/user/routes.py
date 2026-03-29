@@ -15,7 +15,7 @@ sys.path.insert(0, '..')
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from models.requests import (RegisterBusinessRequest, UpdateBusinessRequest, BusinessResponse,
                              ToolConfigRequest, ToolsResponse, )
@@ -573,6 +573,25 @@ async def list_documents(page: int = 1, page_size: int = 20, current_user: dict 
 	
 	result=service.list_documents(business_id=business_id, page=page, page_size=min(page_size, 50))
 	
+	return {"success": True, "data": result}
+
+
+@router.get("/me/documents/search", summary="Search documents by filename",
+	description="Search uploaded documents by filename across all projects.", )
+@api_handler()
+async def search_documents(
+		q: str = Query(..., min_length=2, description="Search query (min 2 chars)"),
+		current_user: dict = Depends(get_current_user),
+		service: DocumentService = Depends(get_document_service), ):
+	"""Search documents by filename for the current business."""
+	business_id = current_user.get("business_id")
+
+	if not business_id:
+		raise HTTPException(status_code=404,
+			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+
+	result = service.search_documents(business_id=business_id, query=q)
+
 	return {"success": True, "data": result}
 
 

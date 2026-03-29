@@ -11,7 +11,7 @@ Endpoints for managing user chat sessions:
 Sessions are stored in Context Engine (Redis/MongoDB) but accessed via Business Service.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, List
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -143,8 +143,8 @@ async def list_sessions(document_id: Optional[str] = None, current_user: dict = 
 		
 		sessions.append(
 			SessionListItem(id=doc.get("session_id"), title=doc.get("title", "New Chat"), message_count=len(messages),
-				last_message_preview=last_preview, created_at=doc.get("created_at", datetime.utcnow()),
-				updated_at=doc.get("updated_at", datetime.utcnow()), document_id=doc.get("document_id"), ))
+				last_message_preview=last_preview, created_at=doc.get("created_at", datetime.now(timezone.utc)),
+				updated_at=doc.get("updated_at", datetime.now(timezone.utc)), document_id=doc.get("document_id"), ))
 	
 	return SessionListResponse(success=True, sessions=sessions, total=len(sessions))
 
@@ -172,12 +172,12 @@ async def get_session(session_id: str, current_user: dict = Depends(get_current_
 		raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Session not found"})
 	
 	messages=[ChatMessage(id=msg.get("id", ""), role=msg.get("role", "user"), content=msg.get("content", ""),
-		timestamp=msg.get("timestamp", datetime.utcnow()), tool_used=msg.get("tool_used")) for msg in
+		timestamp=msg.get("timestamp", datetime.now(timezone.utc)), tool_used=msg.get("tool_used")) for msg in
 		doc.get("messages", [])]
 	
 	return SessionResponse(success=True,
 		session=ChatSession(id=doc.get("session_id"), title=doc.get("title", "New Chat"), messages=messages,
-			created_at=doc.get("created_at", datetime.utcnow()), updated_at=doc.get("updated_at", datetime.utcnow()),
+			created_at=doc.get("created_at", datetime.now(timezone.utc)), updated_at=doc.get("updated_at", datetime.now(timezone.utc)),
 			document_id=doc.get("document_id"), ))
 
 
@@ -199,7 +199,7 @@ async def create_session(request: CreateSessionRequest, current_user: dict = Dep
 	container=get_container()
 	sessions_collection=container.mongodb.db["chat_sessions"]
 	
-	now=datetime.utcnow()
+	now=datetime.now(timezone.utc)
 	session_id=f"session_{int(now.timestamp() * 1000)}_{uuid.uuid4().hex[:8]}"
 	
 	doc={"session_id": session_id, "business_id": business_id, "user_id": user_id, "title": request.title or "New Chat",
@@ -240,7 +240,7 @@ async def update_session(session_id: str, request: SaveSessionRequest,
 		for msg in request.messages if not getattr(msg, 'isLoading', False)  # Skip loading placeholders
 	]
 	
-	now=datetime.utcnow()
+	now=datetime.now(timezone.utc)
 	
 	# Upsert - create if not exists, update if exists
 	set_fields={"title": request.title, "messages": messages_data, "updated_at": now}
@@ -308,7 +308,7 @@ async def sync_sessions(sessions: List[SaveSessionRequest], current_user: dict =
 	sessions_collection=container.mongodb.db["chat_sessions"]
 	
 	synced_count=0
-	now=datetime.utcnow()
+	now=datetime.now(timezone.utc)
 	
 	for session in sessions:
 		# Filter out loading messages

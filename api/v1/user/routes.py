@@ -79,6 +79,10 @@ async def register_business(request: RegisterBusinessRequest, current_user: dict
 		app_container=get_container()
 		app_container.mongodb.update_one("businesses", {"business_id": response.business_id}, {"status": "active"})
 		
+		# Create default "General" project for the new business
+		project_service = app_container.project_service
+		project_service.create_default_project(response.business_id)
+		
 		logger.info("User registered business - set to ACTIVE immediately", component="UserRoutes",
 			operation="register_business_complete", user_id=current_user["sub"], business_id=response.business_id, )
 		
@@ -505,18 +509,29 @@ from services.document_processing_trigger import trigger_document_processing
 	description="Upload a document for RAG processing. Supported: PDF, DOC, DOCX, TXT (max 10MB).", )
 @api_handler()
 async def upload_document(file: UploadFile = File(...), project_id: Optional[str] = Form(None), current_user: dict = Depends(get_current_user),
-		service: DocumentService = Depends(get_document_service), ):
+		service: DocumentService = Depends(get_document_service),
+		project_service: ProjectService = Depends(get_project_service), ):
 	"""
 	Upload a document for the current business.
 	
 	Documents are stored in S3 (or local storage in dev) and metadata
 	is saved to MongoDB. Documents will be processed for RAG.
+	If no project_id is provided, the document is assigned to the default "General" project.
 	"""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
 			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+	
+	# If no project specified, assign to the default "General" project
+	if not project_id:
+		default_id = project_service.get_default_project_id(business_id)
+		if not default_id:
+			# Safety net: create default project if it doesn't exist (legacy businesses)
+			default_project = project_service.create_default_project(business_id)
+			default_id = default_project["project_id"]
+		project_id = default_id
 	
 	# Validate file type
 	allowed_types=["application/pdf", "application/msword",
@@ -703,7 +718,10 @@ async def delete_project(project_id: str, current_user: dict = Depends(get_curre
 		raise HTTPException(status_code=404,
 			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
-	deleted=service.delete_project(project_id, business_id)
+	try:
+		deleted=service.delete_project(project_id, business_id)
+	except ValueError as e:
+		raise HTTPException(status_code=400, detail={"code": "CANNOT_DELETE_DEFAULT", "message": str(e)})
 	
 	if not deleted:
 		raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Project not found"})

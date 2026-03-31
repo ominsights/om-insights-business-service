@@ -68,6 +68,7 @@ class Settings(BaseSettings):
 	max_pages_to_crawl: int=5
 	max_file_size_mb: int=10
 	max_files_per_business: int=5
+	max_custom_tools_per_business: int=5
 	
 	# File Storage
 	file_storage_type: str="local"  # "s3" or "local"

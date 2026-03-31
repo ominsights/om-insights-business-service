@@ -34,3 +34,7 @@ def get_document_service():
 
 def get_project_service():
     return get_container().project_service
+
+
+def get_custom_tool_service():
+    return get_container().custom_tool_service

@@ -47,6 +47,7 @@ class Container:
         self._tool_request_service = None
         self._document_service = None
         self._project_service = None
+        self._custom_tool_service = None
 
         # Adapters
         self._email_adapter = None
@@ -193,6 +194,16 @@ class Container:
                 mongodb_client=self.mongodb,
             )
         return self._project_service
+
+    @property
+    def custom_tool_service(self):
+        if self._custom_tool_service is None:
+            from services.custom_tool_service import CustomToolService
+            self._custom_tool_service = CustomToolService(
+                mongodb_client=self.mongodb,
+                max_tools=self.settings.max_custom_tools_per_business,
+            )
+        return self._custom_tool_service
 
 
 @lru_cache

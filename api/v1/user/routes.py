@@ -14,13 +14,15 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from models.requests import (RegisterBusinessRequest, UpdateBusinessRequest, BusinessResponse,
-                             ToolConfigRequest, ToolsResponse, )
+                             ToolConfigRequest, ToolsResponse,
+                             CreateCustomToolRequest, UpdateCustomToolRequest, )
 from services.registration_service import RegistrationService
 from services.profile_service import ProfileService
 from services.tool_service import ToolService
 from services.tool_request_service import (ToolRequestService, CreateToolRequestInput, ToolRequestListResponse)
+from services.custom_tool_service import CustomToolService
 from api.dependencies import (get_registration_service, get_profile_service, get_tool_service, get_tool_request_service,
-							  get_document_service, get_project_service, )
+							  get_document_service, get_project_service, get_custom_tool_service, )
 from api.v1.auth.dependencies import get_current_user, get_auth_container
 from shared_layer.logging import StructuredLogger
 from shared_layer.exceptions import api_handler
@@ -382,6 +384,162 @@ async def remove_upvote(request_id: str, current_user: dict = Depends(get_curren
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+# CUSTOM TOOLS (Create, List, Get, Update, Delete, Toggle)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@router.post("/me/custom-tools", status_code=status.HTTP_201_CREATED,
+	summary="Create custom tool",
+	description="Create a custom AI tool for your business. Uses the same schema as system tools.", )
+@api_handler()
+async def create_custom_tool(request: CreateCustomToolRequest,
+		current_user: dict = Depends(get_current_user),
+		profile_service: ProfileService = Depends(get_profile_service),
+		service: CustomToolService = Depends(get_custom_tool_service), ):
+	"""Create a custom AI tool."""
+	business_id = current_user.get("business_id")
+	user_id = current_user.get("sub")
+	
+	if not business_id:
+		raise HTTPException(status_code=404,
+			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+	
+	# Get business domain for vertical scoping
+	business = profile_service.get_profile(business_id)
+	vertical = getattr(business, 'domain', 'all') if business else 'all'
+	
+	result = service.create_tool(
+		business_id=business_id,
+		user_id=user_id,
+		vertical=vertical,
+		data=request.model_dump(),
+	)
+	
+	logger.info("Custom tool created", user_id=user_id, business_id=business_id,
+		tool_id=result.get("tool_id"))
+	
+	return {"success": True, "message": "Tool created successfully!", "data": result}
+
+
+@router.get("/me/custom-tools", summary="List my custom tools",
+	description="Get all custom tools created by your business.", )
+@api_handler()
+async def list_custom_tools(current_user: dict = Depends(get_current_user),
+		service: CustomToolService = Depends(get_custom_tool_service), ):
+	"""List all custom tools for this business."""
+	business_id = current_user.get("business_id")
+	
+	if not business_id:
+		raise HTTPException(status_code=404,
+			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+	
+	tools = service.list_tools(business_id)
+	return {"success": True, "data": tools, "total": len(tools)}
+
+
+@router.get("/me/custom-tools/{tool_id}", summary="Get custom tool",
+	description="Get details of a specific custom tool.", )
+@api_handler()
+async def get_custom_tool(tool_id: str,
+		current_user: dict = Depends(get_current_user),
+		service: CustomToolService = Depends(get_custom_tool_service), ):
+	"""Get a specific custom tool."""
+	business_id = current_user.get("business_id")
+	
+	if not business_id:
+		raise HTTPException(status_code=404,
+			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+	
+	tool = service.get_tool(tool_id, business_id)
+	
+	if not tool:
+		raise HTTPException(status_code=404,
+			detail={"code": "NOT_FOUND", "message": "Custom tool not found"})
+	
+	return {"success": True, "data": tool}
+
+
+@router.put("/me/custom-tools/{tool_id}", summary="Update custom tool",
+	description="Update a custom AI tool. Only provided fields are updated.", )
+@api_handler()
+async def update_custom_tool(tool_id: str, request: UpdateCustomToolRequest,
+		current_user: dict = Depends(get_current_user),
+		service: CustomToolService = Depends(get_custom_tool_service), ):
+	"""Update a custom tool."""
+	business_id = current_user.get("business_id")
+	
+	if not business_id:
+		raise HTTPException(status_code=404,
+			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+	
+	# Only send non-None fields
+	update_data = request.model_dump(exclude_none=True)
+	
+	if not update_data:
+		raise HTTPException(status_code=400,
+			detail={"code": "EMPTY_UPDATE", "message": "No fields to update"})
+	
+	result = service.update_tool(tool_id, business_id, update_data)
+	
+	if not result:
+		raise HTTPException(status_code=404,
+			detail={"code": "NOT_FOUND", "message": "Custom tool not found or not owned by your business"})
+	
+	logger.info("Custom tool updated", user_id=current_user.get("sub"),
+		business_id=business_id, tool_id=tool_id)
+	
+	return {"success": True, "message": "Tool updated successfully!", "data": result}
+
+
+@router.delete("/me/custom-tools/{tool_id}", summary="Delete custom tool",
+	description="Delete a custom AI tool (only your own business tools).", )
+@api_handler()
+async def delete_custom_tool(tool_id: str,
+		current_user: dict = Depends(get_current_user),
+		service: CustomToolService = Depends(get_custom_tool_service), ):
+	"""Delete a custom tool."""
+	business_id = current_user.get("business_id")
+	
+	if not business_id:
+		raise HTTPException(status_code=404,
+			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+	
+	deleted = service.delete_tool(tool_id, business_id)
+	
+	if not deleted:
+		raise HTTPException(status_code=404,
+			detail={"code": "NOT_FOUND", "message": "Custom tool not found or not owned by your business"})
+	
+	logger.info("Custom tool deleted", user_id=current_user.get("sub"),
+		business_id=business_id, tool_id=tool_id)
+	
+	return {"success": True, "message": "Tool deleted"}
+
+
+@router.post("/me/custom-tools/{tool_id}/toggle", summary="Toggle custom tool",
+	description="Enable or disable a custom tool. Only enabled tools appear in Ask AI.", )
+@api_handler()
+async def toggle_custom_tool(tool_id: str,
+		current_user: dict = Depends(get_current_user),
+		service: CustomToolService = Depends(get_custom_tool_service), ):
+	"""Toggle a custom tool's enabled state."""
+	business_id = current_user.get("business_id")
+	
+	if not business_id:
+		raise HTTPException(status_code=404,
+			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+	
+	result = service.toggle_tool(tool_id, business_id)
+	
+	if not result:
+		raise HTTPException(status_code=404,
+			detail={"code": "NOT_FOUND", "message": "Tool not found"})
+	
+	status_msg = "enabled" if result.get("enabled") else "disabled"
+	
+	return {"success": True, "message": f"Tool {status_msg}!", "data": result}
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 # TOOL CATALOG (Read from MongoDB - Tools as Data)
 # ═══════════════════════════════════════════════════════════════════════════════
 
@@ -425,11 +583,18 @@ async def get_tool_catalog(category: Optional[str] = None, current_user: dict = 
 	mcp_db=container.mongodb.client["mcp-server"]
 	tools_collection=mcp_db["tools"]
 	
-	# Build query - tools for this domain OR universal tools, show ALL (ignore tier for now)
-	query={"enabled": True, "$or": [{"vertical": business_domain}, {"vertical": "all"}]}
-	
+	# Build query - system tools (no business_id) + custom tools (owned by this business)
+	# Both branches enforce enabled: True so disabled custom tools don't leak into catalog
+	query = {"enabled": True}
 	if category:
-		query["category"]=category
+		query["category"] = category
+	
+	query["$or"] = [
+		# System tools: no business_id, matching vertical
+		{"business_id": {"$exists": False}, "vertical": {"$in": [business_domain, "all"]}},
+		# Custom tools: owned by this business (enabled filter already in top-level)
+		{"business_id": business_id},
+	]
 	
 	# Get tools
 	cursor=tools_collection.find(query).sort("display_order", 1)
@@ -439,11 +604,12 @@ async def get_tool_catalog(category: Optional[str] = None, current_user: dict = 
 	locked_count=0
 	
 	for doc in cursor:
-		# All tools available (tier enforcement disabled for now)
+		is_custom = doc.get("created_by") != "system"
 		tools.append({"tool_id": doc.get("_id", ""), "name": doc.get("name", ""), "slug": doc.get("slug", ""),
 			"description": doc.get("description", ""), "short_description": doc.get("short_description", ""),
 			"category": doc.get("category", ""), "tier": doc.get("tier", "free"), "icon": doc.get("icon", "tool"),
-			"is_featured": doc.get("is_featured", False), "available": True, "tags": doc.get("tags", []), })
+			"is_featured": doc.get("is_featured", False), "available": True, "tags": doc.get("tags", []),
+			"source": "custom" if is_custom else "system", })
 		available_count+=1
 	
 	return {"success": True, "tools": tools, "business_tier": user_tier, "business_domain": business_domain,

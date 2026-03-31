@@ -55,11 +55,37 @@ class InvalidStatusTransitionException(BusinessServiceException):
         )
 
 
+class CustomToolLimitExceededException(BusinessServiceException):
+    """Raised when a business exceeds the maximum number of custom tools."""
+
+    def __init__(self, business_id: str, max_tools: int):
+        super().__init__(
+            message=f"Maximum of {max_tools} custom tools per business reached. Delete an existing tool to create a new one.",
+            stage="custom_tool_create",
+            component="CustomToolService",
+            details={"business_id": business_id, "max_tools": max_tools},
+        )
+
+
+class CustomToolNameConflictException(BusinessServiceException):
+    """Raised when a custom tool name conflicts with an existing tool."""
+
+    def __init__(self, business_id: str, tool_name: str):
+        super().__init__(
+            message="A tool with a similar name already exists. Please choose a different name.",
+            stage="custom_tool_create",
+            component="CustomToolService",
+            details={"business_id": business_id, "tool_name": tool_name},
+        )
+
+
 def register_business_exceptions():
     """Register business service exceptions with the error code registry."""
     ErrorCodeRegistry.register_batch({
         BusinessNotFoundException: ("BS-NFD-001", 404),
         BusinessAlreadyExistsException: ("BS-CNF-001", 409),
         InvalidStatusTransitionException: ("BS-VAL-001", 400),
+        CustomToolLimitExceededException: ("BS-CTL-001", 400),
+        CustomToolNameConflictException: ("BS-CTL-002", 409),
         BusinessServiceException: ("BS-GEN-001", 400),
     })

@@ -273,6 +273,113 @@ class ToolsResponse(BaseModel):
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+# CUSTOM TOOL CREATION
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class CreateCustomToolRequest(BaseModel):
+	"""
+	Request to create a custom AI tool.
+
+	The resulting tool document uses the EXACT same schema as system tools.
+	Only `created_by` (user_id vs "system") and `business_id` differentiate them.
+	"""
+
+	model_config = ConfigDict(json_schema_extra={
+		"example": {
+			"name": "GST Compliance Checker",
+			"description": "Analyze documents for GST compliance issues, missing returns, and input tax credit problems.",
+			"short_description": "Check GST compliance",
+			"category": "analysis",
+			"tags": ["gst", "compliance", "tax"],
+			"icon": "bar-chart",
+			"usage_examples": ["Check if my invoices are GST compliant", "Find missing GST returns"],
+			"selection_hint": "Use when user asks about GST compliance, returns, or tax issues.",
+			"prompt_template": "You are a GST compliance expert.\n\nUser query: {query}\n\nDocument context:\n{document_text}\n\nProvide a structured GST compliance analysis.",
+			"system_prompt": "You are a senior Chartered Accountant specializing in Indian GST law.",
+			"model": "gpt-4.1-mini",
+			"temperature": 0.3,
+			"max_tokens": 4000
+		}
+	})
+
+	name: str = Field(..., min_length=3, max_length=80,
+		description="Display name for the tool")
+	description: str = Field(..., min_length=20, max_length=500,
+		description="Full description of what the tool does")
+	short_description: str = Field(..., min_length=10, max_length=60,
+		description="One-liner for card display")
+	category: str = Field(...,
+		description="Tool category: search, analysis, generation, lookup, or info")
+	tags: List[str] = Field(default_factory=list, max_length=10,
+		description="Keywords for discoverability (max 10)")
+	icon: str = Field(default="",
+		description="Icon identifier (defaults by category)")
+	usage_examples: List[str] = Field(default_factory=list,
+		description="Example queries (max 5)")
+	selection_hint: str = Field(default="",
+		description="When should the AI auto-select this tool?")
+	prompt_template: str = Field(..., min_length=50,
+		description="The LLM prompt template. Use {query} and {document_text} placeholders.")
+	system_prompt: str = Field(default="",
+		description="System prompt for LLM persona/expertise")
+	model: str = Field(default="gpt-4.1-mini",
+		description="LLM model to use")
+	temperature: float = Field(default=0.3, ge=0.0, le=1.0,
+		description="LLM temperature (0.0 = focused, 1.0 = creative)")
+	max_tokens: int = Field(default=4000, ge=500, le=8000,
+		description="Maximum response length in tokens")
+
+	@field_validator("category")
+	@classmethod
+	def validate_category(cls, v: str) -> str:
+		valid = {"search", "analysis", "generation", "lookup", "info"}
+		if v.lower() not in valid:
+			raise ValueError(f"Category must be one of: {', '.join(sorted(valid))}")
+		return v.lower()
+
+	@field_validator("tags")
+	@classmethod
+	def validate_tags(cls, v: List[str]) -> List[str]:
+		return [t.strip().lower() for t in v[:10] if t.strip()]
+
+	@field_validator("usage_examples")
+	@classmethod
+	def validate_examples(cls, v: List[str]) -> List[str]:
+		return [e.strip() for e in v[:5] if e.strip()]
+
+
+class UpdateCustomToolRequest(BaseModel):
+	"""
+	Request to update a custom AI tool. All fields optional.
+	Only provided fields are updated.
+	"""
+
+	name: Optional[str] = Field(None, min_length=3, max_length=80)
+	description: Optional[str] = Field(None, min_length=20, max_length=500)
+	short_description: Optional[str] = Field(None, min_length=10, max_length=60)
+	category: Optional[str] = None
+	tags: Optional[List[str]] = None
+	icon: Optional[str] = None
+	usage_examples: Optional[List[str]] = None
+	selection_hint: Optional[str] = None
+	prompt_template: Optional[str] = Field(None, min_length=50)
+	system_prompt: Optional[str] = None
+	model: Optional[str] = None
+	temperature: Optional[float] = Field(None, ge=0.0, le=1.0)
+	max_tokens: Optional[int] = Field(None, ge=500, le=8000)
+
+	@field_validator("category")
+	@classmethod
+	def validate_category(cls, v: Optional[str]) -> Optional[str]:
+		if v is None:
+			return v
+		valid = {"search", "analysis", "generation", "lookup", "info"}
+		if v.lower() not in valid:
+			raise ValueError(f"Category must be one of: {', '.join(sorted(valid))}")
+		return v.lower()
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 # COMMON RESPONSES
 # ═══════════════════════════════════════════════════════════════════════════════
 

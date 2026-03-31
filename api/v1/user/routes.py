@@ -103,7 +103,7 @@ async def register_business(request: RegisterBusinessRequest, current_user: dict
 # MY BUSINESS
 # ═══════════════════════════════════════════════════════════════════════════════
 
-@router.get("/me", response_model=BusinessResponse, summary="Get my business",
+@router.get("/me", summary="Get my business",
 	description="Get the current user's business profile.", )
 @api_handler()
 async def get_my_business(current_user: dict = Depends(get_current_user),
@@ -120,10 +120,10 @@ async def get_my_business(current_user: dict = Depends(get_current_user),
 	if not profile:
 		raise HTTPException(status_code=404, detail={"code": "NO_BUSINESS", "message": "Business not found"})
 	
-	return profile
+	return {"success": True, "data": profile.model_dump() if hasattr(profile, 'model_dump') else profile}
 
 
-@router.put("/me", response_model=BusinessResponse, summary="Update my business",
+@router.put("/me", summary="Update my business",
 	description="Update the current user's business profile.", )
 @api_handler()
 async def update_my_business(request: UpdateBusinessRequest, current_user: dict = Depends(get_current_user),
@@ -142,14 +142,14 @@ async def update_my_business(request: UpdateBusinessRequest, current_user: dict 
 	
 	logger.info("User updated business", user_id=current_user["sub"], business_id=business_id, )
 	
-	return profile
+	return {"success": True, "data": profile.model_dump() if hasattr(profile, 'model_dump') else profile}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # TOOLS
 # ═══════════════════════════════════════════════════════════════════════════════
 
-@router.get("/me/tools", response_model=ToolsResponse, summary="Get my tools",
+@router.get("/me/tools", summary="Get my tools",
 	description="Get tool configuration for current user's business.", )
 @api_handler()
 async def get_my_tools(current_user: dict = Depends(get_current_user),
@@ -166,10 +166,10 @@ async def get_my_tools(current_user: dict = Depends(get_current_user),
 	if not tools:
 		raise BusinessNotFoundException(business_id)
 	
-	return tools
+	return {"success": True, "data": tools.model_dump() if hasattr(tools, 'model_dump') else tools}
 
 
-@router.post("/me/tools", response_model=ToolsResponse, summary="Update my tools",
+@router.post("/me/tools", summary="Update my tools",
 	description="Update tool configuration for current user's business.", )
 @api_handler()
 async def update_my_tools(request: ToolConfigRequest, current_user: dict = Depends(get_current_user),
@@ -188,7 +188,7 @@ async def update_my_tools(request: ToolConfigRequest, current_user: dict = Depen
 	
 	logger.info("User updated tools", user_id=current_user["sub"], business_id=business_id, )
 	
-	return tools
+	return {"success": True, "data": tools.model_dump() if hasattr(tools, 'model_dump') else tools}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

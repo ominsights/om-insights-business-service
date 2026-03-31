@@ -54,7 +54,7 @@ async def lookup_by_phone(phone_number: str,
 # BUSINESS MANAGEMENT
 # ═══════════════════════════════════════════════════════════════════════════════
 
-@router.get("/businesses", response_model=ListBusinessesResponse, summary="List all businesses (Admin)",
+@router.get("/businesses", summary="List all businesses (Admin)",
 	description="Get paginated list of all businesses with filters.", )
 @api_handler()
 async def list_all_businesses(page: int = 1, page_size: int = 20, status: Optional[str] = None,
@@ -70,7 +70,7 @@ async def list_all_businesses(page: int = 1, page_size: int = 20, status: Option
 	
 	logger.info("Admin listed businesses", admin_id=current_admin["sub"], total=result["total"], )
 	
-	return result
+	return {"success": True, "data": result}
 
 
 @router.get("/businesses/stats", response_model=BusinessStatsResponse, summary="Get platform statistics (Admin)",
@@ -86,7 +86,7 @@ async def get_platform_stats(current_admin: dict = Depends(get_current_admin),
 	return stats
 
 
-@router.post("/businesses/{business_id}/status", response_model=ChangeStatusResponse,
+@router.post("/businesses/{business_id}/status",
 	summary="Update business status (Admin)", description="Change business status (approve, suspend, etc.).", )
 @api_handler()
 async def admin_change_status(business_id: str, request: ChangeStatusRequest,
@@ -101,7 +101,7 @@ async def admin_change_status(business_id: str, request: ChangeStatusRequest,
 		logger.info("Admin changed business status", admin_id=current_admin["sub"], business_id=business_id,
 			new_status=response.new_status.value, )
 		
-		return response
+		return {"success": True, "data": response.model_dump() if hasattr(response, 'model_dump') else response}
 	
 	except ValueError as e:
 		error_msg=str(e)

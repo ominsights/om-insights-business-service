@@ -59,9 +59,15 @@ set_default_handler(exception_handler)
 register_exception_handlers(app, handler=exception_handler)
 
 # ── Middleware (order matters: first added = last executed) ───────────
+# CORS origins: restrict in production, allow all in dev
+_cors_origins = (
+    [settings.frontend_url] if settings.is_production and hasattr(settings, 'frontend_url') and settings.frontend_url
+    else ["http://localhost:4200", "http://localhost:4201", "http://127.0.0.1:4200"]
+)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # TODO: restrict in production
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     allow_headers=["*"],

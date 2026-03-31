@@ -5,11 +5,7 @@ Handles business status lifecycle transitions.
 Uses shared_layer for logging.
 """
 
-import sys
-
-sys.path.insert(0, '..')
-
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from models.business import BusinessStatus
@@ -62,7 +58,7 @@ class StatusService:
 		# Handle special transitions
 		activated_at=None
 		if request.new_status==BusinessStatus.LIVE or request.new_status==BusinessStatus.ACTIVE:
-			activated_at=datetime.utcnow()
+			activated_at=datetime.now(timezone.utc)
 		
 		# Update status
 		updated=self._business_repo.update_status(business_id, request.new_status, activated_at=activated_at, )
@@ -72,7 +68,7 @@ class StatusService:
 						f"{previous_status.value} → {request.new_status.value}")
 			
 			return ChangeStatusResponse(business_id=business_id, previous_status=previous_status,
-				new_status=request.new_status, changed_at=datetime.utcnow(),
+				new_status=request.new_status, changed_at=datetime.now(timezone.utc),
 				message=self._get_status_message(request.new_status), )
 		
 		return None

@@ -9,10 +9,6 @@ Endpoints for business owners to manage their own business:
 Uses shared_layer for logging and exception handling.
 """
 
-import sys
-
-sys.path.insert(0, '..')
-
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -75,9 +71,9 @@ async def register_business(request: RegisterBusinessRequest, current_user: dict
 		
 		# SIMPLIFIED FLOW: Set business status to ACTIVE immediately
 		# No enrichment step - users get immediate access to Query Interface + Tools
-		from api.dependencies import get_container
+		from container import get_container
 		app_container=get_container()
-		app_container.mongodb.update_one("businesses", {"business_id": response.business_id}, {"status": "active"})
+		app_container.mongodb.update_one("businesses", {"_id": response.business_id}, {"status": "active"}, upsert=False)
 		
 		# Create default "General" project for the new business
 		project_service = app_container.project_service
@@ -403,7 +399,7 @@ async def get_tool_catalog(category: Optional[str] = None, current_user: dict = 
 	
 	Tools are loaded from MongoDB (Tools as Data pattern).
 	"""
-	from api.dependencies import get_container
+	from container import get_container
 	
 	business_id=current_user.get("business_id")
 	
@@ -460,7 +456,7 @@ async def get_tool_catalog(category: Optional[str] = None, current_user: dict = 
 async def get_tool_details(tool_slug: str, current_user: dict = Depends(get_current_user),
 		profile_service: ProfileService = Depends(get_profile_service), ):
 	"""Get detailed tool information including input/output schema."""
-	from api.dependencies import get_container
+	from container import get_container
 	
 	business_id=current_user.get("business_id")
 	
@@ -757,7 +753,7 @@ async def dev_delete_my_business(current_user: dict = Depends(get_current_user),
 	DEV ONLY: Delete current user's business and reset their account.
 	This allows re-testing the registration flow.
 	"""
-	from api.dependencies import get_container
+	from container import get_container
 	from config.settings import get_settings
 	
 	settings=get_settings()
@@ -783,7 +779,7 @@ async def dev_delete_my_business(current_user: dict = Depends(get_current_user),
 	container.mongodb.db["enrichments"].delete_many({"business_id": business_id})
 	
 	# Unlink business from user
-	container.mongodb.update_one("users", {"user_id": user_id}, {"business_id": None})
+	container.mongodb.update_one("users", {"_id": user_id}, {"business_id": None}, upsert=False)
 	
 	logger.info("DEV: User deleted their business", user_id=user_id, business_id=business_id, )
 	

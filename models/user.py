@@ -5,7 +5,7 @@ Represents a user account in OmInsights platform.
 Users can be business owners or internal admins.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional, Dict, Any
 
@@ -62,8 +62,8 @@ class User(MongoModel):
 	is_verified: bool=Field(default=False, description="Whether phone/email is verified")
 	
 	# Timestamps
-	created_at: datetime=Field(default_factory=datetime.utcnow, description="Account creation timestamp")
-	updated_at: datetime=Field(default_factory=datetime.utcnow, description="Last update timestamp")
+	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Account creation timestamp")
+	updated_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Last update timestamp")
 	last_login: Optional[datetime]=Field(None, description="Last successful login timestamp")
 	
 	# Metadata
@@ -101,9 +101,9 @@ class Session(MongoModel):
 	is_valid: bool=Field(default=True, description="Whether session is active")
 	
 	# Timestamps
-	created_at: datetime=Field(default_factory=datetime.utcnow, description="Session creation timestamp")
+	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Session creation timestamp")
 	expires_at: datetime=Field(..., description="Session expiry timestamp")
-	last_used_at: datetime=Field(default_factory=datetime.utcnow, description="Last token refresh timestamp")
+	last_used_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Last token refresh timestamp")
 
 
 class OTPCode(MongoModel):
@@ -122,7 +122,7 @@ class OTPCode(MongoModel):
 	is_used: bool=Field(default=False, description="Whether OTP has been used")
 	
 	# Timestamps
-	created_at: datetime=Field(default_factory=datetime.utcnow, description="OTP creation timestamp")
+	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="OTP creation timestamp")
 	expires_at: datetime=Field(..., description="OTP expiry timestamp")
 	
 	# Optional user association

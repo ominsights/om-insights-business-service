@@ -5,10 +5,6 @@ Handles business registration flow.
 Uses shared_layer for logging.
 """
 
-import sys
-
-sys.path.insert(0, '..')
-
 import re
 from typing import Tuple
 

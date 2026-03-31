@@ -5,10 +5,6 @@ Handles tool configuration for businesses.
 Uses shared_layer for logging.
 """
 
-import sys
-
-sys.path.insert(0, '..')
-
 from typing import Optional, List
 
 from models.business import Business

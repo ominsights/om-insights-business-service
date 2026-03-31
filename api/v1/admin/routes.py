@@ -10,15 +10,11 @@ Admin-only endpoints for:
 Uses shared_layer for logging and exception handling.
 """
 
-import sys
-
-sys.path.insert(0, '..')
-
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from models.requests import (ChangeStatusRequest, ChangeStatusResponse, ListBusinessesResponse, BusinessStatsResponse, )
+from models.requests import (ChangeStatusRequest, ChangeStatusResponse, ListBusinessesResponse, BusinessStatsResponse, PhoneLookupResponse, )
 from services.profile_service import ProfileService
 from services.status_service import StatusService
 from api.dependencies import get_profile_service, get_status_service
@@ -30,6 +26,28 @@ from exceptions import BusinessNotFoundException, InvalidStatusTransitionExcepti
 logger=StructuredLogger.get_logger("business-service")
 
 router=APIRouter(prefix="/admin", tags=["admin"])
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# PHONE LOOKUP (Support tool)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@router.get("/lookup/phone/{phone_number}", response_model=PhoneLookupResponse,
+	summary="Lookup business by phone (Admin)",
+	description="Quick lookup for support team to find a business by phone number.", )
+@api_handler()
+async def lookup_by_phone(phone_number: str,
+		current_admin: dict = Depends(get_current_admin),
+		service: ProfileService = Depends(get_profile_service), ):
+	"""Lookup business by phone number."""
+	result = service.lookup_by_phone(phone_number)
+
+	if not result:
+		logger.info("Phone lookup - not found", phone_number=phone_number)
+		return PhoneLookupResponse(found=False)
+
+	logger.info("Phone lookup - found", phone_number=phone_number, business_id=result["business_id"])
+	return PhoneLookupResponse(**result)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -181,7 +199,7 @@ async def bulk_status_update(business_ids: list[str], new_status: str, reason: O
 async def delete_business(business_id: str, current_admin: dict = Depends(get_current_admin),
 		service: ProfileService = Depends(get_profile_service), ):
 	"""Delete a business permanently."""
-	from api.dependencies import get_container
+	from container import get_container
 	
 	container=get_container()
 	
@@ -199,7 +217,7 @@ async def delete_business(business_id: str, current_admin: dict = Depends(get_cu
 	# Also unlink from user if owner exists
 	owner_user_id=getattr(business, 'owner_user_id', None)
 	if owner_user_id:
-		container.mongodb.update_one("users", {"user_id": owner_user_id}, {"business_id": None})
+		container.mongodb.update_one("users", {"_id": owner_user_id}, {"business_id": None}, upsert=False)
 	
 	# Delete related data using db directly for delete_many
 	container.mongodb.db["enrichments"].delete_many({"business_id": business_id})

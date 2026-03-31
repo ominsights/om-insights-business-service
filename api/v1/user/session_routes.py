@@ -108,7 +108,7 @@ async def list_sessions(document_id: Optional[str] = None, current_user: dict = 
 	Sessions are scoped by (business_id, user_id) for privacy.
 	Optionally filter by document_id for document-specific chats.
 	"""
-	from api.dependencies import get_container
+	from container import get_container
 	
 	business_id=current_user.get("business_id")
 	user_id=current_user.get("sub")
@@ -154,7 +154,7 @@ async def list_sessions(document_id: Optional[str] = None, current_user: dict = 
 @api_handler()
 async def get_session(session_id: str, current_user: dict = Depends(get_current_user), ):
 	"""Get a specific chat session."""
-	from api.dependencies import get_container
+	from container import get_container
 	
 	business_id=current_user.get("business_id")
 	user_id=current_user.get("sub")
@@ -186,7 +186,7 @@ async def get_session(session_id: str, current_user: dict = Depends(get_current_
 @api_handler()
 async def create_session(request: CreateSessionRequest, current_user: dict = Depends(get_current_user), ):
 	"""Create a new chat session."""
-	from api.dependencies import get_container
+	from container import get_container
 	import uuid
 	
 	business_id=current_user.get("business_id")
@@ -219,7 +219,7 @@ async def create_session(request: CreateSessionRequest, current_user: dict = Dep
 async def update_session(session_id: str, request: SaveSessionRequest,
 		current_user: dict = Depends(get_current_user), ):
 	"""Update/sync a chat session."""
-	from api.dependencies import get_container
+	from container import get_container
 	
 	business_id=current_user.get("business_id")
 	user_id=current_user.get("sub")
@@ -262,7 +262,7 @@ async def update_session(session_id: str, request: SaveSessionRequest,
 @api_handler()
 async def delete_session(session_id: str, current_user: dict = Depends(get_current_user), ):
 	"""Delete a chat session."""
-	from api.dependencies import get_container
+	from container import get_container
 	
 	business_id=current_user.get("business_id")
 	user_id=current_user.get("sub")
@@ -295,7 +295,7 @@ async def sync_sessions(sessions: List[SaveSessionRequest], current_user: dict =
 	existing backend data to prevent stale localStorage from destroying
 	newer messages.
 	"""
-	from api.dependencies import get_container
+	from container import get_container
 	
 	business_id=current_user.get("business_id")
 	user_id=current_user.get("sub")

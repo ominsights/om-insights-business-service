@@ -6,7 +6,7 @@ User model for OmInsights platform.
 Users are business owners who use AI tools to manage their business.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional, Dict, Any
 
@@ -40,7 +40,7 @@ class Subscription(BaseModel):
 	"""User subscription details."""
 	
 	tier: SubscriptionTier=Field(default=SubscriptionTier.FREE, description="Subscription tier")
-	started_at: datetime=Field(default_factory=datetime.utcnow, description="When subscription started")
+	started_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="When subscription started")
 	expires_at: Optional[datetime]=Field(None, description="When subscription expires (null for free)")
 	stripe_customer_id: Optional[str]=Field(None, description="Stripe customer ID")
 	stripe_subscription_id: Optional[str]=Field(None, description="Stripe subscription ID")
@@ -51,7 +51,7 @@ class Subscription(BaseModel):
 			return True
 		if self.expires_at is None:
 			return True
-		return datetime.utcnow() < self.expires_at
+		return datetime.now(timezone.utc) < self.expires_at
 	
 	def is_pro_or_above(self) -> bool:
 		"""Check if user has pro or enterprise tier."""
@@ -121,8 +121,8 @@ class User(MongoModel):
 	phone_verified: bool=Field(default=False, description="Phone verified")
 	
 	# Timestamps
-	created_at: datetime=Field(default_factory=datetime.utcnow, description="Account creation timestamp")
-	updated_at: datetime=Field(default_factory=datetime.utcnow, description="Last update timestamp")
+	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Account creation timestamp")
+	updated_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Last update timestamp")
 	last_login: Optional[datetime]=Field(None, description="Last successful login")
 	
 	# Soft delete
@@ -163,9 +163,9 @@ class Session(MongoModel):
 	
 	is_valid: bool=Field(default=True, description="Whether session is active")
 	
-	created_at: datetime=Field(default_factory=datetime.utcnow)
+	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc))
 	expires_at: datetime=Field(..., description="Session expiry")
-	last_used_at: datetime=Field(default_factory=datetime.utcnow)
+	last_used_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class OTPCode(MongoModel):
@@ -178,7 +178,7 @@ class OTPCode(MongoModel):
 	attempts: int=Field(default=0, description="Failed attempts")
 	is_used: bool=Field(default=False, description="Whether used")
 	
-	created_at: datetime=Field(default_factory=datetime.utcnow)
+	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc))
 	expires_at: datetime=Field(..., description="OTP expiry")
 	
 	user_id: Optional[str]=Field(None, description="Associated user ID")

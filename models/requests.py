@@ -5,7 +5,7 @@ Defines the contract for all API endpoints with OpenAPI schema enhancements.
 """
 
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
 
 from pydantic import BaseModel, Field, field_validator, ConfigDict
@@ -298,7 +298,7 @@ class HealthResponse(BaseModel):
 	status: str=Field(default="healthy", description="Service health status")
 	service: str=Field(default="business-service", description="Service name")
 	version: str=Field(default="1.0.0", description="Service version")
-	timestamp: datetime=Field(default_factory=datetime.utcnow, description="Current server timestamp")
+	timestamp: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Current server timestamp")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

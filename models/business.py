@@ -4,7 +4,7 @@ Business entity model.
 This is the core data model representing a business in OmInsights.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional, List, Dict, Any
 
@@ -132,8 +132,8 @@ class Business(MongoModel):
 	plan_expires_at: Optional[datetime]=Field(None, description="Plan expiry date")
 	
 	# Metadata
-	created_at: datetime=Field(default_factory=datetime.utcnow, description="Creation timestamp")
-	updated_at: datetime=Field(default_factory=datetime.utcnow, description="Last update timestamp")
+	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Creation timestamp")
+	updated_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Last update timestamp")
 	activated_at: Optional[datetime]=Field(None, description="When business went live")
 	
 	# Soft delete

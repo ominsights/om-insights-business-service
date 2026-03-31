@@ -6,10 +6,6 @@ Service for project/workspace management.
 Groups documents securely under a business ID.
 """
 
-import sys
-
-sys.path.insert(0, '..')
-
 import uuid
 from datetime import datetime, timezone
 from typing import Optional, Dict, List, Any
@@ -35,7 +31,7 @@ class ProjectService:
         Create a new project.
         """
         project_id = f"proj_{uuid.uuid4().hex[:12]}"
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(timezone.utc)
         
         project = {
             "_id": project_id,

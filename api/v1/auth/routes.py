@@ -10,10 +10,6 @@ Handles:
 - Profile management
 """
 
-import sys
-
-sys.path.insert(0, '..')
-
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from models.auth import (RegisterUserRequest, LoginRequest, RefreshTokenRequest, VerifyUserOTPRequest, ResendOTPRequest,

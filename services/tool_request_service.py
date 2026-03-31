@@ -12,12 +12,8 @@ Design Decisions:
 - Supports upvoting across businesses
 """
 
-import sys
-
-sys.path.insert(0, '..')
-
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, Dict, List
 
 from pydantic import BaseModel, Field
@@ -128,7 +124,7 @@ class ToolRequestService:
 		tool_request=ToolRequest(request_id=request_id, user_id=user_id, business_id=business_id,
 			request_text=input_data.request_text, use_case=input_data.use_case, frequency=input_data.frequency,
 			current_workaround=input_data.current_workaround, status=ToolRequestStatus.PENDING, upvotes=0,
-			upvoted_by=[], created_at=datetime.utcnow(), updated_at=datetime.utcnow())
+			upvoted_by=[], created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))
 		
 		# Save to database
 		created=self._tool_request_repo.create(tool_request)

@@ -6,7 +6,7 @@ Models for user tool requests (the feedback flywheel).
 Users request tools they need, we aggregate and build based on demand.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional, List
 
@@ -69,8 +69,8 @@ class ToolRequest(MongoModel):
 	upvoted_by: List[str]=Field(default_factory=list, description="User IDs who upvoted")
 	
 	# Timestamps
-	created_at: datetime=Field(default_factory=datetime.utcnow, description="Request creation timestamp")
-	updated_at: datetime=Field(default_factory=datetime.utcnow, description="Last update timestamp")
+	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Request creation timestamp")
+	updated_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Last update timestamp")
 	reviewed_at: Optional[datetime]=Field(None, description="When admin reviewed")
 	reviewed_by: Optional[str]=Field(None, description="Admin who reviewed")
 	

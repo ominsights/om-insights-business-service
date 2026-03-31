@@ -11,11 +11,7 @@ Design Decisions:
 - Aggregation queries for admin prioritization
 """
 
-import sys
-
-sys.path.insert(0, '..')
-
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, Dict, Any
 
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
@@ -175,7 +171,7 @@ class ToolRequestRepository:
 		"""
 		collection=self._mongodb.get_collection(self._collection_name)
 		
-		updates["updated_at"]=datetime.utcnow()
+		updates["updated_at"]=datetime.now(timezone.utc)
 		
 		result=collection.find_one_and_update({"_id": request_id}, {"$set": updates}, return_document=True)
 		
@@ -203,7 +199,7 @@ class ToolRequestRepository:
 		result=collection.find_one_and_update(
 			{"_id": request_id, "upvoted_by": {"$ne": business_id}  # Not already upvoted
 			},
-			{"$inc": {"upvotes": 1}, "$push": {"upvoted_by": business_id}, "$set": {"updated_at": datetime.utcnow()}},
+			{"$inc": {"upvotes": 1}, "$push": {"upvoted_by": business_id}, "$set": {"updated_at": datetime.now(timezone.utc)}},
 			return_document=True)
 		
 		if not result:
@@ -227,7 +223,7 @@ class ToolRequestRepository:
 		collection=self._mongodb.get_collection(self._collection_name)
 		
 		result=collection.find_one_and_update({"_id": request_id, "upvoted_by": business_id  # Must have upvoted
-		}, {"$inc": {"upvotes": -1}, "$pull": {"upvoted_by": business_id}, "$set": {"updated_at": datetime.utcnow()}},
+		}, {"$inc": {"upvotes": -1}, "$pull": {"upvoted_by": business_id}, "$set": {"updated_at": datetime.now(timezone.utc)}},
 			return_document=True)
 		
 		if not result:

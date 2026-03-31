@@ -11,13 +11,9 @@ Responsibilities:
 - List and delete documents
 """
 
-import sys
-
-sys.path.insert(0, '..')
-
 import os
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, Dict, Any
 
 import boto3
@@ -82,7 +78,7 @@ class DocumentService:
 		# Upload to storage
 		url=self._upload_to_storage(storage_key, content, mime_type)
 		
-		now = datetime.utcnow().isoformat()
+		now = datetime.now(timezone.utc)
 		document={"_id": document_id, "document_id": document_id, "business_id": business_id, "filename": filename,
 			"storage_key": storage_key, "mime_type": mime_type, "size_bytes": len(content), "url": url,
 			"status": "uploaded", "created_at": now, "updated_at": now}

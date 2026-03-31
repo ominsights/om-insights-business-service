@@ -5,13 +5,10 @@ Sends OTP and notification emails via SMTP or AWS SES.
 """
 
 import smtplib
-import sys
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
 from config.settings import Settings
-
-sys.path.insert(0, '..')
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("business-service")

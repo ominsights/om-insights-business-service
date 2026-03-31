@@ -6,7 +6,7 @@ Models for document upload, processing, and chunking.
 Used for business document management and RAG queries.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional, List
 
@@ -74,8 +74,8 @@ class Document(MongoModel):
 	folder: Optional[str]=Field(None, description="User folder for organization")
 	
 	# Timestamps
-	created_at: datetime=Field(default_factory=datetime.utcnow, description="Upload timestamp")
-	updated_at: datetime=Field(default_factory=datetime.utcnow, description="Last update timestamp")
+	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Upload timestamp")
+	updated_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Last update timestamp")
 	processed_at: Optional[datetime]=Field(None, description="When processing completed")
 	
 	@property
@@ -123,4 +123,4 @@ class DocumentChunk(MongoModel):
 	document_type: Optional[str]=Field(None, description="Document type")
 	
 	# Timestamp
-	created_at: datetime=Field(default_factory=datetime.utcnow, description="Chunk creation timestamp")
+	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Chunk creation timestamp")

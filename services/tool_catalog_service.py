@@ -14,10 +14,6 @@ Design Decision:
 - Tier-based filtering for user access
 """
 
-import sys
-
-sys.path.insert(0, '..')
-
 from typing import Optional, Dict, Any, List
 
 from shared_layer.logging import StructuredLogger

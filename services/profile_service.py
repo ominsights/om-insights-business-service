@@ -5,10 +5,6 @@ Handles business profile CRUD operations.
 Uses shared_layer for logging.
 """
 
-import sys
-
-sys.path.insert(0, '..')
-
 from typing import Optional
 
 from models.business import Business

@@ -5,13 +5,9 @@ Handles user registration, login, token management, and password operations.
 Uses shared_layer for logging and follows OmInsights patterns.
 """
 
-import sys
-
-sys.path.insert(0, '..')
-
 import secrets
 import hashlib
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any, Tuple
 
 import bcrypt
@@ -407,7 +403,7 @@ class AuthService:
 	
 	def _create_access_token(self, user: User) -> str:
 		"""Create JWT access token."""
-		now=datetime.utcnow()
+		now=datetime.now(timezone.utc)
 		
 		# Get subscription tier for tool access control
 		tier="free"
@@ -425,7 +421,7 @@ class AuthService:
 	
 	def _create_refresh_token(self, user: User) -> Tuple[str, Session]:
 		"""Create refresh token and session."""
-		now=datetime.utcnow()
+		now=datetime.now(timezone.utc)
 		session_id=f"sess_{secrets.token_hex(16)}"
 		
 		payload={"sub": user.user_id, "session_id": session_id, "type": "refresh", "iat": now,
@@ -450,7 +446,7 @@ class AuthService:
 		
 		# Store OTP (use email as identifier)
 		otp_record=OTPCode(phone=email.lower(),  # Using phone field for email too
-			otp_hash=otp_hash, purpose=purpose, expires_at=datetime.utcnow() + timedelta(minutes=10), user_id=user_id, )
+			otp_hash=otp_hash, purpose=purpose, expires_at=datetime.now(timezone.utc) + timedelta(minutes=10), user_id=user_id, )
 		self._otp_repo.create(otp_record)
 		
 		# Send via email

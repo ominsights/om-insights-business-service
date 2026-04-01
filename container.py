@@ -37,6 +37,7 @@ class Container:
         self._session_repo = None
         self._otp_repo = None
         self._tool_request_repo = None
+        self._custom_tool_repo = None
 
         # Services
         self._auth_service = None
@@ -121,6 +122,13 @@ class Container:
             self._tool_request_repo = ToolRequestRepository(self.mongodb)
         return self._tool_request_repo
 
+    @property
+    def custom_tool_repo(self):
+        if self._custom_tool_repo is None:
+            from repositories.custom_tool_repository import CustomToolRepository
+            self._custom_tool_repo = CustomToolRepository(self.mongodb)
+        return self._custom_tool_repo
+
     # ── Services ──────────────────────────────────────────────────────
 
     @property
@@ -200,7 +208,7 @@ class Container:
         if self._custom_tool_service is None:
             from services.custom_tool_service import CustomToolService
             self._custom_tool_service = CustomToolService(
-                mongodb_client=self.mongodb,
+                repo=self.custom_tool_repo,
                 max_tools=self.settings.max_custom_tools_per_business,
             )
         return self._custom_tool_service

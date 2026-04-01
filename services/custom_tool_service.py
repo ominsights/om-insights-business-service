@@ -1,7 +1,8 @@
 """
 Custom Tool Service.
 
-Manages user-created AI tools in the `mcp-server.tools` collection.
+Business logic for user-created AI tools.
+
 Custom tools use the EXACT same schema as system tools — the only
 differences:
   • `created_by` = user_id  (system tools have "system")
@@ -9,15 +10,18 @@ differences:
 
 Custom tools start with `enabled: False` — user must explicitly
 enable them from the AI Tools panel before they appear in Ask AI.
+
+Architecture:
+  Route → Service (this) → CustomToolRepository → MongoDB (mcp-server.tools)
 """
 
 import re
 from datetime import datetime, timezone
 from typing import Optional
 
-from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
-from shared_layer.logging import StructuredLogger
+from repositories.custom_tool_repository import CustomToolRepository
 from exceptions import CustomToolLimitExceededException, CustomToolNameConflictException
+from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("business-service")
 
@@ -32,14 +36,11 @@ CATEGORY_ICONS = {
 
 
 class CustomToolService:
-    """CRUD operations for user-created AI tools."""
+    """Business logic for custom tool CRUD."""
 
-    def __init__(self, mongodb_client: MongoDBAdapter, max_tools: int = 5):
-        self._mongodb = mongodb_client
+    def __init__(self, repo: CustomToolRepository, max_tools: int = 5):
+        self._repo = repo
         self._max_tools = max_tools
-        # Tools live in the mcp-server database (same collection as system tools)
-        self._mcp_db = mongodb_client.client["mcp-server"]
-        self._tools_col = self._mcp_db["tools"]
 
     # ── Helpers ────────────────────────────────────────────────────────
 
@@ -49,26 +50,17 @@ class CustomToolService:
         slug = name.lower().strip()
         slug = re.sub(r"[^a-z0-9\s_-]", "", slug)
         slug = re.sub(r"[\s_-]+", "_", slug)
-        return slug[:60]  # cap length
+        return slug[:60]
 
-    def _count_tools(self, business_id: str) -> int:
-        """Count custom tools for a business."""
-        return self._tools_col.count_documents({
-            "business_id": business_id,
-            "created_by": {"$ne": "system"},
-        })
-
+    @staticmethod
     def _build_tool_doc(
-        self,
         business_id: str,
         user_id: str,
         vertical: str,
+        slug: str,
         data: dict,
     ) -> dict:
-        """
-        Build a full tool document using the EXACT same schema as system tools.
-        """
-        slug = self._slugify(data["name"])
+        """Build a full tool document matching the system tool schema."""
         now = datetime.now(timezone.utc)
         icon = data.get("icon") or CATEGORY_ICONS.get(data["category"], "tool")
 
@@ -112,7 +104,7 @@ class CustomToolService:
                 "temperature": max(0.0, min(data.get("temperature", 0.3), 1.0)),
                 "system_prompt": data.get("system_prompt", ""),
             },
-            "enabled": False,  # starts disabled — user must toggle ON
+            "enabled": False,
             "deprecated": False,
             "analytics": {
                 "total_executions": 0,
@@ -130,6 +122,7 @@ class CustomToolService:
     @staticmethod
     def _doc_to_response(doc: dict) -> dict:
         """Convert a MongoDB tool document to an API response dict."""
+        impl = doc.get("implementation", {})
         return {
             "tool_id": doc.get("_id", ""),
             "name": doc.get("name", ""),
@@ -148,12 +141,12 @@ class CustomToolService:
             "is_featured": doc.get("is_featured", False),
             "input_schema": doc.get("input_schema", {}),
             "implementation": {
-                "type": doc.get("implementation", {}).get("type", "template"),
-                "prompt_template": doc.get("implementation", {}).get("prompt_template", ""),
-                "model": doc.get("implementation", {}).get("model", "gpt-4.1-mini"),
-                "max_tokens": doc.get("implementation", {}).get("max_tokens", 4000),
-                "temperature": doc.get("implementation", {}).get("temperature", 0.3),
-                "system_prompt": doc.get("implementation", {}).get("system_prompt", ""),
+                "type": impl.get("type", "template"),
+                "prompt_template": impl.get("prompt_template", ""),
+                "model": impl.get("model", "gpt-4.1-mini"),
+                "max_tokens": impl.get("max_tokens", 4000),
+                "temperature": impl.get("temperature", 0.3),
+                "system_prompt": impl.get("system_prompt", ""),
             },
             "enabled": doc.get("enabled", False),
             "analytics": doc.get("analytics", {}),
@@ -175,24 +168,31 @@ class CustomToolService:
     ) -> dict:
         """Create a custom tool. Returns the new tool dict."""
         # Enforce limit
-        count = self._count_tools(business_id)
+        count = self._repo.count_by_business(business_id)
         if count >= self._max_tools:
             raise CustomToolLimitExceededException(
                 business_id=business_id,
                 max_tools=self._max_tools,
             )
 
-        # Check slug uniqueness within the business
+        # Validate slug
         slug = self._slugify(data["name"])
-        tool_id = f"custom_{business_id}_{slug}"
-        if self._tools_col.find_one({"_id": tool_id}):
+        if not slug:
             raise CustomToolNameConflictException(
                 business_id=business_id,
                 tool_name=data["name"],
             )
 
-        doc = self._build_tool_doc(business_id, user_id, vertical, data)
-        self._tools_col.insert_one(doc)
+        # Check uniqueness
+        tool_id = f"custom_{business_id}_{slug}"
+        if self._repo.exists(tool_id):
+            raise CustomToolNameConflictException(
+                business_id=business_id,
+                tool_name=data["name"],
+            )
+
+        doc = self._build_tool_doc(business_id, user_id, vertical, slug, data)
+        self._repo.insert(doc)
 
         logger.info(
             "Custom tool created",
@@ -206,48 +206,34 @@ class CustomToolService:
 
     def list_tools(self, business_id: str) -> list[dict]:
         """List all custom tools for a business."""
-        cursor = self._tools_col.find({
-            "business_id": business_id,
-            "created_by": {"$ne": "system"},
-        }).sort("created_at", -1)
-
-        return [self._doc_to_response(doc) for doc in cursor]
+        docs = self._repo.find_by_business(business_id)
+        return [self._doc_to_response(doc) for doc in docs]
 
     def get_tool(self, tool_id: str, business_id: str) -> Optional[dict]:
         """Get a single custom tool with ownership check."""
-        doc = self._tools_col.find_one({
-            "_id": tool_id,
-            "business_id": business_id,
-        })
+        doc = self._repo.find_by_id_and_business(tool_id, business_id)
         return self._doc_to_response(doc) if doc else None
 
     def update_tool(self, tool_id: str, business_id: str, data: dict) -> Optional[dict]:
         """Update a custom tool. Returns updated tool or None if not found."""
-        # Verify ownership and that it's a custom tool
-        existing = self._tools_col.find_one({
-            "_id": tool_id,
-            "business_id": business_id,
-            "created_by": {"$ne": "system"},
-        })
+        existing = self._repo.find_custom_by_id_and_business(tool_id, business_id)
         if not existing:
             return None
 
         # Build update fields — only update what was provided
         update_fields: dict = {"updated_at": datetime.now(timezone.utc)}
 
-        # About Your Tool fields
         for field in ["name", "description", "short_description", "category",
                       "tags", "icon", "usage_examples", "selection_hint"]:
             if field in data and data[field] is not None:
                 update_fields[field] = data[field]
 
-        # Clamp list sizes
         if "tags" in update_fields:
             update_fields["tags"] = update_fields["tags"][:10]
         if "usage_examples" in update_fields:
             update_fields["usage_examples"] = update_fields["usage_examples"][:5]
 
-        # AI Configuration fields
+        # AI Configuration fields (dot-notation for nested update)
         if "prompt_template" in data and data["prompt_template"]:
             update_fields["implementation.prompt_template"] = data["prompt_template"]
         if "system_prompt" in data and data["system_prompt"] is not None:
@@ -259,51 +245,33 @@ class CustomToolService:
         if "max_tokens" in data and data["max_tokens"] is not None:
             update_fields["implementation.max_tokens"] = max(500, min(data["max_tokens"], 8000))
 
-        # Update icon if category changed and no custom icon
+        # Auto-update icon when category changes and no explicit icon provided
         if "category" in update_fields and "icon" not in update_fields:
-            update_fields["icon"] = CATEGORY_ICONS.get(update_fields["category"], existing.get("icon", "tool"))
+            update_fields["icon"] = CATEGORY_ICONS.get(
+                update_fields["category"], existing.get("icon", "tool")
+            )
 
-        self._tools_col.update_one(
-            {"_id": tool_id},
-            {"$set": update_fields},
-        )
-
+        self._repo.update_fields(tool_id, update_fields)
         return self.get_tool(tool_id, business_id)
 
     def delete_tool(self, tool_id: str, business_id: str) -> bool:
         """Delete a custom tool. Returns True if deleted."""
-        result = self._tools_col.delete_one({
-            "_id": tool_id,
-            "business_id": business_id,
-            "created_by": {"$ne": "system"},  # safety: never delete system tools
-        })
-
-        if result.deleted_count > 0:
-            logger.info(
-                "Custom tool deleted",
-                business_id=business_id,
-                tool_id=tool_id,
-            )
-            return True
-        return False
+        deleted = self._repo.delete_custom(tool_id, business_id)
+        if deleted:
+            logger.info("Custom tool deleted", business_id=business_id, tool_id=tool_id)
+        return deleted
 
     def toggle_tool(self, tool_id: str, business_id: str) -> Optional[dict]:
         """Toggle a custom tool's enabled state. Returns updated tool."""
-        doc = self._tools_col.find_one({
-            "_id": tool_id,
-            "business_id": business_id,
-        })
+        doc = self._repo.find_custom_by_id_and_business(tool_id, business_id)
         if not doc:
             return None
 
         new_enabled = not doc.get("enabled", False)
-        self._tools_col.update_one(
-            {"_id": tool_id},
-            {"$set": {
-                "enabled": new_enabled,
-                "updated_at": datetime.now(timezone.utc),
-            }},
-        )
+        self._repo.update_fields(tool_id, {
+            "enabled": new_enabled,
+            "updated_at": datetime.now(timezone.utc),
+        })
 
         logger.info(
             "Custom tool toggled",
@@ -312,5 +280,5 @@ class CustomToolService:
             enabled=new_enabled,
         )
 
-        updated = self._tools_col.find_one({"_id": tool_id})
+        updated = self._repo.find_by_id(tool_id)
         return self._doc_to_response(updated) if updated else None

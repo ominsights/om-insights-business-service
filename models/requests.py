@@ -286,16 +286,16 @@ class CreateCustomToolRequest(BaseModel):
 
 	model_config = ConfigDict(json_schema_extra={
 		"example": {
-			"name": "GST Compliance Checker",
-			"description": "Analyze documents for GST compliance issues, missing returns, and input tax credit problems.",
-			"short_description": "Check GST compliance",
+			"name": "Document Compliance Checker",
+			"description": "Analyze uploaded documents for compliance issues, missing information, and potential risks specific to your practice area.",
+			"short_description": "Check document compliance",
 			"category": "analysis",
-			"tags": ["gst", "compliance", "tax"],
+			"tags": ["compliance", "review", "analysis"],
 			"icon": "bar-chart",
-			"usage_examples": ["Check if my invoices are GST compliant", "Find missing GST returns"],
-			"selection_hint": "Use when user asks about GST compliance, returns, or tax issues.",
-			"prompt_template": "You are a GST compliance expert.\n\nUser query: {query}\n\nDocument context:\n{document_text}\n\nProvide a structured GST compliance analysis.",
-			"system_prompt": "You are a senior Chartered Accountant specializing in Indian GST law.",
+			"usage_examples": ["Check if this document is compliant", "Find missing sections in this report"],
+			"selection_hint": "Use when user asks about compliance checks, document review, or risk analysis.",
+			"prompt_template": "You are a compliance analysis expert.\n\nUser query: {query}\n\nDocument context:\n{document_text}\n\nProvide a structured compliance analysis.",
+			"system_prompt": "You are a senior professional with deep domain expertise.",
 			"model": "gpt-4.1-mini",
 			"temperature": 0.3,
 			"max_tokens": 4000

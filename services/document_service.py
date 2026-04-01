@@ -100,6 +100,9 @@ class DocumentService:
 		logger.info("Document uploaded", component="DocumentService", operation="upload_document",
 			business_id=business_id, document_id=document_id, filename=filename, size_bytes=len(content))
 		
+		# Invalidate context engine cache — new document means old cached answers may be stale
+		self._invalidate_context_cache(business_id)
+		
 		return {"document_id": document_id, "filename": filename, "url": url, "size_bytes": len(content), }
 	
 	def list_documents(self, business_id: str, page: int = 1, page_size: int = 20, ) -> Dict[str, Any]:
@@ -213,6 +216,9 @@ class DocumentService:
 		
 		logger.info("Document deleted", component="DocumentService", operation="delete_document",
 			business_id=business_id, document_id=document_id)
+		
+		# Invalidate context engine cache — deleted document means cached answers may reference missing data
+		self._invalidate_context_cache(business_id)
 		
 		return True
 	
@@ -336,3 +342,29 @@ class DocumentService:
 		file_path=os.path.join(self._settings.local_upload_dir, key)
 		if os.path.exists(file_path):
 			os.remove(file_path)
+	
+	def _invalidate_context_cache(self, business_id: str) -> None:
+		"""
+		Notify Context Engine to clear cached answers for this business.
+		
+		Best-effort: failures are logged but never block the document operation.
+		Runs synchronously but with a short timeout (2s) to avoid blocking
+		the caller for long. Safe for Lambda (no background threads).
+		"""
+		try:
+			import httpx
+			url = f"{self._settings.context_engine_url}/v1/context-engine/cache/{business_id}"
+			with httpx.Client(timeout=2.0) as client:
+				resp = client.delete(url)
+				if resp.status_code == 200:
+					logger.info("Context cache invalidated", component="DocumentService",
+						operation="invalidate_context_cache", business_id=business_id)
+				else:
+					logger.warning("Context cache invalidation returned non-200",
+						component="DocumentService", operation="invalidate_context_cache",
+						business_id=business_id, status_code=resp.status_code)
+		except Exception as e:
+			# Non-fatal — cache will expire via TTL anyway
+			logger.warning("Context cache invalidation failed (non-fatal)",
+				component="DocumentService", operation="invalidate_context_cache",
+				business_id=business_id, error=str(e))

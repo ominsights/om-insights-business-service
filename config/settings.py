@@ -75,6 +75,9 @@ class Settings(BaseSettings):
 	s3_bucket_name: str="ominsights-documents"
 	local_upload_dir: str="./uploads/documents"
 	
+	# Context Engine (for cache invalidation on document changes)
+	context_engine_url: str="http://localhost:8000"
+	
 	@property
 	def is_production(self) -> bool:
 		"""Check if running in production environment."""

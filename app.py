@@ -51,7 +51,7 @@ _cors_origins=([settings.frontend_url] if settings.is_production and hasattr(set
 app.add_middleware(CORSMiddleware, allow_origins=_cors_origins, allow_credentials=True,
 	allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"], allow_headers=["*"], expose_headers=["*"], )
 
-app.add_middleware(LoggingMiddleware)
+app.add_middleware(LoggingMiddleware, service="business-service")
 
 if not settings.is_production:
 	app.add_middleware(DevLoggingMiddleware, service_name="business-service")

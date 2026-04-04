@@ -22,7 +22,7 @@ class RegisterUserRequest(BaseModel):
 	
 	model_config=ConfigDict(json_schema_extra={
 		"example": {"name": "Rahul Sharma", "email": "rahul@example.com", "phone": "+919876543210",
-			"password": "SecurePass123!"}})
+					"password": "SecurePass123!"}})
 	
 	name: str=Field(..., min_length=2, max_length=100, description="User's full name")
 	email: str=Field(..., description="Email address (must be unique)")
@@ -90,7 +90,7 @@ class AuthResponse(BaseModel):
 	
 	model_config=ConfigDict(json_schema_extra={"example": {"success": True, "message": "Login successful", "data": {
 		"user": {"user_id": "user_abc123", "email": "rahul@example.com", "name": "Rahul Sharma",
-			"role": "business_owner"}, "access_token": "eyJhbGciOiJIUzI1NiIs...",
+				 "role": "business_owner"}, "access_token": "eyJhbGciOiJIUzI1NiIs...",
 		"refresh_token": "eyJhbGciOiJIUzI1NiIs...", "token_type": "Bearer", "expires_in": 86400}}})
 	
 	success: bool
@@ -159,7 +159,7 @@ class ResendOTPRequest(BaseModel):
 	email: Optional[str]=Field(None, description="Email address")
 	channel: str=Field(default="email", description="OTP channel: 'email' or 'phone'")
 	purpose: str=Field(default="phone_verification",
-		description="OTP purpose: phone_verification, email_verification, password_reset")
+					   description="OTP purpose: phone_verification, email_verification, password_reset")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

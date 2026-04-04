@@ -36,10 +36,9 @@ class TestRegistrationService:
 	@pytest.fixture
 	def valid_request(self):
 		"""Create a valid registration request."""
-		return RegisterBusinessRequest(business_name="Test Law Firm", category="litigation",
-			domain="legal", subdomain="litigation",
-			city="Hyderabad",
-			area="Banjara Hills", phone="+919876543210", owner_name="Test Owner", owner_email="test@example.com", )
+		return RegisterBusinessRequest(business_name="Test Law Firm", category="litigation", domain="legal",
+									   subdomain="litigation", city="Hyderabad", area="Banjara Hills",
+									   phone="+919876543210", owner_name="Test Owner", owner_email="test@example.com", )
 	
 	@pytest.mark.asyncio
 	async def test_register_success(self, registration_service, mock_business_repo, valid_request, ):

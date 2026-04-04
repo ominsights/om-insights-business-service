@@ -7,10 +7,10 @@ from .requests import (RegisterBusinessRequest, RegisterBusinessResponse, Update
 					   ChangeStatusRequest, ToolConfigRequest, ToolsResponse, )
 from .user import User, UserRole, UserStatus, Session, OTPCode
 
-__all__=[# Business models
-	"Business", "BusinessStatus", "Location", "Contact", "ToolConfig", # User models
-	"User", "UserRole", "UserStatus", "Session", "OTPCode", # Request/Response models
+__all__=[  # Business models
+	"Business", "BusinessStatus", "Location", "Contact", "ToolConfig",  # User models
+	"User", "UserRole", "UserStatus", "Session", "OTPCode",  # Request/Response models
 	"RegisterBusinessRequest", "RegisterBusinessResponse", "UpdateBusinessRequest", "BusinessResponse",
-	"ChangeStatusRequest", "ToolConfigRequest", "ToolsResponse", # Auth models
+	"ChangeStatusRequest", "ToolConfigRequest", "ToolsResponse",  # Auth models
 	"RegisterUserRequest", "LoginRequest", "UserResponse", "AuthResponse", "ChangePasswordRequest",
 	"UpdateProfileRequest", ]

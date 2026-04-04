@@ -64,7 +64,7 @@ class Contact(BaseModel):
 		"""Handle old MongoDB docs that have 'whatsapp' instead of 'phone'."""
 		if isinstance(data, dict):
 			if not data.get('phone') and data.get('whatsapp'):
-				data['phone'] = data.pop('whatsapp')
+				data['phone']=data.pop('whatsapp')
 			elif 'whatsapp' in data:
 				data.pop('whatsapp', None)
 		return data
@@ -150,12 +150,16 @@ class Business(MongoModel):
 		- SUSPENDED → ACTIVE (admin reactivation)
 		"""
 		valid_transitions={BusinessStatus.DRAFT: [BusinessStatus.ACTIVE, BusinessStatus.SUSPENDED],
-			BusinessStatus.ACTIVE: [BusinessStatus.SUSPENDED],
-			BusinessStatus.SUSPENDED: [BusinessStatus.ACTIVE, BusinessStatus.DRAFT],
-			# Legacy transitions (for backward compatibility)
-			BusinessStatus.PENDING: [BusinessStatus.ACTIVE, BusinessStatus.VERIFIED, BusinessStatus.SUSPENDED],
-			BusinessStatus.VERIFIED: [BusinessStatus.ACTIVE, BusinessStatus.LIVE, BusinessStatus.SUSPENDED],
-			BusinessStatus.LIVE: [BusinessStatus.ACTIVE, BusinessStatus.SUSPENDED],
-			BusinessStatus.ENRICHING: [BusinessStatus.ACTIVE, BusinessStatus.PENDING_REVIEW, BusinessStatus.SUSPENDED],
-			BusinessStatus.PENDING_REVIEW: [BusinessStatus.ACTIVE, BusinessStatus.VERIFIED, BusinessStatus.SUSPENDED], }
+						   BusinessStatus.ACTIVE: [BusinessStatus.SUSPENDED],
+						   BusinessStatus.SUSPENDED: [BusinessStatus.ACTIVE, BusinessStatus.DRAFT],
+						   # Legacy transitions (for backward compatibility)
+						   BusinessStatus.PENDING: [BusinessStatus.ACTIVE, BusinessStatus.VERIFIED,
+													BusinessStatus.SUSPENDED],
+						   BusinessStatus.VERIFIED: [BusinessStatus.ACTIVE, BusinessStatus.LIVE,
+													 BusinessStatus.SUSPENDED],
+						   BusinessStatus.LIVE: [BusinessStatus.ACTIVE, BusinessStatus.SUSPENDED],
+						   BusinessStatus.ENRICHING: [BusinessStatus.ACTIVE, BusinessStatus.PENDING_REVIEW,
+													  BusinessStatus.SUSPENDED],
+						   BusinessStatus.PENDING_REVIEW: [BusinessStatus.ACTIVE, BusinessStatus.VERIFIED,
+														   BusinessStatus.SUSPENDED], }
 		return new_status in valid_transitions.get(self.status, [])

@@ -38,12 +38,12 @@ DOMAIN_TOOLS={"legal": [
 	ToolInfo(name="draft_generator", description="Generate legal document drafts", layer="domain", enabled=True, ), ],
 	"ca": [ToolInfo(name="gst_lookup", description="Find GST rules, rates, and compliance requirements", layer="domain",
 					enabled=True, ),
-		ToolInfo(name="income_tax_lookup", description="Find income tax provisions and deductions", layer="domain",
-				 enabled=True, ),
-		ToolInfo(name="compliance_tracker", description="Track compliance deadlines for filings", layer="domain",
-				 enabled=True, ),
-		ToolInfo(name="financial_analyzer", description="Analyze financial statements", layer="domain",
-				 enabled=True, ), ], }
+		   ToolInfo(name="income_tax_lookup", description="Find income tax provisions and deductions", layer="domain",
+					enabled=True, ),
+		   ToolInfo(name="compliance_tracker", description="Track compliance deadlines for filings", layer="domain",
+					enabled=True, ),
+		   ToolInfo(name="financial_analyzer", description="Analyze financial statements", layer="domain",
+					enabled=True, ), ], }
 
 # Subdomain/specialty-specific tools
 SUBDOMAIN_TOOLS={"legal/litigation": [
@@ -58,10 +58,9 @@ SUBDOMAIN_TOOLS={"legal/litigation": [
 
 # Migration map: old subdomain IDs → new consolidated IDs
 # Existing MongoDB documents may have these old values
-SUBDOMAIN_MIGRATION={"legal": {
-	"criminal": "litigation", "civil": "litigation", "family": "litigation",
-	"property": "corporate", "ip": "corporate",
-	"tax": "tax_advisory", },
+SUBDOMAIN_MIGRATION={
+	"legal": {"criminal": "litigation", "civil": "litigation", "family": "litigation", "property": "corporate",
+		"ip": "corporate", "tax": "tax_advisory", },
 	"ca": {"compliance": "audit", "gst": "tax", "accounting": "advisory", },
 	"consulting": {"business": "management", "it": "technology", "hr": "technology", }, }
 

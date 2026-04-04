@@ -18,9 +18,9 @@ from typing import Optional, Dict, List
 
 from pydantic import BaseModel, Field
 
-from repositories.tool_request_repository import ToolRequestRepository
-from repositories.business_repository import BusinessRepository
 from models.tools.tool_request import ToolRequest, ToolRequestStatus
+from repositories.business_repository import BusinessRepository
+from repositories.tool_request_repository import ToolRequestRepository
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("business-service")
@@ -56,9 +56,10 @@ class ToolRequestResponse(BaseModel):
 	def from_tool_request(cls, request: ToolRequest, current_business_id: str) -> "ToolRequestResponse":
 		"""Create response from ToolRequest model."""
 		return cls(request_id=request.request_id, business_id=request.business_id, request_text=request.request_text,
-			use_case=request.use_case, frequency=request.frequency, current_workaround=request.current_workaround,
-			status=request.status.value, upvotes=request.upvotes, has_upvoted=current_business_id in request.upvoted_by,
-			created_at=request.created_at, implemented_tool_id=request.implemented_tool_id)
+				   use_case=request.use_case, frequency=request.frequency,
+				   current_workaround=request.current_workaround, status=request.status.value, upvotes=request.upvotes,
+				   has_upvoted=current_business_id in request.upvoted_by, created_at=request.created_at,
+				   implemented_tool_id=request.implemented_tool_id)
 
 
 class ToolRequestListResponse(BaseModel):
@@ -122,9 +123,10 @@ class ToolRequestService:
 		
 		# Create tool request
 		tool_request=ToolRequest(request_id=request_id, user_id=user_id, business_id=business_id,
-			request_text=input_data.request_text, use_case=input_data.use_case, frequency=input_data.frequency,
-			current_workaround=input_data.current_workaround, status=ToolRequestStatus.PENDING, upvotes=0,
-			upvoted_by=[], created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))
+								 request_text=input_data.request_text, use_case=input_data.use_case,
+								 frequency=input_data.frequency, current_workaround=input_data.current_workaround,
+								 status=ToolRequestStatus.PENDING, upvotes=0, upvoted_by=[],
+								 created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))
 		
 		# Save to database
 		created=self._tool_request_repo.create(tool_request)
@@ -151,7 +153,7 @@ class ToolRequestService:
 		return ToolRequestResponse.from_tool_request(request, current_business_id)
 	
 	def list_my_requests(self, business_id: str, status: Optional[str] = None, page: int = 1,
-			page_size: int = 20) -> ToolRequestListResponse:
+						 page_size: int = 20) -> ToolRequestListResponse:
 		"""
 		List tool requests for a business.
 		
@@ -167,15 +169,15 @@ class ToolRequestService:
 		status_enum=ToolRequestStatus(status) if status else None
 		
 		result=self._tool_request_repo.get_by_business(business_id=business_id, status=status_enum, page=page,
-			page_size=page_size)
+													   page_size=page_size)
 		
 		responses=[ToolRequestResponse.from_tool_request(req, business_id) for req in result["requests"]]
 		
 		return ToolRequestListResponse(success=True, requests=responses, total=result["total"], page=result["page"],
-			page_size=result["page_size"], total_pages=result["total_pages"])
+									   page_size=result["page_size"], total_pages=result["total_pages"])
 	
 	def list_all_requests(self, current_business_id: str, status: Optional[str] = None, page: int = 1,
-			page_size: int = 20) -> ToolRequestListResponse:
+						  page_size: int = 20) -> ToolRequestListResponse:
 		"""
 		List all tool requests (for discovery/upvoting).
 		
@@ -196,7 +198,7 @@ class ToolRequestService:
 		responses=[ToolRequestResponse.from_tool_request(req, current_business_id) for req in result["requests"]]
 		
 		return ToolRequestListResponse(success=True, requests=responses, total=result["total"], page=result["page"],
-			page_size=result["page_size"], total_pages=result["total_pages"])
+									   page_size=result["page_size"], total_pages=result["total_pages"])
 	
 	def upvote_request(self, request_id: str, business_id: str) -> Optional[ToolRequestResponse]:
 		"""

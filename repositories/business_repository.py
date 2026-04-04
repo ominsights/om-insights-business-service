@@ -185,11 +185,11 @@ class BusinessRepository:
 	
 	def count_by_status(self, status: Optional[BusinessStatus] = None) -> int:
 		"""Count businesses by status."""
-		query = {"is_active": True}
+		query={"is_active": True}
 		if status:
-			query["status"] = status.value
-
-		collection = self._mongodb.get_collection(self._collection)
+			query["status"]=status.value
+		
+		collection=self._mongodb.get_collection(self._collection)
 		return collection.count_documents(query)
 	
 	def exists(self, business_id: str) -> bool:
@@ -198,111 +198,83 @@ class BusinessRepository:
 		return doc is not None
 	
 	def list_businesses(self, status: Optional[str] = None, domain: Optional[str] = None, city: Optional[str] = None,
-			search: Optional[str] = None, page: int = 1, page_size: int = 10, sort_by: str = "created_at",
-			sort_order: str = "desc", ) -> tuple[List[Dict[str, Any]], int]:
+						search: Optional[str] = None, page: int = 1, page_size: int = 10, sort_by: str = "created_at",
+						sort_order: str = "desc", ) -> tuple[List[Dict[str, Any]], int]:
 		"""
 		List businesses with filters and pagination.
 		Uses native MongoDB sort/skip/limit for efficiency.
 		"""
-		query = {"is_active": True}
-
+		query={"is_active": True}
+		
 		if status:
-			query["status"] = status
+			query["status"]=status
 		if domain:
-			query["domain"] = domain
+			query["domain"]=domain
 		if city:
 			import re as _re
-			query["location.city"] = {"$regex": _re.escape(city), "$options": "i"}
+			query["location.city"]={"$regex": _re.escape(city), "$options": "i"}
 		if search:
 			import re
-			escaped = re.escape(search)
-			query["$or"] = [
-				{"business_name": {"$regex": escaped, "$options": "i"}},
-				{"_id": {"$regex": escaped, "$options": "i"}},
-			]
-
-		collection = self._mongodb.get_collection(self._collection)
-
+			escaped=re.escape(search)
+			query["$or"]=[{"business_name": {"$regex": escaped, "$options": "i"}},
+				{"_id": {"$regex": escaped, "$options": "i"}}, ]
+		
+		collection=self._mongodb.get_collection(self._collection)
+		
 		# Count total matching documents
-		total = collection.count_documents(query)
-
+		total=collection.count_documents(query)
+		
 		# Paginate with native MongoDB operations
-		skip = (page - 1) * page_size
-		sort_direction = -1 if sort_order == "desc" else 1
-
-		cursor = (
-			collection.find(query)
-			.sort(sort_by, sort_direction)
-			.skip(skip)
-			.limit(page_size)
-		)
-		paginated_docs = list(cursor)
-
-		logger.info(
-			"Listed businesses",
-			total=total,
-			page=page,
-			page_size=page_size,
-			filters={"status": status, "domain": domain, "city": city, "search": search},
-		)
-
+		skip=(page - 1) * page_size
+		sort_direction=-1 if sort_order=="desc" else 1
+		
+		cursor=(collection.find(query).sort(sort_by, sort_direction).skip(skip).limit(page_size))
+		paginated_docs=list(cursor)
+		
+		logger.info("Listed businesses", total=total, page=page, page_size=page_size,
+			filters={"status": status, "domain": domain, "city": city, "search": search}, )
+		
 		return paginated_docs, total
 	
 	def get_statistics(self) -> Dict[str, Any]:
 		"""Get business statistics using MongoDB aggregation."""
-		collection = self._mongodb.get_collection(self._collection)
-
+		collection=self._mongodb.get_collection(self._collection)
+		
 		# Count by status using aggregation
-		status_pipeline = [
-			{"$match": {"is_active": True}},
-			{"$group": {"_id": "$status", "count": {"$sum": 1}}},
-		]
-		status_results = list(collection.aggregate(status_pipeline))
-		by_status = {}
-		total = 0
+		status_pipeline=[{"$match": {"is_active": True}}, {"$group": {"_id": "$status", "count": {"$sum": 1}}}, ]
+		status_results=list(collection.aggregate(status_pipeline))
+		by_status={}
+		total=0
 		for r in status_results:
-			by_status[r["_id"]] = r["count"]
-			total += r["count"]
-
+			by_status[r["_id"]]=r["count"]
+			total+=r["count"]
+		
 		# Fill missing statuses with 0
 		for s in BusinessStatus:
 			if s.value not in by_status:
-				by_status[s.value] = 0
-
+				by_status[s.value]=0
+		
 		# Count by domain using aggregation
-		domain_pipeline = [
-			{"$match": {"is_active": True}},
-			{"$group": {"_id": "$domain", "count": {"$sum": 1}}},
-		]
-		domain_results = list(collection.aggregate(domain_pipeline))
-		by_domain = {r["_id"]: r["count"] for r in domain_results}
-
+		domain_pipeline=[{"$match": {"is_active": True}}, {"$group": {"_id": "$domain", "count": {"$sum": 1}}}, ]
+		domain_results=list(collection.aggregate(domain_pipeline))
+		by_domain={r["_id"]: r["count"] for r in domain_results}
+		
 		# Recent registrations using count_documents
-		now = datetime.now(timezone.utc)
-		today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-
+		now=datetime.now(timezone.utc)
+		today_start=now.replace(hour=0, minute=0, second=0, microsecond=0)
+		
 		# Calculate week start (Monday)
-		days_since_monday = now.weekday()
-		week_start = (now - timedelta(days=days_since_monday)).replace(
-			hour=0, minute=0, second=0, microsecond=0
-		)
-		month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-
-		base_q = {"is_active": True}
-		today_count = collection.count_documents({**base_q, "created_at": {"$gte": today_start}})
-		week_count = collection.count_documents({**base_q, "created_at": {"$gte": week_start}})
-		month_count = collection.count_documents({**base_q, "created_at": {"$gte": month_start}})
-
-		stats = {
-			"total_businesses": total,
-			"by_status": by_status,
-			"by_domain": by_domain,
-			"recent_registrations": {
-				"today": today_count,
-				"this_week": week_count,
-				"this_month": month_count,
-			},
-		}
-
+		days_since_monday=now.weekday()
+		week_start=(now - timedelta(days=days_since_monday)).replace(hour=0, minute=0, second=0, microsecond=0)
+		month_start=now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+		
+		base_q={"is_active": True}
+		today_count=collection.count_documents({**base_q, "created_at": {"$gte": today_start}})
+		week_count=collection.count_documents({**base_q, "created_at": {"$gte": week_start}})
+		month_count=collection.count_documents({**base_q, "created_at": {"$gte": month_start}})
+		
+		stats={"total_businesses": total, "by_status": by_status, "by_domain": by_domain,
+			"recent_registrations": {"today": today_count, "this_week": week_count, "this_month": month_count, }, }
+		
 		logger.info("Generated business statistics", total=total)
 		return stats

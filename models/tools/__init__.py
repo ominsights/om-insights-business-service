@@ -15,7 +15,7 @@ from models.tools.document import (Document, DocumentStatus, DocumentMetadata, D
 from models.tools.tool_request import (ToolRequest, ToolRequestStatus)
 from models.tools.user import (User, UserRole, UserStatus, Subscription, SubscriptionTier, Usage, Session, OTPCode)
 
-__all__=[# User
-	"User", "UserRole", "UserStatus", "Subscription", "SubscriptionTier", "Usage", "Session", "OTPCode", # Document
-	"Document", "DocumentStatus", "DocumentMetadata", "DocumentChunk", # Tool Request
+__all__=[  # User
+	"User", "UserRole", "UserStatus", "Subscription", "SubscriptionTier", "Usage", "Session", "OTPCode",  # Document
+	"Document", "DocumentStatus", "DocumentMetadata", "DocumentChunk",  # Tool Request
 	"ToolRequest", "ToolRequestStatus", ]

@@ -34,8 +34,8 @@ class UserRepository:
 	def _ensure_indexes(self) -> None:
 		"""Create necessary indexes for users collection."""
 		indexes=[{"keys": [("user_id", 1)], "unique": True}, {"keys": [("email", 1)], "unique": True},
-			{"keys": [("phone", 1)], "unique": True}, {"keys": [("business_id", 1)], "unique": False},
-			{"keys": [("status", 1)], "unique": False}, ]
+				 {"keys": [("phone", 1)], "unique": True}, {"keys": [("business_id", 1)], "unique": False},
+				 {"keys": [("status", 1)], "unique": False}, ]
 		self._mongodb.ensure_collection_exists(self._collection, indexes)
 	
 	def create(self, user: User) -> User:
@@ -112,7 +112,8 @@ class UserRepository:
 	
 	def update_last_login(self, user_id: str) -> None:
 		"""Update last login timestamp."""
-		self._mongodb.update_one(self._collection, {"_id": user_id}, {"last_login": datetime.now(timezone.utc)}, upsert=False)
+		self._mongodb.update_one(self._collection, {"_id": user_id}, {"last_login": datetime.now(timezone.utc)},
+								 upsert=False)
 	
 	def verify_user(self, user_id: str) -> Optional[User]:
 		"""Mark user as verified."""
@@ -142,37 +143,30 @@ class UserRepository:
 		return self.update(user_id, {"business_id": business_id})
 	
 	def list_users(self, role: Optional[str] = None, status: Optional[str] = None, search: Optional[str] = None,
-			page: int = 1, page_size: int = 20, ) -> Tuple[List[Dict], int]:
+				   page: int = 1, page_size: int = 20, ) -> Tuple[List[Dict], int]:
 		"""List users with filters and pagination using native MongoDB operations."""
-		query = {}
-
+		query={}
+		
 		if role:
-			query["role"] = role
+			query["role"]=role
 		if status:
-			query["status"] = status
+			query["status"]=status
 		if search:
 			import re
-			escaped = re.escape(search)
-			query["$or"] = [
-				{"name": {"$regex": escaped, "$options": "i"}},
-				{"email": {"$regex": escaped, "$options": "i"}},
-			]
-
-		collection = self._mongodb.get_collection(self._collection)
-
-		total = collection.count_documents(query)
-
-		skip = (page - 1) * page_size
-		cursor = (
-			collection.find(query)
-			.sort("created_at", -1)
-			.skip(skip)
-			.limit(page_size)
-		)
-		paginated_docs = list(cursor)
-
+			escaped=re.escape(search)
+			query["$or"]=[{"name": {"$regex": escaped, "$options": "i"}},
+				{"email": {"$regex": escaped, "$options": "i"}}, ]
+		
+		collection=self._mongodb.get_collection(self._collection)
+		
+		total=collection.count_documents(query)
+		
+		skip=(page - 1) * page_size
+		cursor=(collection.find(query).sort("created_at", -1).skip(skip).limit(page_size))
+		paginated_docs=list(cursor)
+		
 		logger.info("Listed users", total=total, page=page, page_size=page_size)
-
+		
 		return paginated_docs, total
 
 
@@ -195,9 +189,9 @@ class SessionRepository:
 		"""Create necessary indexes for sessions collection."""
 		# Only create non-TTL indexes here - TTL indexes are created by seed script
 		indexes=[{"keys": [("session_id", 1)], "unique": True}, {"keys": [("user_id", 1)], "unique": False},
-			{"keys": [("refresh_token_hash", 1)], "unique": False},
-			# Skip expires_at - TTL index already exists from seed script
-		]
+				 {"keys": [("refresh_token_hash", 1)], "unique": False},
+				 # Skip expires_at - TTL index already exists from seed script
+				 ]
 		try:
 			self._mongodb.ensure_collection_exists(self._collection, indexes)
 		except Exception as e:
@@ -222,8 +216,8 @@ class SessionRepository:
 	
 	def get_by_token_hash(self, token_hash: str) -> Optional[Session]:
 		"""Get session by refresh token hash."""
-		doc=self._mongodb.find_one(self._collection,
-			{"refresh_token_hash": token_hash, "is_valid": True, "expires_at": {"$gt": datetime.now(timezone.utc)}})
+		doc=self._mongodb.find_one(self._collection, {"refresh_token_hash": token_hash, "is_valid": True,
+													  "expires_at": {"$gt": datetime.now(timezone.utc)}})
 		if doc:
 			return Session.from_mongo_dict(doc)
 		return None
@@ -258,7 +252,7 @@ class SessionRepository:
 	def update_last_used(self, session_id: str) -> None:
 		"""Update last used timestamp."""
 		self._mongodb.update_one(self._collection, {"_id": session_id}, {"last_used_at": datetime.now(timezone.utc)},
-			upsert=False)
+								 upsert=False)
 	
 	def cleanup_expired(self) -> int:
 		"""
@@ -267,7 +261,8 @@ class SessionRepository:
 		Returns count of removed sessions.
 		"""
 		# Find expired sessions
-		expired=self._mongodb.find_many(self._collection, {"expires_at": {"$lt": datetime.now(timezone.utc)}}, limit=10000)
+		expired=self._mongodb.find_many(self._collection, {"expires_at": {"$lt": datetime.now(timezone.utc)}},
+										limit=10000)
 		
 		count=0
 		for session in expired:
@@ -300,8 +295,8 @@ class OTPRepository:
 		"""Create necessary indexes for OTP collection."""
 		# Only create non-TTL indexes here - TTL indexes are created by seed script
 		indexes=[{"keys": [("phone", 1), ("purpose", 1)], "unique": False},
-			# Skip expires_at - TTL index already exists from seed script
-		]
+				 # Skip expires_at - TTL index already exists from seed script
+				 ]
 		try:
 			self._mongodb.ensure_collection_exists(self._collection, indexes)
 		except Exception as e:
@@ -316,7 +311,7 @@ class OTPRepository:
 		"""
 		# Invalidate existing OTPs for this phone/purpose
 		existing=self._mongodb.find_many(self._collection,
-			{"phone": otp.phone, "purpose": otp.purpose, "is_used": False}, limit=100)
+										 {"phone": otp.phone, "purpose": otp.purpose, "is_used": False}, limit=100)
 		
 		for doc in existing:
 			doc_id=doc.get("_id")
@@ -328,14 +323,14 @@ class OTPRepository:
 		self._mongodb.insert_one(self._collection, doc)
 		
 		logger.info("Created OTP", phone=otp.phone[-4:],  # Log only last 4 digits
-			purpose=otp.purpose, )
+					purpose=otp.purpose, )
 		return otp
 	
 	def get_latest(self, phone: str, purpose: str) -> Optional[OTPCode]:
 		"""Get latest valid OTP for phone and purpose."""
 		# Find all valid OTPs and get the most recent
-		docs=self._mongodb.find_many(self._collection,
-			{"phone": phone, "purpose": purpose, "is_used": False, "expires_at": {"$gt": datetime.now(timezone.utc)}}, limit=10)
+		docs=self._mongodb.find_many(self._collection, {"phone": phone, "purpose": purpose, "is_used": False,
+														"expires_at": {"$gt": datetime.now(timezone.utc)}}, limit=10)
 		
 		if not docs:
 			return None
@@ -358,8 +353,8 @@ class OTPRepository:
 		new_attempts=otp.attempts + 1
 		
 		# Find and update the OTP document
-		docs=self._mongodb.find_many(self._collection,
-			{"phone": phone, "purpose": purpose, "is_used": False, "expires_at": {"$gt": datetime.now(timezone.utc)}}, limit=10)
+		docs=self._mongodb.find_many(self._collection, {"phone": phone, "purpose": purpose, "is_used": False,
+														"expires_at": {"$gt": datetime.now(timezone.utc)}}, limit=10)
 		
 		if docs:
 			sorted_docs=sorted(docs, key=lambda x: x.get("created_at", datetime.min), reverse=True)
@@ -367,7 +362,7 @@ class OTPRepository:
 				doc_id=sorted_docs[0].get("_id")
 				if doc_id:
 					self._mongodb.update_one(self._collection, {"_id": doc_id}, {"attempts": new_attempts},
-						upsert=False)
+											 upsert=False)
 		
 		return new_attempts
 	
@@ -392,7 +387,7 @@ class OTPRepository:
 		cutoff=datetime.now(timezone.utc) - timedelta(minutes=minutes)
 		
 		docs=self._mongodb.find_many(self._collection,
-			{"phone": phone, "purpose": purpose, "created_at": {"$gt": cutoff}}, limit=100)
+									 {"phone": phone, "purpose": purpose, "created_at": {"$gt": cutoff}}, limit=100)
 		
 		return len(docs)
 	
@@ -402,7 +397,8 @@ class OTPRepository:
 		
 		Returns count of removed OTPs.
 		"""
-		expired=self._mongodb.find_many(self._collection, {"expires_at": {"$lt": datetime.now(timezone.utc)}}, limit=10000)
+		expired=self._mongodb.find_many(self._collection, {"expires_at": {"$lt": datetime.now(timezone.utc)}},
+										limit=10000)
 		
 		count=0
 		for doc in expired:

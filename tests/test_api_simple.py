@@ -29,17 +29,17 @@ os.environ.setdefault('ENVIRONMENT', 'test')
 # ═══════════════════════════════════════════════════════════════════════════════
 
 DRUNKEN_MONKEY={"business_name": "Drunken Monkey Law Firm", "category": "litigation", "domain": "legal",
-	"subdomain": "litigation", "city": "Hyderabad",
-	"area": "Jubilee Hills", "phone": "+919876543210", "owner_name": "Rahul Sharma",
-	"owner_email": "rahul@drunkenmonkey.in", "website_url": "https://drunkenmonkey.in", }
+				"subdomain": "litigation", "city": "Hyderabad", "area": "Jubilee Hills", "phone": "+919876543210",
+				"owner_name": "Rahul Sharma", "owner_email": "rahul@drunkenmonkey.in",
+				"website_url": "https://drunkenmonkey.in", }
 
-APOLLO_CLINIC={"business_name": "Apollo Clinic", "category": "audit", "domain": "ca",
-	"subdomain": "audit", "city": "Hyderabad", "area": "Banjara Hills",
-	"phone": "+919876543211", "owner_name": "Dr. Priya Patel", "owner_email": "priya@apolloclinic.in", }
+APOLLO_CLINIC={"business_name": "Apollo Clinic", "category": "audit", "domain": "ca", "subdomain": "audit",
+			   "city": "Hyderabad", "area": "Banjara Hills", "phone": "+919876543211", "owner_name": "Dr. Priya Patel",
+			   "owner_email": "priya@apolloclinic.in", }
 
 URBAN_SALON={"business_name": "Urban Salon & Spa", "category": "management", "domain": "consulting",
-	"subdomain": "management", "city": "Mumbai", "area": "Bandra West",
-	"phone": "+919876543212", "owner_name": "Amit Kumar", }
+			 "subdomain": "management", "city": "Mumbai", "area": "Bandra West", "phone": "+919876543212",
+			 "owner_name": "Amit Kumar", }
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -254,7 +254,7 @@ class TestRegistration:
 	def test_register_phone_normalization(self, client):
 		"""Test phone number normalization."""
 		r=client.post("/v1/business/register", json={**DRUNKEN_MONKEY, "phone": "9876543213",  # Without +91
-		})
+													 })
 		
 		assert r.status_code==200
 	

@@ -40,7 +40,8 @@ class Subscription(BaseModel):
 	"""User subscription details."""
 	
 	tier: SubscriptionTier=Field(default=SubscriptionTier.FREE, description="Subscription tier")
-	started_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="When subscription started")
+	started_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc),
+							   description="When subscription started")
 	expires_at: Optional[datetime]=Field(None, description="When subscription expires (null for free)")
 	stripe_customer_id: Optional[str]=Field(None, description="Stripe customer ID")
 	stripe_subscription_id: Optional[str]=Field(None, description="Stripe subscription ID")
@@ -121,7 +122,8 @@ class User(MongoModel):
 	phone_verified: bool=Field(default=False, description="Phone verified")
 	
 	# Timestamps
-	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Account creation timestamp")
+	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc),
+							   description="Account creation timestamp")
 	updated_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Last update timestamp")
 	last_login: Optional[datetime]=Field(None, description="Last successful login")
 	
@@ -136,17 +138,18 @@ class User(MongoModel):
 	def can_use_tool(self, tool_tier: str) -> bool:
 		"""Check if user can use a tool of given tier."""
 		tier_hierarchy={SubscriptionTier.FREE: ["free"], SubscriptionTier.PRO: ["free", "pro"],
-			SubscriptionTier.ENTERPRISE: ["free", "pro", "enterprise"]}
+						SubscriptionTier.ENTERPRISE: ["free", "pro", "enterprise"]}
 		allowed_tiers=tier_hierarchy.get(self.subscription.tier, ["free"])
 		return tool_tier in allowed_tiers
 	
 	def get_usage_limits(self) -> Dict[str, Any]:
 		"""Get usage limits based on subscription tier."""
 		limits={SubscriptionTier.FREE: {"queries_limit": 50, "storage_limit_mb": 500, },
-			SubscriptionTier.PRO: {"queries_limit": -1,  # Unlimited
-				"storage_limit_mb": 10240,  # 10GB
-			}, SubscriptionTier.ENTERPRISE: {"queries_limit": -1, "storage_limit_mb": 102400,  # 100GB
-			}}
+				SubscriptionTier.PRO: {"queries_limit": -1,  # Unlimited
+									   "storage_limit_mb": 10240,  # 10GB
+									   },
+				SubscriptionTier.ENTERPRISE: {"queries_limit": -1, "storage_limit_mb": 102400,  # 100GB
+											  }}
 		return limits.get(self.subscription.tier, limits[SubscriptionTier.FREE])
 
 

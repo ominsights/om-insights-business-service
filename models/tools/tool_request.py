@@ -69,7 +69,8 @@ class ToolRequest(MongoModel):
 	upvoted_by: List[str]=Field(default_factory=list, description="User IDs who upvoted")
 	
 	# Timestamps
-	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Request creation timestamp")
+	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc),
+							   description="Request creation timestamp")
 	updated_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Last update timestamp")
 	reviewed_at: Optional[datetime]=Field(None, description="When admin reviewed")
 	reviewed_by: Optional[str]=Field(None, description="Admin who reviewed")

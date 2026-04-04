@@ -12,12 +12,12 @@ Handles:
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from api.v1.auth.dependencies import get_auth_service, get_current_user
 from models.auth import (RegisterUserRequest, LoginRequest, RefreshTokenRequest, VerifyUserOTPRequest, ResendOTPRequest,
 						 ChangePasswordRequest, UpdateProfileRequest, AuthResponse, SuccessResponse, )
 from services.auth_service import AuthService
-from api.v1.auth.dependencies import get_auth_service, get_current_user
-from shared_layer.logging import StructuredLogger
 from shared_layer.exceptions import api_handler
+from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("business-service")
 
@@ -29,7 +29,7 @@ router=APIRouter(prefix="/auth", tags=["auth"])
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED, summary="Register new user",
-	description="Create a new user account. OTP will be sent to phone for verification.", )
+			 description="Create a new user account. OTP will be sent to phone for verification.", )
 @api_handler()
 async def register(request: RegisterUserRequest, service: AuthService = Depends(get_auth_service), ):
 	"""Register a new user account."""
@@ -51,7 +51,7 @@ async def register(request: RegisterUserRequest, service: AuthService = Depends(
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @router.post("/login", response_model=AuthResponse, summary="User login",
-	description="Authenticate with email and password to get access tokens.", )
+			 description="Authenticate with email and password to get access tokens.", )
 @api_handler()
 async def login(request: LoginRequest, service: AuthService = Depends(get_auth_service), ):
 	"""Authenticate user and return tokens."""
@@ -71,7 +71,7 @@ async def login(request: LoginRequest, service: AuthService = Depends(get_auth_s
 
 
 @router.post("/logout", response_model=SuccessResponse, summary="User logout",
-	description="Invalidate refresh token and end session.", )
+			 description="Invalidate refresh token and end session.", )
 @api_handler()
 async def logout(request: RefreshTokenRequest, service: AuthService = Depends(get_auth_service), ):
 	"""Logout and invalidate refresh token."""
@@ -114,12 +114,12 @@ async def verify_otp(request: VerifyUserOTPRequest, service: AuthService = Depen
 
 
 @router.post("/resend-otp", summary="Resend OTP",
-	description="Request a new OTP via email or phone (rate limited to 3 per hour).", )
+			 description="Request a new OTP via email or phone (rate limited to 3 per hour).", )
 @api_handler()
 async def resend_otp(request: ResendOTPRequest, service: AuthService = Depends(get_auth_service), ):
 	"""Resend OTP to email or phone."""
 	result=await service.resend_otp(phone=request.phone or "", purpose=request.purpose, email=request.email,
-		channel=request.channel, )
+									channel=request.channel, )
 	
 	if not result["success"]:
 		error=result["error"]
@@ -149,7 +149,7 @@ async def get_me(current_user: dict = Depends(get_current_user), service: AuthSe
 @router.put("/profile", summary="Update profile", description="Update current user's profile information.", )
 @api_handler()
 async def update_profile(request: UpdateProfileRequest, current_user: dict = Depends(get_current_user),
-		service: AuthService = Depends(get_auth_service), ):
+						 service: AuthService = Depends(get_auth_service), ):
 	"""Update user profile."""
 	result=await service.update_profile(current_user["sub"], request)
 	
@@ -167,10 +167,10 @@ async def update_profile(request: UpdateProfileRequest, current_user: dict = Dep
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @router.post("/change-password", response_model=SuccessResponse, summary="Change password",
-	description="Change password (requires current password).", )
+			 description="Change password (requires current password).", )
 @api_handler()
 async def change_password(request: ChangePasswordRequest, current_user: dict = Depends(get_current_user),
-		service: AuthService = Depends(get_auth_service), ):
+						  service: AuthService = Depends(get_auth_service), ):
 	"""Change user password."""
 	result=await service.change_password(current_user["sub"], request)
 	

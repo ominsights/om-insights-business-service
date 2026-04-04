@@ -19,8 +19,8 @@ from typing import Optional, Dict, Any
 import boto3
 from botocore.exceptions import ClientError
 
-from shared_layer.logging import StructuredLogger
 from config.settings import Settings
+from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("business-service")
 
@@ -55,7 +55,8 @@ class DocumentService:
 		if settings.file_storage_type=="local":
 			os.makedirs(settings.local_upload_dir, exist_ok=True)
 	
-	def upload_document(self, business_id: str, filename: str, content: bytes, mime_type: str, project_id: Optional[str] = None) -> Dict[str, Any]:
+	def upload_document(self, business_id: str, filename: str, content: bytes, mime_type: str,
+						project_id: Optional[str] = None) -> Dict[str, Any]:
 		"""
 		Upload a document.
 		
@@ -78,27 +79,25 @@ class DocumentService:
 		# Upload to storage
 		url=self._upload_to_storage(storage_key, content, mime_type)
 		
-		now = datetime.now(timezone.utc)
+		now=datetime.now(timezone.utc)
 		document={"_id": document_id, "document_id": document_id, "business_id": business_id, "filename": filename,
-			"storage_key": storage_key, "mime_type": mime_type, "size_bytes": len(content), "url": url,
-			"status": "uploaded", "created_at": now, "updated_at": now}
+				  "storage_key": storage_key, "mime_type": mime_type, "size_bytes": len(content), "url": url,
+				  "status": "uploaded", "created_at": now, "updated_at": now}
 		
 		# Only include project_id if provided (no null pollution)
 		if project_id:
-			document["project_id"] = project_id
+			document["project_id"]=project_id
 		
 		# Save to MongoDB
 		self._db.insert_one("documents", document)
 		
 		# Refresh the project's updated_at timestamp
 		if project_id:
-			self._db.db["projects"].update_one(
-				{"project_id": project_id, "business_id": business_id},
-				{"$set": {"updated_at": now}}
-			)
+			self._db.db["projects"].update_one({"project_id": project_id, "business_id": business_id},
+				{"$set": {"updated_at": now}})
 		
 		logger.info("Document uploaded", component="DocumentService", operation="upload_document",
-			business_id=business_id, document_id=document_id, filename=filename, size_bytes=len(content))
+					business_id=business_id, document_id=document_id, filename=filename, size_bytes=len(content))
 		
 		# Invalidate context engine cache — new document means old cached answers may be stale
 		self._invalidate_context_cache(business_id)
@@ -131,8 +130,9 @@ class DocumentService:
 		documents=[]
 		for doc in cursor:
 			documents.append({"document_id": doc.get("document_id"), "filename": doc.get("filename"),
-				"mime_type": doc.get("mime_type"), "size_bytes": doc.get("size_bytes"), "url": doc.get("url"),
-				"status": doc.get("status"), "created_at": doc.get("created_at"), })
+							  "mime_type": doc.get("mime_type"), "size_bytes": doc.get("size_bytes"),
+							  "url": doc.get("url"), "status": doc.get("status"),
+							  "created_at": doc.get("created_at"), })
 		
 		return {"documents": documents, "total": total, "page": page, "page_size": page_size}
 	
@@ -153,9 +153,9 @@ class DocumentService:
 			return None
 		
 		return {"document_id": doc.get("document_id"), "filename": doc.get("filename"),
-			"mime_type": doc.get("mime_type"), "size_bytes": doc.get("size_bytes"), "url": doc.get("url"),
-			"status": doc.get("status"), "created_at": doc.get("created_at"), }
-
+				"mime_type": doc.get("mime_type"), "size_bytes": doc.get("size_bytes"), "url": doc.get("url"),
+				"status": doc.get("status"), "created_at": doc.get("created_at"), }
+	
 	def get_parsed_content(self, document_id: str, business_id: str) -> Optional[str]:
 		"""
 		Get the parsed markdown content for a document from S3/Local storage.
@@ -168,25 +168,26 @@ class DocumentService:
 			Markdown string if found, None otherwise
 		"""
 		# First verify document ownership
-		doc = self._db.find_one("documents", {"document_id": document_id, "business_id": business_id})
+		doc=self._db.find_one("documents", {"document_id": document_id, "business_id": business_id})
 		if not doc:
 			return None
-			
+		
 		# Fetch from storage
-		storage_key = f"processed/{business_id}/{document_id}/extracted.md"
+		storage_key=f"processed/{business_id}/{document_id}/extracted.md"
 		
 		try:
-			if self._settings.file_storage_type == "s3":
-				response = self._s3_client.get_object(Bucket=self._settings.s3_bucket_name, Key=storage_key)
+			if self._settings.file_storage_type=="s3":
+				response=self._s3_client.get_object(Bucket=self._settings.s3_bucket_name, Key=storage_key)
 				return response['Body'].read().decode('utf-8')
 			else:
-				file_path = os.path.join(self._settings.local_upload_dir, storage_key)
+				file_path=os.path.join(self._settings.local_upload_dir, storage_key)
 				if os.path.exists(file_path):
 					with open(file_path, 'r', encoding='utf-8') as f:
 						return f.read()
 				return None
 		except Exception as e:
-			logger.warning("Parsed content not found or error reading", component="DocumentService", operation="get_parsed_content", document_id=document_id, error=str(e))
+			logger.warning("Parsed content not found or error reading", component="DocumentService",
+						   operation="get_parsed_content", document_id=document_id, error=str(e))
 			return None
 	
 	def delete_document(self, document_id: str, business_id: str, ) -> bool:
@@ -215,7 +216,7 @@ class DocumentService:
 		self._db.delete_one("documents", {"document_id": document_id})
 		
 		logger.info("Document deleted", component="DocumentService", operation="delete_document",
-			business_id=business_id, document_id=document_id)
+					business_id=business_id, document_id=document_id)
 		
 		# Invalidate context engine cache — deleted document means cached answers may reference missing data
 		self._invalidate_context_cache(business_id)
@@ -237,40 +238,28 @@ class DocumentService:
 		import re
 		
 		# Escape regex special chars in user query to prevent injection
-		escaped_query = re.escape(query)
+		escaped_query=re.escape(query)
 		
-		cursor = self._db.db["documents"].find({
-			"business_id": business_id,
-			"status": {"$in": ["processed", "completed"]},
-			"filename": {"$regex": escaped_query, "$options": "i"}
-		}).sort("created_at", -1).limit(limit)
+		cursor=self._db.db["documents"].find({"business_id": business_id, "status": {"$in": ["processed", "completed"]},
+			"filename": {"$regex": escaped_query, "$options": "i"}}).sort("created_at", -1).limit(limit)
 		
-		documents = []
+		documents=[]
 		for doc in cursor:
 			# Resolve project name if project_id exists
-			project_name = None
+			project_name=None
 			if doc.get("project_id"):
-				project = self._db.db["projects"].find_one(
-					{"project_id": doc["project_id"], "business_id": business_id},
-					{"name": 1}
-				)
+				project=self._db.db["projects"].find_one({"project_id": doc["project_id"], "business_id": business_id},
+					{"name": 1})
 				if project:
-					project_name = project.get("name")
+					project_name=project.get("name")
 			
-			documents.append({
-				"document_id": doc.get("document_id", str(doc.get("_id", ""))),
-				"filename": doc.get("filename", ""),
-				"project_name": project_name,
-				"uploaded_at": str(doc.get("created_at", "")),
-				"file_size": doc.get("size_bytes", doc.get("file_size", 0)),
-				"status": doc.get("status", "unknown"),
-			})
+			documents.append(
+				{"document_id": doc.get("document_id", str(doc.get("_id", ""))), "filename": doc.get("filename", ""),
+					"project_name": project_name, "uploaded_at": str(doc.get("created_at", "")),
+					"file_size": doc.get("size_bytes", doc.get("file_size", 0)),
+					"status": doc.get("status", "unknown"), })
 		
-		return {
-			"documents": documents,
-			"total": len(documents),
-			"query": query,
-		}
+		return {"documents": documents, "total": len(documents), "query": query, }
 	
 	def get_storage_usage(self, business_id: str) -> Dict[str, Any]:
 		"""
@@ -300,7 +289,7 @@ class DocumentService:
 		"""Upload file to S3."""
 		try:
 			self._s3_client.put_object(Bucket=self._settings.s3_bucket_name, Key=key, Body=content,
-				ContentType=mime_type, )
+									   ContentType=mime_type, )
 			
 			# Generate URL
 			url=f"https://{self._settings.s3_bucket_name}.s3.{self._settings.aws_region}.amazonaws.com/{key}"
@@ -353,18 +342,17 @@ class DocumentService:
 		"""
 		try:
 			import httpx
-			url = f"{self._settings.context_engine_url}/v1/context-engine/cache/{business_id}"
+			url=f"{self._settings.context_engine_url}/v1/context-engine/cache/{business_id}"
 			with httpx.Client(timeout=2.0) as client:
-				resp = client.delete(url)
-				if resp.status_code == 200:
+				resp=client.delete(url)
+				if resp.status_code==200:
 					logger.info("Context cache invalidated", component="DocumentService",
-						operation="invalidate_context_cache", business_id=business_id)
+								operation="invalidate_context_cache", business_id=business_id)
 				else:
-					logger.warning("Context cache invalidation returned non-200",
-						component="DocumentService", operation="invalidate_context_cache",
-						business_id=business_id, status_code=resp.status_code)
+					logger.warning("Context cache invalidation returned non-200", component="DocumentService",
+								   operation="invalidate_context_cache", business_id=business_id,
+								   status_code=resp.status_code)
 		except Exception as e:
 			# Non-fatal — cache will expire via TTL anyway
-			logger.warning("Context cache invalidation failed (non-fatal)",
-				component="DocumentService", operation="invalidate_context_cache",
-				business_id=business_id, error=str(e))
+			logger.warning("Context cache invalidation failed (non-fatal)", component="DocumentService",
+						   operation="invalidate_context_cache", business_id=business_id, error=str(e))

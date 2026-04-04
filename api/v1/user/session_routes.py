@@ -99,7 +99,7 @@ class SaveSessionRequest(BaseModel):
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @router.get("", response_model=SessionListResponse, summary="List my chat sessions",
-	description="Get all chat sessions for the current user.", )
+			description="Get all chat sessions for the current user.", )
 @api_handler()
 async def list_sessions(document_id: Optional[str] = None, current_user: dict = Depends(get_current_user), ):
 	"""
@@ -115,7 +115,7 @@ async def list_sessions(document_id: Optional[str] = None, current_user: dict = 
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	container=get_container()
 	
@@ -143,14 +143,16 @@ async def list_sessions(document_id: Optional[str] = None, current_user: dict = 
 		
 		sessions.append(
 			SessionListItem(id=doc.get("session_id"), title=doc.get("title", "New Chat"), message_count=len(messages),
-				last_message_preview=last_preview, created_at=doc.get("created_at", datetime.now(timezone.utc)),
-				updated_at=doc.get("updated_at", datetime.now(timezone.utc)), document_id=doc.get("document_id"), ))
+							last_message_preview=last_preview,
+							created_at=doc.get("created_at", datetime.now(timezone.utc)),
+							updated_at=doc.get("updated_at", datetime.now(timezone.utc)),
+							document_id=doc.get("document_id"), ))
 	
 	return SessionListResponse(success=True, sessions=sessions, total=len(sessions))
 
 
 @router.get("/{session_id}", response_model=SessionResponse, summary="Get chat session",
-	description="Get a specific chat session with all messages.", )
+			description="Get a specific chat session with all messages.", )
 @api_handler()
 async def get_session(session_id: str, current_user: dict = Depends(get_current_user), ):
 	"""Get a specific chat session."""
@@ -161,7 +163,7 @@ async def get_session(session_id: str, current_user: dict = Depends(get_current_
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	container=get_container()
 	sessions_collection=container.mongodb.db["chat_sessions"]
@@ -172,17 +174,19 @@ async def get_session(session_id: str, current_user: dict = Depends(get_current_
 		raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Session not found"})
 	
 	messages=[ChatMessage(id=msg.get("id", ""), role=msg.get("role", "user"), content=msg.get("content", ""),
-		timestamp=msg.get("timestamp", datetime.now(timezone.utc)), tool_used=msg.get("tool_used")) for msg in
-		doc.get("messages", [])]
+						  timestamp=msg.get("timestamp", datetime.now(timezone.utc)), tool_used=msg.get("tool_used"))
+			  for msg in doc.get("messages", [])]
 	
 	return SessionResponse(success=True,
-		session=ChatSession(id=doc.get("session_id"), title=doc.get("title", "New Chat"), messages=messages,
-			created_at=doc.get("created_at", datetime.now(timezone.utc)), updated_at=doc.get("updated_at", datetime.now(timezone.utc)),
-			document_id=doc.get("document_id"), ))
+						   session=ChatSession(id=doc.get("session_id"), title=doc.get("title", "New Chat"),
+											   messages=messages,
+											   created_at=doc.get("created_at", datetime.now(timezone.utc)),
+											   updated_at=doc.get("updated_at", datetime.now(timezone.utc)),
+											   document_id=doc.get("document_id"), ))
 
 
 @router.post("", response_model=SessionResponse, status_code=status.HTTP_201_CREATED, summary="Create chat session",
-	description="Create a new chat session.", )
+			 description="Create a new chat session.", )
 @api_handler()
 async def create_session(request: CreateSessionRequest, current_user: dict = Depends(get_current_user), ):
 	"""Create a new chat session."""
@@ -194,7 +198,7 @@ async def create_session(request: CreateSessionRequest, current_user: dict = Dep
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	container=get_container()
 	sessions_collection=container.mongodb.db["chat_sessions"]
@@ -203,21 +207,22 @@ async def create_session(request: CreateSessionRequest, current_user: dict = Dep
 	session_id=f"session_{int(now.timestamp() * 1000)}_{uuid.uuid4().hex[:8]}"
 	
 	doc={"session_id": session_id, "business_id": business_id, "user_id": user_id, "title": request.title or "New Chat",
-		"messages": [], "created_at": now, "updated_at": now, }
+		 "messages": [], "created_at": now, "updated_at": now, }
 	
 	sessions_collection.insert_one(doc)
 	
 	logger.info("Chat session created", user_id=user_id, business_id=business_id, session_id=session_id)
 	
 	return SessionResponse(success=True,
-		session=ChatSession(id=session_id, title=doc["title"], messages=[], created_at=now, updated_at=now, ))
+						   session=ChatSession(id=session_id, title=doc["title"], messages=[], created_at=now,
+											   updated_at=now, ))
 
 
 @router.put("/{session_id}", response_model=SessionResponse, summary="Update chat session",
-	description="Update session title or sync messages.", )
+			description="Update session title or sync messages.", )
 @api_handler()
 async def update_session(session_id: str, request: SaveSessionRequest,
-		current_user: dict = Depends(get_current_user), ):
+						 current_user: dict = Depends(get_current_user), ):
 	"""Update/sync a chat session."""
 	from container import get_container
 	
@@ -226,7 +231,7 @@ async def update_session(session_id: str, request: SaveSessionRequest,
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	# Use path parameter session_id, ignore request.id to prevent mismatch attacks
 	actual_session_id=session_id
@@ -248,14 +253,17 @@ async def update_session(session_id: str, request: SaveSessionRequest,
 		set_fields["document_id"]=request.document_id
 	
 	result=sessions_collection.update_one(
-		{"session_id": actual_session_id, "business_id": business_id, "user_id": user_id},
-		{"$set": set_fields,
-			"$setOnInsert": {"session_id": actual_session_id, "business_id": business_id, "user_id": user_id,
-				"created_at": request.created_at or now, }}, upsert=True)
+		{"session_id": actual_session_id, "business_id": business_id, "user_id": user_id}, {"$set": set_fields,
+																							"$setOnInsert": {
+																								"session_id": actual_session_id,
+																								"business_id": business_id,
+																								"user_id": user_id,
+																								"created_at": request.created_at or now, }},
+		upsert=True)
 	
 	return SessionResponse(success=True,
-		session=ChatSession(id=actual_session_id, title=request.title, messages=request.messages,
-			created_at=request.created_at, updated_at=now, ))
+						   session=ChatSession(id=actual_session_id, title=request.title, messages=request.messages,
+											   created_at=request.created_at, updated_at=now, ))
 
 
 @router.delete("/{session_id}", summary="Delete chat session", description="Delete a chat session.", )
@@ -269,7 +277,7 @@ async def delete_session(session_id: str, current_user: dict = Depends(get_curre
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	container=get_container()
 	sessions_collection=container.mongodb.db["chat_sessions"]
@@ -302,7 +310,7 @@ async def sync_sessions(sessions: List[SaveSessionRequest], current_user: dict =
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	container=get_container()
 	sessions_collection=container.mongodb.db["chat_sessions"]
@@ -313,13 +321,11 @@ async def sync_sessions(sessions: List[SaveSessionRequest], current_user: dict =
 	for session in sessions:
 		# Filter out loading messages
 		messages_data=[{"id": msg.id, "role": msg.role, "content": msg.content, "timestamp": msg.timestamp,
-			"tool_used": msg.tool_used} for msg in session.messages if not getattr(msg, 'isLoading', False)]
+						"tool_used": msg.tool_used} for msg in session.messages if not getattr(msg, 'isLoading', False)]
 		
 		# Check if session already exists on backend
 		existing=sessions_collection.find_one(
-			{"session_id": session.id, "business_id": business_id, "user_id": user_id},
-			{"session_id": 1}
-		)
+			{"session_id": session.id, "business_id": business_id, "user_id": user_id}, {"session_id": 1})
 		
 		if existing:
 			# Session already exists — skip to avoid overwriting newer data
@@ -328,15 +334,9 @@ async def sync_sessions(sessions: List[SaveSessionRequest], current_user: dict =
 		
 		# Session doesn't exist — insert it
 		session_updated_at=session.updated_at or now
-		sessions_collection.insert_one({
-			"session_id": session.id,
-			"business_id": business_id,
-			"user_id": user_id,
-			"title": session.title,
-			"messages": messages_data,
-			"created_at": session.created_at or now,
-			"updated_at": session_updated_at,
-		})
+		sessions_collection.insert_one(
+			{"session_id": session.id, "business_id": business_id, "user_id": user_id, "title": session.title,
+				"messages": messages_data, "created_at": session.created_at or now, "updated_at": session_updated_at, })
 		synced_count+=1
 	
 	logger.info("Sessions synced", user_id=user_id, business_id=business_id, synced_count=synced_count)

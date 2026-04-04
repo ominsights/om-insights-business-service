@@ -26,11 +26,11 @@ from fastapi.testclient import TestClient
 # ═══════════════════════════════════════════════════════════════════════════════
 
 DRUNKEN_MONKEY_DATA={"business_name": "Drunken Monkey Cafe", "category": "cafe", "city": "Hyderabad",
-	"area": "Jubilee Hills", "phone": "+919876543210", "owner_name": "Rahul Sharma",
-	"owner_email": "rahul@drunkenmonkey.in", "website_url": "https://drunkenmonkey.in", }
+					 "area": "Jubilee Hills", "phone": "+919876543210", "owner_name": "Rahul Sharma",
+					 "owner_email": "rahul@drunkenmonkey.in", "website_url": "https://drunkenmonkey.in", }
 
 DRUNKEN_MONKEY_UPDATE={"address": "Road No. 36, Jubilee Hills", "landmark": "Near KBR Park", "pincode": "500033",
-	"website": "https://www.drunkenmonkey.in", }
+					   "website": "https://www.drunkenmonkey.in", }
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -128,7 +128,7 @@ def mock_mongodb():
 def test_client(mock_mongodb):
 	"""Create FastAPI test client with mocked dependencies."""
 	with patch.dict('os.environ', {'MONGODB_URI': 'mongodb://localhost:27017', 'MONGODB_DATABASE': 'test_db',
-		'ENVIRONMENT': 'test', }):
+								   'ENVIRONMENT': 'test', }):
 		with patch('shared_layer.adapters.mongodb_adapter.MongoDBAdapter') as MockMongoDB:
 			MockMongoDB.return_value=mock_mongodb
 			
@@ -206,7 +206,7 @@ class TestRegistrationFlow:
 		
 		# Second registration with same phone
 		response=test_client.post("/v1/business/register",
-			json={**DRUNKEN_MONKEY_DATA, "business_name": "Another Cafe", }, )
+								  json={**DRUNKEN_MONKEY_DATA, "business_name": "Another Cafe", }, )
 		
 		assert response.status_code==400
 		assert "already registered" in response.json()["message"].lower()
@@ -214,15 +214,15 @@ class TestRegistrationFlow:
 	def test_register_invalid_phone(self, test_client):
 		"""Test registration fails for invalid phone number."""
 		response=test_client.post("/v1/business/register", json={**DRUNKEN_MONKEY_DATA, "phone": "12345",  # Invalid
-		}, )
+																 }, )
 		
 		assert response.status_code==422  # Validation error
 	
 	def test_register_missing_required_fields(self, test_client):
 		"""Test registration fails for missing required fields."""
 		response=test_client.post("/v1/business/register",
-			json={"business_name": "Test Cafe", # Missing other required fields
-			}, )
+								  json={"business_name": "Test Cafe",  # Missing other required fields
+										}, )
 		
 		assert response.status_code==422
 
@@ -289,7 +289,7 @@ class TestToolConfiguration:
 	def test_update_tools_not_found(self, test_client):
 		"""Test updating tools fails for non-existent business."""
 		response=test_client.post("/v1/business/nonexistent_id/tools",
-			json={"enable_tools": ["custom_tool"], "disable_tools": [], }, )
+								  json={"enable_tools": ["custom_tool"], "disable_tools": [], }, )
 		
 		assert response.status_code==404
 

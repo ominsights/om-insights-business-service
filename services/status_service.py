@@ -68,8 +68,8 @@ class StatusService:
 						f"{previous_status.value} → {request.new_status.value}")
 			
 			return ChangeStatusResponse(business_id=business_id, previous_status=previous_status,
-				new_status=request.new_status, changed_at=datetime.now(timezone.utc),
-				message=self._get_status_message(request.new_status), )
+										new_status=request.new_status, changed_at=datetime.now(timezone.utc),
+										message=self._get_status_message(request.new_status), )
 		
 		return None
 	
@@ -81,9 +81,9 @@ class StatusService:
 	def _get_status_message(self, status: BusinessStatus) -> str:
 		"""Get user-friendly message for status."""
 		messages={BusinessStatus.DRAFT: "Business is in draft mode. Complete registration to proceed.",
-			BusinessStatus.ACTIVE: "Business is active. All tools are available.",
-			BusinessStatus.SUSPENDED: "Business is suspended. Contact support for assistance.", # Legacy
-			BusinessStatus.PENDING: "Business is pending review.",
-			BusinessStatus.VERIFIED: "Business is verified. Ready to go live!",
-			BusinessStatus.LIVE: "Business is live!", }
+				  BusinessStatus.ACTIVE: "Business is active. All tools are available.",
+				  BusinessStatus.SUSPENDED: "Business is suspended. Contact support for assistance.",  # Legacy
+				  BusinessStatus.PENDING: "Business is pending review.",
+				  BusinessStatus.VERIFIED: "Business is verified. Ready to go live!",
+				  BusinessStatus.LIVE: "Business is live!", }
 		return messages.get(status, "Status updated.")

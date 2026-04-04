@@ -10,14 +10,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from config.settings import get_settings
+from shared_layer.exceptions import (register_exception_handlers, create_exception_handler, set_default_handler, )
 from shared_layer.logging import StructuredLogger, LoggingMiddleware, DevLoggingMiddleware
-from shared_layer.exceptions import (
-    register_exception_handlers,
-    create_exception_handler,
-    set_default_handler,
-)
 
-logger = StructuredLogger.get_logger("business-service")
+logger=StructuredLogger.get_logger("business-service")
 
 # Register business-specific exception → HTTP status mappings
 from exceptions import register_business_exceptions
@@ -27,57 +23,38 @@ register_business_exceptions()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Application lifespan — startup / shutdown."""
-    settings = get_settings()
-    logger.info(
-        "Starting Business Service",
-        environment=settings.environment,
-        service=settings.service_name,
-    )
-    yield
-    logger.info("Shutting down Business Service")
+	"""Application lifespan — startup / shutdown."""
+	settings=get_settings()
+	logger.info("Starting Business Service", environment=settings.environment, service=settings.service_name, )
+	yield
+	logger.info("Shutting down Business Service")
 
 
 # ── Create app ────────────────────────────────────────────────────────
-settings = get_settings()
+settings=get_settings()
 
-app = FastAPI(
-    title="OmInsights Business Service",
-    description="Business registration, verification, and management API",
-    version="2.2.0",
-    lifespan=lifespan,
-    docs_url="/docs" if not settings.is_production else None,
-    redoc_url="/redoc" if not settings.is_production else None,
-)
+app=FastAPI(title="OmInsights Business Service", description="Business registration, verification, and management API",
+	version="2.2.0", lifespan=lifespan, docs_url="/docs" if not settings.is_production else None,
+	redoc_url="/redoc" if not settings.is_production else None, )
 
 # ── Exception handling ────────────────────────────────────────────────
-exception_handler = create_exception_handler(
-    debug_mode=settings.debug,
-    logger=logger,
-)
+exception_handler=create_exception_handler(debug_mode=settings.debug, logger=logger, )
 set_default_handler(exception_handler)
 register_exception_handlers(app, handler=exception_handler)
 
 # ── Middleware (order matters: first added = last executed) ───────────
 # CORS origins: restrict in production, allow all in dev
-_cors_origins = (
-    [settings.frontend_url] if settings.is_production and hasattr(settings, 'frontend_url') and settings.frontend_url
-    else ["http://localhost:4200", "http://localhost:4201", "http://127.0.0.1:4200"]
-)
+_cors_origins=([settings.frontend_url] if settings.is_production and hasattr(settings,
+																			 'frontend_url') and settings.frontend_url else [
+	"http://localhost:4200", "http://localhost:4201", "http://127.0.0.1:4200"])
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_cors_origins,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-    allow_headers=["*"],
-    expose_headers=["*"],
-)
+app.add_middleware(CORSMiddleware, allow_origins=_cors_origins, allow_credentials=True,
+	allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"], allow_headers=["*"], expose_headers=["*"], )
 
 app.add_middleware(LoggingMiddleware)
 
 if not settings.is_production:
-    app.add_middleware(DevLoggingMiddleware, service_name="business-service")
+	app.add_middleware(DevLoggingMiddleware, service_name="business-service")
 
 # ── Routes ────────────────────────────────────────────────────────────
 from api.v1.router import api_router
@@ -88,19 +65,19 @@ app.include_router(api_router)
 # ── Health / Root ─────────────────────────────────────────────────────
 @app.get("/")
 async def root():
-    return {"service": "business-service", "version": "2.2.0", "status": "running"}
+	return {"service": "business-service", "version": "2.2.0", "status": "running"}
 
 
 @app.get("/health")
 async def health():
-    """Deep health check — verifies MongoDB connectivity."""
-    from container import get_container
-
-    checks = {"status": "healthy", "service": "business-service"}
-    try:
-        container = get_container()
-        container.mongodb.client.admin.command("ping")
-    except Exception as e:
-        checks["status"] = "unhealthy"
-        checks["error"] = str(e)
-    return checks
+	"""Deep health check — verifies MongoDB connectivity."""
+	from container import get_container
+	
+	checks={"status": "healthy", "service": "business-service"}
+	try:
+		container=get_container()
+		container.mongodb.client.admin.command("ping")
+	except Exception as e:
+		checks["status"]="unhealthy"
+		checks["error"]=str(e)
+	return checks

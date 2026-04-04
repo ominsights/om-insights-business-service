@@ -18,7 +18,7 @@ logger=StructuredLogger.get_logger("business-service")
 # Category to domain/subdomain mapping
 # Primary verticals: Legal (lawyers) and CA (chartered accountants)
 # These are the professionals who benefit most from RAG + customized tools
-CATEGORY_MAPPING={# Legal Vertical (Primary)
+CATEGORY_MAPPING={  # Legal Vertical (Primary)
 	"lawyer": ("legal", "general"), "advocate": ("legal", "litigation"), "law firm": ("legal", "general"),
 	"legal consultant": ("legal", "corporate"), "corporate lawyer": ("legal", "corporate"),
 	"litigation lawyer": ("legal", "litigation"), "criminal lawyer": ("legal", "litigation"),
@@ -102,13 +102,14 @@ class RegistrationService:
 		owner_email=getattr(request, 'email', None) or getattr(request, 'owner_email', None)
 		
 		business=Business(business_id=business_id, business_name=request.business_name, domain=domain,
-			subdomain=subdomain, category=request.category,
-			location=Location(city=request.city, area=request.area, address=address),
-			contact=Contact(phone=request.phone, website=website_url, email=owner_email, ),
-			owner_name=request.owner_name, owner_phone=request.phone, owner_email=owner_email, tool_config=ToolConfig(),
-			status=BusinessStatus.DRAFT,
-			data_sources={"website_url": website_url, "google_business_url": google_business_url,
-				"website_crawled": False, "google_maps_synced": False, "manual_entry": False, "documents": [], }, )
+						  subdomain=subdomain, category=request.category,
+						  location=Location(city=request.city, area=request.area, address=address),
+						  contact=Contact(phone=request.phone, website=website_url, email=owner_email, ),
+						  owner_name=request.owner_name, owner_phone=request.phone, owner_email=owner_email,
+						  tool_config=ToolConfig(), status=BusinessStatus.DRAFT,
+						  data_sources={"website_url": website_url, "google_business_url": google_business_url,
+										"website_crawled": False, "google_maps_synced": False, "manual_entry": False,
+										"documents": [], }, )
 		
 		# Save to database
 		self._business_repo.create(business)

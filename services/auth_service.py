@@ -5,19 +5,19 @@ Handles user registration, login, token management, and password operations.
 Uses shared_layer for logging and follows OmInsights patterns.
 """
 
-import secrets
 import hashlib
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any, Tuple
 
 import bcrypt
 import jwt
 
-from models.user import User, Session, OTPCode, UserRole, UserStatus
-from models.auth import (RegisterUserRequest, LoginRequest, ChangePasswordRequest, UpdateProfileRequest, )
-from repositories.user_repository import UserRepository, SessionRepository, OTPRepository
 from adapters.email_adapter import EmailAdapter
 from config.settings import Settings
+from models.auth import (RegisterUserRequest, LoginRequest, ChangePasswordRequest, UpdateProfileRequest, )
+from models.user import User, Session, OTPCode, UserRole, UserStatus
+from repositories.user_repository import UserRepository, SessionRepository, OTPRepository
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("business-service")
@@ -36,7 +36,7 @@ class AuthService:
 	"""
 	
 	def __init__(self, user_repo: UserRepository, session_repo: SessionRepository, otp_repo: OTPRepository,
-			email_adapter: EmailAdapter, settings: Settings, ):
+				 email_adapter: EmailAdapter, settings: Settings, ):
 		self._user_repo=user_repo
 		self._session_repo=session_repo
 		self._otp_repo=otp_repo
@@ -67,12 +67,12 @@ class AuthService:
 		# Check for existing email
 		if self._user_repo.get_by_email(request.email):
 			return {"success": False,
-				"error": {"code": "EMAIL_EXISTS", "message": "An account with this email already exists"}}
+					"error": {"code": "EMAIL_EXISTS", "message": "An account with this email already exists"}}
 		
 		# Check for existing phone
 		if self._user_repo.get_by_phone(request.phone):
 			return {"success": False,
-				"error": {"code": "PHONE_EXISTS", "message": "An account with this phone number already exists"}}
+					"error": {"code": "PHONE_EXISTS", "message": "An account with this phone number already exists"}}
 		
 		# Generate user ID
 		user_id=self._generate_user_id(request.name)
@@ -82,8 +82,8 @@ class AuthService:
 		
 		# Create user
 		user=User(user_id=user_id, email=request.email.lower(), phone=request.phone, password_hash=password_hash,
-			name=request.name, role=UserRole.BUSINESS_OWNER, status=UserStatus.PENDING_VERIFICATION,
-			is_verified=False, )
+				  name=request.name, role=UserRole.BUSINESS_OWNER, status=UserStatus.PENDING_VERIFICATION,
+				  is_verified=False, )
 		
 		self._user_repo.create(user)
 		
@@ -99,8 +99,8 @@ class AuthService:
 		if not otp_sent:
 			logger.error("Both OTP channels failed, rolling back user creation", user_id=user_id)
 			self._user_repo.delete(user_id)
-			return {"success": False,
-				"error": {"code": "OTP_SEND_FAILED", "message": "Failed to send verification OTP. Please try again."}}
+			return {"success": False, "error": {"code": "OTP_SEND_FAILED",
+												"message": "Failed to send verification OTP. Please try again."}}
 		
 		# Generate tokens
 		access_token=self._create_access_token(user)
@@ -109,8 +109,9 @@ class AuthService:
 		logger.info("User registered", user_id=user_id, email=request.email)
 		
 		return {"success": True, "message": "Registration successful. Please verify your email.",
-			"data": {"user": self._to_user_response(user), "access_token": access_token, "refresh_token": refresh_token,
-				"token_type": "Bearer", "expires_in": int(self._access_token_expire.total_seconds()), }}
+				"data": {"user": self._to_user_response(user), "access_token": access_token,
+						 "refresh_token": refresh_token, "token_type": "Bearer",
+						 "expires_in": int(self._access_token_expire.total_seconds()), }}
 	
 	# ═══════════════════════════════════════════════════════════════════════════
 	# LOGIN
@@ -131,8 +132,8 @@ class AuthService:
 		
 		# Check account status
 		if user.status==UserStatus.SUSPENDED:
-			return {"success": False,
-				"error": {"code": "ACCOUNT_SUSPENDED", "message": "Your account has been suspended. Contact support."}}
+			return {"success": False, "error": {"code": "ACCOUNT_SUSPENDED",
+												"message": "Your account has been suspended. Contact support."}}
 		
 		# Update last login
 		self._user_repo.update_last_login(user.user_id)
@@ -144,8 +145,9 @@ class AuthService:
 		logger.info("User logged in", user_id=user.user_id)
 		
 		return {"success": True, "message": "Login successful",
-			"data": {"user": self._to_user_response(user), "access_token": access_token, "refresh_token": refresh_token,
-				"token_type": "Bearer", "expires_in": int(self._access_token_expire.total_seconds()), }}
+				"data": {"user": self._to_user_response(user), "access_token": access_token,
+						 "refresh_token": refresh_token, "token_type": "Bearer",
+						 "expires_in": int(self._access_token_expire.total_seconds()), }}
 	
 	# ═══════════════════════════════════════════════════════════════════════════
 	# TOKEN MANAGEMENT
@@ -170,7 +172,7 @@ class AuthService:
 			
 			if not session or not session.is_valid:
 				return {"success": False,
-					"error": {"code": "INVALID_REFRESH_TOKEN", "message": "Refresh token is invalid or expired"}}
+						"error": {"code": "INVALID_REFRESH_TOKEN", "message": "Refresh token is invalid or expired"}}
 			
 			# Get CURRENT user data (includes latest business_id)
 			user=self._user_repo.get_by_id(payload["sub"])
@@ -184,12 +186,12 @@ class AuthService:
 			access_token=self._create_access_token(user)
 			
 			return {"success": True,
-				"data": {"user": self._to_user_response(user), "access_token": access_token, "token_type": "Bearer",
-					"expires_in": int(self._access_token_expire.total_seconds()), }}
+					"data": {"user": self._to_user_response(user), "access_token": access_token, "token_type": "Bearer",
+							 "expires_in": int(self._access_token_expire.total_seconds()), }}
 		
 		except jwt.ExpiredSignatureError:
 			return {"success": False,
-				"error": {"code": "INVALID_REFRESH_TOKEN", "message": "Refresh token has expired"}}
+					"error": {"code": "INVALID_REFRESH_TOKEN", "message": "Refresh token has expired"}}
 		except (jwt.InvalidTokenError, ValueError):
 			return {"success": False, "error": {"code": "INVALID_REFRESH_TOKEN", "message": "Invalid refresh token"}}
 	
@@ -226,18 +228,18 @@ class AuthService:
 		
 		if not otp_record:
 			return {"success": False,
-				"error": {"code": "OTP_EXPIRED", "message": "OTP has expired. Please request a new one."}}
+					"error": {"code": "OTP_EXPIRED", "message": "OTP has expired. Please request a new one."}}
 		
 		# Check attempts
 		if otp_record.attempts >= 3:
 			return {"success": False, "error": {"code": "TOO_MANY_ATTEMPTS",
-				"message": "Too many failed attempts. Please request a new OTP."}}
+												"message": "Too many failed attempts. Please request a new OTP."}}
 		
 		# Verify OTP
 		if not self._verify_otp_hash(otp, otp_record.otp_hash):
 			attempts=self._otp_repo.increment_attempts(identifier, purpose)
 			return {"success": False,
-				"error": {"code": "INVALID_OTP", "message": f"Invalid OTP. {3 - attempts} attempts remaining."}}
+					"error": {"code": "INVALID_OTP", "message": f"Invalid OTP. {3 - attempts} attempts remaining."}}
 		
 		# Mark OTP as used
 		self._otp_repo.mark_used(identifier, purpose)
@@ -247,8 +249,8 @@ class AuthService:
 			self._user_repo.verify_user(user.user_id)
 			logger.info("User verified", user_id=user.user_id, channel="email")
 		
-		return {"success": True, "message": "Verification successful",
-			"data": {"user": {"user_id": user.user_id if user else None, "is_verified": True, "status": "verified"}}}
+		return {"success": True, "message": "Verification successful", "data": {
+			"user": {"user_id": user.user_id if user else None, "is_verified": True, "status": "verified"}}}
 	
 	async def resend_otp(self, email: str, ) -> Dict[str, Any]:
 		"""
@@ -264,7 +266,7 @@ class AuthService:
 		recent_count=self._otp_repo.count_recent(identifier, otp_purpose, minutes=60)
 		if recent_count >= 3:
 			return {"success": False,
-				"error": {"code": "RATE_LIMITED", "message": "Too many OTP requests. Please try again later."}}
+					"error": {"code": "RATE_LIMITED", "message": "Too many OTP requests. Please try again later."}}
 		
 		# Get user for tracking
 		user=self._user_repo.get_by_email(email)
@@ -274,7 +276,7 @@ class AuthService:
 		await self._send_otp_email(email, user_name, otp_purpose, user_id)
 		
 		return {"success": True, "message": "OTP sent to email successfully",
-			"data": {"channel": "email", "expires_in": 600, "resend_available_in": 60}}
+				"data": {"channel": "email", "expires_in": 600, "resend_available_in": 60}}
 	
 	# ═══════════════════════════════════════════════════════════════════════════
 	# PASSWORD MANAGEMENT
@@ -320,8 +322,8 @@ class AuthService:
 		# Get associated business if exists
 		if user.business_id:
 			# This would be injected or called from business service
-			result["business"]={"business_id": user.business_id, # Additional business info would be fetched
-			}
+			result["business"]={"business_id": user.business_id,  # Additional business info would be fetched
+								}
 		
 		return result
 	
@@ -338,7 +340,7 @@ class AuthService:
 			existing=self._user_repo.get_by_phone(request.phone)
 			if existing and existing.user_id!=user_id:
 				return {"success": False,
-					"error": {"code": "PHONE_EXISTS", "message": "This phone number is already in use"}}
+						"error": {"code": "PHONE_EXISTS", "message": "This phone number is already in use"}}
 			updates["phone"]=request.phone
 		if request.avatar_url is not None:
 			updates["avatar_url"]=request.avatar_url
@@ -355,7 +357,7 @@ class AuthService:
 		logger.info("Profile updated", user_id=user_id)
 		
 		return {"success": True, "message": "Profile updated successfully",
-			"data": {"user": self._to_user_response(user)}}
+				"data": {"user": self._to_user_response(user)}}
 	
 	# ═══════════════════════════════════════════════════════════════════════════
 	# TOKEN VALIDATION (for middleware)
@@ -415,8 +417,9 @@ class AuthService:
 			vertical=user.vertical
 		
 		payload={"sub": user.user_id, "email": user.email, "role": user.role.value, "business_id": user.business_id,
-			# Tool access fields
-			"tier": tier, "vertical": vertical, "type": "access", "iat": now, "exp": now + self._access_token_expire, }
+				 # Tool access fields
+				 "tier": tier, "vertical": vertical, "type": "access", "iat": now,
+				 "exp": now + self._access_token_expire, }
 		return jwt.encode(payload, self._jwt_secret, algorithm=self._jwt_algorithm)
 	
 	def _create_refresh_token(self, user: User) -> Tuple[str, Session]:
@@ -425,13 +428,13 @@ class AuthService:
 		session_id=f"sess_{secrets.token_hex(16)}"
 		
 		payload={"sub": user.user_id, "session_id": session_id, "type": "refresh", "iat": now,
-			"exp": now + self._refresh_token_expire, }
+				 "exp": now + self._refresh_token_expire, }
 		
 		refresh_token=jwt.encode(payload, self._jwt_secret, algorithm=self._jwt_algorithm)
 		
 		# Store session
 		session=Session(session_id=session_id, user_id=user.user_id, refresh_token_hash=self._hash_token(refresh_token),
-			expires_at=now + self._refresh_token_expire, )
+						expires_at=now + self._refresh_token_expire, )
 		self._session_repo.create(session)
 		
 		return refresh_token, session
@@ -446,7 +449,8 @@ class AuthService:
 		
 		# Store OTP (use email as identifier)
 		otp_record=OTPCode(phone=email.lower(),  # Using phone field for email too
-			otp_hash=otp_hash, purpose=purpose, expires_at=datetime.now(timezone.utc) + timedelta(minutes=10), user_id=user_id, )
+						   otp_hash=otp_hash, purpose=purpose,
+						   expires_at=datetime.now(timezone.utc) + timedelta(minutes=10), user_id=user_id, )
 		self._otp_repo.create(otp_record)
 		
 		# Send via email
@@ -463,6 +467,6 @@ class AuthService:
 	def _to_user_response(self, user: User) -> Dict[str, Any]:
 		"""Convert User to response dict."""
 		return {"user_id": user.user_id, "email": user.email, "name": user.name, "phone": user.phone,
-			"role": user.role.value, "business_id": user.business_id, "avatar_url": user.avatar_url,
-			"is_verified": user.is_verified, "status": user.status.value, "created_at": user.created_at.isoformat(),
-			"last_login": user.last_login.isoformat() if user.last_login else None, }
+				"role": user.role.value, "business_id": user.business_id, "avatar_url": user.avatar_url,
+				"is_verified": user.is_verified, "status": user.status.value, "created_at": user.created_at.isoformat(),
+				"last_login": user.last_login.isoformat() if user.last_login else None, }

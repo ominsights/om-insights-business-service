@@ -544,10 +544,10 @@ AWS_REGION=ap-south-1
 ### Collection Names (Configurable)
 
 ```python
-BUSINESSES_COLLECTION = "businesses"
-USERS_COLLECTION = "users"
-SESSIONS_COLLECTION = "sessions"
-OTP_CODES_COLLECTION = "otp_codes"
+BUSINESSES_COLLECTION="businesses"
+USERS_COLLECTION="users"
+SESSIONS_COLLECTION="sessions"
+OTP_CODES_COLLECTION="otp_codes"
 ```
 
 ---
@@ -598,7 +598,9 @@ OTP_CODES_COLLECTION = "otp_codes"
 {
   "success": true,
   "message": "Optional message",
-  "data": { ... }
+  "data": {
+    ...
+  }
 }
 ```
 

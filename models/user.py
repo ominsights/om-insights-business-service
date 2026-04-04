@@ -62,13 +62,14 @@ class User(MongoModel):
 	is_verified: bool=Field(default=False, description="Whether phone/email is verified")
 	
 	# Timestamps
-	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Account creation timestamp")
+	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc),
+							   description="Account creation timestamp")
 	updated_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Last update timestamp")
 	last_login: Optional[datetime]=Field(None, description="Last successful login timestamp")
 	
 	# Metadata
 	metadata: Dict[str, Any]=Field(default_factory=lambda: {"registration_source": "web", "referral_code": None, },
-		description="Additional metadata")
+								   description="Additional metadata")
 	
 	def is_admin(self) -> bool:
 		"""Check if user has admin privileges."""
@@ -101,9 +102,11 @@ class Session(MongoModel):
 	is_valid: bool=Field(default=True, description="Whether session is active")
 	
 	# Timestamps
-	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Session creation timestamp")
+	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc),
+							   description="Session creation timestamp")
 	expires_at: datetime=Field(..., description="Session expiry timestamp")
-	last_used_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Last token refresh timestamp")
+	last_used_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc),
+								 description="Last token refresh timestamp")
 
 
 class OTPCode(MongoModel):

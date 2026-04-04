@@ -123,4 +123,5 @@ class DocumentChunk(MongoModel):
 	document_type: Optional[str]=Field(None, description="Document type")
 	
 	# Timestamp
-	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Chunk creation timestamp")
+	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc),
+							   description="Chunk creation timestamp")

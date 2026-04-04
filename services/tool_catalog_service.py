@@ -40,7 +40,7 @@ class ToolCatalogService:
 		self._tools=self._db["tools"]
 	
 	async def get_catalog(self, user_tier: str = "free", user_vertical: str = "all", category: Optional[str] = None,
-			include_disabled: bool = False, ) -> Dict[str, Any]:
+						  include_disabled: bool = False, ) -> Dict[str, Any]:
 		"""
 		Get tool catalog for a user.
 		
@@ -77,10 +77,11 @@ class ToolCatalogService:
 			is_available=self._is_tier_available(tool_tier, user_tier)
 			
 			tools.append({"tool_id": tool["_id"], "name": tool.get("name", ""), "slug": tool.get("slug", ""),
-				"description": tool.get("description", ""), "short_description": tool.get("short_description", ""),
-				"category": tool.get("category", ""), "tier": tool_tier, "icon": tool.get("icon", "tool"),
-				"is_featured": tool.get("is_featured", False), "available": is_available,
-				"tags": tool.get("tags", []), })
+						  "description": tool.get("description", ""),
+						  "short_description": tool.get("short_description", ""), "category": tool.get("category", ""),
+						  "tier": tool_tier, "icon": tool.get("icon", "tool"),
+						  "is_featured": tool.get("is_featured", False), "available": is_available,
+						  "tags": tool.get("tags", []), })
 			
 			if is_available:
 				available_count+=1
@@ -88,7 +89,7 @@ class ToolCatalogService:
 				locked_count+=1
 		
 		return {"tools": tools, "user_tier": user_tier, "total_available": available_count,
-			"total_locked": locked_count}
+				"total_locked": locked_count}
 	
 	async def get_tool(self, tool_slug: str, user_tier: str = "free", ) -> Optional[Dict[str, Any]]:
 		"""
@@ -110,13 +111,13 @@ class ToolCatalogService:
 		is_available=self._is_tier_available(tool_tier, user_tier)
 		
 		return {"tool_id": tool["_id"], "name": tool.get("name", ""), "slug": tool.get("slug", ""),
-			"description": tool.get("description", ""), "short_description": tool.get("short_description", ""),
-			"category": tool.get("category", ""), "tier": tool_tier, "icon": tool.get("icon", "tool"),
-			"is_featured": tool.get("is_featured", False), "available": is_available, "tags": tool.get("tags", []),
-			"input_schema": tool.get("input_schema", {}), "output_schema": tool.get("output_schema", {}),
-			"analytics": {"total_executions": tool.get("analytics", {}).get("total_executions", 0),
-				"success_rate": tool.get("analytics", {}).get("success_rate", 0),
-				"avg_latency_ms": tool.get("analytics", {}).get("avg_latency_ms", 0), }}
+				"description": tool.get("description", ""), "short_description": tool.get("short_description", ""),
+				"category": tool.get("category", ""), "tier": tool_tier, "icon": tool.get("icon", "tool"),
+				"is_featured": tool.get("is_featured", False), "available": is_available, "tags": tool.get("tags", []),
+				"input_schema": tool.get("input_schema", {}), "output_schema": tool.get("output_schema", {}),
+				"analytics": {"total_executions": tool.get("analytics", {}).get("total_executions", 0),
+							  "success_rate": tool.get("analytics", {}).get("success_rate", 0),
+							  "avg_latency_ms": tool.get("analytics", {}).get("avg_latency_ms", 0), }}
 	
 	async def get_categories(self) -> List[str]:
 		"""Get distinct tool categories."""

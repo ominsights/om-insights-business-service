@@ -130,15 +130,15 @@ class ProfileService:
 	def _to_response(self, business: Business) -> BusinessResponse:
 		"""Convert Business entity to response model."""
 		return BusinessResponse(business_id=business.business_id, business_name=business.business_name,
-			category=business.category, domain=business.domain, subdomain=business.subdomain,
-			location=business.location, contact=business.contact, owner_name=business.owner_name,
-			owner_email=business.owner_email, status=business.status, tool_config=business.tool_config,
-			plan=business.plan, created_at=business.created_at, updated_at=business.updated_at,
-			activated_at=business.activated_at, )
+								category=business.category, domain=business.domain, subdomain=business.subdomain,
+								location=business.location, contact=business.contact, owner_name=business.owner_name,
+								owner_email=business.owner_email, status=business.status,
+								tool_config=business.tool_config, plan=business.plan, created_at=business.created_at,
+								updated_at=business.updated_at, activated_at=business.activated_at, )
 	
 	def list_businesses(self, status: Optional[str] = None, domain: Optional[str] = None, city: Optional[str] = None,
-			search: Optional[str] = None, page: int = 1, page_size: int = 10, sort_by: str = "created_at",
-			sort_order: str = "desc", ) -> dict:
+						search: Optional[str] = None, page: int = 1, page_size: int = 10, sort_by: str = "created_at",
+						sort_order: str = "desc", ) -> dict:
 		"""
 		List businesses with filters and pagination.
 		
@@ -158,16 +158,17 @@ class ProfileService:
 		from models.requests import BusinessListItem
 		
 		businesses, total=self._business_repo.list_businesses(status=status, domain=domain, city=city, search=search,
-			page=page, page_size=page_size, sort_by=sort_by, sort_order=sort_order, )
+															  page=page, page_size=page_size, sort_by=sort_by,
+															  sort_order=sort_order, )
 		
 		# Convert to list items
 		items=[]
 		for doc in businesses:
 			items.append(
 				BusinessListItem(business_id=doc["_id"], business_name=doc["business_name"], category=doc["category"],
-					domain=doc["domain"], subdomain=doc["subdomain"], city=doc["location"]["city"],
-					area=doc["location"]["area"], phone=doc.get("contact", {}).get("phone", ""), status=doc["status"],
-					created_at=doc["created_at"], ))
+								 domain=doc["domain"], subdomain=doc["subdomain"], city=doc["location"]["city"],
+								 area=doc["location"]["area"], phone=doc.get("contact", {}).get("phone", ""),
+								 status=doc["status"], created_at=doc["created_at"], ))
 		
 		total_pages=(total + page_size - 1) // page_size
 		
@@ -198,4 +199,4 @@ class ProfileService:
 			return None
 		
 		return {"found": True, "business_id": business.business_id, "business_name": business.business_name,
-			"status": business.status, }
+				"status": business.status, }

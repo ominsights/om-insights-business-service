@@ -11,17 +11,13 @@ from mangum import Mangum
 
 from app import app
 
-logger = logging.getLogger()
+logger=logging.getLogger()
 logger.setLevel(logging.INFO)
 
-handler = Mangum(app, lifespan="off")
+handler=Mangum(app, lifespan="off")
 
 
 def lambda_handler(event, context):
-    """AWS Lambda entry point."""
-    logger.info(
-        "Lambda invoked: %s %s",
-        event.get("httpMethod", "N/A"),
-        event.get("path", "N/A"),
-    )
-    return handler(event, context)
+	"""AWS Lambda entry point."""
+	logger.info("Lambda invoked: %s %s", event.get("httpMethod", "N/A"), event.get("path", "N/A"), )
+	return handler(event, context)

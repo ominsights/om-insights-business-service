@@ -14,9 +14,9 @@ Design Decisions:
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any
 
+from models.tools.tool_request import ToolRequest, ToolRequestStatus
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.logging import StructuredLogger
-from models.tools.tool_request import ToolRequest, ToolRequestStatus
 
 logger=StructuredLogger.get_logger("business-service")
 
@@ -75,7 +75,7 @@ class ToolRequestRepository:
 		collection.insert_one(doc)
 		
 		logger.info("Tool request created", request_id=tool_request.request_id, business_id=tool_request.business_id,
-			user_id=tool_request.user_id)
+					user_id=tool_request.user_id)
 		
 		return tool_request
 	
@@ -98,7 +98,7 @@ class ToolRequestRepository:
 		return ToolRequest.from_mongo_dict(doc)
 	
 	def get_by_business(self, business_id: str, status: Optional[ToolRequestStatus] = None, page: int = 1,
-			page_size: int = 20) -> Dict[str, Any]:
+						page_size: int = 20) -> Dict[str, Any]:
 		"""
 		Get tool requests for a business.
 		
@@ -127,10 +127,10 @@ class ToolRequestRepository:
 		requests=[ToolRequest.from_mongo_dict(doc) for doc in cursor]
 		
 		return {"requests": requests, "total": total, "page": page, "page_size": page_size,
-			"total_pages": (total + page_size - 1) // page_size}
+				"total_pages": (total + page_size - 1) // page_size}
 	
 	def get_by_user(self, user_id: str, status: Optional[ToolRequestStatus] = None, page: int = 1,
-			page_size: int = 20) -> Dict[str, Any]:
+					page_size: int = 20) -> Dict[str, Any]:
 		"""
 		Get tool requests by a user.
 		
@@ -156,7 +156,7 @@ class ToolRequestRepository:
 		requests=[ToolRequest.from_mongo_dict(doc) for doc in cursor]
 		
 		return {"requests": requests, "total": total, "page": page, "page_size": page_size,
-			"total_pages": (total + page_size - 1) // page_size}
+				"total_pages": (total + page_size - 1) // page_size}
 	
 	def update(self, request_id: str, updates: Dict[str, Any]) -> Optional[ToolRequest]:
 		"""
@@ -198,9 +198,8 @@ class ToolRequestRepository:
 		# Atomic update - only if business hasn't already upvoted
 		result=collection.find_one_and_update(
 			{"_id": request_id, "upvoted_by": {"$ne": business_id}  # Not already upvoted
-			},
-			{"$inc": {"upvotes": 1}, "$push": {"upvoted_by": business_id}, "$set": {"updated_at": datetime.now(timezone.utc)}},
-			return_document=True)
+			 }, {"$inc": {"upvotes": 1}, "$push": {"upvoted_by": business_id},
+				 "$set": {"updated_at": datetime.now(timezone.utc)}}, return_document=True)
 		
 		if not result:
 			return None
@@ -223,8 +222,9 @@ class ToolRequestRepository:
 		collection=self._mongodb.get_collection(self._collection_name)
 		
 		result=collection.find_one_and_update({"_id": request_id, "upvoted_by": business_id  # Must have upvoted
-		}, {"$inc": {"upvotes": -1}, "$pull": {"upvoted_by": business_id}, "$set": {"updated_at": datetime.now(timezone.utc)}},
-			return_document=True)
+											   }, {"$inc": {"upvotes": -1}, "$pull": {"upvoted_by": business_id},
+												   "$set": {"updated_at": datetime.now(timezone.utc)}},
+											  return_document=True)
 		
 		if not result:
 			return None
@@ -284,7 +284,7 @@ class ToolRequestRepository:
 		requests=[ToolRequest.from_mongo_dict(doc) for doc in cursor]
 		
 		return {"requests": requests, "total": total, "page": page, "page_size": page_size,
-			"total_pages": (total + page_size - 1) // page_size}
+				"total_pages": (total + page_size - 1) // page_size}
 	
 	def get_stats(self) -> Dict[str, int]:
 		"""

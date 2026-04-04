@@ -13,20 +13,19 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from models.requests import (RegisterBusinessRequest, UpdateBusinessRequest, BusinessResponse,
-                             ToolConfigRequest, ToolsResponse,
-                             CreateCustomToolRequest, UpdateCustomToolRequest, )
-from services.registration_service import RegistrationService
-from services.profile_service import ProfileService
-from services.tool_service import ToolService
-from services.tool_request_service import (ToolRequestService, CreateToolRequestInput, ToolRequestListResponse)
-from services.custom_tool_service import CustomToolService
 from api.dependencies import (get_registration_service, get_profile_service, get_tool_service, get_tool_request_service,
 							  get_document_service, get_project_service, get_custom_tool_service, )
 from api.v1.auth.dependencies import get_current_user, get_auth_container
-from shared_layer.logging import StructuredLogger
-from shared_layer.exceptions import api_handler
 from exceptions import BusinessNotFoundException, BusinessAlreadyExistsException
+from models.requests import (RegisterBusinessRequest, UpdateBusinessRequest, ToolConfigRequest, CreateCustomToolRequest,
+							 UpdateCustomToolRequest, )
+from services.custom_tool_service import CustomToolService
+from services.profile_service import ProfileService
+from services.registration_service import RegistrationService
+from services.tool_request_service import (ToolRequestService, CreateToolRequestInput, ToolRequestListResponse)
+from services.tool_service import ToolService
+from shared_layer.exceptions import api_handler
+from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("business-service")
 
@@ -38,10 +37,10 @@ router=APIRouter(prefix="/businesses", tags=["user-business"])
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @router.post("/register", status_code=status.HTTP_201_CREATED, summary="Register business",
-	description="Register a new business for the authenticated user. Business is immediately active.", )
+			 description="Register a new business for the authenticated user. Business is immediately active.", )
 @api_handler()
 async def register_business(request: RegisterBusinessRequest, current_user: dict = Depends(get_current_user),
-		service: RegistrationService = Depends(get_registration_service), ):
+							service: RegistrationService = Depends(get_registration_service), ):
 	"""
 	Register a new business for the current user.
 	
@@ -51,15 +50,15 @@ async def register_business(request: RegisterBusinessRequest, current_user: dict
 	- Website URL is optional and stored for future reference only
 	"""
 	logger.info("Registration request received", component="UserRoutes", operation="register_business",
-		user_id=current_user.get("sub"), has_business_id=bool(current_user.get("business_id")), domain=request.domain,
-		subdomain=request.subdomain)
+				user_id=current_user.get("sub"), has_business_id=bool(current_user.get("business_id")),
+				domain=request.domain, subdomain=request.subdomain)
 	
 	# Check if user already has a business
 	if current_user.get("business_id"):
 		logger.warning("User already has a business", component="UserRoutes", operation="register_business_rejected",
-			user_id=current_user.get("sub"), existing_business_id=current_user.get("business_id"))
+					   user_id=current_user.get("sub"), existing_business_id=current_user.get("business_id"))
 		raise HTTPException(status_code=400,
-			detail={"code": "BUSINESS_EXISTS", "message": "You already have a registered business"})
+							detail={"code": "BUSINESS_EXISTS", "message": "You already have a registered business"})
 	
 	try:
 		response=await service.register(request)
@@ -75,47 +74,49 @@ async def register_business(request: RegisterBusinessRequest, current_user: dict
 		# No enrichment step - users get immediate access to Query Interface + Tools
 		from container import get_container
 		app_container=get_container()
-		app_container.mongodb.update_one("businesses", {"_id": response.business_id}, {"status": "active"}, upsert=False)
+		app_container.mongodb.update_one("businesses", {"_id": response.business_id}, {"status": "active"},
+										 upsert=False)
 		
 		# Create default "General" project for the new business
-		project_service = app_container.project_service
+		project_service=app_container.project_service
 		project_service.create_default_project(response.business_id)
 		
 		logger.info("User registered business - set to ACTIVE immediately", component="UserRoutes",
-			operation="register_business_complete", user_id=current_user["sub"], business_id=response.business_id, )
+					operation="register_business_complete", user_id=current_user["sub"],
+					business_id=response.business_id, )
 		
 		# Generate new tokens with business_id included
 		access_token=container.auth_service._create_access_token(updated_user)
 		refresh_token, _=container.auth_service._create_refresh_token(updated_user)
 		
 		return {"success": True, "message": f"Welcome! Your business is ready. Start using AI tools now.",
-			"data": {"business_id": response.business_id, "status": "active",  # Always active in simplified flow
-				"next_step": "dashboard",  # Go straight to dashboard
-				# Include new tokens with business_id
-				"access_token": access_token, "refresh_token": refresh_token, "token_type": "Bearer", }}
+				"data": {"business_id": response.business_id, "status": "active",  # Always active in simplified flow
+						 "next_step": "dashboard",  # Go straight to dashboard
+						 # Include new tokens with business_id
+						 "access_token": access_token, "refresh_token": refresh_token, "token_type": "Bearer", }}
 	
 	except ValueError as e:
 		logger.error("Registration failed - business already exists", component="UserRoutes",
-			operation="register_business_failed", user_id=current_user.get("sub"), error_message=str(e)[:200])
+					 operation="register_business_failed", user_id=current_user.get("sub"), error_message=str(e)[:200])
 		raise BusinessAlreadyExistsException(identifier=request.phone,
-			existing_business_name=str(e).split(": ")[-1] if ": " in str(e) else "Unknown", )
+											 existing_business_name=str(e).split(": ")[-1] if ": " in str(
+												 e) else "Unknown", )
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # MY BUSINESS
 # ═══════════════════════════════════════════════════════════════════════════════
 
-@router.get("/me", summary="Get my business",
-	description="Get the current user's business profile.", )
+@router.get("/me", summary="Get my business", description="Get the current user's business profile.", )
 @api_handler()
 async def get_my_business(current_user: dict = Depends(get_current_user),
-		service: ProfileService = Depends(get_profile_service), ):
+						  service: ProfileService = Depends(get_profile_service), ):
 	"""Get current user's business."""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You haven't registered a business yet"})
+							detail={"code": "NO_BUSINESS", "message": "You haven't registered a business yet"})
 	
 	profile=service.get_profile(business_id)
 	
@@ -125,17 +126,16 @@ async def get_my_business(current_user: dict = Depends(get_current_user),
 	return {"success": True, "data": profile.model_dump() if hasattr(profile, 'model_dump') else profile}
 
 
-@router.put("/me", summary="Update my business",
-	description="Update the current user's business profile.", )
+@router.put("/me", summary="Update my business", description="Update the current user's business profile.", )
 @api_handler()
 async def update_my_business(request: UpdateBusinessRequest, current_user: dict = Depends(get_current_user),
-		service: ProfileService = Depends(get_profile_service), ):
+							 service: ProfileService = Depends(get_profile_service), ):
 	"""Update current user's business."""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You haven't registered a business yet"})
+							detail={"code": "NO_BUSINESS", "message": "You haven't registered a business yet"})
 	
 	profile=service.update_profile(business_id, request)
 	
@@ -151,17 +151,16 @@ async def update_my_business(request: UpdateBusinessRequest, current_user: dict 
 # TOOLS
 # ═══════════════════════════════════════════════════════════════════════════════
 
-@router.get("/me/tools", summary="Get my tools",
-	description="Get tool configuration for current user's business.", )
+@router.get("/me/tools", summary="Get my tools", description="Get tool configuration for current user's business.", )
 @api_handler()
 async def get_my_tools(current_user: dict = Depends(get_current_user),
-		service: ToolService = Depends(get_tool_service), ):
+					   service: ToolService = Depends(get_tool_service), ):
 	"""Get tools for current user's business."""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You haven't registered a business yet"})
+							detail={"code": "NO_BUSINESS", "message": "You haven't registered a business yet"})
 	
 	tools=service.get_tools(business_id)
 	
@@ -172,16 +171,16 @@ async def get_my_tools(current_user: dict = Depends(get_current_user),
 
 
 @router.post("/me/tools", summary="Update my tools",
-	description="Update tool configuration for current user's business.", )
+			 description="Update tool configuration for current user's business.", )
 @api_handler()
 async def update_my_tools(request: ToolConfigRequest, current_user: dict = Depends(get_current_user),
-		service: ToolService = Depends(get_tool_service), ):
+						  service: ToolService = Depends(get_tool_service), ):
 	"""Update tools for current user's business."""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You haven't registered a business yet"})
+							detail={"code": "NO_BUSINESS", "message": "You haven't registered a business yet"})
 	
 	tools=service.update_tools(business_id, request)
 	
@@ -200,20 +199,21 @@ async def update_my_tools(request: ToolConfigRequest, current_user: dict = Depen
 @router.get("/me/analytics", summary="Get my analytics", description="Get analytics for current user's business.", )
 @api_handler()
 async def get_my_analytics(start_date: Optional[str] = None, end_date: Optional[str] = None,
-		current_user: dict = Depends(get_current_user), ):
+						   current_user: dict = Depends(get_current_user), ):
 	"""Get analytics for current user's business."""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You haven't registered a business yet"})
+							detail={"code": "NO_BUSINESS", "message": "You haven't registered a business yet"})
 	
 	# TODO: Implement analytics service
 	# For now, return placeholder data
 	return {"success": True,
-		"data": {"period": {"start_date": start_date or "2025-01-01", "end_date": end_date or "2025-01-30"},
-			"summary": {"total_conversations": 0, "total_messages": 0, "unique_customers": 0, "avg_response_time_ms": 0,
-				"satisfaction_score": 0}, "daily_stats": [], "top_questions": [], "channel_breakdown": {"web": 0}}}
+			"data": {"period": {"start_date": start_date or "2025-01-01", "end_date": end_date or "2025-01-30"},
+					 "summary": {"total_conversations": 0, "total_messages": 0, "unique_customers": 0,
+								 "avg_response_time_ms": 0, "satisfaction_score": 0}, "daily_stats": [],
+					 "top_questions": [], "channel_breakdown": {"web": 0}}}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -221,11 +221,11 @@ async def get_my_analytics(start_date: Optional[str] = None, end_date: Optional[
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @router.post("/me/tool-requests", response_model=dict, status_code=status.HTTP_201_CREATED,
-	summary="Submit tool request",
-	description="Submit a request for a new tool. This helps us understand what tools you need.", )
+			 summary="Submit tool request",
+			 description="Submit a request for a new tool. This helps us understand what tools you need.", )
 @api_handler()
 async def create_tool_request(request: CreateToolRequestInput, current_user: dict = Depends(get_current_user),
-		service: ToolRequestService = Depends(get_tool_request_service), ):
+							  service: ToolRequestService = Depends(get_tool_request_service), ):
 	"""
 	Submit a tool request.
 	
@@ -237,7 +237,7 @@ async def create_tool_request(request: CreateToolRequestInput, current_user: dic
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	try:
 		result=service.create_request(user_id=user_id, business_id=business_id, input_data=request)
@@ -245,41 +245,41 @@ async def create_tool_request(request: CreateToolRequestInput, current_user: dic
 		logger.info("Tool request submitted", user_id=user_id, business_id=business_id, request_id=result.request_id)
 		
 		return {"success": True, "message": "Tool request submitted successfully. We'll review it soon!",
-			"data": result.model_dump()}
+				"data": result.model_dump()}
 	
 	except ValueError as e:
 		raise HTTPException(status_code=400, detail={"code": "INVALID_REQUEST", "message": str(e)})
 
 
 @router.get("/me/tool-requests", response_model=ToolRequestListResponse, summary="List my tool requests",
-	description="Get all tool requests submitted by your business.", )
+			description="Get all tool requests submitted by your business.", )
 @api_handler()
 async def list_my_tool_requests(status_filter: Optional[str] = None, page: int = 1, page_size: int = 20,
-		current_user: dict = Depends(get_current_user),
-		service: ToolRequestService = Depends(get_tool_request_service), ):
+								current_user: dict = Depends(get_current_user),
+								service: ToolRequestService = Depends(get_tool_request_service), ):
 	"""List tool requests for current user's business."""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	return service.list_my_requests(business_id=business_id, status=status_filter, page=page,
-		page_size=min(page_size, 50)  # Cap at 50
-	)
+									page_size=min(page_size, 50)  # Cap at 50
+									)
 
 
 @router.get("/me/tool-requests/{request_id}", summary="Get tool request",
-	description="Get details of a specific tool request.", )
+			description="Get details of a specific tool request.", )
 @api_handler()
 async def get_tool_request(request_id: str, current_user: dict = Depends(get_current_user),
-		service: ToolRequestService = Depends(get_tool_request_service), ):
+						   service: ToolRequestService = Depends(get_tool_request_service), ):
 	"""Get a specific tool request."""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	result=service.get_request(request_id, business_id)
 	
@@ -290,16 +290,16 @@ async def get_tool_request(request_id: str, current_user: dict = Depends(get_cur
 
 
 @router.delete("/me/tool-requests/{request_id}", summary="Delete tool request",
-	description="Delete a pending tool request (only your own).", )
+			   description="Delete a pending tool request (only your own).", )
 @api_handler()
 async def delete_tool_request(request_id: str, current_user: dict = Depends(get_current_user),
-		service: ToolRequestService = Depends(get_tool_request_service), ):
+							  service: ToolRequestService = Depends(get_tool_request_service), ):
 	"""Delete a tool request (only pending, only own)."""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	try:
 		deleted=service.delete_request(request_id, business_id)
@@ -318,10 +318,10 @@ async def delete_tool_request(request_id: str, current_user: dict = Depends(get_
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @router.get("/tool-requests/discover", response_model=ToolRequestListResponse, summary="Discover tool requests",
-	description="See tool requests from other businesses. Upvote ones you want too!", )
+			description="See tool requests from other businesses. Upvote ones you want too!", )
 @api_handler()
 async def discover_tool_requests(page: int = 1, page_size: int = 20, current_user: dict = Depends(get_current_user),
-		service: ToolRequestService = Depends(get_tool_request_service), ):
+								 service: ToolRequestService = Depends(get_tool_request_service), ):
 	"""
 	Discover tool requests from other businesses.
 	
@@ -332,29 +332,29 @@ async def discover_tool_requests(page: int = 1, page_size: int = 20, current_use
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	return service.list_all_requests(current_business_id=business_id, page=page, page_size=min(page_size, 50))
 
 
 @router.post("/tool-requests/{request_id}/upvote", summary="Upvote tool request",
-	description="Upvote a tool request to help prioritize it.", )
+			 description="Upvote a tool request to help prioritize it.", )
 @api_handler()
 async def upvote_tool_request(request_id: str, current_user: dict = Depends(get_current_user),
-		service: ToolRequestService = Depends(get_tool_request_service), ):
+							  service: ToolRequestService = Depends(get_tool_request_service), ):
 	"""Upvote a tool request."""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	try:
 		result=service.upvote_request(request_id, business_id)
 		
 		if not result:
 			raise HTTPException(status_code=400,
-				detail={"code": "ALREADY_UPVOTED", "message": "You've already upvoted this request"})
+								detail={"code": "ALREADY_UPVOTED", "message": "You've already upvoted this request"})
 		
 		return {"success": True, "message": "Upvote added!", "data": result.model_dump()}
 	
@@ -363,22 +363,22 @@ async def upvote_tool_request(request_id: str, current_user: dict = Depends(get_
 
 
 @router.delete("/tool-requests/{request_id}/upvote", summary="Remove upvote",
-	description="Remove your upvote from a tool request.", )
+			   description="Remove your upvote from a tool request.", )
 @api_handler()
 async def remove_upvote(request_id: str, current_user: dict = Depends(get_current_user),
-		service: ToolRequestService = Depends(get_tool_request_service), ):
+						service: ToolRequestService = Depends(get_tool_request_service), ):
 	"""Remove upvote from a tool request."""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	result=service.remove_upvote(request_id, business_id)
 	
 	if not result:
 		raise HTTPException(status_code=400,
-			detail={"code": "NOT_UPVOTED", "message": "You haven't upvoted this request"})
+							detail={"code": "NOT_UPVOTED", "message": "You haven't upvoted this request"})
 	
 	return {"success": True, "message": "Upvote removed", "data": result.model_dump()}
 
@@ -387,154 +387,138 @@ async def remove_upvote(request_id: str, current_user: dict = Depends(get_curren
 # CUSTOM TOOLS (Create, List, Get, Update, Delete, Toggle)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-@router.post("/me/custom-tools", status_code=status.HTTP_201_CREATED,
-	summary="Create custom tool",
-	description="Create a custom AI tool for your business. Uses the same schema as system tools.", )
+@router.post("/me/custom-tools", status_code=status.HTTP_201_CREATED, summary="Create custom tool",
+			 description="Create a custom AI tool for your business. Uses the same schema as system tools.", )
 @api_handler()
-async def create_custom_tool(request: CreateCustomToolRequest,
-		current_user: dict = Depends(get_current_user),
-		profile_service: ProfileService = Depends(get_profile_service),
-		service: CustomToolService = Depends(get_custom_tool_service), ):
+async def create_custom_tool(request: CreateCustomToolRequest, current_user: dict = Depends(get_current_user),
+							 profile_service: ProfileService = Depends(get_profile_service),
+							 service: CustomToolService = Depends(get_custom_tool_service), ):
 	"""Create a custom AI tool."""
-	business_id = current_user.get("business_id")
-	user_id = current_user.get("sub")
+	business_id=current_user.get("business_id")
+	user_id=current_user.get("sub")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	# Get business domain for vertical scoping
-	business = profile_service.get_profile(business_id)
-	vertical = getattr(business, 'domain', 'all') if business else 'all'
+	business=profile_service.get_profile(business_id)
+	vertical=getattr(business, 'domain', 'all') if business else 'all'
 	
-	result = service.create_tool(
-		business_id=business_id,
-		user_id=user_id,
-		vertical=vertical,
-		data=request.model_dump(),
-	)
+	result=service.create_tool(business_id=business_id, user_id=user_id, vertical=vertical, data=request.model_dump(), )
 	
-	logger.info("Custom tool created", user_id=user_id, business_id=business_id,
-		tool_id=result.get("tool_id"))
+	logger.info("Custom tool created", user_id=user_id, business_id=business_id, tool_id=result.get("tool_id"))
 	
 	return {"success": True, "message": "Tool created successfully!", "data": result}
 
 
 @router.get("/me/custom-tools", summary="List my custom tools",
-	description="Get all custom tools created by your business.", )
+			description="Get all custom tools created by your business.", )
 @api_handler()
 async def list_custom_tools(current_user: dict = Depends(get_current_user),
-		service: CustomToolService = Depends(get_custom_tool_service), ):
+							service: CustomToolService = Depends(get_custom_tool_service), ):
 	"""List all custom tools for this business."""
-	business_id = current_user.get("business_id")
+	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
-	tools = service.list_tools(business_id)
+	tools=service.list_tools(business_id)
 	return {"success": True, "data": tools, "total": len(tools)}
 
 
 @router.get("/me/custom-tools/{tool_id}", summary="Get custom tool",
-	description="Get details of a specific custom tool.", )
+			description="Get details of a specific custom tool.", )
 @api_handler()
-async def get_custom_tool(tool_id: str,
-		current_user: dict = Depends(get_current_user),
-		service: CustomToolService = Depends(get_custom_tool_service), ):
+async def get_custom_tool(tool_id: str, current_user: dict = Depends(get_current_user),
+						  service: CustomToolService = Depends(get_custom_tool_service), ):
 	"""Get a specific custom tool."""
-	business_id = current_user.get("business_id")
+	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
-	tool = service.get_tool(tool_id, business_id)
+	tool=service.get_tool(tool_id, business_id)
 	
 	if not tool:
-		raise HTTPException(status_code=404,
-			detail={"code": "NOT_FOUND", "message": "Custom tool not found"})
+		raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Custom tool not found"})
 	
 	return {"success": True, "data": tool}
 
 
 @router.put("/me/custom-tools/{tool_id}", summary="Update custom tool",
-	description="Update a custom AI tool. Only provided fields are updated.", )
+			description="Update a custom AI tool. Only provided fields are updated.", )
 @api_handler()
 async def update_custom_tool(tool_id: str, request: UpdateCustomToolRequest,
-		current_user: dict = Depends(get_current_user),
-		service: CustomToolService = Depends(get_custom_tool_service), ):
+							 current_user: dict = Depends(get_current_user),
+							 service: CustomToolService = Depends(get_custom_tool_service), ):
 	"""Update a custom tool."""
-	business_id = current_user.get("business_id")
+	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	# Only send non-None fields
-	update_data = request.model_dump(exclude_none=True)
+	update_data=request.model_dump(exclude_none=True)
 	
 	if not update_data:
-		raise HTTPException(status_code=400,
-			detail={"code": "EMPTY_UPDATE", "message": "No fields to update"})
+		raise HTTPException(status_code=400, detail={"code": "EMPTY_UPDATE", "message": "No fields to update"})
 	
-	result = service.update_tool(tool_id, business_id, update_data)
+	result=service.update_tool(tool_id, business_id, update_data)
 	
 	if not result:
-		raise HTTPException(status_code=404,
-			detail={"code": "NOT_FOUND", "message": "Custom tool not found or not owned by your business"})
+		raise HTTPException(status_code=404, detail={"code": "NOT_FOUND",
+													 "message": "Custom tool not found or not owned by your business"})
 	
-	logger.info("Custom tool updated", user_id=current_user.get("sub"),
-		business_id=business_id, tool_id=tool_id)
+	logger.info("Custom tool updated", user_id=current_user.get("sub"), business_id=business_id, tool_id=tool_id)
 	
 	return {"success": True, "message": "Tool updated successfully!", "data": result}
 
 
 @router.delete("/me/custom-tools/{tool_id}", summary="Delete custom tool",
-	description="Delete a custom AI tool (only your own business tools).", )
+			   description="Delete a custom AI tool (only your own business tools).", )
 @api_handler()
-async def delete_custom_tool(tool_id: str,
-		current_user: dict = Depends(get_current_user),
-		service: CustomToolService = Depends(get_custom_tool_service), ):
+async def delete_custom_tool(tool_id: str, current_user: dict = Depends(get_current_user),
+							 service: CustomToolService = Depends(get_custom_tool_service), ):
 	"""Delete a custom tool."""
-	business_id = current_user.get("business_id")
+	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
-	deleted = service.delete_tool(tool_id, business_id)
+	deleted=service.delete_tool(tool_id, business_id)
 	
 	if not deleted:
-		raise HTTPException(status_code=404,
-			detail={"code": "NOT_FOUND", "message": "Custom tool not found or not owned by your business"})
+		raise HTTPException(status_code=404, detail={"code": "NOT_FOUND",
+													 "message": "Custom tool not found or not owned by your business"})
 	
-	logger.info("Custom tool deleted", user_id=current_user.get("sub"),
-		business_id=business_id, tool_id=tool_id)
+	logger.info("Custom tool deleted", user_id=current_user.get("sub"), business_id=business_id, tool_id=tool_id)
 	
 	return {"success": True, "message": "Tool deleted"}
 
 
 @router.post("/me/custom-tools/{tool_id}/toggle", summary="Toggle custom tool",
-	description="Enable or disable a custom tool. Only enabled tools appear in Ask AI.", )
+			 description="Enable or disable a custom tool. Only enabled tools appear in Ask AI.", )
 @api_handler()
-async def toggle_custom_tool(tool_id: str,
-		current_user: dict = Depends(get_current_user),
-		service: CustomToolService = Depends(get_custom_tool_service), ):
+async def toggle_custom_tool(tool_id: str, current_user: dict = Depends(get_current_user),
+							 service: CustomToolService = Depends(get_custom_tool_service), ):
 	"""Toggle a custom tool's enabled state."""
-	business_id = current_user.get("business_id")
+	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
-	result = service.toggle_tool(tool_id, business_id)
+	result=service.toggle_tool(tool_id, business_id)
 	
 	if not result:
-		raise HTTPException(status_code=404,
-			detail={"code": "NOT_FOUND", "message": "Tool not found"})
+		raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Tool not found"})
 	
-	status_msg = "enabled" if result.get("enabled") else "disabled"
+	status_msg="enabled" if result.get("enabled") else "disabled"
 	
 	return {"success": True, "message": f"Tool {status_msg}!", "data": result}
 
@@ -544,10 +528,10 @@ async def toggle_custom_tool(tool_id: str,
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @router.get("/me/tool-catalog", summary="Get tool catalog",
-	description="Get all available tools for your business based on domain and subscription tier.", )
+			description="Get all available tools for your business based on domain and subscription tier.", )
 @api_handler()
 async def get_tool_catalog(category: Optional[str] = None, current_user: dict = Depends(get_current_user),
-		profile_service: ProfileService = Depends(get_profile_service), ):
+						   profile_service: ProfileService = Depends(get_profile_service), ):
 	"""
 	Get tool catalog for current business.
 	
@@ -563,7 +547,7 @@ async def get_tool_catalog(category: Optional[str] = None, current_user: dict = 
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	# Get business to determine domain and tier
 	business=profile_service.get_profile(business_id)
@@ -585,16 +569,14 @@ async def get_tool_catalog(category: Optional[str] = None, current_user: dict = 
 	
 	# Build query - system tools (no business_id) + custom tools (owned by this business)
 	# Both branches enforce enabled: True so disabled custom tools don't leak into catalog
-	query = {"enabled": True}
+	query={"enabled": True}
 	if category:
-		query["category"] = category
+		query["category"]=category
 	
-	query["$or"] = [
-		# System tools: no business_id, matching vertical
+	query["$or"]=[# System tools: no business_id, matching vertical
 		{"business_id": {"$exists": False}, "vertical": {"$in": [business_domain, "all"]}},
 		# Custom tools: owned by this business (enabled filter already in top-level)
-		{"business_id": business_id},
-	]
+		{"business_id": business_id}, ]
 	
 	# Get tools
 	cursor=tools_collection.find(query).sort("display_order", 1)
@@ -604,23 +586,23 @@ async def get_tool_catalog(category: Optional[str] = None, current_user: dict = 
 	locked_count=0
 	
 	for doc in cursor:
-		is_custom = doc.get("created_by") != "system"
+		is_custom=doc.get("created_by")!="system"
 		tools.append({"tool_id": doc.get("_id", ""), "name": doc.get("name", ""), "slug": doc.get("slug", ""),
-			"description": doc.get("description", ""), "short_description": doc.get("short_description", ""),
-			"category": doc.get("category", ""), "tier": doc.get("tier", "free"), "icon": doc.get("icon", "tool"),
-			"is_featured": doc.get("is_featured", False), "available": True, "tags": doc.get("tags", []),
-			"source": "custom" if is_custom else "system", })
+					  "description": doc.get("description", ""), "short_description": doc.get("short_description", ""),
+					  "category": doc.get("category", ""), "tier": doc.get("tier", "free"),
+					  "icon": doc.get("icon", "tool"), "is_featured": doc.get("is_featured", False), "available": True,
+					  "tags": doc.get("tags", []), "source": "custom" if is_custom else "system", })
 		available_count+=1
 	
 	return {"success": True, "tools": tools, "business_tier": user_tier, "business_domain": business_domain,
-		"total_available": available_count, "total_locked": locked_count}
+			"total_available": available_count, "total_locked": locked_count}
 
 
 @router.get("/me/tool-catalog/{tool_slug}", summary="Get tool details",
-	description="Get detailed information about a specific tool.", )
+			description="Get detailed information about a specific tool.", )
 @api_handler()
 async def get_tool_details(tool_slug: str, current_user: dict = Depends(get_current_user),
-		profile_service: ProfileService = Depends(get_profile_service), ):
+						   profile_service: ProfileService = Depends(get_profile_service), ):
 	"""Get detailed tool information including input/output schema."""
 	from container import get_container
 	
@@ -628,7 +610,7 @@ async def get_tool_details(tool_slug: str, current_user: dict = Depends(get_curr
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	# Get business tier
 	business=profile_service.get_profile(business_id)
@@ -643,18 +625,18 @@ async def get_tool_details(tool_slug: str, current_user: dict = Depends(get_curr
 	
 	if not tool:
 		raise HTTPException(status_code=404,
-			detail={"code": "TOOL_NOT_FOUND", "message": f"Tool '{tool_slug}' not found"})
+							detail={"code": "TOOL_NOT_FOUND", "message": f"Tool '{tool_slug}' not found"})
 	
 	return {"success": True,
-		"tool": {"tool_id": tool.get("_id", ""), "name": tool.get("name", ""), "slug": tool.get("slug", ""),
-			"description": tool.get("description", ""), "short_description": tool.get("short_description", ""),
-			"category": tool.get("category", ""), "tier": tool.get("tier", "free"), "icon": tool.get("icon", "tool"),
-			"is_featured": tool.get("is_featured", False), "available": True, "tags": tool.get("tags", []),
-			"input_schema": tool.get("input_schema", {}), "output_schema": tool.get("output_schema", {}),
-			"analytics": {"total_executions": tool.get("analytics", {}).get("total_executions", 0),
-				"success_rate": tool.get("analytics", {}).get("success_rate", 0),
-				"avg_latency_ms": tool.get("analytics", {}).get("avg_latency_ms", 0), }}}
-
+			"tool": {"tool_id": tool.get("_id", ""), "name": tool.get("name", ""), "slug": tool.get("slug", ""),
+					 "description": tool.get("description", ""), "short_description": tool.get("short_description", ""),
+					 "category": tool.get("category", ""), "tier": tool.get("tier", "free"),
+					 "icon": tool.get("icon", "tool"), "is_featured": tool.get("is_featured", False), "available": True,
+					 "tags": tool.get("tags", []), "input_schema": tool.get("input_schema", {}),
+					 "output_schema": tool.get("output_schema", {}),
+					 "analytics": {"total_executions": tool.get("analytics", {}).get("total_executions", 0),
+								   "success_rate": tool.get("analytics", {}).get("success_rate", 0),
+								   "avg_latency_ms": tool.get("analytics", {}).get("avg_latency_ms", 0), }}}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -668,11 +650,12 @@ from services.document_processing_trigger import trigger_document_processing
 
 
 @router.post("/me/documents", status_code=status.HTTP_201_CREATED, summary="Upload document",
-	description="Upload a document for RAG processing. Supported: PDF, DOC, DOCX, TXT (max 10MB).", )
+			 description="Upload a document for RAG processing. Supported: PDF, DOC, DOCX, TXT (max 10MB).", )
 @api_handler()
-async def upload_document(file: UploadFile = File(...), project_id: Optional[str] = Form(None), current_user: dict = Depends(get_current_user),
-		service: DocumentService = Depends(get_document_service),
-		project_service: ProjectService = Depends(get_project_service), ):
+async def upload_document(file: UploadFile = File(...), project_id: Optional[str] = Form(None),
+						  current_user: dict = Depends(get_current_user),
+						  service: DocumentService = Depends(get_document_service),
+						  project_service: ProjectService = Depends(get_project_service), ):
 	"""
 	Upload a document for the current business.
 	
@@ -684,28 +667,28 @@ async def upload_document(file: UploadFile = File(...), project_id: Optional[str
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	# If no project specified, assign to the default "General" project
 	if not project_id:
-		default_id = project_service.get_default_project_id(business_id)
+		default_id=project_service.get_default_project_id(business_id)
 		if not default_id:
 			# Safety net: create default project if it doesn't exist (legacy businesses)
-			default_project = project_service.create_default_project(business_id)
-			default_id = default_project["project_id"]
-		project_id = default_id
+			default_project=project_service.create_default_project(business_id)
+			default_id=default_project["project_id"]
+		project_id=default_id
 	
 	# Validate file type
 	allowed_types=["application/pdf", "application/msword",
-		"application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain"]
+				   "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain"]
 	allowed_extensions=[".pdf", ".doc", ".docx", ".txt"]
 	
 	filename=file.filename or "document"
 	file_ext="." + filename.split(".")[-1].lower() if "." in filename else ""
 	
 	if file.content_type not in allowed_types and file_ext not in allowed_extensions:
-		raise HTTPException(status_code=400,
-			detail={"code": "INVALID_FILE_TYPE", "message": "Only PDF, DOC, DOCX, and TXT files are supported"})
+		raise HTTPException(status_code=400, detail={"code": "INVALID_FILE_TYPE",
+													 "message": "Only PDF, DOC, DOCX, and TXT files are supported"})
 	
 	# Read file content
 	content=await file.read()
@@ -714,21 +697,21 @@ async def upload_document(file: UploadFile = File(...), project_id: Optional[str
 	max_size=10 * 1024 * 1024  # 10MB
 	if len(content) > max_size:
 		raise HTTPException(status_code=400,
-			detail={"code": "FILE_TOO_LARGE", "message": "File size exceeds 10MB limit"})
+							detail={"code": "FILE_TOO_LARGE", "message": "File size exceeds 10MB limit"})
 	
 	try:
 		result=service.upload_document(business_id=business_id, filename=filename, content=content,
-			mime_type=file.content_type or "application/octet-stream", project_id=project_id)
+									   mime_type=file.content_type or "application/octet-stream", project_id=project_id)
 		
 		logger.info("Document uploaded", user_id=current_user.get("sub"), business_id=business_id,
-			document_id=result["document_id"], filename=filename)
+					document_id=result["document_id"], filename=filename)
 		
 		# Trigger document processing (local: direct call, prod: SQS)
 		trigger_document_processing(
 			{"document_id": result["document_id"], "user_id": current_user.get("sub"), "business_id": business_id,
-				"filename": filename, "mime_type": file.content_type or "application/octet-stream",
-				"storage_key": f"documents/{business_id}/{result['document_id']}.{filename.rsplit('.', 1)[-1] if '.' in filename else 'bin'}",
-				"file_size": len(content), "vertical": current_user.get("vertical", "legal"), })
+			 "filename": filename, "mime_type": file.content_type or "application/octet-stream",
+			 "storage_key": f"documents/{business_id}/{result['document_id']}.{filename.rsplit('.', 1)[-1] if '.' in filename else 'bin'}",
+			 "file_size": len(content), "vertical": current_user.get("vertical", "legal"), })
 		
 		return {"success": True, "message": "Document uploaded successfully. Processing started.", "data": result}
 	
@@ -740,13 +723,13 @@ async def upload_document(file: UploadFile = File(...), project_id: Optional[str
 @router.get("/me/documents", summary="List documents", description="List all documents for the current business.", )
 @api_handler()
 async def list_documents(page: int = 1, page_size: int = 20, current_user: dict = Depends(get_current_user),
-		service: DocumentService = Depends(get_document_service), ):
+						 service: DocumentService = Depends(get_document_service), ):
 	"""List documents for current business."""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	result=service.list_documents(business_id=business_id, page=page, page_size=min(page_size, 50))
 	
@@ -754,34 +737,32 @@ async def list_documents(page: int = 1, page_size: int = 20, current_user: dict 
 
 
 @router.get("/me/documents/search", summary="Search documents by filename",
-	description="Search uploaded documents by filename across all projects.", )
+			description="Search uploaded documents by filename across all projects.", )
 @api_handler()
-async def search_documents(
-		q: str = Query(..., min_length=2, description="Search query (min 2 chars)"),
-		current_user: dict = Depends(get_current_user),
-		service: DocumentService = Depends(get_document_service), ):
+async def search_documents(q: str = Query(..., min_length=2, description="Search query (min 2 chars)"),
+		current_user: dict = Depends(get_current_user), service: DocumentService = Depends(get_document_service), ):
 	"""Search documents by filename for the current business."""
-	business_id = current_user.get("business_id")
-
+	business_id=current_user.get("business_id")
+	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
-
-	result = service.search_documents(business_id=business_id, query=q)
-
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+	
+	result=service.search_documents(business_id=business_id, query=q)
+	
 	return {"success": True, "data": result}
 
 
 @router.get("/me/documents/{document_id}", summary="Get document", description="Get details of a specific document.", )
 @api_handler()
 async def get_document(document_id: str, current_user: dict = Depends(get_current_user),
-		service: DocumentService = Depends(get_document_service), ):
+					   service: DocumentService = Depends(get_document_service), ):
 	"""Get document details."""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	doc=service.get_document(document_id, business_id)
 	
@@ -791,21 +772,23 @@ async def get_document(document_id: str, current_user: dict = Depends(get_curren
 	return {"success": True, "data": doc}
 
 
-@router.get("/me/documents/{document_id}/parsed", summary="Get parsed document content", description="Get the markdown content of a parsed document.", )
+@router.get("/me/documents/{document_id}/parsed", summary="Get parsed document content",
+			description="Get the markdown content of a parsed document.", )
 @api_handler()
 async def get_parsed_document(document_id: str, current_user: dict = Depends(get_current_user),
-		service: DocumentService = Depends(get_document_service), ):
+							  service: DocumentService = Depends(get_document_service), ):
 	"""Get parsed markdown content."""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
-	content = service.get_parsed_content(document_id, business_id)
+	content=service.get_parsed_content(document_id, business_id)
 	
 	if content is None:
-		raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Parsed content not found or still processing"})
+		raise HTTPException(status_code=404,
+							detail={"code": "NOT_FOUND", "message": "Parsed content not found or still processing"})
 	
 	return {"success": True, "data": {"content": content}}
 
@@ -813,13 +796,13 @@ async def get_parsed_document(document_id: str, current_user: dict = Depends(get
 @router.delete("/me/documents/{document_id}", summary="Delete document", description="Delete a document.", )
 @api_handler()
 async def delete_document(document_id: str, current_user: dict = Depends(get_current_user),
-		service: DocumentService = Depends(get_document_service), ):
+						  service: DocumentService = Depends(get_document_service), ):
 	"""Delete a document."""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	deleted=service.delete_document(document_id, business_id)
 	
@@ -836,49 +819,57 @@ async def delete_document(document_id: str, current_user: dict = Depends(get_cur
 # ═══════════════════════════════════════════════════════════════════════════════
 
 from pydantic import BaseModel
+
+
 class CreateProjectRequest(BaseModel):
 	name: str
-	description: str = ""
-	tags: list[str] = []
+	description: str=""
+	tags: list[str]=[]
 
-@router.get("/me/projects/with-documents", summary="List projects with documents", description="List all projects and their associated documents for the current business.", )
+
+@router.get("/me/projects/with-documents", summary="List projects with documents",
+			description="List all projects and their associated documents for the current business.", )
 @api_handler()
 async def list_projects_with_documents(current_user: dict = Depends(get_current_user),
-		service: ProjectService = Depends(get_project_service), ):
+									   service: ProjectService = Depends(get_project_service), ):
 	"""List projects and nested documents for current business."""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	result=service.list_projects_with_documents(business_id=business_id)
 	return {"success": True, "data": result}
 
-@router.post("/me/projects", status_code=status.HTTP_201_CREATED, summary="Create project", description="Create a new project workspace.", )
+
+@router.post("/me/projects", status_code=status.HTTP_201_CREATED, summary="Create project",
+			 description="Create a new project workspace.", )
 @api_handler()
 async def create_project(request: CreateProjectRequest, current_user: dict = Depends(get_current_user),
-		service: ProjectService = Depends(get_project_service), ):
+						 service: ProjectService = Depends(get_project_service), ):
 	"""Create a new project."""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
-	result=service.create_project(business_id=business_id, name=request.name, description=request.description, tags=request.tags)
+	result=service.create_project(business_id=business_id, name=request.name, description=request.description,
+								  tags=request.tags)
 	return {"success": True, "data": result}
+
 
 @router.delete("/me/projects/{project_id}", summary="Delete project", description="Delete a project workspace.", )
 @api_handler()
 async def delete_project(project_id: str, current_user: dict = Depends(get_current_user),
-		service: ProjectService = Depends(get_project_service), ):
+						 service: ProjectService = Depends(get_project_service), ):
 	"""Delete a project."""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	try:
 		deleted=service.delete_project(project_id, business_id)
@@ -894,13 +885,13 @@ async def delete_project(project_id: str, current_user: dict = Depends(get_curre
 @router.get("/me/storage", summary="Get storage usage", description="Get storage usage for the current business.", )
 @api_handler()
 async def get_storage_usage(current_user: dict = Depends(get_current_user),
-		service: DocumentService = Depends(get_document_service), ):
+							service: DocumentService = Depends(get_document_service), ):
 	"""Get storage usage for current business."""
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	usage=service.get_storage_usage(business_id)
 	
@@ -912,7 +903,7 @@ async def get_storage_usage(current_user: dict = Depends(get_current_user),
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @router.delete("/me/business", summary="[DEV] Delete my business",
-	description="Delete current user's business for testing. Remove in production!", )
+			   description="Delete current user's business for testing. Remove in production!", )
 @api_handler()
 async def dev_delete_my_business(current_user: dict = Depends(get_current_user), ):
 	"""
@@ -927,14 +918,14 @@ async def dev_delete_my_business(current_user: dict = Depends(get_current_user),
 	# Only allow in development
 	if settings.is_production:
 		raise HTTPException(status_code=403,
-			detail={"code": "NOT_ALLOWED", "message": "This endpoint is not available in production"})
+							detail={"code": "NOT_ALLOWED", "message": "This endpoint is not available in production"})
 	
 	business_id=current_user.get("business_id")
 	user_id=current_user.get("sub")
 	
 	if not business_id:
 		raise HTTPException(status_code=404,
-			detail={"code": "NO_BUSINESS", "message": "You don't have a business to delete"})
+							detail={"code": "NO_BUSINESS", "message": "You don't have a business to delete"})
 	
 	container=get_container()
 	
@@ -950,4 +941,4 @@ async def dev_delete_my_business(current_user: dict = Depends(get_current_user),
 	logger.info("DEV: User deleted their business", user_id=user_id, business_id=business_id, )
 	
 	return {"success": True,
-		"message": f"Business {business_id} deleted. Please log out and log back in to register a new business."}
+			"message": f"Business {business_id} deleted. Please log out and log back in to register a new business."}

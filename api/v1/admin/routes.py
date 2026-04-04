@@ -14,14 +14,14 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from models.requests import (ChangeStatusRequest, ChangeStatusResponse, ListBusinessesResponse, BusinessStatsResponse, PhoneLookupResponse, )
-from services.profile_service import ProfileService
-from services.status_service import StatusService
 from api.dependencies import get_profile_service, get_status_service
 from api.v1.auth.dependencies import get_current_admin, get_auth_container
-from shared_layer.logging import StructuredLogger
-from shared_layer.exceptions import api_handler
 from exceptions import BusinessNotFoundException, InvalidStatusTransitionException
+from models.requests import (ChangeStatusRequest, BusinessStatsResponse, PhoneLookupResponse, )
+from services.profile_service import ProfileService
+from services.status_service import StatusService
+from shared_layer.exceptions import api_handler
+from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("business-service")
 
@@ -33,19 +33,18 @@ router=APIRouter(prefix="/admin", tags=["admin"])
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @router.get("/lookup/phone/{phone_number}", response_model=PhoneLookupResponse,
-	summary="Lookup business by phone (Admin)",
-	description="Quick lookup for support team to find a business by phone number.", )
+			summary="Lookup business by phone (Admin)",
+			description="Quick lookup for support team to find a business by phone number.", )
 @api_handler()
-async def lookup_by_phone(phone_number: str,
-		current_admin: dict = Depends(get_current_admin),
-		service: ProfileService = Depends(get_profile_service), ):
+async def lookup_by_phone(phone_number: str, current_admin: dict = Depends(get_current_admin),
+						  service: ProfileService = Depends(get_profile_service), ):
 	"""Lookup business by phone number."""
-	result = service.lookup_by_phone(phone_number)
-
+	result=service.lookup_by_phone(phone_number)
+	
 	if not result:
 		logger.info("Phone lookup - not found", phone_number=phone_number)
 		return PhoneLookupResponse(found=False)
-
+	
 	logger.info("Phone lookup - found", phone_number=phone_number, business_id=result["business_id"])
 	return PhoneLookupResponse(**result)
 
@@ -55,18 +54,19 @@ async def lookup_by_phone(phone_number: str,
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @router.get("/businesses", summary="List all businesses (Admin)",
-	description="Get paginated list of all businesses with filters.", )
+			description="Get paginated list of all businesses with filters.", )
 @api_handler()
 async def list_all_businesses(page: int = 1, page_size: int = 20, status: Optional[str] = None,
-		domain: Optional[str] = None, city: Optional[str] = None, search: Optional[str] = None,
-		sort_by: str = "created_at", sort_order: str = "desc", current_admin: dict = Depends(get_current_admin),
-		service: ProfileService = Depends(get_profile_service), ):
+							  domain: Optional[str] = None, city: Optional[str] = None, search: Optional[str] = None,
+							  sort_by: str = "created_at", sort_order: str = "desc",
+							  current_admin: dict = Depends(get_current_admin),
+							  service: ProfileService = Depends(get_profile_service), ):
 	"""List all businesses with admin access."""
 	page_size=min(page_size, 100)
 	page=max(page, 1)
 	
 	result=service.list_businesses(status=status, domain=domain, city=city, search=search, page=page,
-		page_size=page_size, sort_by=sort_by, sort_order=sort_order, )
+								   page_size=page_size, sort_by=sort_by, sort_order=sort_order, )
 	
 	logger.info("Admin listed businesses", admin_id=current_admin["sub"], total=result["total"], )
 	
@@ -74,10 +74,10 @@ async def list_all_businesses(page: int = 1, page_size: int = 20, status: Option
 
 
 @router.get("/businesses/stats", response_model=BusinessStatsResponse, summary="Get platform statistics (Admin)",
-	description="Get aggregate statistics for admin dashboard.", )
+			description="Get aggregate statistics for admin dashboard.", )
 @api_handler()
 async def get_platform_stats(current_admin: dict = Depends(get_current_admin),
-		service: ProfileService = Depends(get_profile_service), ):
+							 service: ProfileService = Depends(get_profile_service), ):
 	"""Get platform-wide statistics."""
 	stats=service.get_statistics()
 	
@@ -86,11 +86,12 @@ async def get_platform_stats(current_admin: dict = Depends(get_current_admin),
 	return stats
 
 
-@router.post("/businesses/{business_id}/status",
-	summary="Update business status (Admin)", description="Change business status (approve, suspend, etc.).", )
+@router.post("/businesses/{business_id}/status", summary="Update business status (Admin)",
+			 description="Change business status (approve, suspend, etc.).", )
 @api_handler()
 async def admin_change_status(business_id: str, request: ChangeStatusRequest,
-		current_admin: dict = Depends(get_current_admin), service: StatusService = Depends(get_status_service), ):
+							  current_admin: dict = Depends(get_current_admin),
+							  service: StatusService = Depends(get_status_service), ):
 	"""Change business status as admin."""
 	try:
 		response=service.change_status(business_id, request)
@@ -99,7 +100,7 @@ async def admin_change_status(business_id: str, request: ChangeStatusRequest,
 			raise BusinessNotFoundException(business_id)
 		
 		logger.info("Admin changed business status", admin_id=current_admin["sub"], business_id=business_id,
-			new_status=response.new_status.value, )
+					new_status=response.new_status.value, )
 		
 		return {"success": True, "data": response.model_dump() if hasattr(response, 'model_dump') else response}
 	
@@ -107,7 +108,7 @@ async def admin_change_status(business_id: str, request: ChangeStatusRequest,
 		error_msg=str(e)
 		current_status=error_msg.split(": ")[1].split(" →")[0] if ": " in error_msg else "unknown"
 		raise InvalidStatusTransitionException(business_id=business_id, current_status=current_status,
-			requested_status=request.new_status.value, )
+											   requested_status=request.new_status.value, )
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -117,7 +118,7 @@ async def admin_change_status(business_id: str, request: ChangeStatusRequest,
 @router.get("/users", summary="List all users (Admin)", description="Get paginated list of all users with filters.", )
 @api_handler()
 async def list_all_users(page: int = 1, page_size: int = 20, role: Optional[str] = None, status: Optional[str] = None,
-		search: Optional[str] = None, current_admin: dict = Depends(get_current_admin), ):
+						 search: Optional[str] = None, current_admin: dict = Depends(get_current_admin), ):
 	"""List all users with admin access."""
 	container=get_auth_container()
 	user_repo=container.user_repo
@@ -132,16 +133,16 @@ async def list_all_users(page: int = 1, page_size: int = 20, role: Optional[str]
 	for doc in users:
 		items.append(
 			{"user_id": doc.get("_id") or doc.get("user_id"), "email": doc.get("email"), "name": doc.get("name"),
-				"phone": doc.get("phone"), "role": doc.get("role"), "status": doc.get("status"),
-				"business_id": doc.get("business_id"), "is_verified": doc.get("is_verified", False),
-				"created_at": doc.get("created_at"), "last_login": doc.get("last_login"), })
+			 "phone": doc.get("phone"), "role": doc.get("role"), "status": doc.get("status"),
+			 "business_id": doc.get("business_id"), "is_verified": doc.get("is_verified", False),
+			 "created_at": doc.get("created_at"), "last_login": doc.get("last_login"), })
 	
 	total_pages=(total + page_size - 1) // page_size
 	
 	logger.info("Admin listed users", admin_id=current_admin["sub"], total=total, )
 	
-	return {"success": True, "data": {"users": items,
-		"pagination": {"page": page, "limit": page_size, "total": total, "total_pages": total_pages, }}}
+	return {"success": True, "data": {"users": items, "pagination": {"page": page, "limit": page_size, "total": total,
+																	 "total_pages": total_pages, }}}
 
 
 @router.post("/users/{user_id}/suspend", summary="Suspend user (Admin)", description="Suspend a user account.", )
@@ -166,10 +167,11 @@ async def suspend_user(user_id: str, current_admin: dict = Depends(get_current_a
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @router.post("/businesses/bulk/status", summary="Bulk status update (Admin)",
-	description="Update status for multiple businesses at once.", )
+			 description="Update status for multiple businesses at once.", )
 @api_handler()
 async def bulk_status_update(business_ids: list[str], new_status: str, reason: Optional[str] = None,
-		current_admin: dict = Depends(get_current_admin), service: StatusService = Depends(get_status_service), ):
+							 current_admin: dict = Depends(get_current_admin),
+							 service: StatusService = Depends(get_status_service), ):
 	"""Bulk update business status."""
 	from models.business import BusinessStatus
 	
@@ -188,16 +190,16 @@ async def bulk_status_update(business_ids: list[str], new_status: str, reason: O
 			results["failed"].append({"business_id": business_id, "error": str(e)})
 	
 	logger.info("Admin bulk status update", admin_id=current_admin["sub"], success_count=len(results["success"]),
-		failed_count=len(results["failed"]), )
+				failed_count=len(results["failed"]), )
 	
 	return {"success": True, "data": results}
 
 
 @router.delete("/businesses/{business_id}", summary="Delete business (Admin)",
-	description="Permanently delete a business. Use with caution!", )
+			   description="Permanently delete a business. Use with caution!", )
 @api_handler()
 async def delete_business(business_id: str, current_admin: dict = Depends(get_current_admin),
-		service: ProfileService = Depends(get_profile_service), ):
+						  service: ProfileService = Depends(get_profile_service), ):
 	"""Delete a business permanently."""
 	from container import get_container
 	

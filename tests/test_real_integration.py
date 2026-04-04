@@ -37,21 +37,20 @@ from fastapi.testclient import TestClient
 # ═══════════════════════════════════════════════════════════════════════════════
 
 DRUNKEN_MONKEY={"business_name": "Drunken Monkey Law Firm", "category": "litigation", "domain": "legal",
-	"subdomain": "litigation", "city": "Hyderabad",
-	"area": "Jubilee Hills", "phone": "+919876500001", "owner_name": "Rahul Sharma",
-	"owner_email": "rahul@drunkenmonkey.in", "website_url": "https://drunkenmonkey.in", }
+				"subdomain": "litigation", "city": "Hyderabad", "area": "Jubilee Hills", "phone": "+919876500001",
+				"owner_name": "Rahul Sharma", "owner_email": "rahul@drunkenmonkey.in",
+				"website_url": "https://drunkenmonkey.in", }
 
-APOLLO_CLINIC={"business_name": "Apollo Clinic Banjara", "category": "audit", "domain": "ca",
-	"subdomain": "audit", "city": "Hyderabad",
-	"area": "Banjara Hills", "phone": "+919876500002", "owner_name": "Dr. Priya Patel",
-	"owner_email": "priya@apolloclinic.in", }
+APOLLO_CLINIC={"business_name": "Apollo Clinic Banjara", "category": "audit", "domain": "ca", "subdomain": "audit",
+			   "city": "Hyderabad", "area": "Banjara Hills", "phone": "+919876500002", "owner_name": "Dr. Priya Patel",
+			   "owner_email": "priya@apolloclinic.in", }
 
 URBAN_SALON={"business_name": "Urban Salon & Spa", "category": "management", "domain": "consulting",
-	"subdomain": "management", "city": "Mumbai", "area": "Bandra West",
-	"phone": "+919876500003", "owner_name": "Amit Kumar", }
+			 "subdomain": "management", "city": "Mumbai", "area": "Bandra West", "phone": "+919876500003",
+			 "owner_name": "Amit Kumar", }
 
 PROFILE_UPDATE={"address": "Road No. 36, Jubilee Hills", "landmark": "Near KBR Park", "pincode": "500033",
-	"website": "https://www.drunkenmonkey.in", }
+				"website": "https://www.drunkenmonkey.in", }
 
 # Store business IDs across tests
 _test_state={"drunken_monkey_id": None, "apollo_clinic_id": None, "urban_salon_id": None, }
@@ -211,9 +210,9 @@ class TestRegistration:
 		"""Test phone number normalization (10 digits → +91)."""
 		r=client.post("/v1/business/register",
 					  json={"business_name": "Test Normalization Firm", "category": "litigation", "domain": "legal",
-						  "subdomain": "litigation", "city": "Delhi",
-						  "area": "Connaught Place", "phone": "9876500004",  # Without +91
-						  "owner_name": "Test Owner", })
+							"subdomain": "litigation", "city": "Delhi", "area": "Connaught Place",
+							"phone": "9876500004",  # Without +91
+							"owner_name": "Test Owner", })
 		
 		assert r.status_code==201
 		print("✓ Phone normalization works")

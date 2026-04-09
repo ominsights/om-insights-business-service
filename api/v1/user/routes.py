@@ -217,6 +217,21 @@ async def get_my_analytics(start_date: Optional[str] = None, end_date: Optional[
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+# TOOL CATEGORIES
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@router.get("/tool-categories", summary="Get valid tool categories",
+			description="Returns the list of valid tool categories for the category dropdown.")
+@api_handler()
+async def get_tool_categories(current_user: dict = Depends(get_current_user)):
+	"""Return valid tool categories."""
+	return {
+		"success": True,
+		"data": ["search", "analysis", "generation", "lookup", "info"]
+	}
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 # TOOL REQUESTS
 # ═══════════════════════════════════════════════════════════════════════════════
 

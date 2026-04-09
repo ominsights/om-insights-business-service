@@ -295,9 +295,10 @@ class CreateCustomToolRequest(BaseModel):
 		"tags": ["compliance", "review", "analysis"], "icon": "bar-chart",
 		"usage_examples": ["Check if this document is compliant", "Find missing sections in this report"],
 		"selection_hint": "Use when user asks about compliance checks, document review, or risk analysis.",
-		"prompt_template": "You are a compliance analysis expert.\n\nUser query: {query}\n\nDocument context:\n{document_text}\n\nProvide a structured compliance analysis.",
+		"user_instruction": "Analyze the document for compliance issues, missing information, and potential risks specific to your practice area.",
 		"system_prompt": "You are a senior professional with deep domain expertise.", "model": "gpt-4.1-mini",
-		"temperature": 0.3, "max_tokens": 4000}})
+		"temperature": 0.3, "max_tokens": 4000, "output_format_hint": "structured_report",
+		"success_criteria": "A structured risk matrix with severity ratings per clause"}})
 	
 	name: str=Field(..., min_length=3, max_length=80, description="Display name for the tool")
 	description: str=Field(..., min_length=20, max_length=500, description="Full description of what the tool does")
@@ -307,8 +308,16 @@ class CreateCustomToolRequest(BaseModel):
 	icon: str=Field(default="", description="Icon identifier (defaults by category)")
 	usage_examples: List[str]=Field(default_factory=list, description="Example queries (max 5)")
 	selection_hint: str=Field(default="", description="When should the AI auto-select this tool?")
-	prompt_template: str=Field(..., min_length=50,
-							   description="The LLM prompt template. Use {query} and {document_text} placeholders.")
+	user_instruction: str=Field(..., min_length=20, max_length=2000,
+								description="Plain-language instruction for what the AI should do")
+	similar_tools_note: str=Field(default="", max_length=300,
+								  description="How this differs from similar tools")
+	output_format_hint: str=Field(default="auto",
+								  description="Expected output format: auto, structured_report, bullet_points, table, narrative")
+	success_criteria: str=Field(default="", max_length=200,
+								description="What a successful execution looks like")
+	prompt_template: Optional[str]=Field(None, min_length=50,
+										 description="The LLM prompt template. Use {query} and {document_text} placeholders. Auto-assembled from user_instruction if not provided.")
 	system_prompt: str=Field(default="", description="System prompt for LLM persona/expertise")
 	model: str=Field(default="gpt-4.1-mini", description="LLM model to use")
 	temperature: float=Field(default=0.3, ge=0.0, le=1.0, description="LLM temperature (0.0 = focused, 1.0 = creative)")
@@ -321,6 +330,14 @@ class CreateCustomToolRequest(BaseModel):
 		if v.lower() not in valid:
 			raise ValueError(f"Category must be one of: {', '.join(sorted(valid))}")
 		return v.lower()
+	
+	@field_validator("output_format_hint")
+	@classmethod
+	def validate_output_format(cls, v: str) -> str:
+		valid={"auto", "structured_report", "bullet_points", "table", "narrative"}
+		if v not in valid:
+			raise ValueError(f"output_format_hint must be one of: {', '.join(sorted(valid))}")
+		return v
 	
 	@field_validator("tags")
 	@classmethod
@@ -347,6 +364,10 @@ class UpdateCustomToolRequest(BaseModel):
 	icon: Optional[str]=None
 	usage_examples: Optional[List[str]]=None
 	selection_hint: Optional[str]=None
+	user_instruction: Optional[str]=Field(None, min_length=20, max_length=2000)
+	similar_tools_note: Optional[str]=Field(None, max_length=300)
+	output_format_hint: Optional[str]=None
+	success_criteria: Optional[str]=Field(None, max_length=200)
 	prompt_template: Optional[str]=Field(None, min_length=50)
 	system_prompt: Optional[str]=None
 	model: Optional[str]=None
@@ -362,6 +383,16 @@ class UpdateCustomToolRequest(BaseModel):
 		if v.lower() not in valid:
 			raise ValueError(f"Category must be one of: {', '.join(sorted(valid))}")
 		return v.lower()
+	
+	@field_validator("output_format_hint")
+	@classmethod
+	def validate_output_format(cls, v: Optional[str]) -> Optional[str]:
+		if v is None:
+			return v
+		valid={"auto", "structured_report", "bullet_points", "table", "narrative"}
+		if v not in valid:
+			raise ValueError(f"output_format_hint must be one of: {', '.join(sorted(valid))}")
+		return v
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

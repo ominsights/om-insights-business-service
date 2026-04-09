@@ -78,6 +78,9 @@ class Settings(BaseSettings):
 	# Context Engine (for cache invalidation on document changes)
 	context_engine_url: str="http://localhost:8000"
 	
+	# MCP Server (for cache invalidation on tool changes)
+	mcp_server_url: str="http://localhost:8001"
+	
 	@property
 	def is_production(self) -> bool:
 		"""Check if running in production environment."""

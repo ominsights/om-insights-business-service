@@ -103,8 +103,7 @@ om-insights-business-service/
 ├── .gitignore                          # ← P0 FIX: Must exist, must exclude .env
 ├── .env                                # Local dev only — NEVER committed
 ├── LLD.md                              # ← THIS DOCUMENT (authoritative reference)
-├── app.py                              # FastAPI entry point (local dev + legacy Lambda)
-├── handler.py                          # Legacy single-Lambda via Mangum (fallback)
+├── app.py                              # FastAPI entry point (local dev — port 8005)
 ├── container.py                        # Unified DI container (@lru_cache singleton)
 ├── exceptions.py                       # BusinessServiceException hierarchy
 ├── cdk.json                            # CDK config
@@ -292,9 +291,8 @@ The service has two entry points that MUST stay in sync:
 
 | Path | Purpose | Deployed Where |
 |------|---------|----------------|
-| `api/v1/{domain}/routes.py` (FastAPI) | Source of truth for business logic, local dev | NOT deployed to Lambda in grouped architecture |
+| `api/v1/{domain}/routes.py` (FastAPI) | Source of truth for business logic, local dev | NOT deployed to AWS |
 | `src/api/{domain}/main.py` (Lambda) | Production entry points | Deployed via CDK as individual Lambdas |
-| `handler.py` (Mangum) | Legacy single-Lambda fallback | Optional fallback deployment |
 
 **Rules:**
 

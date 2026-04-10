@@ -2,8 +2,9 @@
 # OmInsights Business Service — Build Automation
 # ═══════════════════════════════════════════════════════════════════════════════
 #
-# Inspired by Skechway's standardized Makefile pattern.
-# Every service gets the same targets, same interface.
+# Two entry points:
+#   LOCAL:  make run       → FastAPI on port 8005 (development + testing)
+#   PROD:   make cdk-deploy → Lambda handlers via CDK (production)
 #
 # Usage:
 #   make install          Install dependencies
@@ -13,8 +14,9 @@
 #   make lint             Run linter
 #   make check            Lint + unit tests (CI gate)
 #   make verify           Verify app loads and routes are intact
+#   make build            Build service layer + Lambda handlers
+#   make cdk-deploy       Deploy to AWS via CDK
 #   make clean            Remove build artifacts
-#   make build-lambda     Package for Lambda deployment
 
 .DEFAULT_GOAL := help
 
@@ -79,19 +81,9 @@ verify: ## Verify app loads and count routes
 	@$(PYTHON) -c "from app import app; print(f'$(GREEN)[✓] App loaded — {len(app.routes)} routes$(RESET)')"
 
 # ── Build ─────────────────────────────────────────────────────────────
-build-lambda: clean ## Package for Lambda deployment (legacy single-Lambda)
-	@echo "$(BLUE)[*] Building Lambda package$(RESET)"
-	@mkdir -p build/lambda
-	@$(PIP) install -r requirements.txt -t build/lambda/ --quiet
-	@$(PIP) install ../ominsights-shared -t build/lambda/ --quiet
-	@cp -r api models services repositories adapters config build/lambda/
-	@cp app.py handler.py container.py exceptions.py build/lambda/
-	@echo "$(GREEN)[✓] Lambda package ready at build/lambda/$(RESET)"
-
-build: clean ## Build service layer + Lambda handlers (Skechway pattern)
+build: clean ## Build service layer + Lambda handlers for CDK deploy
 	@echo "$(BLUE)[*] Building service layer$(RESET)"
 	@mkdir -p build/service_layer/python
-	@cp -r service_layer/python/ominsights_business build/service_layer/python/
 	@cp -r models services repositories adapters config build/service_layer/python/
 	@cp container.py exceptions.py build/service_layer/python/
 	@$(PIP) install -r requirements.txt -t build/service_layer/python/ --quiet
@@ -125,4 +117,4 @@ clean: ## Remove build artifacts and caches
 	@find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 	@find . -type f -name "*.pyc" -delete 2>/dev/null || true
 
-.PHONY: help install run test test-unit test-integ lint check verify build-lambda build cdk-synth cdk-deploy cdk-diff clean
+.PHONY: help install run test test-unit test-integ lint check verify build cdk-synth cdk-deploy cdk-diff clean

@@ -50,7 +50,7 @@ databases:
 # Deployment
 deployment:
   runtime: python3.11
-  handler: handler.lambda_handler
+  handlers: src/api/*/main.py
   memory: 512
   timeout: 30
   environment:

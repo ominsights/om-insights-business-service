@@ -621,7 +621,7 @@ class MyEntityRepository:
                          page_size: int = 20) -> Tuple[List[Dict], int]:
         """Paginated listing with native MongoDB sort/skip/limit."""
         query = {"business_id": business_id}
-        collection = self._mongodb.get_collection(self._collection)
+        collection = self._mongodb.db[self._collection]
         total = collection.count_documents(query)
         skip = (page - 1) * page_size
         cursor = collection.find(query).sort("created_at", -1).skip(skip).limit(page_size)
@@ -630,14 +630,14 @@ class MyEntityRepository:
     def search(self, business_id: str, query_text: str) -> List[Dict]:
         """Search with regex-escaped user input."""
         escaped = re.escape(query_text)
-        collection = self._mongodb.get_collection(self._collection)
+        collection = self._mongodb.db[self._collection]
         return list(collection.find({
             "business_id": business_id,
             "name": {"$regex": escaped, "$options": "i"},
         }).limit(20))
 
     def delete(self, entity_id: str, business_id: str) -> bool:
-        result = self._mongodb.get_collection(self._collection).delete_one({
+        result = self._mongodb.db[self._collection].delete_one({
             "_id": entity_id, "business_id": business_id,
         })
         return result.deleted_count > 0

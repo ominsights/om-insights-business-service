@@ -16,7 +16,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from models.kb_requests import (CreateKBEntryRequest, UpdateKBEntryRequest, KBResolveRequest, KBTrackUsageRequest, )
+from models.kb_requests import (CreateKBEntryRequest, UpdateKBEntryRequest, KBResolveRequest, KBTrackUsageRequest, StyleExtractionRequest, )
 from services.knowledge_base_service import KnowledgeBaseService
 from shared_layer.exceptions import api_handler
 from shared_layer.logging import StructuredLogger
@@ -102,6 +102,33 @@ async def get_kb_stats(current_user: dict = Depends(get_current_user()),
 	
 	stats=service.get_stats(business_id)
 	return {"success": True, "data": stats}
+
+
+@user_kb_router.post("/me/knowledge-base/extract-style", summary="Extract style rules from document",
+					 description="Analyze a document and extract reusable style rules as KB entry suggestions.")
+@api_handler()
+async def extract_style(request: StyleExtractionRequest, current_user: dict = Depends(get_current_user()),
+		service: KnowledgeBaseService = Depends(get_kb_service), ):
+	"""Extract style rules from a pasted document via Context Engine."""
+	business_id=current_user.get("business_id")
+	
+	if not business_id:
+		raise HTTPException(status_code=404,
+							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+	
+	try:
+		result=service.extract_style(
+			document_text=request.document_text,
+			document_title=request.document_title,
+		)
+		return {"success": True, "data": result}
+	except ValueError as e:
+		error_msg=str(e)
+		if "timed out" in error_msg or "unavailable" in error_msg or "returned an error" in error_msg:
+			raise HTTPException(status_code=502,
+								detail={"code": "STYLE_EXTRACTION_FAILED", "message": error_msg})
+		raise HTTPException(status_code=400,
+							detail={"code": "CONTENT_TOO_SHORT", "message": error_msg})
 
 
 @user_kb_router.get("/me/knowledge-base/{entry_id}", summary="Get KB entry",

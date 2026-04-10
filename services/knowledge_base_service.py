@@ -365,6 +365,42 @@ class KnowledgeBaseService:
 		self._repo.bulk_increment_usage(entry_ids)
 	
 	# ══════════════════════════════════════════════════════════════════════
+	# STYLE EXTRACTION (proxy to Context Engine)
+	# ══════════════════════════════════════════════════════════════════════
+	
+	def extract_style(self, document_text: str, document_title: str = "Uploaded Document") -> dict:
+		"""
+		Proxy style extraction to Context Engine's StyleExtractor.
+
+		Args:
+			document_text: Document text to analyze (100-50000 chars)
+			document_title: Title of the source document
+
+		Returns:
+			Dict with 'entries' list of extracted style rules
+
+		Raises:
+			ValueError: On timeout, connection error, or CE failure
+		"""
+		try:
+			import httpx
+			url=f"{self._settings.context_engine_url}/v1/context-engine/extract-style"
+			response=httpx.post(url, json={
+				"document_text": document_text,
+				"document_title": document_title,
+			}, timeout=65.0)  # 65s > CE's 60s StyleExtractor timeout
+			
+			if response.status_code == 200:
+				data=response.json()
+				return data.get("data", {"entries": []})
+			else:
+				raise ValueError("Style extraction service returned an error")
+		except httpx.TimeoutException:
+			raise ValueError("Style extraction timed out. Try with a shorter document.")
+		except httpx.ConnectError:
+			raise ValueError("Style extraction service is temporarily unavailable")
+	
+	# ══════════════════════════════════════════════════════════════════════
 	# HELPERS
 	# ══════════════════════════════════════════════════════════════════════
 	

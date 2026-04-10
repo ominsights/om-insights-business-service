@@ -35,15 +35,15 @@ class DocumentService:
 	3. Document listing and deletion
 	"""
 	
-	def __init__(self, mongodb_client, settings: Settings, ):
+	def __init__(self, document_repo, settings: Settings, ):
 		"""
 		Initialize document service.
 		
 		Args:
-			mongodb_client: MongoDB adapter
+			document_repo: DocumentRepository instance
 			settings: Application settings
 		"""
-		self._db=mongodb_client
+		self._repo=document_repo
 		self._settings=settings
 		
 		# Initialize S3 client if using S3 storage
@@ -89,12 +89,11 @@ class DocumentService:
 			document["project_id"]=project_id
 		
 		# Save to MongoDB
-		self._db.insert_one("documents", document)
+		self._repo.insert(document)
 		
 		# Refresh the project's updated_at timestamp
 		if project_id:
-			self._db.db["projects"].update_one({"project_id": project_id, "business_id": business_id},
-				{"$set": {"updated_at": now}})
+			self._repo.update_project_timestamp(project_id, business_id)
 		
 		logger.info("Document uploaded", component="DocumentService", operation="upload_document",
 					business_id=business_id, document_id=document_id, filename=filename, size_bytes=len(content))
@@ -116,19 +115,11 @@ class DocumentService:
 		Returns:
 			Dict with documents, total, page, page_size
 		"""
-		# Query documents
-		query={"business_id": business_id}
-		
-		# Get total count
-		all_docs=list(self._db.db["documents"].find(query))
-		total=len(all_docs)
-		
-		# Get page
-		skip=(page - 1) * page_size
-		cursor=self._db.db["documents"].find(query).sort("created_at", -1).skip(skip).limit(page_size)
+		# Query documents using repository
+		docs, total=self._repo.find_by_business(business_id, page=page, page_size=page_size)
 		
 		documents=[]
-		for doc in cursor:
+		for doc in docs:
 			documents.append({"document_id": doc.get("document_id"), "filename": doc.get("filename"),
 							  "mime_type": doc.get("mime_type"), "size_bytes": doc.get("size_bytes"),
 							  "url": doc.get("url"), "status": doc.get("status"),
@@ -147,7 +138,7 @@ class DocumentService:
 		Returns:
 			Document dict if found, None otherwise
 		"""
-		doc=self._db.find_one("documents", {"document_id": document_id, "business_id": business_id})
+		doc=self._repo.find_by_id(document_id, business_id)
 		
 		if not doc:
 			return None
@@ -168,7 +159,7 @@ class DocumentService:
 			Markdown string if found, None otherwise
 		"""
 		# First verify document ownership
-		doc=self._db.find_one("documents", {"document_id": document_id, "business_id": business_id})
+		doc=self._repo.find_by_id(document_id, business_id)
 		if not doc:
 			return None
 		
@@ -202,7 +193,7 @@ class DocumentService:
 			True if deleted, False if not found
 		"""
 		# Get document first
-		doc=self._db.find_one("documents", {"document_id": document_id, "business_id": business_id})
+		doc=self._repo.find_by_id(document_id, business_id)
 		
 		if not doc:
 			return False
@@ -213,7 +204,7 @@ class DocumentService:
 			self._delete_from_storage(storage_key)
 		
 		# Delete from MongoDB
-		self._db.delete_one("documents", {"document_id": document_id})
+		self._repo.delete(document_id, business_id)
 		
 		logger.info("Document deleted", component="DocumentService", operation="delete_document",
 					business_id=business_id, document_id=document_id)
@@ -237,18 +228,17 @@ class DocumentService:
 		"""
 		import re
 		
-		# Escape regex special chars in user query to prevent injection
-		escaped_query=re.escape(query)
-		
-		cursor=self._db.db["documents"].find({"business_id": business_id, "status": {"$in": ["processed", "completed"]},
-			"filename": {"$regex": escaped_query, "$options": "i"}}).sort("created_at", -1).limit(limit)
+		docs=self._repo.search_by_filename(business_id, query, limit)
 		
 		documents=[]
-		for doc in cursor:
+		for doc in docs:
 			# Resolve project name if project_id exists
 			project_name=None
 			if doc.get("project_id"):
-				project=self._db.db["projects"].find_one({"project_id": doc["project_id"], "business_id": business_id},
+				from container import get_container
+				container=get_container()
+				project=container.mongodb.get_collection("projects").find_one(
+					{"project_id": doc["project_id"], "business_id": business_id},
 					{"name": 1})
 				if project:
 					project_name=project.get("name")
@@ -268,11 +258,7 @@ class DocumentService:
 		Returns:
 			Dict with storage_used_bytes, documents_count
 		"""
-		docs=list(self._db.db["documents"].find({"business_id": business_id}))
-		
-		total_bytes=sum(doc.get("size_bytes", 0) for doc in docs)
-		
-		return {"storage_used_bytes": total_bytes, "documents_count": len(docs)}
+		return self._repo.get_storage_usage(business_id)
 	
 	# ═══════════════════════════════════════════════════════════════════════════
 	# PRIVATE HELPERS

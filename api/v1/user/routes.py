@@ -70,16 +70,10 @@ async def register_business(request: RegisterBusinessRequest, current_user: dict
 		# Get updated user and generate new tokens with business_id
 		updated_user=container.user_repo.get_by_id(current_user["sub"])
 		
-		# SIMPLIFIED FLOW: Set business status to ACTIVE immediately
-		# No enrichment step - users get immediate access to Query Interface + Tools
-		from container import get_container
-		app_container=get_container()
-		app_container.mongodb.update_one("businesses", {"_id": response.business_id}, {"status": "active"},
-										 upsert=False)
-		
 		# Create default "General" project for the new business
-		project_service=app_container.project_service
-		project_service.create_default_project(response.business_id)
+		from api.dependencies import get_project_service
+		project_svc=get_project_service()
+		project_svc.create_default_project(response.business_id)
 		
 		logger.info("User registered business - set to ACTIVE immediately", component="UserRoutes",
 					operation="register_business_complete", user_id=current_user["sub"],

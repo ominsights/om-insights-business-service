@@ -196,33 +196,15 @@ async def bulk_status_update(business_ids: list[str], new_status: str, reason: O
 
 
 @router.delete("/businesses/{business_id}", summary="Delete business (Admin)",
-			   description="Permanently delete a business. Use with caution!", )
+			   description="Soft-delete a business. Use with caution!", )
 @api_handler()
 async def delete_business(business_id: str, current_admin: dict = Depends(get_current_admin),
 						  service: ProfileService = Depends(get_profile_service), ):
-	"""Delete a business permanently."""
-	from container import get_container
-	
-	container=get_container()
-	
-	# Get business first to find owner
-	business=service.get_profile(business_id)
-	if not business:
-		raise BusinessNotFoundException(business_id)
-	
-	# Delete from businesses collection
-	deleted=container.mongodb.delete_one("businesses", {"business_id": business_id})
+	"""Soft-delete a business via the service layer."""
+	deleted=service.delete_profile(business_id)
 	
 	if not deleted:
 		raise BusinessNotFoundException(business_id)
-	
-	# Also unlink from user if owner exists
-	owner_user_id=getattr(business, 'owner_user_id', None)
-	if owner_user_id:
-		container.mongodb.update_one("users", {"_id": owner_user_id}, {"business_id": None}, upsert=False)
-	
-	# Delete related data using db directly for delete_many
-	container.mongodb.db["enrichments"].delete_many({"business_id": business_id})
 	
 	logger.info("Admin deleted business", admin_id=current_admin["sub"], business_id=business_id, )
 	

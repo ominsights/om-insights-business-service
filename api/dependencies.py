@@ -42,3 +42,7 @@ def get_custom_tool_service():
 
 def get_knowledge_base_service():
 	return get_container().knowledge_base_service
+
+
+def get_tool_catalog_service():
+	return get_container().tool_catalog_service

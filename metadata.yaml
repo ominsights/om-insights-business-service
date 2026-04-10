@@ -1,0 +1,65 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# OmInsights Business Service — Service Metadata
+# ═══════════════════════════════════════════════════════════════════════════════
+#
+# Inspired by Skechway's metadata.yaml pattern.
+# Declares service identity, dependencies, and configuration.
+# Used by deployment tooling and service discovery.
+
+name: business-service
+version: 2.2.0
+port: 8005
+
+description: >
+  User authentication, business registration, profile management,
+  document upload, tool catalog, custom tools, knowledge base,
+  and admin operations.
+
+# Services this depends on (for deployment ordering)
+dependencies:
+  - ominsights-shared  # Shared layer package
+
+# External service connections (for health checks and cache invalidation)
+connections:
+  context-engine:
+    url_env: CONTEXT_ENGINE_URL
+    default: "http://localhost:8000"
+    purpose: "Cache invalidation on document/KB changes"
+  mcp-server:
+    url_env: MCP_SERVER_URL
+    default: "http://localhost:8001"
+    purpose: "Cache invalidation on custom tool changes, tool catalog reads"
+
+# Database ownership
+databases:
+  business-service:
+    collections:
+      - businesses
+      - users
+      - sessions
+      - otp_codes
+      - documents
+      - projects
+      - tool_requests
+      - knowledge_base_entries
+  mcp-server:
+    access: read-write  # Custom tools written here
+    collections:
+      - tools
+
+# Deployment
+deployment:
+  runtime: python3.11
+  handler: handler.lambda_handler
+  memory: 512
+  timeout: 30
+  environment:
+    - MONGODB_URI
+    - MONGODB_DATABASE
+    - JWT_SECRET_KEY
+    - ENVIRONMENT
+
+# Feature flags
+flags:
+  environment: true
+  skip-tests: false

@@ -226,8 +226,6 @@ class DocumentService:
 		Returns:
 			Dict with documents list, total count, and query string
 		"""
-		import re
-		
 		docs=self._repo.search_by_filename(business_id, query, limit)
 		
 		documents=[]
@@ -235,11 +233,7 @@ class DocumentService:
 			# Resolve project name if project_id exists
 			project_name=None
 			if doc.get("project_id"):
-				from container import get_container
-				container=get_container()
-				project=container.mongodb.get_collection("projects").find_one(
-					{"project_id": doc["project_id"], "business_id": business_id},
-					{"name": 1})
+				project=self._repo.find_project_name(doc["project_id"], business_id)
 				if project:
 					project_name=project.get("name")
 			

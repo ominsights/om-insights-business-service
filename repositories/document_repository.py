@@ -68,7 +68,7 @@ class DocumentRepository:
         Uses native MongoDB sort/skip/limit.
         """
         query = {"business_id": business_id}
-        collection = self._mongodb.get_collection(self._collection)
+        collection = self._mongodb.db[self._collection]
 
         total = collection.count_documents(query)
         skip = (page - 1) * page_size
@@ -89,7 +89,7 @@ class DocumentRepository:
     ) -> List[Dict[str, Any]]:
         """Search documents by filename (case-insensitive, regex-safe)."""
         escaped = re.escape(query_text)
-        collection = self._mongodb.get_collection(self._collection)
+        collection = self._mongodb.db[self._collection]
 
         cursor = (
             collection.find({
@@ -104,21 +104,21 @@ class DocumentRepository:
 
     def delete(self, document_id: str, business_id: str) -> bool:
         """Delete a document by ID with ownership check."""
-        result = self._mongodb.get_collection(self._collection).delete_one(
+        result = self._mongodb.db[self._collection].delete_one(
             {"document_id": document_id, "business_id": business_id}
         )
         return result.deleted_count > 0
 
     def delete_by_project(self, project_id: str, business_id: str) -> int:
         """Delete all documents in a project. Returns count deleted."""
-        result = self._mongodb.get_collection(self._collection).delete_many(
+        result = self._mongodb.db[self._collection].delete_many(
             {"project_id": project_id, "business_id": business_id}
         )
         return result.deleted_count
 
     def get_storage_usage(self, business_id: str) -> Dict[str, Any]:
         """Get storage usage stats for a business."""
-        collection = self._mongodb.get_collection(self._collection)
+        collection = self._mongodb.db[self._collection]
         pipeline = [
             {"$match": {"business_id": business_id}},
             {"$group": {
@@ -137,7 +137,14 @@ class DocumentRepository:
 
     def update_project_timestamp(self, project_id: str, business_id: str) -> None:
         """Refresh a project's updated_at after document changes."""
-        self._mongodb.get_collection("projects").update_one(
+        self._mongodb.db["projects"].update_one(
             {"project_id": project_id, "business_id": business_id},
             {"$set": {"updated_at": datetime.now(timezone.utc)}},
+        )
+
+    def find_project_name(self, project_id: str, business_id: str) -> Optional[Dict[str, Any]]:
+        """Look up a project's name for display purposes."""
+        return self._mongodb.db["projects"].find_one(
+            {"project_id": project_id, "business_id": business_id},
+            {"name": 1},
         )

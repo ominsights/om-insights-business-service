@@ -201,10 +201,22 @@ async def bulk_status_update(business_ids: list[str], new_status: str, reason: O
 async def delete_business(business_id: str, current_admin: dict = Depends(get_current_admin),
 						  service: ProfileService = Depends(get_profile_service), ):
 	"""Soft-delete a business via the service layer."""
+	# Get business first to find owner for unlinking
+	business=service.get_profile(business_id)
+	if not business:
+		raise BusinessNotFoundException(business_id)
+	
 	deleted=service.delete_profile(business_id)
 	
 	if not deleted:
 		raise BusinessNotFoundException(business_id)
+	
+	# Unlink user from the soft-deleted business
+	owner_user_id=getattr(business, 'owner_user_id', None)
+	if owner_user_id:
+		from api.v1.auth.dependencies import get_auth_container
+		auth_container=get_auth_container()
+		auth_container.user_repo.update(owner_user_id, {"business_id": None})
 	
 	logger.info("Admin deleted business", admin_id=current_admin["sub"], business_id=business_id, )
 	

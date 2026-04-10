@@ -67,7 +67,7 @@ class ProjectRepository:
         Get all projects with nested documents using $lookup aggregation.
         Single server-side join — O(1) round trips.
         """
-        collection = self._mongodb.get_collection(self._collection)
+        collection = self._mongodb.db[self._collection]
         pipeline = [
             {"$match": {"business_id": business_id}},
             {"$sort": {"is_default": -1, "updated_at": -1}},
@@ -108,7 +108,7 @@ class ProjectRepository:
 
     def delete(self, project_id: str, business_id: str) -> bool:
         """Delete a project. Returns True if deleted."""
-        result = self._mongodb.get_collection(self._collection).delete_one(
+        result = self._mongodb.db[self._collection].delete_one(
             {"project_id": project_id, "business_id": business_id}
         )
         return result.deleted_count > 0

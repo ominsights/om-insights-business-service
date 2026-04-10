@@ -34,13 +34,13 @@ class ToolCatalogService:
 		Initialize tool catalog service.
 		
 		Args:
-			mongodb_client: MongoDB client
+			mongodb_client: MongoDB database handle (pymongo Database)
 		"""
 		self._db=mongodb_client
 		self._tools=self._db["tools"]
 	
-	async def get_catalog(self, user_tier: str = "free", user_vertical: str = "all", category: Optional[str] = None,
-						  include_disabled: bool = False, ) -> Dict[str, Any]:
+	def get_catalog(self, user_tier: str = "free", user_vertical: str = "all", category: Optional[str] = None,
+					include_disabled: bool = False, ) -> Dict[str, Any]:
 		"""
 		Get tool catalog for a user.
 		
@@ -65,14 +65,14 @@ class ToolCatalogService:
 		# Vertical filter: show tools for user's vertical OR "all"
 		query["$or"]=[{"vertical": user_vertical}, {"vertical": "all"}]
 		
-		# Get tools
+		# Get tools (pymongo — synchronous cursor)
 		cursor=self._tools.find(query).sort("display_order", 1)
 		
 		tools=[]
 		available_count=0
 		locked_count=0
 		
-		async for tool in cursor:
+		for tool in cursor:
 			tool_tier=tool.get("tier", "free")
 			is_available=self._is_tier_available(tool_tier, user_tier)
 			
@@ -91,7 +91,7 @@ class ToolCatalogService:
 		return {"tools": tools, "user_tier": user_tier, "total_available": available_count,
 				"total_locked": locked_count}
 	
-	async def get_tool(self, tool_slug: str, user_tier: str = "free", ) -> Optional[Dict[str, Any]]:
+	def get_tool(self, tool_slug: str, user_tier: str = "free", ) -> Optional[Dict[str, Any]]:
 		"""
 		Get a single tool by slug.
 		
@@ -102,7 +102,7 @@ class ToolCatalogService:
 		Returns:
 			Tool dict with availability, or None if not found
 		"""
-		tool=await self._tools.find_one({"slug": tool_slug, "enabled": True})
+		tool=self._tools.find_one({"slug": tool_slug, "enabled": True})
 		
 		if not tool:
 			return None
@@ -119,9 +119,9 @@ class ToolCatalogService:
 							  "success_rate": tool.get("analytics", {}).get("success_rate", 0),
 							  "avg_latency_ms": tool.get("analytics", {}).get("avg_latency_ms", 0), }}
 	
-	async def get_categories(self) -> List[str]:
+	def get_categories(self) -> List[str]:
 		"""Get distinct tool categories."""
-		return await self._tools.distinct("category", {"enabled": True})
+		return self._tools.distinct("category", {"enabled": True})
 	
 	def _is_tier_available(self, tool_tier: str, user_tier: str) -> bool:
 		"""

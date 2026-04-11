@@ -1,0 +1,150 @@
+"""
+Document Repository.
+
+Data access layer for document entities in MongoDB.
+Uses shared_layer MongoDBAdapter for database operations.
+
+Extracted from DocumentService to enforce the layered architecture:
+  Route → Service → Repository → Adapter
+Services should NEVER receive MongoDBAdapter directly.
+"""
+
+import re
+from datetime import datetime, timezone
+from typing import Optional, Dict, Any, List, Tuple
+
+from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
+from shared_layer.logging import StructuredLogger
+
+logger = StructuredLogger.get_logger("business-service")
+
+
+class DocumentRepository:
+    """
+    Repository for Document entity CRUD operations.
+
+    Wraps the `documents` collection. All queries are scoped
+    by business_id for tenant isolation.
+    """
+
+    COLLECTION_NAME = "documents"
+
+    def __init__(self, mongodb: MongoDBAdapter, collection_name: Optional[str] = None):
+        self._mongodb = mongodb
+        self._collection = collection_name or self.COLLECTION_NAME
+        self._ensure_indexes()
+
+    def _ensure_indexes(self) -> None:
+        """Create indexes for document queries."""
+        indexes = [
+            {"keys": [("business_id", 1)], "unique": False},
+            {"keys": [("business_id", 1), ("project_id", 1)], "unique": False},
+            {"keys": [("document_id", 1)], "unique": True},
+        ]
+        try:
+            self._mongodb.ensure_collection_exists(self._collection, indexes)
+        except Exception as e:
+            logger.warning("Document index creation warning", collection=self._collection, error=str(e))
+
+    def insert(self, document: Dict[str, Any]) -> None:
+        """Insert a new document record."""
+        self._mongodb.insert_one(self._collection, document)
+
+    def find_by_id(self, document_id: str, business_id: str) -> Optional[Dict[str, Any]]:
+        """Find document by ID with ownership check."""
+        return self._mongodb.find_one(
+            self._collection,
+            {"document_id": document_id, "business_id": business_id},
+        )
+
+    def find_by_business(
+        self,
+        business_id: str,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> Tuple[List[Dict[str, Any]], int]:
+        """
+        List documents for a business with pagination.
+        Uses native MongoDB sort/skip/limit.
+        """
+        query = {"business_id": business_id}
+        collection = self._mongodb.db[self._collection]
+
+        total = collection.count_documents(query)
+        skip = (page - 1) * page_size
+        cursor = (
+            collection.find(query)
+            .sort("created_at", -1)
+            .skip(skip)
+            .limit(page_size)
+        )
+
+        return list(cursor), total
+
+    def search_by_filename(
+        self,
+        business_id: str,
+        query_text: str,
+        limit: int = 10,
+    ) -> List[Dict[str, Any]]:
+        """Search documents by filename (case-insensitive, regex-safe)."""
+        escaped = re.escape(query_text)
+        collection = self._mongodb.db[self._collection]
+
+        cursor = (
+            collection.find({
+                "business_id": business_id,
+                "status": {"$in": ["processed", "completed"]},
+                "filename": {"$regex": escaped, "$options": "i"},
+            })
+            .sort("created_at", -1)
+            .limit(limit)
+        )
+        return list(cursor)
+
+    def delete(self, document_id: str, business_id: str) -> bool:
+        """Delete a document by ID with ownership check."""
+        result = self._mongodb.db[self._collection].delete_one(
+            {"document_id": document_id, "business_id": business_id}
+        )
+        return result.deleted_count > 0
+
+    def delete_by_project(self, project_id: str, business_id: str) -> int:
+        """Delete all documents in a project. Returns count deleted."""
+        result = self._mongodb.db[self._collection].delete_many(
+            {"project_id": project_id, "business_id": business_id}
+        )
+        return result.deleted_count
+
+    def get_storage_usage(self, business_id: str) -> Dict[str, Any]:
+        """Get storage usage stats for a business."""
+        collection = self._mongodb.db[self._collection]
+        pipeline = [
+            {"$match": {"business_id": business_id}},
+            {"$group": {
+                "_id": None,
+                "total_bytes": {"$sum": "$size_bytes"},
+                "count": {"$sum": 1},
+            }},
+        ]
+        result = list(collection.aggregate(pipeline))
+        if result:
+            return {
+                "storage_used_bytes": result[0]["total_bytes"],
+                "documents_count": result[0]["count"],
+            }
+        return {"storage_used_bytes": 0, "documents_count": 0}
+
+    def update_project_timestamp(self, project_id: str, business_id: str) -> None:
+        """Refresh a project's updated_at after document changes."""
+        self._mongodb.db["projects"].update_one(
+            {"project_id": project_id, "business_id": business_id},
+            {"$set": {"updated_at": datetime.now(timezone.utc)}},
+        )
+
+    def find_project_name(self, project_id: str, business_id: str) -> Optional[Dict[str, Any]]:
+        """Look up a project's name for display purposes."""
+        return self._mongodb.db["projects"].find_one(
+            {"project_id": project_id, "business_id": business_id},
+            {"name": 1},
+        )

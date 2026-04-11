@@ -106,7 +106,7 @@ class RegistrationService:
 						  location=Location(city=request.city, area=request.area, address=address),
 						  contact=Contact(phone=request.phone, website=website_url, email=owner_email, ),
 						  owner_name=request.owner_name, owner_phone=request.phone, owner_email=owner_email,
-						  tool_config=ToolConfig(), status=BusinessStatus.DRAFT,
+						  tool_config=ToolConfig(), status=BusinessStatus.ACTIVE,
 						  data_sources={"website_url": website_url, "google_business_url": google_business_url,
 										"website_crawled": False, "google_maps_synced": False, "manual_entry": False,
 										"documents": [], }, )

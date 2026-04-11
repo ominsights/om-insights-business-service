@@ -38,6 +38,8 @@ class Container:
 		self._tool_request_repo=None
 		self._custom_tool_repo=None
 		self._knowledge_base_repo=None
+		self._document_repo=None
+		self._project_repo=None
 		
 		# Services
 		self._auth_service=None
@@ -50,6 +52,7 @@ class Container:
 		self._project_service=None
 		self._custom_tool_service=None
 		self._knowledge_base_service=None
+		self._tool_catalog_service=None
 		
 		# Adapters
 		self._email_adapter=None
@@ -122,6 +125,20 @@ class Container:
 			self._custom_tool_repo=CustomToolRepository(self.mongodb)
 		return self._custom_tool_repo
 	
+	@property
+	def document_repo(self):
+		if self._document_repo is None:
+			from repositories.document_repository import DocumentRepository
+			self._document_repo=DocumentRepository(self.mongodb)
+		return self._document_repo
+	
+	@property
+	def project_repo(self):
+		if self._project_repo is None:
+			from repositories.project_repository import ProjectRepository
+			self._project_repo=ProjectRepository(self.mongodb)
+		return self._project_repo
+	
 	# ── Services ──────────────────────────────────────────────────────
 	
 	@property
@@ -172,14 +189,14 @@ class Container:
 	def document_service(self):
 		if self._document_service is None:
 			from services.document_service import DocumentService
-			self._document_service=DocumentService(mongodb_client=self.mongodb, settings=self.settings, )
+			self._document_service=DocumentService(document_repo=self.document_repo, settings=self.settings, )
 		return self._document_service
 	
 	@property
 	def project_service(self):
 		if self._project_service is None:
 			from services.project_service import ProjectService
-			self._project_service=ProjectService(mongodb_client=self.mongodb, )
+			self._project_service=ProjectService(project_repo=self.project_repo, document_repo=self.document_repo, )
 		return self._project_service
 	
 	@property
@@ -198,6 +215,13 @@ class Container:
 			self._knowledge_base_service=KnowledgeBaseService(repo=self.knowledge_base_repo, settings=self.settings,
 				max_entries=getattr(self.settings, 'max_kb_entries_per_business', 50), )
 		return self._knowledge_base_service
+	
+	@property
+	def tool_catalog_service(self):
+		if self._tool_catalog_service is None:
+			from services.tool_catalog_service import ToolCatalogService
+			self._tool_catalog_service=ToolCatalogService(self.mongodb.client["mcp-server"])
+		return self._tool_catalog_service
 
 
 @lru_cache

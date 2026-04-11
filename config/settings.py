@@ -39,7 +39,7 @@ class Settings(BaseSettings):
 	otp_max_attempts: int=3
 	
 	# JWT Configuration
-	jwt_secret_key: str="your-super-secret-key-change-in-production"
+	jwt_secret_key: str  # REQUIRED — no default. Deployment fails if not set.
 	jwt_algorithm: str="HS256"
 	access_token_expire_minutes: int=1440  # 24 hours
 	refresh_token_expire_days: int=7

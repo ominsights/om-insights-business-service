@@ -7,9 +7,12 @@ Local: BS → POST http://localhost:8002/process → FP's FastAPI
 
 BS only knows the URL. Zero knowledge of FP internals.
 """
+import hashlib
+import json
 import threading
 from typing import Dict, Any
 
+import boto3
 import httpx
 
 from config.settings import get_settings
@@ -18,6 +21,22 @@ from shared_layer.logging import StructuredLogger
 logger=StructuredLogger.get_logger("document-processing-trigger")
 
 _FP_URL="http://localhost:8002/process"
+_sqs_client = None
+
+
+def _get_sqs_client():
+	"""Lazy load SQS client to reuse connection pool."""
+	global _sqs_client
+	if _sqs_client is None:
+		settings = get_settings()
+		_sqs_client = boto3.client("sqs", region_name=settings.aws_region)
+	return _sqs_client
+
+
+def _generate_idempotency_key(business_id: str, filename: str, file_size: int) -> str:
+	"""Generate idempotency key for SQS deduplication and DLQ replay safety."""
+	raw = f"{business_id}:{filename}:{file_size}"
+	return hashlib.sha256(raw.encode()).hexdigest()
 
 
 def trigger_document_processing(document_meta: Dict[str, Any]) -> None:
@@ -25,8 +44,24 @@ def trigger_document_processing(document_meta: Dict[str, Any]) -> None:
 	settings=get_settings()
 	
 	if settings.is_production:
-		# TODO: send SQS message
-		logger.info("SQS trigger not implemented yet", document_id=document_meta["document_id"])
+		queue_url=settings.document_processing_input_queue_url
+		if not queue_url:
+			raise RuntimeError("DOCUMENT_PROCESSING_INPUT_QUEUE_URL is required in production")
+		idempotency_key = _generate_idempotency_key(
+			document_meta["business_id"], document_meta["filename"], document_meta["file_size"]
+		)
+		payload={"schema_version": "1.0.0",
+				 "action": document_meta.get("action", "parse"), "document_id": document_meta["document_id"],
+				 "user_id": document_meta["user_id"], "business_id": document_meta["business_id"],
+				 "filename": document_meta["filename"], "mime_type": document_meta["mime_type"],
+				 "s3_bucket": document_meta.get("s3_bucket", settings.s3_bucket_name),
+				 "s3_key": document_meta["storage_key"], "file_size": document_meta["file_size"],
+				 "vertical": document_meta.get("vertical", "all"),
+				 "metadata": document_meta.get("metadata"), "processing_mode": document_meta.get("processing_mode", "default"),
+				 "idempotency_key": idempotency_key, }
+		sqs = _get_sqs_client()
+		sqs.send_message(QueueUrl=queue_url, MessageBody=json.dumps(payload))
+		logger.info("Document queued for processing", document_id=document_meta["document_id"], queue_url=queue_url)
 		return
 	
 	def _call_fp():
@@ -35,7 +70,7 @@ def trigger_document_processing(document_meta: Dict[str, Any]) -> None:
 					 "business_id": document_meta["business_id"], "filename": document_meta["filename"],
 					 "mime_type": document_meta["mime_type"], "s3_bucket": document_meta.get("s3_bucket", "local"),
 					 "s3_key": document_meta["storage_key"], "file_size": document_meta["file_size"],
-					 "vertical": document_meta.get("vertical", "legal"), }
+					 "vertical": document_meta.get("vertical", "all"), }
 			
 			resp=httpx.post(_FP_URL, json=payload, timeout=300)
 			

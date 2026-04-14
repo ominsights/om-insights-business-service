@@ -1,0 +1,78 @@
+"""
+AI Query Proxy Routes.
+
+Proxies query requests to Context Engine. This route exists so the frontend
+can call through the Business Service REST API Gateway (Lambda: 60s timeout)
+instead of the HTTP API Gateway (hard 30s limit).
+
+POST /v1/businesses/me/query → Context Engine /v1/context-engine
+"""
+
+from typing import Any, Dict, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
+
+from api.v1.auth.dependencies import get_current_user
+from config.settings import get_settings
+from shared_layer.exceptions import api_handler
+from shared_layer.logging import StructuredLogger
+
+logger = StructuredLogger.get_logger("business-service.query-proxy")
+
+router = APIRouter(prefix="/query", tags=["ai-query"])
+
+
+class QueryProxyRequest(BaseModel):
+	"""Proxy request — most fields forwarded as-is to Context Engine."""
+	query: str = Field(..., min_length=1, description="User query")
+	session_id: Optional[str] = None
+	active_tools: Optional[list] = None
+	document_filenames: Optional[list] = None
+	response_mode: Optional[str] = "auto"
+	data_type: Optional[str] = None
+	filters: Optional[Dict[str, Any]] = None
+	metadata: Optional[Dict[str, Any]] = None
+	debug: bool = False
+
+
+@router.post("", summary="Execute AI query",
+	description="Proxies query to Context Engine with authenticated business context.")
+@api_handler()
+async def execute_query(
+	request: QueryProxyRequest,
+	current_user: dict = Depends(get_current_user),
+):
+	business_id = current_user.get("business_id")
+	if not business_id:
+		raise HTTPException(status_code=404,
+			detail={"code": "NO_BUSINESS", "message": "Register a business first"})
+
+	import httpx
+	settings = get_settings()
+	ce_url = f"{settings.context_engine_url}/v1/context-engine"
+
+	# Build CE request — inject auth context, don't trust client
+	ce_body = request.model_dump(exclude_none=True)
+	ce_body["business_id"] = business_id
+	ce_body["user_id"] = current_user.get("id")
+	ce_body["request_id"] = f"proxy_{business_id}_{request.session_id or 'nosess'}"
+
+	try:
+		async with httpx.AsyncClient(timeout=55.0) as client:
+			resp = await client.post(ce_url, json=ce_body)
+			if resp.status_code == 200:
+				return resp.json()
+			logger.warning("Context Engine error", status=resp.status_code,
+				body=resp.text[:200], business_id=business_id)
+			raise HTTPException(status_code=resp.status_code,
+				detail={"code": "CE_ERROR", "message": "AI processing failed"})
+	except httpx.TimeoutException:
+		raise HTTPException(status_code=504,
+			detail={"code": "CE_TIMEOUT", "message": "AI processing timed out. Please try again."})
+	except HTTPException:
+		raise
+	except Exception as e:
+		logger.error("Context Engine proxy failed", error=str(e), business_id=business_id)
+		raise HTTPException(status_code=502,
+			detail={"code": "CE_UNAVAILABLE", "message": "AI service temporarily unavailable"})

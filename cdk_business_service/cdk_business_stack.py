@@ -45,8 +45,11 @@ class CdkBusinessStack(OmApiStack):
         self.add_proxy_route(self.v1, "auth", auth)
 
         # ── Business ──────────────────────────────────────────────────
-        business = self.create_lambda("Business", code="src/api/business",
-                                      timeout=30, extra_env=db_env)
+        business = (
+            self.create_lambda("Business", code="src/api/business",
+                               timeout=30, extra_env=db_env)
+            .grant_s3_read_write(os.environ.get("S3_BUCKET", "ominsights-documents-prod"))
+        )
         self.add_proxy_route(self.v1, "businesses", business)
 
         # ── Documents ─────────────────────────────────────────────────
@@ -69,6 +72,16 @@ class CdkBusinessStack(OmApiStack):
         admin = self.create_lambda("Admin", code="src/api/admin",
                                    timeout=30, extra_env=db_env)
         self.add_proxy_route(self.v1, "admin", admin)
+
+        # ── AI Query Proxy ────────────────────────────────────────────
+        # 60s timeout to accommodate LLM processing (CE pipeline: 25-45s)
+        # This bypasses the 30s HTTP API Gateway limit
+        query = self.create_lambda("Query", code="src/api/query",
+                                   timeout=60, extra_env={
+                                       **db_env,
+                                       "CONTEXT_ENGINE_URL": os.environ.get("CONTEXT_ENGINE_URL", ""),
+                                   })
+        self.add_proxy_route(self.v1, "query", query)
 
         # ── Future: Billing (Stripe/Razorpay) ─────────────────────────
         # billing = (

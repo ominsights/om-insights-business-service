@@ -27,42 +27,32 @@ UNIVERSAL_TOOLS=[
 	ToolInfo(name="client_lookup", description="Find information about a specific client", layer="universal",
 			 enabled=True, ), ]
 
-# Domain-specific tools (Legal and CA verticals)
-DOMAIN_TOOLS={"legal": [
-	ToolInfo(name="precedent_finder", description="Find relevant case precedents and judgments", layer="domain",
-			 enabled=True, ),
-	ToolInfo(name="statute_lookup", description="Find relevant sections of law and statutes", layer="domain",
-			 enabled=True, ),
-	ToolInfo(name="contract_analyzer", description="Analyze contracts for key clauses and risks", layer="domain",
-			 enabled=True, ),
-	ToolInfo(name="draft_generator", description="Generate legal document drafts", layer="domain", enabled=True, ), ],
-	"ca": [ToolInfo(name="gst_lookup", description="Find GST rules, rates, and compliance requirements", layer="domain",
-					enabled=True, ),
-		   ToolInfo(name="income_tax_lookup", description="Find income tax provisions and deductions", layer="domain",
-					enabled=True, ),
-		   ToolInfo(name="compliance_tracker", description="Track compliance deadlines for filings", layer="domain",
-					enabled=True, ),
-		   ToolInfo(name="financial_analyzer", description="Analyze financial statements", layer="domain",
-					enabled=True, ), ], }
+# Domain-specific tools (Generic fallback for any vertical)
+DOMAIN_TOOLS={
+    "all": [
+        ToolInfo(name="document_analyzer", description="Analyze documents for key clauses and risks", layer="domain", enabled=True),
+        ToolInfo(name="draft_generator", description="Generate professional document drafts", layer="domain", enabled=True),
+        ToolInfo(name="precedent_lookup", description="Find relevant historical references and analytical guidelines", layer="domain", enabled=True),
+        ToolInfo(name="compliance_tracker", description="Track compliance and operational deadlines", layer="domain", enabled=True)
+    ]
+}
 
 # Subdomain/specialty-specific tools
-SUBDOMAIN_TOOLS={"legal/litigation": [
-	ToolInfo(name="limitation_lookup", description="Find limitation periods for legal actions", layer="subdomain",
-			 enabled=True, ),
-	ToolInfo(name="case_timeline", description="Build chronological timeline from case documents", layer="subdomain",
-			 enabled=True, ), ], "legal/corporate": [
-	ToolInfo(name="compliance_checker", description="Check corporate compliance requirements", layer="subdomain",
-			 enabled=True, ), ], "legal/tax_advisory": [], "ca/audit": [
-	ToolInfo(name="audit_checklist", description="Generate comprehensive audit checklists", layer="subdomain",
-			 enabled=True, ), ], "ca/tax": [], "ca/advisory": [], }
+SUBDOMAIN_TOOLS={
+    "all/litigation": [
+        ToolInfo(name="timeline_tracker", description="Find limitation periods or track timeline elements", layer="subdomain", enabled=True),
+        ToolInfo(name="case_timeline", description="Build chronological timeline from reference documents", layer="subdomain", enabled=True)
+    ],
+    "all/corporate": [
+        ToolInfo(name="compliance_checker", description="Check comprehensive compliance requirements", layer="subdomain", enabled=True)
+    ],
+    "all/audit": [
+        ToolInfo(name="audit_checklist", description="Generate comprehensive analytical or audit checklists", layer="subdomain", enabled=True)
+    ]
+}
 
 # Migration map: old subdomain IDs → new consolidated IDs
-# Existing MongoDB documents may have these old values
-SUBDOMAIN_MIGRATION={
-	"legal": {"criminal": "litigation", "civil": "litigation", "family": "litigation", "property": "corporate",
-		"ip": "corporate", "tax": "tax_advisory", },
-	"ca": {"compliance": "audit", "gst": "tax", "accounting": "advisory", },
-	"consulting": {"business": "management", "it": "technology", "hr": "technology", }, }
+SUBDOMAIN_MIGRATION={}
 
 
 class ToolService:
@@ -171,8 +161,8 @@ class ToolService:
 		# Add universal tools
 		tools.extend([ToolInfo(**t.model_dump()) for t in UNIVERSAL_TOOLS])
 		
-		# Add domain tools
-		domain_tools=DOMAIN_TOOLS.get(business.domain, [])
+		# Add domain tools, fallback to 'all' if domain not found
+		domain_tools=DOMAIN_TOOLS.get(business.domain, DOMAIN_TOOLS.get("all", []))
 		tools.extend([ToolInfo(**t.model_dump()) for t in domain_tools])
 		
 		# Migrate old subdomain IDs to new consolidated IDs

@@ -6,7 +6,7 @@ Thin wrappers over the unified Container for auth-specific dependencies.
 
 from typing import Optional
 
-from fastapi import Depends, HTTPException, status, Header
+from fastapi import Depends, HTTPException, status, Header, Request
 
 from container import get_container
 from shared_layer.logging import StructuredLogger
@@ -24,31 +24,65 @@ def get_auth_service():
 	return get_container().auth_service
 
 
-async def get_current_user(authorization: Optional[str] = Header(None, alias="Authorization"), ) -> dict:
+async def get_current_user(
+	authorization: Optional[str] = Header(None, alias="Authorization"),
+	request: "Request" = None,
+) -> dict:
 	"""
-	Extract and validate Bearer token from Authorization header.
-	Returns decoded JWT payload with user info.
+	Extract user identity from the request.
+
+	Resolution order (first match wins):
+	  1. API Gateway HTTP API JWT Authorizer claims
+	     (available in request.scope["aws.event"]["requestContext"]["authorizer"]["jwt"]["claims"])
+	  2. ALB / Mangum ASGI scope authorizer
+	  3. Standard Bearer token from Authorization header (local dev)
+
+	In production, API Gateway validates the JWT before it reaches Lambda,
+	so claims are pre-validated. In local dev, we fall back to reading
+	the Authorization header and decoding with our own JWTProvider.
 	"""
+	# ── Path 1: API Gateway JWT Authorizer (prod) ──────────────────────
+	if request is not None:
+		aws_event = request.scope.get("aws.event", {}) if hasattr(request, "scope") else {}
+		authorizer = (
+			aws_event.get("requestContext", {})
+			.get("authorizer", {})
+		)
+		# HTTP API JWT authorizer puts claims under "jwt.claims"
+		jwt_claims = authorizer.get("jwt", {}).get("claims", {})
+		if jwt_claims and jwt_claims.get("sub"):
+			return jwt_claims
+		# Lambda authorizer or ALB puts claims directly
+		if authorizer.get("sub"):
+			return authorizer
+
+	# ── Path 2: Bearer token from Authorization header (local dev) ────
 	if not authorization:
-		raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+		raise HTTPException(
+			status_code=status.HTTP_401_UNAUTHORIZED,
 			detail={"code": "MISSING_TOKEN", "message": "Authorization header is required"},
-			headers={"WWW-Authenticate": "Bearer"}, )
-	
-	parts=authorization.split()
-	if len(parts)!=2 or parts[0].lower()!="bearer":
-		raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+			headers={"WWW-Authenticate": "Bearer"},
+		)
+
+	parts = authorization.split()
+	if len(parts) != 2 or parts[0].lower() != "bearer":
+		raise HTTPException(
+			status_code=status.HTTP_401_UNAUTHORIZED,
 			detail={"code": "INVALID_TOKEN_FORMAT", "message": "Invalid authorization header format"},
-			headers={"WWW-Authenticate": "Bearer"}, )
-	
-	token=parts[1]
-	auth_service=get_auth_service()
-	payload=auth_service.validate_access_token(token)
-	
+			headers={"WWW-Authenticate": "Bearer"},
+		)
+
+	token = parts[1]
+	auth_service = get_auth_service()
+	payload = auth_service.validate_access_token(token)
+
 	if not payload:
-		raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+		raise HTTPException(
+			status_code=status.HTTP_401_UNAUTHORIZED,
 			detail={"code": "INVALID_TOKEN", "message": "Invalid or expired token"},
-			headers={"WWW-Authenticate": "Bearer"}, )
-	
+			headers={"WWW-Authenticate": "Bearer"},
+		)
+
 	return payload
 
 

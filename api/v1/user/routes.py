@@ -720,7 +720,7 @@ async def upload_document(file: UploadFile = File(...), project_id: Optional[str
 			{"document_id": result["document_id"], "user_id": current_user.get("sub"), "business_id": business_id,
 			 "filename": filename, "mime_type": file.content_type or "application/octet-stream",
 			 "storage_key": f"documents/{business_id}/{result['document_id']}.{filename.rsplit('.', 1)[-1] if '.' in filename else 'bin'}",
-			 "file_size": len(content), "vertical": current_user.get("vertical", "legal"), })
+			 "file_size": len(content), "vertical": current_user.get("vertical", "all"), })
 		
 		return {"success": True, "message": "Document uploaded successfully. Processing started.", "data": result}
 	

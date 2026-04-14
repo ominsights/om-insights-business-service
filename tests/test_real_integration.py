@@ -24,7 +24,7 @@ import os
 import pytest
 
 # Configure test environment
-os.environ['MONGODB_URI']='mongodb+srv://ominsights1:xIbYfjmt4lvQebmP@ominsightscluster1.x9cy7ib.mongodb.net/'
+os.environ['MONGODB_URI']=os.environ.get('MONGODB_URI', 'mongodb://localhost:27017')
 os.environ['MONGODB_DATABASE']='test_business_service'
 os.environ['BUSINESSES_COLLECTION']='test_businesses'
 os.environ['ENVIRONMENT']='test'

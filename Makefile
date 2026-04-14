@@ -81,20 +81,9 @@ verify: ## Verify app loads and count routes
 	@$(PYTHON) -c "from app import app; print(f'$(GREEN)[✓] App loaded — {len(app.routes)} routes$(RESET)')"
 
 # ── Build ─────────────────────────────────────────────────────────────
-build: clean ## Build service layer + Lambda handlers for CDK deploy
-	@echo "$(BLUE)[*] Building service layer$(RESET)"
-	@mkdir -p build/service_layer/python
-	@cp -r models services repositories adapters config build/service_layer/python/
-	@cp container.py exceptions.py build/service_layer/python/
-	@$(PIP) install -r requirements.txt -t build/service_layer/python/ --quiet
-	@$(PIP) install ../ominsights-shared -t build/service_layer/python/ --quiet
-	@echo "$(BLUE)[*] Building Lambda handlers$(RESET)"
-	@for handler_dir in src/api/*/; do \
-		handler_name=$$(basename $$handler_dir); \
-		echo "  Building $$handler_name..."; \
-		mkdir -p build/src/api/$$handler_name; \
-		cp $$handler_dir/main.py build/src/api/$$handler_name/; \
-	done
+build: clean ## Package the Mangum Lambda artifact for production deploys
+	@echo "$(BLUE)[*] Packaging Mangum Lambda artifact$(RESET)"
+	@./scripts/package_lambda.sh
 	@echo "$(GREEN)[✓] Build complete$(RESET)"
 
 # ── CDK ───────────────────────────────────────────────────────────────

@@ -1,0 +1,4 @@
+{
+  "ssm:account=119623945317:parameterName=/ominsights/prod/infra/vpc-id:region=ap-south-1": "vpc-08e405d5136d6daf1",
+  "ssm:account=119623945317:parameterName=/ominsights/prod/infra/api-gateway-id:region=ap-south-1": "eb7o5qf02e"
+}

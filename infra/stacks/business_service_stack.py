@@ -1,0 +1,133 @@
+from pathlib import Path
+
+from aws_cdk import (
+    ArnFormat,
+    Duration,
+    Fn,
+    Stack,
+    aws_apigatewayv2 as apigwv2,
+    aws_ec2 as ec2,
+    aws_iam as iam,
+    aws_lambda as _lambda,
+    aws_ssm as ssm,
+)
+from constructs import Construct
+
+
+class BusinessServiceStack(Stack):
+    def __init__(self, scope: Construct, construct_id: str, **kwargs):
+        super().__init__(scope, construct_id, **kwargs)
+
+        repo_root = Path(__file__).resolve().parents[2]
+        artifact_path = repo_root / "dist" / "business-service-lambda.zip"
+
+        if not artifact_path.exists():
+            raise FileNotFoundError(f"Missing Lambda artifact: {artifact_path}")
+
+        vpc_id = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/vpc-id")
+        private_subnet_ids = Fn.split(
+            ",",
+            ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/private-subnet-ids"),
+        )
+        api_id = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/api-gateway-id")
+        lambda_sg_id = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/lambda-sg-id")
+        input_queue_url = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/input-queue-url")
+        documents_bucket = ssm.StringParameter.value_for_string_parameter(
+            self, "/ominsights/prod/infra/documents-bucket-name"
+        )
+        alb_dns = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/alb-dns")
+        api_url = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/api-gateway-url")
+
+        vpc = ec2.Vpc.from_vpc_attributes(
+            self,
+            "Vpc",
+            vpc_id=vpc_id,
+            availability_zones=Fn.get_azs(),
+            private_subnet_ids=private_subnet_ids,
+        )
+        lambda_sg = ec2.SecurityGroup.from_security_group_id(self, "LambdaSecurityGroup", lambda_sg_id)
+
+        self.bs_lambda = _lambda.Function(
+            self,
+            "BusinessServiceFunction",
+            runtime=_lambda.Runtime.PYTHON_3_11,
+            architecture=_lambda.Architecture.ARM_64,
+            handler="handler.handler",
+            code=_lambda.Code.from_asset(str(artifact_path)),
+            memory_size=512,
+            timeout=Duration.seconds(30),
+            vpc=vpc,
+            vpc_subnets=ec2.SubnetSelection(subnets=vpc.private_subnets),
+            security_groups=[lambda_sg],
+            environment={
+                "ENVIRONMENT": "prod",
+                "MONGODB_DATABASE": "business-service",
+                "MONGODB_SECRET_NAME": "ominsights/prod/mongodb-uri",
+                "JWT_SECRET_NAME": "ominsights/prod/jwt-secret",
+                "JWT_ISSUER": api_url,
+                "FILE_STORAGE_TYPE": "s3",
+                "S3_BUCKET_NAME": documents_bucket,
+                "DOCUMENT_PROCESSING_INPUT_QUEUE_URL": input_queue_url,
+                "CONTEXT_ENGINE_URL": f"http://{alb_dns}",
+                "MCP_SERVER_URL": f"http://{alb_dns}",
+            },
+        )
+
+        self.bs_lambda.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=["secretsmanager:GetSecretValue"],
+                resources=["*"],
+            )
+        )
+        self.bs_lambda.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=["sqs:SendMessage"],
+                resources=["*"],
+            )
+        )
+        self.bs_lambda.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+                resources=["*"],
+            )
+        )
+
+        lambda_integration_uri = (
+            f"arn:aws:apigateway:{self.region}:lambda:path/2015-03-31/functions/"
+            f"{self.bs_lambda.function_arn}/invocations"
+        )
+        integration = apigwv2.CfnIntegration(
+            self,
+            "BusinessServiceIntegration",
+            api_id=api_id,
+            integration_type="AWS_PROXY",
+            integration_uri=lambda_integration_uri,
+            payload_format_version="2.0",
+        )
+
+        self.bs_lambda.add_permission(
+            "AllowHttpApiInvoke",
+            principal=iam.ServicePrincipal("apigateway.amazonaws.com"),
+            action="lambda:InvokeFunction",
+            source_arn=self.format_arn(
+                service="execute-api",
+                resource=api_id,
+                arn_format=ArnFormat.SLASH_RESOURCE_NAME,
+                resource_name="*/*/*",
+            ),
+        )
+
+        route_specs = {
+            "RootRoute": "ANY /",
+            "HealthRoute": "ANY /health",
+            "ApiProxyRoute": "ANY /v1/{proxy+}",
+            "WellKnownProxyRoute": "ANY /.well-known/{proxy+}",
+        }
+        for route_id, route_key in route_specs.items():
+            apigwv2.CfnRoute(
+                self,
+                route_id,
+                api_id=api_id,
+                route_key=route_key,
+                target=f"integrations/{integration.ref}",
+            )

@@ -15,6 +15,7 @@ import jwt
 
 from adapters.email_adapter import EmailAdapter
 from config.settings import Settings
+from security.jwt_provider import JWTProvider
 from models.auth import (RegisterUserRequest, LoginRequest, ChangePasswordRequest, UpdateProfileRequest, )
 from models.user import User, Session, OTPCode, UserRole, UserStatus
 from repositories.user_repository import UserRepository, SessionRepository, OTPRepository
@@ -44,8 +45,7 @@ class AuthService:
 		self._settings=settings
 		
 		# JWT settings
-		self._jwt_secret=settings.jwt_secret_key
-		self._jwt_algorithm="HS256"
+		self._jwt_provider=JWTProvider(settings)
 		self._access_token_expire=timedelta(hours=24)
 		self._refresh_token_expire=timedelta(days=7)
 	
@@ -161,9 +161,9 @@ class AuthService:
 		"""
 		try:
 			# Decode refresh token
-			payload=jwt.decode(refresh_token, self._jwt_secret, algorithms=[self._jwt_algorithm])
+			payload=self._jwt_provider.decode(refresh_token, expected_type="refresh")
 			
-			if payload.get("type")!="refresh":
+			if not payload:
 				raise ValueError("Invalid token type")
 			
 			# Verify session
@@ -368,16 +368,13 @@ class AuthService:
 		Validate access token and return payload.
 		"""
 		try:
-			payload=jwt.decode(token, self._jwt_secret, algorithms=[self._jwt_algorithm])
-			
-			if payload.get("type")!="access":
-				return None
-			
-			return payload
+			return self._jwt_provider.decode(token, expected_type="access")
 		
 		except jwt.ExpiredSignatureError:
 			return None
 		except jwt.InvalidTokenError:
+			return None
+		except ValueError:
 			return None
 	
 	# ═══════════════════════════════════════════════════════════════════════════
@@ -405,8 +402,6 @@ class AuthService:
 	
 	def _create_access_token(self, user: User) -> str:
 		"""Create JWT access token."""
-		now=datetime.now(timezone.utc)
-		
 		# Get subscription tier for tool access control
 		tier="free"
 		vertical="general"
@@ -417,20 +412,16 @@ class AuthService:
 			vertical=user.vertical
 		
 		payload={"sub": user.user_id, "email": user.email, "role": user.role.value, "business_id": user.business_id,
-				 # Tool access fields
-				 "tier": tier, "vertical": vertical, "type": "access", "iat": now,
-				 "exp": now + self._access_token_expire, }
-		return jwt.encode(payload, self._jwt_secret, algorithm=self._jwt_algorithm)
+					 "tier": tier, "vertical": vertical}
+		return self._jwt_provider.encode(payload, self._access_token_expire, token_type="access")
 	
 	def _create_refresh_token(self, user: User) -> Tuple[str, Session]:
 		"""Create refresh token and session."""
 		now=datetime.now(timezone.utc)
 		session_id=f"sess_{secrets.token_hex(16)}"
 		
-		payload={"sub": user.user_id, "session_id": session_id, "type": "refresh", "iat": now,
-				 "exp": now + self._refresh_token_expire, }
-		
-		refresh_token=jwt.encode(payload, self._jwt_secret, algorithm=self._jwt_algorithm)
+		payload={"sub": user.user_id, "session_id": session_id}
+		refresh_token=self._jwt_provider.encode(payload, self._refresh_token_expire, token_type="refresh")
 		
 		# Store session
 		session=Session(session_id=session_id, user_id=user.user_id, refresh_token_hash=self._hash_token(refresh_token),
@@ -441,29 +432,31 @@ class AuthService:
 	
 	async def _send_otp_email(self, email: str, user_name: str, purpose: str, user_id: Optional[str] = None, ) -> str:
 		"""Generate and send OTP via email."""
-		# Generate 6-digit OTP
 		otp=''.join([str(secrets.randbelow(10)) for _ in range(6)])
-		
-		# Hash for storage
 		otp_hash=bcrypt.hashpw(otp.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
 		
-		# Store OTP (use email as identifier)
-		otp_record=OTPCode(phone=email.lower(),  # Using phone field for email too
-						   otp_hash=otp_hash, purpose=purpose,
+		otp_record=OTPCode(phone=email.lower(), otp_hash=otp_hash, purpose=purpose,
 						   expires_at=datetime.now(timezone.utc) + timedelta(minutes=10), user_id=user_id, )
 		self._otp_repo.create(otp_record)
 		
-		# Send via email
 		await self._email_adapter.send_otp(email, otp, user_name)
 		
 		logger.info("Email OTP sent", email=email[:3] + "***", purpose=purpose)
 		
 		return otp
-	
+		
 	def _verify_otp_hash(self, otp: str, otp_hash: str) -> bool:
 		"""Verify OTP against hash."""
 		return bcrypt.checkpw(otp.encode('utf-8'), otp_hash.encode('utf-8'))
-	
+
+	def get_jwks(self) -> Dict[str, Any]:
+		"""Expose JWKS for API Gateway / external validators."""
+		return self._jwt_provider.get_jwks()
+
+	def get_openid_configuration(self) -> Dict[str, Any]:
+		"""Expose OIDC discovery metadata."""
+		return self._jwt_provider.get_openid_configuration()
+		
 	def _to_user_response(self, user: User) -> Dict[str, Any]:
 		"""Convert User to response dict."""
 		return {"user_id": user.user_id, "email": user.email, "name": user.name, "phone": user.phone,

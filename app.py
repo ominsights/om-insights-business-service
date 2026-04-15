@@ -43,10 +43,9 @@ set_default_handler(exception_handler)
 register_exception_handlers(app, handler=exception_handler)
 
 # ── Middleware (order matters: first added = last executed) ───────────
-# CORS origins: restrict in production, allow all in dev
-_cors_origins=([settings.frontend_url] if settings.is_production and hasattr(settings,
-																			 'frontend_url') and settings.frontend_url else [
-	"http://localhost:4200", "http://localhost:4201", "http://127.0.0.1:4200"])
+# CORS origins: restrict when FRONTEND_URL is set, otherwise allow all.
+# API Gateway + WAF provides the actual access control layer in production.
+_cors_origins=([settings.frontend_url] if settings.frontend_url else ["*"])
 
 app.add_middleware(CORSMiddleware, allow_origins=_cors_origins, allow_credentials=True,
 	allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"], allow_headers=["*"], expose_headers=["*"], )
@@ -60,6 +59,18 @@ if not settings.is_production:
 from api.v1.router import api_router
 
 app.include_router(api_router)
+
+
+@app.get("/.well-known/openid-configuration")
+async def openid_configuration():
+	from container import get_container
+	return get_container().auth_service.get_openid_configuration()
+
+
+@app.get("/.well-known/jwks.json")
+async def jwks():
+	from container import get_container
+	return get_container().auth_service.get_jwks()
 
 
 # ── Health / Root ─────────────────────────────────────────────────────

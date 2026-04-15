@@ -102,7 +102,9 @@ async def refresh_token(request: RefreshTokenRequest, service: AuthService = Dep
 @api_handler()
 async def verify_otp(request: VerifyUserOTPRequest, service: AuthService = Depends(get_auth_service), ):
 	"""Verify OTP (email or phone)."""
-	result=await service.verify_otp(phone=request.phone or "", otp=request.otp, email=request.email, )
+	if not request.email:
+		raise HTTPException(status_code=400, detail={"code": "EMAIL_REQUIRED", "message": "Email is required"})
+	result=await service.verify_otp(email=request.email, otp=request.otp)
 	
 	if not result["success"]:
 		error=result["error"]
@@ -114,12 +116,13 @@ async def verify_otp(request: VerifyUserOTPRequest, service: AuthService = Depen
 
 
 @router.post("/resend-otp", summary="Resend OTP",
-			 description="Request a new OTP via email or phone (rate limited to 3 per hour).", )
+				 description="Request a new OTP via email or phone (rate limited to 3 per hour).", )
 @api_handler()
 async def resend_otp(request: ResendOTPRequest, service: AuthService = Depends(get_auth_service), ):
 	"""Resend OTP to email or phone."""
-	result=await service.resend_otp(phone=request.phone or "", purpose=request.purpose, email=request.email,
-									channel=request.channel, )
+	if not request.email:
+		raise HTTPException(status_code=400, detail={"code": "EMAIL_REQUIRED", "message": "Email is required"})
+	result=await service.resend_otp(email=request.email)
 	
 	if not result["success"]:
 		error=result["error"]

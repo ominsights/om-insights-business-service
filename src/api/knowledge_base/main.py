@@ -9,6 +9,7 @@ from src.api._shared import (
     parse_body, get_query_params, get_path_param,
     ok, created, error_response,
 )
+from security.internal_service_auth import InternalServiceAuthError, require_internal_service_request
 
 
 @handle_errors
@@ -26,10 +27,15 @@ def handler(event, context, request_id=""):
     pp = event.get("pathParameters") or {}
     qp = get_query_params(event)
 
-    # ── Internal routes (no auth — service-to-service) ────────────
+    # ── Internal routes (service-to-service shared-key auth) ──────
 
     # POST /v1/business/{id}/knowledge-base/resolve
     if method == "POST" and "/knowledge-base/resolve" in path:
+        try:
+            require_internal_service_request(event.get("headers") or {}, settings=c.settings)
+        except InternalServiceAuthError:
+            return error_response(401, "UNAUTHORIZED", "Unauthorized", request_id)
+
         bid = pp.get("business_id", "")
         from models.kb_requests import KBResolveRequest
         req = KBResolveRequest(**body)
@@ -37,11 +43,18 @@ def handler(event, context, request_id=""):
             business_id=bid, domain=req.domain, subdomain=req.subdomain,
             project_id=req.project_id, document_id=req.document_id,
             active_tools=req.active_tools, token_budget=req.token_budget,
+            entry_ids=req.entry_ids, auto_apply_only=req.auto_apply_only,
+            entry_types=req.entry_types, max_entries=req.max_entries,
         )
         return ok({"success": True, "data": result}, request_id)
 
     # POST /v1/business/{id}/knowledge-base/track-usage
     if method == "POST" and "/knowledge-base/track-usage" in path:
+        try:
+            require_internal_service_request(event.get("headers") or {}, settings=c.settings)
+        except InternalServiceAuthError:
+            return error_response(401, "UNAUTHORIZED", "Unauthorized", request_id)
+
         kb.track_usage(body.get("entry_ids", []))
         return ok({"success": True}, request_id)
 

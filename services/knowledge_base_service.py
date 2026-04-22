@@ -305,7 +305,9 @@ class KnowledgeBaseService:
 	
 	def resolve_for_context(self, business_id: str, domain: Optional[str] = None, subdomain: Optional[str] = None,
 			project_id: Optional[str] = None, document_id: Optional[str] = None,
-			active_tools: Optional[List[str]] = None, token_budget: int = 2000, ) -> dict:
+			active_tools: Optional[List[str]] = None, token_budget: int = 2000,
+			entry_ids: Optional[List[str]] = None, auto_apply_only: bool = False,
+			entry_types: Optional[List[Any]] = None, max_entries: int = 8, ) -> dict:
 		"""
 		Resolve applicable KB entries for a given context.
 
@@ -316,8 +318,18 @@ class KnowledgeBaseService:
 		Returns:
 			Dict with entries, total_tokens, entries_available, entries_returned
 		"""
-		all_entries=self._repo.find_active_for_context(business_id=business_id, domain=domain, subdomain=subdomain,
-			project_id=project_id, document_id=document_id, active_tools=active_tools, )
+		clean_entry_ids=[str(entry_id).strip() for entry_id in (entry_ids or []) if str(entry_id).strip()]
+		clean_entry_types=[getattr(entry_type, "value", entry_type) for entry_type in (entry_types or [])]
+		entry_cap=max(1, min(int(max_entries or 8), 8))
+
+		if clean_entry_ids:
+			# Explicit user selections are the strongest signal. They are still
+			# tenant-scoped and active-only, but are not reduced to ambient types.
+			all_entries=self._repo.find_active_by_ids(business_id=business_id, entry_ids=clean_entry_ids)
+		else:
+			all_entries=self._repo.find_active_for_context(business_id=business_id, domain=domain,
+				subdomain=subdomain, project_id=project_id, document_id=document_id, active_tools=active_tools,
+				auto_apply_only=auto_apply_only, entry_types=clean_entry_types, )
 		
 		entries_available=len(all_entries)
 		
@@ -334,7 +346,7 @@ class KnowledgeBaseService:
 			if total_tokens + entry_tokens > token_budget:
 				break  # Budget exhausted
 			
-			if len(selected) >= 8:
+			if len(selected) >= entry_cap:
 				break  # Max entries cap
 			
 			# Build resolved entry with content
@@ -353,7 +365,7 @@ class KnowledgeBaseService:
 				{"entry_id": entry.get("entry_id"), "entry_type": entry.get("entry_type"), "title": entry.get("title"),
 					"content": content, "token_count": min(entry_tokens, max_per_entry),
 					"priority": entry.get("priority", 50), "scope": entry.get("scope"),
-					"scope_ref": entry.get("scope_ref"), })
+					"scope_ref": entry.get("scope_ref"), "auto_apply": entry.get("auto_apply", False), })
 			
 			total_tokens+=min(entry_tokens, max_per_entry)
 		
@@ -388,7 +400,8 @@ class KnowledgeBaseService:
 			response=httpx.post(url, json={
 				"document_text": document_text,
 				"document_title": document_title,
-			}, timeout=65.0)  # 65s > CE's 60s StyleExtractor timeout
+			}, headers=self._settings.context_engine_auth_headers,
+				timeout=65.0)  # 65s > CE's 60s StyleExtractor timeout
 			
 			if response.status_code == 200:
 				data=response.json()
@@ -438,14 +451,14 @@ class KnowledgeBaseService:
 			import httpx
 			url=f"{self._settings.context_engine_url}/v1/context-engine/cache/{business_id}"
 			with httpx.Client(timeout=2.0) as client:
-				resp=client.delete(url)
-				if resp.status_code==200:
-					logger.info("Context cache invalidated (KB update)", component="KnowledgeBaseService",
-								operation="invalidate_context_cache", business_id=business_id)
-				else:
-					logger.warning("Context cache invalidation returned non-200", component="KnowledgeBaseService",
-								   operation="invalidate_context_cache", business_id=business_id,
-								   status_code=resp.status_code)
+				resp=client.delete(url, headers=self._settings.context_engine_auth_headers)
+			if resp.status_code==200:
+				logger.info("Context cache invalidated (KB update)", component="KnowledgeBaseService",
+							operation="invalidate_context_cache", business_id=business_id)
+			else:
+				logger.warning("Context cache invalidation returned non-200", component="KnowledgeBaseService",
+							   operation="invalidate_context_cache", business_id=business_id,
+							   status_code=resp.status_code)
 		except Exception as e:
 			logger.warning("Context cache invalidation failed (non-fatal)", component="KnowledgeBaseService",
 						   operation="invalidate_context_cache", business_id=business_id, error=str(e))

@@ -14,10 +14,11 @@ Two access patterns:
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 
 from models.kb_requests import (CreateKBEntryRequest, UpdateKBEntryRequest, KBResolveRequest, KBTrackUsageRequest, StyleExtractionRequest, )
 from services.knowledge_base_service import KnowledgeBaseService
+from security.internal_service_auth import INTERNAL_SERVICE_KEY_HEADER, InternalServiceAuthError, require_internal_service_request
 from shared_layer.exceptions import api_handler
 from shared_layer.logging import StructuredLogger
 
@@ -34,6 +35,17 @@ def get_current_user():
 	"""Forward import to avoid circular deps."""
 	from api.v1.auth.dependencies import get_current_user as _get_current_user
 	return _get_current_user
+
+
+async def verify_internal_service_key(
+	x_internal_service_key: str = Header(default="", alias=INTERNAL_SERVICE_KEY_HEADER),
+) -> None:
+	"""Protect CE -> Business Service internal KB routes."""
+	try:
+		require_internal_service_request({INTERNAL_SERVICE_KEY_HEADER: x_internal_service_key})
+	except InternalServiceAuthError:
+		raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+							detail={"code": "UNAUTHORIZED", "message": "Unauthorized"})
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -225,7 +237,8 @@ async def toggle_kb_entry(entry_id: str, current_user: dict = Depends(get_curren
 # INTERNAL RESOLVE ROUTE (service-to-service, called by Context Engine)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-internal_kb_router=APIRouter(prefix="/business", tags=["knowledge-base-internal"])
+internal_kb_router=APIRouter(prefix="/business", tags=["knowledge-base-internal"],
+							 dependencies=[Depends(verify_internal_service_key)])
 
 
 @internal_kb_router.post("/{business_id}/knowledge-base/resolve", summary="Resolve KB entries for context",
@@ -241,7 +254,8 @@ async def resolve_kb_entries(business_id: str, request: KBResolveRequest,
 	"""
 	result=service.resolve_for_context(business_id=business_id, domain=request.domain, subdomain=request.subdomain,
 		project_id=request.project_id, document_id=request.document_id, active_tools=request.active_tools,
-		token_budget=request.token_budget, )
+		token_budget=request.token_budget, entry_ids=request.entry_ids, auto_apply_only=request.auto_apply_only,
+		entry_types=request.entry_types, max_entries=request.max_entries, )
 	
 	return {"success": True, "data": result}
 

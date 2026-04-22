@@ -155,6 +155,25 @@ class KBResolveRequest(BaseModel):
 	document_id: Optional[str]=Field(None, description="Current document ID")
 	active_tools: List[str]=Field(default_factory=list, description="Currently active tool slugs")
 	token_budget: int=Field(default=2000, ge=100, le=4000, description="Max tokens for KB context")
+	entry_ids: List[str]=Field(default_factory=list,
+		description="Explicit KB entries selected by the user; bypasses ambient auto-apply filtering")
+	auto_apply_only: bool=Field(default=False,
+		description="When true, only resolve entries configured as auto-apply")
+	entry_types: List[KBEntryType]=Field(default_factory=list,
+		description="Optional entry type allow-list for conservative backend auto-selection")
+	max_entries: int=Field(default=8, ge=1, le=8, description="Maximum resolved entries to return")
+
+	@field_validator("entry_ids")
+	@classmethod
+	def validate_entry_ids(cls, v: List[str]) -> List[str]:
+		seen=set()
+		clean=[]
+		for entry_id in v[:20]:
+			normalized=str(entry_id).strip()
+			if normalized and normalized not in seen:
+				seen.add(normalized)
+				clean.append(normalized)
+		return clean
 
 
 class KBResolveResponse(BaseModel):

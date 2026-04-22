@@ -56,6 +56,10 @@ class KnowledgeBaseRepository:
 			# Type-filtered listing
 			self._collection.create_index(
 				[("business_id", ASCENDING), ("entry_type", ASCENDING), ("status", ASCENDING)], name="idx_by_type", )
+			# Detector-triggered ambient resolution
+			self._collection.create_index(
+				[("business_id", ASCENDING), ("auto_apply", ASCENDING), ("entry_type", ASCENDING), ("status", ASCENDING)],
+				name="idx_auto_apply_type", )
 			# Scope-specific lookup
 			self._collection.create_index([("business_id", ASCENDING), ("scope", ASCENDING), ("scope_ref", ASCENDING)],
 				name="idx_by_scope", )
@@ -79,6 +83,21 @@ class KnowledgeBaseRepository:
 	def find_by_id(self, entry_id: str, business_id: str) -> Optional[Dict[str, Any]]:
 		"""Find a KB entry by entry_id with ownership check."""
 		return self._collection.find_one({"entry_id": entry_id, "business_id": business_id, })
+
+	def find_active_by_ids(self, business_id: str, entry_ids: List[str]) -> List[Dict[str, Any]]:
+		"""Find active KB entries by explicit user-selected ids."""
+		if not entry_ids:
+			return []
+		clean_ids=list(dict.fromkeys([str(entry_id).strip() for entry_id in entry_ids if str(entry_id).strip()]))[:20]
+		if not clean_ids:
+			return []
+		cursor=self._collection.find({
+			"business_id": business_id,
+			"status": "active",
+			"entry_id": {"$in": clean_ids},
+		})
+		by_id={doc.get("entry_id"): doc for doc in cursor}
+		return [by_id[entry_id] for entry_id in clean_ids if entry_id in by_id]
 	
 	def find_by_business(self, business_id: str, entry_type: Optional[str] = None, scope: Optional[str] = None,
 			is_active: Optional[bool] = None, tags: Optional[List[str]] = None, search: Optional[str] = None,
@@ -125,7 +144,8 @@ class KnowledgeBaseRepository:
 	
 	def find_active_for_context(self, business_id: str, domain: Optional[str] = None, subdomain: Optional[str] = None,
 			project_id: Optional[str] = None, document_id: Optional[str] = None,
-			active_tools: Optional[List[str]] = None, ) -> List[Dict[str, Any]]:
+			active_tools: Optional[List[str]] = None, auto_apply_only: bool = False,
+			entry_types: Optional[List[str]] = None, ) -> List[Dict[str, Any]]:
 		"""
 		Resolution query — find active KB entries matching the current context.
 
@@ -155,6 +175,11 @@ class KnowledgeBaseRepository:
 			scope_conditions.append({"scope": "document_context", "scope_ref": document_id})
 		
 		query: Dict[str, Any]={"business_id": business_id, "status": "active", "$or": scope_conditions, }
+
+		if auto_apply_only:
+			query["auto_apply"]=True
+		if entry_types:
+			query["entry_type"]={"$in": entry_types}
 		
 		# Tool filter: include entries with empty applicable_tools OR matching tools
 		if active_tools:

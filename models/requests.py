@@ -240,7 +240,7 @@ class ToolConfigRequest(BaseModel):
 		json_schema_extra={"example": {"enable_tools": ["custom_loyalty_program"], "disable_tools": ["wifi_info"]}})
 	
 	enable_tools: List[str]=Field(default_factory=list,
-								  description="Tools to enable (adds to custom_tools if not standard)")
+								  description="Tools to enable. Non-standard tools require custom-tool authoring to be enabled.")
 	disable_tools: List[str]=Field(default_factory=list, description="Tools to disable (adds to disabled_tools)")
 
 

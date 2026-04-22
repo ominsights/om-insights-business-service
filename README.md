@@ -360,7 +360,7 @@ ACCESS_TOKEN_EXPIRE_MINUTES=1440
 REFRESH_TOKEN_EXPIRE_DAYS=7
 
 # OpenAI (Enrichment)
-OPENAI_API_KEY=sk-xxx
+OPENAI_API_KEY=<openai-api-key>
 OPENAI_MODEL=gpt-4o-mini
 
 # File Storage

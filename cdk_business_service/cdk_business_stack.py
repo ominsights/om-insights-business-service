@@ -29,6 +29,18 @@ class CdkBusinessStack(OmApiStack):
             "MONGODB_URI": os.environ.get("MONGODB_URI", ""),
             "MONGODB_DATABASE": "business-service",
             "JWT_SECRET_KEY": os.environ.get("JWT_SECRET_KEY", ""),
+            "CUSTOM_TOOL_AUTHORING_ENABLED": os.environ.get(
+                "CUSTOM_TOOL_AUTHORING_ENABLED",
+                "true" if env in {"local", "dev", "development"} else "false",
+            ),
+            "CONTEXT_ENGINE_API_KEY": os.environ.get(
+                "CONTEXT_ENGINE_API_KEY",
+                os.environ.get("CE_API_KEY", ""),
+            ),
+            "INTERNAL_SERVICE_API_KEY": os.environ.get(
+                "INTERNAL_SERVICE_API_KEY",
+                "",
+            ),
         }
 
         # ── Health Check (lightweight) ────────────────────────────────

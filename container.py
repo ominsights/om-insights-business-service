@@ -174,7 +174,8 @@ class Container:
 	def tool_service(self):
 		if self._tool_service is None:
 			from services.tool_service import ToolService
-			self._tool_service=ToolService(self.business_repo)
+			self._tool_service=ToolService(self.business_repo,
+				custom_tool_authoring_enabled=self.settings.is_custom_tool_authoring_enabled)
 		return self._tool_service
 	
 	@property

@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from api.dependencies import (get_registration_service, get_profile_service, get_tool_service, get_tool_request_service,
 							  get_document_service, get_project_service, get_custom_tool_service, )
 from api.v1.auth.dependencies import get_current_user, get_auth_container
+from config.settings import get_settings
 from exceptions import BusinessNotFoundException, BusinessAlreadyExistsException
 from models.requests import (RegisterBusinessRequest, UpdateBusinessRequest, ToolConfigRequest, CreateCustomToolRequest,
 							 UpdateCustomToolRequest, )
@@ -30,6 +31,18 @@ from shared_layer.logging import StructuredLogger
 logger=StructuredLogger.get_logger("business-service")
 
 router=APIRouter(prefix="/businesses", tags=["user-business"])
+
+
+def _ensure_custom_tool_authoring_enabled(operation: str, current_user: dict) -> None:
+	"""Reject beta custom-tool mutations unless the deployment explicitly enables them."""
+	if get_settings().is_custom_tool_authoring_enabled:
+		return
+
+	logger.info("Custom tool mutation rejected because authoring is disabled", component="UserRoutes",
+				operation=operation, user_id=current_user.get("sub"), business_id=current_user.get("business_id"))
+	raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+						detail={"code": "CUSTOM_TOOL_AUTHORING_DISABLED",
+								"message": "Custom tool authoring is paused for beta while the tool boundary is hardened."})
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -410,6 +423,8 @@ async def create_custom_tool(request: CreateCustomToolRequest, current_user: dic
 		raise HTTPException(status_code=404,
 							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
+	_ensure_custom_tool_authoring_enabled("create_custom_tool", current_user)
+
 	# Get business domain for vertical scoping
 	business=profile_service.get_profile(business_id)
 	vertical=getattr(business, 'domain', 'all') if business else 'all'
@@ -470,6 +485,8 @@ async def update_custom_tool(tool_id: str, request: UpdateCustomToolRequest,
 		raise HTTPException(status_code=404,
 							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
+	_ensure_custom_tool_authoring_enabled("update_custom_tool", current_user)
+
 	# Only send non-None fields
 	update_data=request.model_dump(exclude_none=True)
 	
@@ -499,6 +516,8 @@ async def delete_custom_tool(tool_id: str, current_user: dict = Depends(get_curr
 		raise HTTPException(status_code=404,
 							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
+	_ensure_custom_tool_authoring_enabled("delete_custom_tool", current_user)
+
 	deleted=service.delete_tool(tool_id, business_id)
 	
 	if not deleted:
@@ -521,6 +540,8 @@ async def toggle_custom_tool(tool_id: str, current_user: dict = Depends(get_curr
 	if not business_id:
 		raise HTTPException(status_code=404,
 							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+
+	_ensure_custom_tool_authoring_enabled("toggle_custom_tool", current_user)
 	
 	result=service.toggle_tool(tool_id, business_id)
 	

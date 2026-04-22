@@ -150,7 +150,7 @@ def get_query_params(event: dict) -> dict:
 _CORS_HEADERS = {
     "Content-Type": "application/json",
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Headers": "Content-Type,Authorization,X-Correlation-Id",
+    "Access-Control-Allow-Headers": "Content-Type,Authorization,X-Correlation-Id,X-Internal-Service-Key",
     "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
 }
 
@@ -215,6 +215,11 @@ def handle_errors(func):
         except NoBusinessError:
             return error_response(404, "NO_BUSINESS", "You need to register a business first", request_id)
 
+        except _ominsights_exception_types() as e:
+            status_code, code, message = _ominsights_error_response_parts(e)
+            logger.warning("Domain error", request_id=request_id, error_code=code, error=str(e))
+            return error_response(status_code, code, message, request_id)
+
         except ValueError as e:
             logger.warning("Validation error", request_id=request_id, error=str(e))
             return error_response(400, "VALIDATION_ERROR", str(e), request_id)
@@ -226,6 +231,27 @@ def handle_errors(func):
             return error_response(500, "INTERNAL_ERROR", "An unexpected error occurred", request_id)
 
     return wrapper
+
+
+def _ominsights_exception_types():
+    """Import lazily so grouped Lambdas can start even if shared-layer shape changes."""
+    try:
+        from shared_layer.exceptions import OmInsightsException
+        return (OmInsightsException,)
+    except Exception:
+        return ()
+
+
+def _ominsights_error_response_parts(exc: Exception) -> tuple[int, str, str]:
+    try:
+        from shared_layer.exceptions import ErrorCodeRegistry
+        status_code = ErrorCodeRegistry.get_http_status(exc)
+        code = ErrorCodeRegistry.get_code(exc)
+    except Exception:
+        status_code = 400
+        code = "DOMAIN_ERROR"
+    message = getattr(exc, "message", str(exc))
+    return status_code, code, message
 
 
 # ── Service Result Helper ─────────────────────────────────────────────

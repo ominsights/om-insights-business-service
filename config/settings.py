@@ -7,7 +7,7 @@ Loads configuration from environment variables with sensible defaults.
 import json
 import os
 from functools import lru_cache
-from typing import Optional
+from typing import Dict, Optional
 
 import boto3
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -83,6 +83,7 @@ class Settings(BaseSettings):
 	max_file_size_mb: int=10
 	max_files_per_business: int=5
 	max_custom_tools_per_business: int=5
+	custom_tool_authoring_enabled: Optional[bool]=None
 	
 	# File Storage
 	# Storage: "s3" (default for prod/dev) or "local" (only for ENVIRONMENT=local).
@@ -93,6 +94,10 @@ class Settings(BaseSettings):
 	
 	# Context Engine (for cache invalidation on document changes)
 	context_engine_url: str="http://localhost:8000"
+	context_engine_api_key: Optional[str]=None
+	context_engine_api_key_secret_name: Optional[str]=None
+	internal_service_api_key: Optional[str]=None
+	internal_service_api_key_secret_name: Optional[str]=None
 	
 	# MCP Server (for cache invalidation on tool changes)
 	mcp_server_url: str="http://localhost:8001"
@@ -101,6 +106,26 @@ class Settings(BaseSettings):
 	def is_production(self) -> bool:
 		"""Check if running in production environment."""
 		return self.environment.lower() in {"prod", "production"}
+
+	@property
+	def is_custom_tool_authoring_enabled(self) -> bool:
+		"""
+		Whether users may create or mutate custom tools.
+
+		Staging/prod default to disabled for P0A beta to avoid writing user-created
+		tool data into the direct BS -> mcp-server.tools path before the MCP
+		control-plane contract exists. Local/dev stays enabled unless overridden.
+		"""
+		if self.custom_tool_authoring_enabled is not None:
+			return self.custom_tool_authoring_enabled
+		return self.environment.lower() in {"local", "dev", "development"}
+
+	@property
+	def context_engine_auth_headers(self) -> Dict[str, str]:
+		"""Headers for Business Service -> Context Engine calls."""
+		if not self.context_engine_api_key:
+			return {}
+		return {"X-API-Key": self.context_engine_api_key}
 
 
 @lru_cache
@@ -113,6 +138,12 @@ def get_settings() -> Settings:
 	settings=Settings()
 	settings.mongodb_uri=settings.mongodb_uri or _resolve_secret_env_value(settings.mongodb_secret_name)
 	settings.jwt_secret_key=settings.jwt_secret_key or _resolve_secret_env_value(settings.jwt_secret_name)
+	settings.context_engine_api_key=(settings.context_engine_api_key
+		or _resolve_secret_env_value(settings.context_engine_api_key_secret_name)
+		or os.getenv("CE_API_KEY"))
+	settings.internal_service_api_key=(settings.internal_service_api_key
+		or _resolve_secret_env_value(settings.internal_service_api_key_secret_name)
+		or os.getenv("INTERNAL_SERVICE_API_KEY"))
 	return settings
 
 

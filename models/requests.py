@@ -316,8 +316,10 @@ class CreateCustomToolRequest(BaseModel):
 								  description="Expected output format: auto, structured_report, bullet_points, table, narrative")
 	success_criteria: str=Field(default="", max_length=200,
 								description="What a successful execution looks like")
+	use_document_context: bool=Field(default=True,
+									 description="Whether this tool should receive query-ranked uploaded document context when it runs")
 	prompt_template: Optional[str]=Field(None, min_length=50,
-										 description="The LLM prompt template. Use {query} and {document_text} placeholders. Auto-assembled from user_instruction if not provided.")
+										 description="The LLM prompt template. Use {query}, {evidence_chunks}, and {document_text} placeholders. Auto-assembled from user_instruction if not provided.")
 	system_prompt: str=Field(default="", description="System prompt for LLM persona/expertise")
 	model: str=Field(default="gpt-4.1-mini", description="LLM model to use")
 	temperature: float=Field(default=0.3, ge=0.0, le=1.0, description="LLM temperature (0.0 = focused, 1.0 = creative)")
@@ -368,6 +370,7 @@ class UpdateCustomToolRequest(BaseModel):
 	similar_tools_note: Optional[str]=Field(None, max_length=300)
 	output_format_hint: Optional[str]=None
 	success_criteria: Optional[str]=Field(None, max_length=200)
+	use_document_context: Optional[bool]=None
 	prompt_template: Optional[str]=Field(None, min_length=50)
 	system_prompt: Optional[str]=None
 	model: Optional[str]=None

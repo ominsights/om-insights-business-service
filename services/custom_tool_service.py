@@ -49,14 +49,44 @@ class CustomToolService:
 		return slug[:60]
 	
 	@staticmethod
-	def _assemble_prompt_template(user_instruction: str, system_prompt: str = "") -> str:
+	def _assemble_prompt_template(user_instruction: str, system_prompt: str = "",
+								  use_document_context: bool = True) -> str:
 		"""Assemble full prompt template from user's plain-language instruction."""
 		parts=[]
 		if system_prompt:
 			parts.append(system_prompt)
 		parts.append(user_instruction)
-		parts.append("\nUser query: {query}\n\nDocument content:\n{document_text}")
+		if use_document_context:
+			parts.append(
+				"\nUser query: {query}\n\n"
+				"Query-ranked excerpts, if available:\n{evidence_chunks:}\n\n"
+				"Document content, if available:\n{document_text:}"
+			)
+		else:
+			parts.append("\nUser query: {query}")
 		return "\n\n".join(parts)
+
+	@staticmethod
+	def _artifact_context_fields(use_document_context: bool) -> dict:
+		"""Return MCP artifact-contract fields for document-aware custom tools."""
+		if not use_document_context:
+			return {"requires": [], "input_contract": {}, "timeout_class": "standard", "side_effect": "read"}
+		return {
+			"requires": ["evidence_chunks"],
+			"input_contract": {
+				"accepted_context": {
+					"evidence_chunks": {
+						"target_arg": "evidence_chunks",
+						"max_tokens": 4000,
+						"max_items": 8,
+						"prefer": "top_ranked",
+						"required": False,
+					}
+				}
+			},
+			"timeout_class": "slow",
+			"side_effect": "read",
+		}
 	
 	@staticmethod
 	def _build_tool_doc(business_id: str, user_id: str, vertical: str, slug: str, data: dict, ) -> dict:
@@ -66,24 +96,28 @@ class CustomToolService:
 		
 		# Determine prompt_template: use provided one, or assemble from user_instruction
 		prompt_template=data.get("prompt_template")
+		use_document_context=bool(data.get("use_document_context", True))
 		if not prompt_template and data.get("user_instruction"):
 			prompt_template=CustomToolService._assemble_prompt_template(
-				data["user_instruction"], data.get("system_prompt", ""))
+				data["user_instruction"], data.get("system_prompt", ""), use_document_context)
 		
-		return {"_id": f"custom_{business_id}_{slug}", "name": data["name"], "slug": f"custom_{slug}",
+		context_fields=CustomToolService._artifact_context_fields(use_document_context)
+		tool_id=f"custom_{business_id}_{slug}"
+		return {"_id": tool_id, "name": data["name"], "slug": tool_id,
 			"description": data["description"], "short_description": data["short_description"], "version": "1.0.0",
 			"vertical": vertical, "category": data["category"], "tier": "free", "tags": data.get("tags", [])[:10],
 			"usage_examples": data.get("usage_examples", [])[:5], "selection_hint": data.get("selection_hint", ""),
 			"similar_tools_note": data.get("similar_tools_note", ""),
 			"output_format_hint": data.get("output_format_hint", "auto"),
 			"success_criteria": data.get("success_criteria", ""),
-			"user_instruction": data.get("user_instruction", ""),
+			"user_instruction": data.get("user_instruction", ""), "use_document_context": use_document_context,
 			"icon": icon, "display_order": 100, "is_featured": False,
 			"input_schema": {"type": "object",
 				"properties": {"query": {"type": "string", "description": "Your question or request", },
 					"document_id": {"type": "string",
 						"description": "Optional document ID to scope analysis to a specific document", }, },
 				"required": ["query"], },
+			**context_fields,
 			"implementation": {"type": "template", "handler": None, "prompt_template": prompt_template,
 				"model": data.get("model", "gpt-4.1-mini"),
 				"max_tokens": max(500, min(data.get("max_tokens", 4000), 8000)),
@@ -104,6 +138,7 @@ class CustomToolService:
 			"usage_examples": doc.get("usage_examples", []), "selection_hint": doc.get("selection_hint", ""),
 			"similar_tools_note": doc.get("similar_tools_note", ""),
 			"user_instruction": doc.get("user_instruction", ""),
+			"use_document_context": doc.get("use_document_context", bool(doc.get("requires"))),
 			"output_format_hint": doc.get("output_format_hint", "auto"),
 			"success_criteria": doc.get("success_criteria", ""),
 			"icon": doc.get("icon", "tool"), "display_order": doc.get("display_order", 100),
@@ -180,7 +215,7 @@ class CustomToolService:
 		
 		for field in ["name", "description", "short_description", "category", "tags", "icon", "usage_examples",
 					  "selection_hint", "similar_tools_note", "output_format_hint", "success_criteria",
-					  "user_instruction"]:
+					  "user_instruction", "use_document_context"]:
 			if field in data and data[field] is not None:
 				update_fields[field]=data[field]
 		
@@ -190,13 +225,19 @@ class CustomToolService:
 			update_fields["usage_examples"]=update_fields["usage_examples"][:5]
 		
 		# AI Configuration fields (dot-notation for nested update)
+		use_document_context=bool(data.get("use_document_context", existing.get("use_document_context",
+																				 bool(existing.get("requires")))))
+		if "use_document_context" in data:
+			update_fields.update(self._artifact_context_fields(use_document_context))
+
 		if "prompt_template" in data and data["prompt_template"]:
 			update_fields["implementation.prompt_template"]=data["prompt_template"]
-		elif "user_instruction" in data and data["user_instruction"]:
+		elif ("user_instruction" in data and data["user_instruction"]) or "use_document_context" in data or "system_prompt" in data:
 			# Re-assemble prompt_template from updated user_instruction
+			user_instruction=data.get("user_instruction") or existing.get("user_instruction", "")
 			system_prompt=data.get("system_prompt") or existing.get("implementation", {}).get("system_prompt", "")
 			update_fields["implementation.prompt_template"]=self._assemble_prompt_template(
-				data["user_instruction"], system_prompt)
+				user_instruction, system_prompt, use_document_context)
 		if "system_prompt" in data and data["system_prompt"] is not None:
 			update_fields["implementation.system_prompt"]=data["system_prompt"]
 		if "model" in data and data["model"]:

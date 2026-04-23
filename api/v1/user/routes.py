@@ -651,7 +651,14 @@ async def get_tool_details(tool_slug: str, current_user: dict = Depends(get_curr
 	# Query tool from mcp-server database
 	container=get_container()
 	mcp_db=container.mongodb.client["mcp-server"]
-	tool=mcp_db["tools"].find_one({"slug": tool_slug, "enabled": True})
+	tool=mcp_db["tools"].find_one({
+		"slug": tool_slug,
+		"enabled": True,
+		"$or": [
+			{"business_id": {"$exists": False}},
+			{"business_id": business_id},
+		],
+	})
 	
 	if not tool:
 		raise HTTPException(status_code=404,
@@ -664,6 +671,10 @@ async def get_tool_details(tool_slug: str, current_user: dict = Depends(get_curr
 					 "icon": tool.get("icon", "tool"), "is_featured": tool.get("is_featured", False), "available": True,
 					 "tags": tool.get("tags", []), "input_schema": tool.get("input_schema", {}),
 					 "output_schema": tool.get("output_schema", {}),
+					 "source": "custom" if tool.get("created_by")!="system" else "system",
+					 "use_document_context": tool.get("use_document_context", bool(tool.get("requires"))),
+					 "input_contract": tool.get("input_contract", {}),
+					 "requires": tool.get("requires", []),
 					 "analytics": {"total_executions": tool.get("analytics", {}).get("total_executions", 0),
 								   "success_rate": tool.get("analytics", {}).get("success_rate", 0),
 								   "avg_latency_ms": tool.get("analytics", {}).get("avg_latency_ms", 0), }}}

@@ -59,10 +59,10 @@ async def execute_query(
 	ce_body = request.model_dump(exclude_none=True)
 	ce_body["business_id"] = business_id
 	ce_body["user_id"] = current_user.get("id") or current_user.get("sub")
-	ce_body["request_id"] = f"proxy_{business_id}_{request.session_id or 'nosess'}"
+	ce_body["request_id"] = request.request_id or f"proxy_{business_id}_{request.session_id or 'nosess'}"
 
 	try:
-		async with httpx.AsyncClient(timeout=55.0) as client:
+		async with httpx.AsyncClient(timeout=settings.context_engine_query_timeout_seconds) as client:
 			resp = await client.post(ce_url, json=ce_body, headers=settings.context_engine_auth_headers)
 			if resp.status_code == 200:
 				return resp.json()
@@ -98,7 +98,7 @@ async def get_session_summary(
 	ce_url = f"{settings.context_engine_url}/v1/context-engine/session/{session_id}/summary"
 
 	try:
-		async with httpx.AsyncClient(timeout=10.0) as client:
+		async with httpx.AsyncClient(timeout=settings.context_engine_session_summary_timeout_seconds) as client:
 			resp = await client.get(
 				ce_url,
 				params={"business_id": business_id},

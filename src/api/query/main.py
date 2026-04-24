@@ -39,7 +39,7 @@ def handler(event, context, request_id=""):
 		import httpx
 		ce_url = f"{settings.context_engine_url}/v1/context-engine/session/{session_id}/summary"
 		try:
-			with httpx.Client(timeout=10.0) as client:
+			with httpx.Client(timeout=settings.context_engine_session_summary_timeout_seconds) as client:
 				resp = client.get(ce_url, params={"business_id": bid}, headers=settings.context_engine_auth_headers)
 				return ok(resp.json(), request_id) if resp.status_code == 200 else error_response(
 					resp.status_code, "CE_ERROR", resp.text[:500], request_id)
@@ -63,7 +63,7 @@ def handler(event, context, request_id=""):
 	ce_url = f"{settings.context_engine_url}/v1/context-engine"
 
 	try:
-		with httpx.Client(timeout=55.0) as client:
+		with httpx.Client(timeout=settings.context_engine_query_timeout_seconds) as client:
 			resp = client.post(ce_url, json=body, headers=settings.context_engine_auth_headers)
 			return ok(resp.json(), request_id) if resp.status_code == 200 else error_response(
 				resp.status_code, "CE_ERROR", resp.text[:500], request_id)

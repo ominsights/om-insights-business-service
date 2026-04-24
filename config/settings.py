@@ -98,6 +98,11 @@ class Settings(BaseSettings):
 	context_engine_api_key_secret_name: Optional[str]=None
 	internal_service_api_key: Optional[str]=None
 	internal_service_api_key_secret_name: Optional[str]=None
+	# Browser AI queries go through the Business Service REST/Lambda proxy because
+	# the direct CE HTTP API path is capped at 30s. Keep this below the Lambda
+	# timeout and above the CE internal phase budgets.
+	context_engine_query_timeout_seconds: float=55.0
+	context_engine_session_summary_timeout_seconds: float=10.0
 	
 	# MCP Server (for cache invalidation on tool changes)
 	mcp_server_url: str="http://localhost:8001"

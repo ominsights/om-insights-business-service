@@ -12,7 +12,7 @@ Sessions are stored in Context Engine (Redis/MongoDB) but accessed via Business 
 """
 
 from datetime import datetime, timezone
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -37,6 +37,17 @@ class ChatMessage(BaseModel):
 	content: str
 	timestamp: datetime
 	tool_used: Optional[str]=None
+	tools_used: List[str]=Field(default_factory=list)
+	selected_tools: List[str]=Field(default_factory=list)
+	sources: List[Dict[str, Any]]=Field(default_factory=list)
+	token_usage: Optional[Dict[str, Any]]=None
+	response_mode: Optional[str]=None
+	structured_data: Optional[Dict[str, Any]]=None
+	context_strategy: Optional[Dict[str, Any]]=None
+	cache: Optional[Dict[str, Any]]=None
+	execution_warnings: List[Dict[str, Any]]=Field(default_factory=list)
+	request_id: Optional[str]=None
+	trace_id: Optional[str]=None
 	isLoading: Optional[bool]=None  # UI state - not persisted
 
 
@@ -174,7 +185,19 @@ async def get_session(session_id: str, current_user: dict = Depends(get_current_
 		raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Session not found"})
 	
 	messages=[ChatMessage(id=msg.get("id", ""), role=msg.get("role", "user"), content=msg.get("content", ""),
-						  timestamp=msg.get("timestamp", datetime.now(timezone.utc)), tool_used=msg.get("tool_used"))
+						  timestamp=msg.get("timestamp", datetime.now(timezone.utc)),
+						  tool_used=msg.get("tool_used"),
+						  tools_used=msg.get("tools_used", []),
+						  selected_tools=msg.get("selected_tools", []),
+						  sources=msg.get("sources", []),
+						  token_usage=msg.get("token_usage"),
+						  response_mode=msg.get("response_mode"),
+						  structured_data=msg.get("structured_data"),
+						  context_strategy=msg.get("context_strategy"),
+						  cache=msg.get("cache"),
+						  execution_warnings=msg.get("execution_warnings", []),
+						  request_id=msg.get("request_id"),
+						  trace_id=msg.get("trace_id"))
 			  for msg in doc.get("messages", [])]
 	
 	return SessionResponse(success=True,
@@ -241,7 +264,24 @@ async def update_session(session_id: str, request: SaveSessionRequest,
 	
 	# Filter out loading messages - they shouldn't be persisted
 	messages_data=[
-		{"id": msg.id, "role": msg.role, "content": msg.content, "timestamp": msg.timestamp, "tool_used": msg.tool_used}
+		{
+			"id": msg.id,
+			"role": msg.role,
+			"content": msg.content,
+			"timestamp": msg.timestamp,
+			"tool_used": msg.tool_used,
+			"tools_used": msg.tools_used,
+			"selected_tools": msg.selected_tools,
+			"sources": msg.sources,
+			"token_usage": msg.token_usage,
+			"response_mode": msg.response_mode,
+			"structured_data": msg.structured_data,
+			"context_strategy": msg.context_strategy,
+			"cache": msg.cache,
+			"execution_warnings": msg.execution_warnings,
+			"request_id": msg.request_id,
+			"trace_id": msg.trace_id,
+		}
 		for msg in request.messages if not getattr(msg, 'isLoading', False)  # Skip loading placeholders
 	]
 	
@@ -320,8 +360,24 @@ async def sync_sessions(sessions: List[SaveSessionRequest], current_user: dict =
 	
 	for session in sessions:
 		# Filter out loading messages
-		messages_data=[{"id": msg.id, "role": msg.role, "content": msg.content, "timestamp": msg.timestamp,
-						"tool_used": msg.tool_used} for msg in session.messages if not getattr(msg, 'isLoading', False)]
+		messages_data=[{
+			"id": msg.id,
+			"role": msg.role,
+			"content": msg.content,
+			"timestamp": msg.timestamp,
+			"tool_used": msg.tool_used,
+			"tools_used": msg.tools_used,
+			"selected_tools": msg.selected_tools,
+			"sources": msg.sources,
+			"token_usage": msg.token_usage,
+			"response_mode": msg.response_mode,
+			"structured_data": msg.structured_data,
+			"context_strategy": msg.context_strategy,
+			"cache": msg.cache,
+			"execution_warnings": msg.execution_warnings,
+			"request_id": msg.request_id,
+			"trace_id": msg.trace_id,
+		} for msg in session.messages if not getattr(msg, 'isLoading', False)]
 		
 		# Check if session already exists on backend
 		existing=sessions_collection.find_one(
@@ -336,7 +392,7 @@ async def sync_sessions(sessions: List[SaveSessionRequest], current_user: dict =
 		session_updated_at=session.updated_at or now
 		sessions_collection.insert_one(
 			{"session_id": session.id, "business_id": business_id, "user_id": user_id, "title": session.title,
-				"messages": messages_data, "created_at": session.created_at or now, "updated_at": session_updated_at, })
+			 "messages": messages_data, "created_at": session.created_at or now, "updated_at": session_updated_at, })
 		synced_count+=1
 	
 	logger.info("Sessions synced", user_id=user_id, business_id=business_id, synced_count=synced_count)

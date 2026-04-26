@@ -24,10 +24,8 @@ def get_auth_service():
 	return get_container().auth_service
 
 
-async def get_current_user(
-	authorization: Optional[str] = Header(None, alias="Authorization"),
-	request: "Request" = None,
-) -> dict:
+async def get_current_user(authorization: Optional[str] = Header(None, alias="Authorization"),
+		request: "Request" = None, ) -> dict:
 	"""
 	Extract user identity from the request.
 
@@ -43,46 +41,37 @@ async def get_current_user(
 	"""
 	# ── Path 1: API Gateway JWT Authorizer (prod) ──────────────────────
 	if request is not None:
-		aws_event = request.scope.get("aws.event", {}) if hasattr(request, "scope") else {}
-		authorizer = (
-			aws_event.get("requestContext", {})
-			.get("authorizer", {})
-		)
+		aws_event=request.scope.get("aws.event", {}) if hasattr(request, "scope") else {}
+		authorizer=(aws_event.get("requestContext", {}).get("authorizer", {}))
 		# HTTP API JWT authorizer puts claims under "jwt.claims"
-		jwt_claims = authorizer.get("jwt", {}).get("claims", {})
+		jwt_claims=authorizer.get("jwt", {}).get("claims", {})
 		if jwt_claims and jwt_claims.get("sub"):
 			return jwt_claims
 		# Lambda authorizer or ALB puts claims directly
 		if authorizer.get("sub"):
 			return authorizer
-
+	
 	# ── Path 2: Bearer token from Authorization header (local dev) ────
 	if not authorization:
-		raise HTTPException(
-			status_code=status.HTTP_401_UNAUTHORIZED,
+		raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
 			detail={"code": "MISSING_TOKEN", "message": "Authorization header is required"},
-			headers={"WWW-Authenticate": "Bearer"},
-		)
-
-	parts = authorization.split()
-	if len(parts) != 2 or parts[0].lower() != "bearer":
-		raise HTTPException(
-			status_code=status.HTTP_401_UNAUTHORIZED,
+			headers={"WWW-Authenticate": "Bearer"}, )
+	
+	parts=authorization.split()
+	if len(parts)!=2 or parts[0].lower()!="bearer":
+		raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
 			detail={"code": "INVALID_TOKEN_FORMAT", "message": "Invalid authorization header format"},
-			headers={"WWW-Authenticate": "Bearer"},
-		)
-
-	token = parts[1]
-	auth_service = get_auth_service()
-	payload = auth_service.validate_access_token(token)
-
+			headers={"WWW-Authenticate": "Bearer"}, )
+	
+	token=parts[1]
+	auth_service=get_auth_service()
+	payload=auth_service.validate_access_token(token)
+	
 	if not payload:
-		raise HTTPException(
-			status_code=status.HTTP_401_UNAUTHORIZED,
+		raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
 			detail={"code": "INVALID_TOKEN", "message": "Invalid or expired token"},
-			headers={"WWW-Authenticate": "Bearer"},
-		)
-
+			headers={"WWW-Authenticate": "Bearer"}, )
+	
 	return payload
 
 
@@ -90,5 +79,5 @@ async def get_current_admin(current_user: dict = Depends(get_current_user), ) ->
 	"""Ensure current user is an admin."""
 	if current_user.get("role") not in ["admin", "super_admin"]:
 		raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-			detail={"code": "NOT_ADMIN", "message": "Admin access required"}, )
+							detail={"code": "NOT_ADMIN", "message": "Admin access required"}, )
 	return current_user

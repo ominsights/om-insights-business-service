@@ -38,6 +38,7 @@ class Container:
 		self._tool_request_repo=None
 		self._custom_tool_repo=None
 		self._knowledge_base_repo=None
+		self._turn_signal_repo=None
 		self._document_repo=None
 		self._project_repo=None
 		
@@ -52,6 +53,7 @@ class Container:
 		self._project_service=None
 		self._custom_tool_service=None
 		self._knowledge_base_service=None
+		self._turn_signal_service=None
 		self._tool_catalog_service=None
 		
 		# Adapters
@@ -124,6 +126,17 @@ class Container:
 			from repositories.custom_tool_repository import CustomToolRepository
 			self._custom_tool_repo=CustomToolRepository(self.mongodb)
 		return self._custom_tool_repo
+
+	@property
+	def turn_signal_repo(self):
+		if self._turn_signal_repo is None:
+			from repositories.turn_signal_repository import TurnSignalRepository
+			self._turn_signal_repo=TurnSignalRepository(
+				self.mongodb,
+				collection_name=self.settings.turn_signals_collection,
+				ttl_days=self.settings.turn_signals_ttl_days,
+			)
+		return self._turn_signal_repo
 	
 	@property
 	def document_repo(self):
@@ -216,6 +229,16 @@ class Container:
 			self._knowledge_base_service=KnowledgeBaseService(repo=self.knowledge_base_repo, settings=self.settings,
 				max_entries=getattr(self.settings, 'max_kb_entries_per_business', 50), )
 		return self._knowledge_base_service
+
+	@property
+	def turn_signal_service(self):
+		if self._turn_signal_service is None:
+			from services.turn_signal_service import TurnSignalService
+			self._turn_signal_service=TurnSignalService(
+				repo=self.turn_signal_repo,
+				kb_repo=self.knowledge_base_repo,
+			)
+		return self._turn_signal_service
 	
 	@property
 	def tool_catalog_service(self):

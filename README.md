@@ -18,6 +18,17 @@ handles:
 - Tool configuration per business
 - Admin operations
 
+## Local Development Bootstrap
+
+This repo now owns its own virtualenv and pinned dependency set. From the repo root:
+
+```bash
+make bootstrap
+make verify
+```
+
+`make bootstrap` creates `./.venv`, installs the pinned requirements, and no longer depends on borrowing another repo's virtualenv. It prefers a local Python 3.11+/3.12 interpreter, can use `uv` if available, and only falls back to the sibling Context Engine Python as a bootstrap interpreter when the machine does not have Python 3.11 installed.
+
 ---
 
 ## Business Justification

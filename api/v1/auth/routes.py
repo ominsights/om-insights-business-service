@@ -116,7 +116,7 @@ async def verify_otp(request: VerifyUserOTPRequest, service: AuthService = Depen
 
 
 @router.post("/resend-otp", summary="Resend OTP",
-				 description="Request a new OTP via email or phone (rate limited to 3 per hour).", )
+			 description="Request a new OTP via email or phone (rate limited to 3 per hour).", )
 @api_handler()
 async def resend_otp(request: ResendOTPRequest, service: AuthService = Depends(get_auth_service), ):
 	"""Resend OTP to email or phone."""

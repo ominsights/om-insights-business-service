@@ -37,12 +37,11 @@ def _ensure_custom_tool_authoring_enabled(operation: str, current_user: dict) ->
 	"""Reject beta custom-tool mutations unless the deployment explicitly enables them."""
 	if get_settings().is_custom_tool_authoring_enabled:
 		return
-
+	
 	logger.info("Custom tool mutation rejected because authoring is disabled", component="UserRoutes",
 				operation=operation, user_id=current_user.get("sub"), business_id=current_user.get("business_id"))
-	raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-						detail={"code": "CUSTOM_TOOL_AUTHORING_DISABLED",
-								"message": "Custom tool authoring is paused for beta while the tool boundary is hardened."})
+	raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"code": "CUSTOM_TOOL_AUTHORING_DISABLED",
+																	   "message": "Custom tool authoring is paused for beta while the tool boundary is hardened."})
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -232,10 +231,7 @@ async def get_my_analytics(start_date: Optional[str] = None, end_date: Optional[
 @api_handler()
 async def get_tool_categories(current_user: dict = Depends(get_current_user)):
 	"""Return valid tool categories."""
-	return {
-		"success": True,
-		"data": ["search", "analysis", "generation", "lookup", "info"]
-	}
+	return {"success": True, "data": ["search", "analysis", "generation", "lookup", "info"]}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -424,7 +420,7 @@ async def create_custom_tool(request: CreateCustomToolRequest, current_user: dic
 							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	_ensure_custom_tool_authoring_enabled("create_custom_tool", current_user)
-
+	
 	# Get business domain for vertical scoping
 	business=profile_service.get_profile(business_id)
 	vertical=getattr(business, 'domain', 'all') if business else 'all'
@@ -486,7 +482,7 @@ async def update_custom_tool(tool_id: str, request: UpdateCustomToolRequest,
 							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	_ensure_custom_tool_authoring_enabled("update_custom_tool", current_user)
-
+	
 	# Only send non-None fields
 	update_data=request.model_dump(exclude_none=True)
 	
@@ -517,7 +513,7 @@ async def delete_custom_tool(tool_id: str, current_user: dict = Depends(get_curr
 							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	_ensure_custom_tool_authoring_enabled("delete_custom_tool", current_user)
-
+	
 	deleted=service.delete_tool(tool_id, business_id)
 	
 	if not deleted:
@@ -540,7 +536,7 @@ async def toggle_custom_tool(tool_id: str, current_user: dict = Depends(get_curr
 	if not business_id:
 		raise HTTPException(status_code=404,
 							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
-
+	
 	_ensure_custom_tool_authoring_enabled("toggle_custom_tool", current_user)
 	
 	result=service.toggle_tool(tool_id, business_id)
@@ -603,7 +599,7 @@ async def get_tool_catalog(category: Optional[str] = None, current_user: dict = 
 	if category:
 		query["category"]=category
 	
-	query["$or"]=[# System tools: no business_id, matching vertical
+	query["$or"]=[  # System tools: no business_id, matching vertical
 		{"business_id": {"$exists": False}, "vertical": {"$in": [business_domain, "all"]}},
 		# Custom tools: owned by this business (enabled filter already in top-level)
 		{"business_id": business_id}, ]
@@ -651,14 +647,8 @@ async def get_tool_details(tool_slug: str, current_user: dict = Depends(get_curr
 	# Query tool from mcp-server database
 	container=get_container()
 	mcp_db=container.mongodb.client["mcp-server"]
-	tool=mcp_db["tools"].find_one({
-		"slug": tool_slug,
-		"enabled": True,
-		"$or": [
-			{"business_id": {"$exists": False}},
-			{"business_id": business_id},
-		],
-	})
+	tool=mcp_db["tools"].find_one({"slug": tool_slug, "enabled": True,
+		"$or": [{"business_id": {"$exists": False}}, {"business_id": business_id}, ], })
 	
 	if not tool:
 		raise HTTPException(status_code=404,
@@ -673,8 +663,7 @@ async def get_tool_details(tool_slug: str, current_user: dict = Depends(get_curr
 					 "output_schema": tool.get("output_schema", {}),
 					 "source": "custom" if tool.get("created_by")!="system" else "system",
 					 "use_document_context": tool.get("use_document_context", bool(tool.get("requires"))),
-					 "input_contract": tool.get("input_contract", {}),
-					 "requires": tool.get("requires", []),
+					 "input_contract": tool.get("input_contract", {}), "requires": tool.get("requires", []),
 					 "analytics": {"total_executions": tool.get("analytics", {}).get("total_executions", 0),
 								   "success_rate": tool.get("analytics", {}).get("success_rate", 0),
 								   "avg_latency_ms": tool.get("analytics", {}).get("avg_latency_ms", 0), }}}
@@ -781,7 +770,8 @@ async def list_documents(page: int = 1, page_size: int = 20, current_user: dict 
 			description="Search uploaded documents by filename across all projects.", )
 @api_handler()
 async def search_documents(q: str = Query(..., min_length=2, description="Search query (min 2 chars)"),
-		current_user: dict = Depends(get_current_user), service: DocumentService = Depends(get_document_service), ):
+						   current_user: dict = Depends(get_current_user),
+						   service: DocumentService = Depends(get_document_service), ):
 	"""Search documents by filename for the current business."""
 	business_id=current_user.get("business_id")
 	

@@ -7,7 +7,7 @@ authors = []
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.13"
-ominsights-business = {path = "../../../service_layer/python"}
+ominsights-business = { path = "../../../service_layer/python" }
 
 [build-system]
 requires = ["poetry-core>=1.0.0"]

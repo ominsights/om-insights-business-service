@@ -218,7 +218,7 @@ class Container:
 		if self._custom_tool_service is None:
 			from services.custom_tool_service import CustomToolService
 			self._custom_tool_service=CustomToolService(repo=self.custom_tool_repo,
-				max_tools=self.settings.max_custom_tools_per_business,
+				settings=self.settings,
 				mcp_server_url=self.settings.mcp_server_url, )
 		return self._custom_tool_service
 	

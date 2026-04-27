@@ -44,6 +44,16 @@ def _ensure_custom_tool_authoring_enabled(operation: str, current_user: dict) ->
 																	   "message": "Custom tool authoring is paused for beta while the tool boundary is hardened."})
 
 
+def _tool_tier_from_plan(plan: Optional[str]) -> str:
+	"""Normalize Business.plan values into tool-tier labels."""
+	normalized=(plan or "").strip().lower()
+	if normalized in {"enterprise"}:
+		return "enterprise"
+	if normalized in {"professional", "pro"}:
+		return "pro"
+	return "free"
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # BUSINESS REGISTRATION (for authenticated users)
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -424,8 +434,15 @@ async def create_custom_tool(request: CreateCustomToolRequest, current_user: dic
 	# Get business domain for vertical scoping
 	business=profile_service.get_profile(business_id)
 	vertical=getattr(business, 'domain', 'all') if business else 'all'
+	business_plan=getattr(business, 'plan', 'starter') if business else 'starter'
 	
-	result=service.create_tool(business_id=business_id, user_id=user_id, vertical=vertical, data=request.model_dump(), )
+	result=service.create_tool(
+		business_id=business_id,
+		user_id=user_id,
+		vertical=vertical,
+		data=request.model_dump(),
+		business_plan=business_plan,
+	)
 	
 	logger.info("Custom tool created", user_id=user_id, business_id=business_id, tool_id=result.get("tool_id"))
 	
@@ -436,6 +453,7 @@ async def create_custom_tool(request: CreateCustomToolRequest, current_user: dic
 			description="Get all custom tools created by your business.", )
 @api_handler()
 async def list_custom_tools(current_user: dict = Depends(get_current_user),
+							profile_service: ProfileService = Depends(get_profile_service),
 							service: CustomToolService = Depends(get_custom_tool_service), ):
 	"""List all custom tools for this business."""
 	business_id=current_user.get("business_id")
@@ -445,7 +463,19 @@ async def list_custom_tools(current_user: dict = Depends(get_current_user),
 							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	tools=service.list_tools(business_id)
-	return {"success": True, "data": tools, "total": len(tools)}
+	business=profile_service.get_profile(business_id)
+	business_plan=getattr(business, 'plan', 'starter') if business else 'starter'
+	limit=service.get_tool_limit(business_plan)
+	total=len(tools)
+	return {
+		"success": True,
+		"data": tools,
+		"total": total,
+		"limit": limit,
+		"remaining": None if limit is None else max(limit - total, 0),
+		"authoring_enabled": get_settings().is_custom_tool_authoring_enabled,
+		"business_tier": _tool_tier_from_plan(business_plan),
+	}
 
 
 @router.get("/me/custom-tools/{tool_id}", summary="Get custom tool",

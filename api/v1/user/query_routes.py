@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from api.v1.auth.dependencies import get_current_user
+from container import get_container
 from config.settings import get_settings
 from shared_layer.exceptions import api_handler
 from shared_layer.logging import StructuredLogger
@@ -24,9 +25,53 @@ logger=StructuredLogger.get_logger("business-service.query-proxy")
 router=APIRouter(prefix="/query", tags=["ai-query"])
 
 
+def _ce_tier_from_plan(plan: Optional[str]) -> str:
+	"""Normalize Business.plan values into CE tier labels."""
+	normalized=(plan or "").strip().lower()
+	if normalized=="enterprise":
+		return "enterprise"
+	if normalized in {"professional", "pro"}:
+		return "pro"
+	return "free"
+
+
 def _proxy_trace_headers(source_headers: Any) -> Dict[str, str]:
 	trace_id=source_headers.get("X-Trace-ID") or source_headers.get("X-Trace-Id")
 	return {"X-Trace-ID": trace_id} if trace_id else {}
+
+
+def _resolve_single_document_scope(container, business_id: str, ce_body: Dict[str, Any]) -> None:
+	"""
+	Translate a single UI-selected filename into a strict document_id filter.
+
+	The frontend often knows the filename but not the canonical document_id. We
+	resolve that once at the Business Service boundary so CE/MCP retrieval stays
+	document-scoped without guessing.
+	"""
+	if (ce_body.get("filters") or {}).get("document_id"):
+		return
+	document_filenames=ce_body.get("document_filenames") or []
+	unique_filenames=[
+		name for name in dict.fromkeys(
+			str(filename).strip() for filename in document_filenames if str(filename).strip()
+		)
+	]
+	if len(unique_filenames) != 1:
+		return
+	filename=unique_filenames[0]
+	matches=container.document_repo.search_by_filename(business_id, filename, limit=5)
+	exact_matches=[
+		doc for doc in matches
+		if str(doc.get("filename", "")).strip().lower() == filename.lower()
+	]
+	if len(exact_matches) != 1:
+		return
+	document_id=exact_matches[0].get("document_id") or exact_matches[0].get("_id")
+	if not document_id:
+		return
+	filters=dict(ce_body.get("filters") or {})
+	filters["document_id"]=str(document_id)
+	ce_body["filters"]=filters
 
 
 class QueryProxyRequest(BaseModel):
@@ -52,16 +97,23 @@ async def execute_query(request: QueryProxyRequest, current_user: dict = Depends
 	business_id=current_user.get("business_id")
 	if not business_id:
 		raise HTTPException(status_code=404, detail={"code": "NO_BUSINESS", "message": "Register a business first"})
-	
+
 	import httpx
 	settings=get_settings()
+	container=get_container()
 	ce_url=f"{settings.context_engine_url}/v1/context-engine"
-	
+
 	# Build CE request — inject auth context, don't trust client
 	ce_body=request.model_dump(exclude_none=True)
 	ce_body["business_id"]=business_id
 	ce_body["user_id"]=current_user.get("id") or current_user.get("sub")
 	ce_body["request_id"]=request.request_id or f"proxy_{business_id}_{request.session_id or 'nosess'}"
+	business=container.business_repo.get_by_id(business_id)
+	if business and getattr(business, "domain", None):
+		ce_body["domain"]=business.domain
+	if business:
+		ce_body["tier"]=_ce_tier_from_plan(getattr(business, "plan", None))
+	_resolve_single_document_scope(container, business_id, ce_body)
 	
 	try:
 		async with httpx.AsyncClient(timeout=settings.context_engine_query_timeout_seconds) as client:

@@ -10,6 +10,7 @@ from functools import lru_cache
 from typing import Dict, Optional
 
 import boto3
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -45,7 +46,10 @@ class Settings(BaseSettings):
 	otp_max_attempts: int=3
 	
 	# JWT / OIDC Configuration
-	jwt_secret_key: Optional[str]=None
+	jwt_secret_key: Optional[str]=Field(
+		default=None,
+		validation_alias=AliasChoices("JWT_SECRET_KEY", "JWT_SECRET"),
+	)
 	jwt_secret_name: Optional[str]=None
 	jwt_private_key: Optional[str]=None
 	jwt_public_key: Optional[str]=None
@@ -84,7 +88,9 @@ class Settings(BaseSettings):
 	max_pages_to_crawl: int=5
 	max_file_size_mb: int=10
 	max_files_per_business: int=5
-	max_custom_tools_per_business: int=5
+	custom_tool_limit_free: int=3
+	custom_tool_limit_pro: int=5
+	custom_tool_limit_enterprise: Optional[int]=None
 	custom_tool_authoring_enabled: Optional[bool]=None
 	
 	# File Storage
@@ -133,6 +139,15 @@ class Settings(BaseSettings):
 		if not self.context_engine_api_key:
 			return {}
 		return {"X-API-Key": self.context_engine_api_key}
+
+	def custom_tool_limit_for_plan(self, plan: Optional[str]) -> Optional[int]:
+		"""Return the configured custom-tool limit for a business plan."""
+		normalized=(plan or "").strip().lower()
+		if normalized in {"enterprise"}:
+			return self.custom_tool_limit_enterprise
+		if normalized in {"professional", "pro"}:
+			return self.custom_tool_limit_pro
+		return self.custom_tool_limit_free
 
 
 @lru_cache

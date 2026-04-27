@@ -19,6 +19,44 @@ from src.api._shared import (
 )
 
 
+def _ce_tier_from_plan(plan: str | None) -> str:
+	"""Normalize Business.plan values into CE tier labels."""
+	normalized=(plan or "").strip().lower()
+	if normalized=="enterprise":
+		return "enterprise"
+	if normalized in {"professional", "pro"}:
+		return "pro"
+	return "free"
+
+
+def _resolve_single_document_scope(container, business_id: str, body: dict) -> None:
+	"""Mirror the FastAPI proxy's filename → document_id enrichment."""
+	if (body.get("filters") or {}).get("document_id"):
+		return
+	document_filenames=body.get("document_filenames") or []
+	unique_filenames=[
+		name for name in dict.fromkeys(
+			str(filename).strip() for filename in document_filenames if str(filename).strip()
+		)
+	]
+	if len(unique_filenames) != 1:
+		return
+	filename=unique_filenames[0]
+	matches=container.document_repo.search_by_filename(business_id, filename, limit=5)
+	exact_matches=[
+		doc for doc in matches
+		if str(doc.get("filename", "")).strip().lower() == filename.lower()
+	]
+	if len(exact_matches) != 1:
+		return
+	document_id=exact_matches[0].get("document_id") or exact_matches[0].get("_id")
+	if not document_id:
+		return
+	filters=dict(body.get("filters") or {})
+	filters["document_id"]=str(document_id)
+	body["filters"]=filters
+
+
 @handle_errors
 def handler(event, context, request_id=""):
 	from container import get_container
@@ -62,6 +100,12 @@ def handler(event, context, request_id=""):
 	# Inject business_id and user_id from auth token (don't trust client)
 	body["business_id"]=bid
 	body["user_id"]=user.get("id") or user.get("sub")
+	business=c.business_repo.get_by_id(bid)
+	if business and getattr(business, "domain", None):
+		body["domain"]=business.domain
+	if business:
+		body["tier"]=_ce_tier_from_plan(getattr(business, "plan", None))
+	_resolve_single_document_scope(c, bid, body)
 	
 	import httpx
 	ce_url=f"{settings.context_engine_url}/v1/context-engine"

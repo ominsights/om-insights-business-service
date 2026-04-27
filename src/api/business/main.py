@@ -83,6 +83,8 @@ def handler(event, context, request_id=""):
 def _custom_tools(c, method, path, body, user, bid, request_id):
 	"""Dispatch custom tool CRUD routes."""
 	svc=c.custom_tool_service
+	profile=c.profile_service.get_profile(bid)
+	business_plan=getattr(profile, "plan", "starter") if profile else "starter"
 	
 	# POST /v1/businesses/me/custom-tools
 	if method=="POST" and path.endswith("/custom-tools"):
@@ -90,16 +92,34 @@ def _custom_tools(c, method, path, body, user, bid, request_id):
 		from models.requests import CreateCustomToolRequest
 		req=CreateCustomToolRequest(**body)
 		vertical="all"
-		profile=c.profile_service.get_profile(bid)
 		if profile:
 			vertical=getattr(profile, "domain", "all") or "all"
-		result=svc.create_tool(business_id=bid, user_id=user["sub"], vertical=vertical, data=req.model_dump(), )
+		result=svc.create_tool(
+			business_id=bid,
+			user_id=user["sub"],
+			vertical=vertical,
+			data=req.model_dump(),
+			business_plan=business_plan,
+		)
 		return created({"success": True, "message": "Tool created successfully!", "data": result}, request_id)
 	
 	# GET /v1/businesses/me/custom-tools
 	if method=="GET" and path.endswith("/custom-tools"):
 		tools=svc.list_tools(bid)
-		return ok({"success": True, "data": tools, "total": len(tools)}, request_id)
+		limit=svc.get_tool_limit(business_plan)
+		total=len(tools)
+		return ok(
+			{
+				"success": True,
+				"data": tools,
+				"total": total,
+				"limit": limit,
+				"remaining": None if limit is None else max(limit - total, 0),
+				"authoring_enabled": get_settings().is_custom_tool_authoring_enabled,
+				"business_tier": _tool_tier_from_plan(business_plan),
+			},
+			request_id,
+		)
 	
 	# Extract tool_id from path: /custom-tools/{tool_id}[/toggle]
 	tool_id=_extract_custom_tool_id(path)
@@ -153,25 +173,117 @@ def _ensure_authoring_enabled():
 		raise ForbiddenError()
 
 
+def _tool_tier_from_plan(plan: str | None) -> str:
+	"""Normalize Business.plan values into tool-tier labels."""
+	normalized=(plan or "").strip().lower()
+	if normalized=="enterprise":
+		return "enterprise"
+	if normalized in {"professional", "pro"}:
+		return "pro"
+	return "free"
+
+
 def _tool_catalog(c, method, path, qp, bid, request_id):
 	"""Dispatch tool catalog routes."""
 	if method!="GET":
 		return error_response(404, "NOT_FOUND", "Route not found", request_id)
+
+	profile=c.profile_service.get_profile(bid)
+	if not profile:
+		return error_response(404, "BUSINESS_NOT_FOUND", "Business not found", request_id)
+
+	business_domain=getattr(profile, "domain", "all") or "all"
+	business_tier=_tool_tier_from_plan(getattr(profile, "plan", "starter"))
+	mcp_db=c.mongodb.client["mcp-server"]
+	tools_collection=mcp_db["tools"]
 	
 	# GET /v1/businesses/me/tool-catalog/{slug}
 	parts=path.rstrip("/").split("/tool-catalog/")
 	if len(parts) > 1 and parts[1]:
 		slug=parts[1].split("/")[0]
-		tool=c.tool_catalog_service.get_tool_details(bid, slug) if hasattr(c, "tool_catalog_service") else None
+		tool=tools_collection.find_one(
+			{
+				"slug": slug,
+				"enabled": True,
+				"$or": [
+					{"business_id": {"$exists": False}, "vertical": {"$in": [business_domain, "all"]}},
+					{"business_id": bid},
+				],
+			}
+		)
 		if not tool:
 			return error_response(404, "NOT_FOUND", "Tool not found", request_id)
-		return ok({"success": True, "tool": tool}, request_id)
+		return ok(
+			{
+				"success": True,
+				"tool": {
+					"tool_id": tool.get("_id", ""),
+					"name": tool.get("name", ""),
+					"slug": tool.get("slug", ""),
+					"description": tool.get("description", ""),
+					"short_description": tool.get("short_description", ""),
+					"category": tool.get("category", ""),
+					"tier": tool.get("tier", "free"),
+					"icon": tool.get("icon", "tool"),
+					"is_featured": tool.get("is_featured", False),
+					"available": True,
+					"tags": tool.get("tags", []),
+					"input_schema": tool.get("input_schema", {}),
+					"output_schema": tool.get("output_schema", {}),
+					"source": "custom" if tool.get("created_by") != "system" else "system",
+					"use_document_context": tool.get("use_document_context", bool(tool.get("requires"))),
+					"input_contract": tool.get("input_contract", {}),
+					"requires": tool.get("requires", []),
+					"analytics": {
+						"total_executions": tool.get("analytics", {}).get("total_executions", 0),
+						"success_rate": tool.get("analytics", {}).get("success_rate", 0),
+						"avg_latency_ms": tool.get("analytics", {}).get("avg_latency_ms", 0),
+					},
+				},
+			},
+			request_id,
+		)
 	
 	# GET /v1/businesses/me/tool-catalog
 	category=qp.get("category")
-	catalog=c.tool_catalog_service.get_catalog(bid, category=category) if hasattr(c, "tool_catalog_service") else {
-		"tools": [], "total_available": 0, "total_locked": 0}
-	return ok({"success": True, **catalog}, request_id)
+	query={"enabled": True}
+	if category:
+		query["category"]=category
+	query["$or"]=[
+		{"business_id": {"$exists": False}, "vertical": {"$in": [business_domain, "all"]}},
+		{"business_id": bid},
+	]
+	cursor=tools_collection.find(query).sort("display_order", 1)
+	tools=[]
+	for doc in cursor:
+		is_custom=doc.get("created_by") != "system"
+		tools.append(
+			{
+				"tool_id": doc.get("_id", ""),
+				"name": doc.get("name", ""),
+				"slug": doc.get("slug", ""),
+				"description": doc.get("description", ""),
+				"short_description": doc.get("short_description", ""),
+				"category": doc.get("category", ""),
+				"tier": doc.get("tier", "free"),
+				"icon": doc.get("icon", "tool"),
+				"is_featured": doc.get("is_featured", False),
+				"available": True,
+				"tags": doc.get("tags", []),
+				"source": "custom" if is_custom else "system",
+			}
+		)
+	return ok(
+		{
+			"success": True,
+			"tools": tools,
+			"business_tier": business_tier,
+			"business_domain": business_domain,
+			"total_available": len(tools),
+			"total_locked": 0,
+		},
+		request_id,
+	)
 
 
 def _extract_custom_tool_id(path: str) -> str:

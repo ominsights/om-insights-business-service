@@ -116,7 +116,7 @@ class DocumentChunk(MongoModel):
 	
 	# Embedding
 	embedding: List[float]=Field(default_factory=list, description="Vector embedding")
-	embedding_model: str=Field(default="amazon.titan-embed-text-v2:0", description="Model used for embedding")
+	embedding_model: str=Field(default="text-embedding-3-small", description="Model used for embedding")
 	
 	# Metadata (denormalized from document)
 	document_filename: str=Field(..., description="Parent document filename")

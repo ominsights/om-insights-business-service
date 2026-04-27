@@ -19,6 +19,7 @@ import re
 from datetime import datetime, timezone
 from typing import Optional
 
+from config.settings import Settings
 from exceptions import CustomToolLimitExceededException, CustomToolNameConflictException
 from repositories.custom_tool_repository import CustomToolRepository
 from shared_layer.logging import StructuredLogger
@@ -33,9 +34,10 @@ CATEGORY_ICONS={"search": "search", "analysis": "bar-chart", "generation": "edit
 class CustomToolService:
 	"""Business logic for custom tool CRUD."""
 	
-	def __init__(self, repo: CustomToolRepository, max_tools: int = 5, mcp_server_url: str = "http://localhost:8001"):
+	def __init__(self, repo: CustomToolRepository, settings: Settings,
+				 mcp_server_url: str = "http://localhost:8001"):
 		self._repo=repo
-		self._max_tools=max_tools
+		self._settings=settings
 		self._mcp_server_url=mcp_server_url
 	
 	# ── Helpers ────────────────────────────────────────────────────────
@@ -166,13 +168,19 @@ class CustomToolService:
 			logger.warning("MCP cache invalidation failed", business_id=business_id, error=str(e))
 	
 	# ── CRUD ───────────────────────────────────────────────────────────
+
+	def get_tool_limit(self, business_plan: Optional[str]) -> Optional[int]:
+		"""Return the configured custom-tool limit for a business plan."""
+		return self._settings.custom_tool_limit_for_plan(business_plan)
 	
-	def create_tool(self, business_id: str, user_id: str, vertical: str, data: dict, ) -> dict:
+	def create_tool(self, business_id: str, user_id: str, vertical: str, data: dict,
+					business_plan: Optional[str] = None) -> dict:
 		"""Create a custom tool. Returns the new tool dict."""
 		# Enforce limit
 		count=self._repo.count_by_business(business_id)
-		if count >= self._max_tools:
-			raise CustomToolLimitExceededException(business_id=business_id, max_tools=self._max_tools, )
+		max_tools=self.get_tool_limit(business_plan)
+		if max_tools is not None and count >= max_tools:
+			raise CustomToolLimitExceededException(business_id=business_id, max_tools=max_tools, )
 		
 		# Validate slug
 		slug=self._slugify(data["name"])

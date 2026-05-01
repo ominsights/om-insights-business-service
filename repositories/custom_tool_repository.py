@@ -90,9 +90,16 @@ class CustomToolRepository:
 		"""Insert a new tool document."""
 		self._collection.insert_one(doc)
 	
-	def update_fields(self, tool_id: str, fields: Dict[str, Any]) -> None:
-		"""Update specific fields on a tool document."""
-		self._collection.update_one({"_id": tool_id}, {"$set": fields}, )
+	def update_fields(self, tool_id: str, fields: Dict[str, Any], business_id: Optional[str] = None) -> None:
+		"""Update specific fields on a custom tool document.
+
+		When ``business_id`` is provided, the write is tenant-scoped and guarded
+		against accidental system-tool mutation.
+		"""
+		query={"_id": tool_id}
+		if business_id:
+			query.update({"business_id": business_id, "created_by": {"$ne": "system"}})
+		self._collection.update_one(query, {"$set": fields}, )
 	
 	def delete_custom(self, tool_id: str, business_id: str) -> bool:
 		"""

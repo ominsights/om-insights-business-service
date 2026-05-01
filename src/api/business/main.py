@@ -62,6 +62,10 @@ def handler(event, context, request_id=""):
 			return error_response(404, "NOT_FOUND", "Business not found", request_id)
 		return ok({"success": True, "data": t.model_dump() if hasattr(t, "model_dump") else t}, request_id)
 	
+	# ── Custom Tool Drafts ────────────────────────────────────────────
+	if "/custom-tool-drafts" in path:
+		return _custom_tool_drafts(c, method, path, body, user, bid, request_id)
+
 	# ── Custom Tools CRUD ─────────────────────────────────────────────
 	if "/custom-tools" in path:
 		return _custom_tools(c, method, path, body, user, bid, request_id)
@@ -80,13 +84,91 @@ def handler(event, context, request_id=""):
 	return error_response(404, "NOT_FOUND", "Route not found", request_id)
 
 
+def _custom_tool_drafts(c, method, path, body, user, bid, request_id):
+	"""Dispatch custom tool draft routes."""
+	from services.custom_tool_service import CustomToolValidationFailed
+
+	svc=c.custom_tool_service
+
+	if method=="GET" and path.endswith("/custom-tool-drafts"):
+		drafts=svc.list_drafts(bid)
+		return ok({"success": True, "data": drafts, "total": len(drafts)}, request_id)
+
+	if method=="POST" and path.endswith("/custom-tool-drafts"):
+		_ensure_authoring_enabled()
+		from models.custom_tools import CreateCustomToolDraftRequest
+		req=CreateCustomToolDraftRequest(**body)
+		result=svc.create_draft(
+			business_id=bid,
+			user_id=user["sub"],
+			payload=req.payload.model_dump(exclude_none=True),
+			source_tool_id=req.source_tool_id,
+		)
+		return created({"success": True, "message": "Draft saved", "data": result}, request_id)
+
+	draft_id=_extract_custom_tool_draft_id(path)
+	if not draft_id:
+		return error_response(404, "NOT_FOUND", "Route not found", request_id)
+
+	if method=="GET":
+		result=svc.get_draft(draft_id, bid)
+		if not result:
+			return error_response(404, "NOT_FOUND", "Custom tool draft not found", request_id)
+		return ok({"success": True, "data": result}, request_id)
+
+	if method=="PUT":
+		_ensure_authoring_enabled()
+		from models.custom_tools import UpdateCustomToolDraftRequest
+		req=UpdateCustomToolDraftRequest(**body)
+		result=svc.update_draft(draft_id, bid, req.payload.model_dump(exclude_none=True))
+		if not result:
+			return error_response(404, "NOT_FOUND", "Custom tool draft not found", request_id)
+		return ok({"success": True, "message": "Draft saved", "data": result}, request_id)
+
+	if method=="POST" and path.endswith("/validate"):
+		result=svc.validate_draft(draft_id, bid)
+		if result is None:
+			return error_response(404, "NOT_FOUND", "Custom tool draft not found", request_id)
+		return ok({"success": True, "data": result}, request_id)
+
+	if method=="POST" and path.endswith("/publish"):
+		_ensure_authoring_enabled()
+		profile=c.profile_service.get_profile(bid)
+		vertical=getattr(profile, "domain", "all") if profile else "all"
+		business_plan=getattr(profile, "plan", "starter") if profile else "starter"
+		try:
+			result=svc.publish_draft(draft_id, bid, user["sub"], vertical, business_plan)
+		except CustomToolValidationFailed as exc:
+			return error_response(
+				400,
+				"CUSTOM_TOOL_VALIDATION_FAILED",
+				str(exc),
+				request_id,
+				details={"validation": exc.validation.model_dump()},
+			)
+		except ValueError as exc:
+			return error_response(400, "INVALID_CUSTOM_TOOL_DRAFT", str(exc), request_id)
+		return created({"success": True, "message": "Tool published successfully!", "data": result}, request_id)
+
+	if method=="DELETE":
+		_ensure_authoring_enabled()
+		deleted=svc.delete_draft(draft_id, bid)
+		if not deleted:
+			return error_response(404, "NOT_FOUND", "Custom tool draft not found", request_id)
+		return ok({"success": True, "message": "Draft deleted"}, request_id)
+
+	return error_response(404, "NOT_FOUND", "Route not found", request_id)
+
+
 def _custom_tools(c, method, path, body, user, bid, request_id):
 	"""Dispatch custom tool CRUD routes."""
+	from config.settings import get_settings
+	from services.custom_tool_service import CustomToolValidationFailed
+
 	svc=c.custom_tool_service
 	profile=c.profile_service.get_profile(bid)
 	business_plan=getattr(profile, "plan", "starter") if profile else "starter"
-	
-	# POST /v1/businesses/me/custom-tools
+
 	if method=="POST" and path.endswith("/custom-tools"):
 		_ensure_authoring_enabled()
 		from models.requests import CreateCustomToolRequest
@@ -94,13 +176,22 @@ def _custom_tools(c, method, path, body, user, bid, request_id):
 		vertical="all"
 		if profile:
 			vertical=getattr(profile, "domain", "all") or "all"
-		result=svc.create_tool(
-			business_id=bid,
-			user_id=user["sub"],
-			vertical=vertical,
-			data=req.model_dump(),
-			business_plan=business_plan,
-		)
+		try:
+			result=svc.create_tool(
+				business_id=bid,
+				user_id=user["sub"],
+				vertical=vertical,
+				data=req.model_dump(),
+				business_plan=business_plan,
+			)
+		except CustomToolValidationFailed as exc:
+			return error_response(
+				400,
+				"CUSTOM_TOOL_VALIDATION_FAILED",
+				str(exc),
+				request_id,
+				details={"validation": exc.validation.model_dump()},
+			)
 		return created({"success": True, "message": "Tool created successfully!", "data": result}, request_id)
 	
 	# GET /v1/businesses/me/custom-tools
@@ -129,7 +220,16 @@ def _custom_tools(c, method, path, body, user, bid, request_id):
 	# POST /v1/businesses/me/custom-tools/{tool_id}/toggle
 	if method=="POST" and path.endswith("/toggle"):
 		_ensure_authoring_enabled()
-		result=svc.toggle_tool(tool_id, bid)
+		try:
+			result=svc.toggle_tool(tool_id, bid)
+		except CustomToolValidationFailed as exc:
+			return error_response(
+				400,
+				"CUSTOM_TOOL_VALIDATION_FAILED",
+				str(exc),
+				request_id,
+				details={"validation": exc.validation.model_dump()},
+			)
 		if not result:
 			return error_response(404, "NOT_FOUND", "Tool not found", request_id)
 		status_msg="enabled" if result.get("enabled") else "disabled"
@@ -150,7 +250,16 @@ def _custom_tools(c, method, path, body, user, bid, request_id):
 		update_data=req.model_dump(exclude_none=True)
 		if not update_data:
 			return error_response(400, "EMPTY_UPDATE", "No fields to update", request_id)
-		result=svc.update_tool(tool_id, bid, update_data)
+		try:
+			result=svc.update_tool(tool_id, bid, update_data)
+		except CustomToolValidationFailed as exc:
+			return error_response(
+				400,
+				"CUSTOM_TOOL_VALIDATION_FAILED",
+				str(exc),
+				request_id,
+				details={"validation": exc.validation.model_dump()},
+			)
 		if not result:
 			return error_response(404, "NOT_FOUND", "Custom tool not found or not owned by your business", request_id)
 		return ok({"success": True, "message": "Tool updated successfully!", "data": result}, request_id)
@@ -183,6 +292,16 @@ def _tool_tier_from_plan(plan: str | None) -> str:
 	return "free"
 
 
+def _is_tier_available(tool_tier: str | None, user_tier: str) -> bool:
+	"""Return whether a tool tier is available to the current business plan."""
+	tier_hierarchy={
+		"free": {"free"},
+		"pro": {"free", "pro"},
+		"enterprise": {"free", "pro", "enterprise"},
+	}
+	return (tool_tier or "free") in tier_hierarchy.get(user_tier, {"free"})
+
+
 def _tool_catalog(c, method, path, qp, bid, request_id):
 	"""Dispatch tool catalog routes."""
 	if method!="GET":
@@ -206,13 +325,14 @@ def _tool_catalog(c, method, path, qp, bid, request_id):
 				"slug": slug,
 				"enabled": True,
 				"$or": [
-					{"business_id": {"$exists": False}, "vertical": {"$in": [business_domain, "all"]}},
-					{"business_id": bid},
+					{"created_by": "system", "vertical": {"$in": [business_domain, "all"]}},
+					{"business_id": bid, "created_by": {"$ne": "system"}},
 				],
 			}
 		)
 		if not tool:
 			return error_response(404, "NOT_FOUND", "Tool not found", request_id)
+		is_available=tool.get("created_by") != "system" or _is_tier_available(tool.get("tier", "free"), business_tier)
 		return ok(
 			{
 				"success": True,
@@ -226,7 +346,8 @@ def _tool_catalog(c, method, path, qp, bid, request_id):
 					"tier": tool.get("tier", "free"),
 					"icon": tool.get("icon", "tool"),
 					"is_featured": tool.get("is_featured", False),
-					"available": True,
+					"available": is_available,
+					"enabled": tool.get("enabled", True),
 					"tags": tool.get("tags", []),
 					"input_schema": tool.get("input_schema", {}),
 					"output_schema": tool.get("output_schema", {}),
@@ -234,6 +355,13 @@ def _tool_catalog(c, method, path, qp, bid, request_id):
 					"use_document_context": tool.get("use_document_context", bool(tool.get("requires"))),
 					"input_contract": tool.get("input_contract", {}),
 					"requires": tool.get("requires", []),
+					"provides": tool.get("provides", []),
+					"output_artifacts": tool.get("output_artifacts", {}),
+					"contract_role": tool.get("contract_role", "producer"),
+					"selection_visibility": tool.get("selection_visibility", "auto_selectable"),
+					"timeout_class": tool.get("timeout_class", "standard"),
+					"side_effect": tool.get("side_effect", "read"),
+					"implementation_type": tool.get("implementation_type", tool.get("implementation", {}).get("type", "native")),
 					"analytics": {
 						"total_executions": tool.get("analytics", {}).get("total_executions", 0),
 						"success_rate": tool.get("analytics", {}).get("success_rate", 0),
@@ -250,13 +378,17 @@ def _tool_catalog(c, method, path, qp, bid, request_id):
 	if category:
 		query["category"]=category
 	query["$or"]=[
-		{"business_id": {"$exists": False}, "vertical": {"$in": [business_domain, "all"]}},
-		{"business_id": bid},
+		{"created_by": "system", "vertical": {"$in": [business_domain, "all"]}},
+		{"business_id": bid, "created_by": {"$ne": "system"}},
 	]
 	cursor=tools_collection.find(query).sort("display_order", 1)
 	tools=[]
+	available_count=0
+	locked_count=0
 	for doc in cursor:
 		is_custom=doc.get("created_by") != "system"
+		tool_tier=doc.get("tier", "free")
+		is_available=is_custom or _is_tier_available(tool_tier, business_tier)
 		tools.append(
 			{
 				"tool_id": doc.get("_id", ""),
@@ -265,22 +397,29 @@ def _tool_catalog(c, method, path, qp, bid, request_id):
 				"description": doc.get("description", ""),
 				"short_description": doc.get("short_description", ""),
 				"category": doc.get("category", ""),
-				"tier": doc.get("tier", "free"),
+				"tier": tool_tier,
 				"icon": doc.get("icon", "tool"),
 				"is_featured": doc.get("is_featured", False),
-				"available": True,
+				"available": is_available,
+				"enabled": doc.get("enabled", True),
 				"tags": doc.get("tags", []),
 				"source": "custom" if is_custom else "system",
+				"contract_role": doc.get("contract_role", "producer"),
+				"selection_visibility": doc.get("selection_visibility", "auto_selectable"),
 			}
 		)
+		if is_available:
+			available_count+=1
+		else:
+			locked_count+=1
 	return ok(
 		{
 			"success": True,
 			"tools": tools,
 			"business_tier": business_tier,
 			"business_domain": business_domain,
-			"total_available": len(tools),
-			"total_locked": 0,
+			"total_available": available_count,
+			"total_locked": locked_count,
 		},
 		request_id,
 	)
@@ -293,6 +432,15 @@ def _extract_custom_tool_id(path: str) -> str:
 		return ""
 	segment=parts[1].split("/")[0]
 	return segment if segment and segment!="toggle" else ""
+
+
+def _extract_custom_tool_draft_id(path: str) -> str:
+	"""Extract draft_id from /custom-tool-drafts/{draft_id}[/action]."""
+	parts=path.rstrip("/").split("/custom-tool-drafts/")
+	if len(parts) < 2 or not parts[1]:
+		return ""
+	segment=parts[1].split("/")[0]
+	return segment if segment not in {"validate", "publish"} else ""
 
 
 def _register(c, user, body, request_id):

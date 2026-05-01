@@ -37,6 +37,7 @@ class Container:
 		self._otp_repo=None
 		self._tool_request_repo=None
 		self._custom_tool_repo=None
+		self._custom_tool_draft_repo=None
 		self._knowledge_base_repo=None
 		self._turn_signal_repo=None
 		self._document_repo=None
@@ -126,6 +127,13 @@ class Container:
 			from repositories.custom_tool_repository import CustomToolRepository
 			self._custom_tool_repo=CustomToolRepository(self.mongodb)
 		return self._custom_tool_repo
+
+	@property
+	def custom_tool_draft_repo(self):
+		if self._custom_tool_draft_repo is None:
+			from repositories.custom_tool_draft_repository import CustomToolDraftRepository
+			self._custom_tool_draft_repo=CustomToolDraftRepository(self.mongodb)
+		return self._custom_tool_draft_repo
 
 	@property
 	def turn_signal_repo(self):
@@ -218,6 +226,7 @@ class Container:
 		if self._custom_tool_service is None:
 			from services.custom_tool_service import CustomToolService
 			self._custom_tool_service=CustomToolService(repo=self.custom_tool_repo,
+				draft_repo=self.custom_tool_draft_repo,
 				settings=self.settings,
 				mcp_server_url=self.settings.mcp_server_url, )
 		return self._custom_tool_service

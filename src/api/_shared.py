@@ -171,9 +171,12 @@ def response(status_code: int, body: dict, request_id: str = "") -> dict:
 	return {"statusCode": status_code, "headers": headers, "body": json.dumps(body, default=str), }
 
 
-def error_response(status_code: int, code: str, message: str, request_id: str = "") -> dict:
+def error_response(status_code: int, code: str, message: str, request_id: str = "", details: Optional[dict] = None) -> dict:
 	"""Build standardized error response. Never leaks internal details."""
-	return response(status_code, {"success": False, "error": {"code": code, "message": message}, }, request_id)
+	error={"code": code, "message": message}
+	if details:
+		error["details"]=details
+	return response(status_code, {"success": False, "error": error, }, request_id)
 
 
 # ── Handler Wrapper ───────────────────────────────────────────────────

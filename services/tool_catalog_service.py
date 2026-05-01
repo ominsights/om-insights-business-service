@@ -54,7 +54,7 @@ class ToolCatalogService:
 			Dict with tools list and counts
 		"""
 		# Build query
-		query={}
+		query={"created_by": "system"}
 		
 		if not include_disabled:
 			query["enabled"]=True
@@ -81,7 +81,10 @@ class ToolCatalogService:
 						  "short_description": tool.get("short_description", ""), "category": tool.get("category", ""),
 						  "tier": tool_tier, "icon": tool.get("icon", "tool"),
 						  "is_featured": tool.get("is_featured", False), "available": is_available,
-						  "tags": tool.get("tags", []), })
+						  "enabled": tool.get("enabled", True), "tags": tool.get("tags", []),
+						  "source": "custom" if tool.get("created_by")!="system" else "system",
+						  "contract_role": tool.get("contract_role", "producer"),
+						  "selection_visibility": tool.get("selection_visibility", "auto_selectable"), })
 			
 			if is_available:
 				available_count+=1
@@ -102,7 +105,7 @@ class ToolCatalogService:
 		Returns:
 			Tool dict with availability, or None if not found
 		"""
-		tool=self._tools.find_one({"slug": tool_slug, "enabled": True})
+		tool=self._tools.find_one({"slug": tool_slug, "enabled": True, "created_by": "system"})
 		
 		if not tool:
 			return None
@@ -113,8 +116,16 @@ class ToolCatalogService:
 		return {"tool_id": tool["_id"], "name": tool.get("name", ""), "slug": tool.get("slug", ""),
 				"description": tool.get("description", ""), "short_description": tool.get("short_description", ""),
 				"category": tool.get("category", ""), "tier": tool_tier, "icon": tool.get("icon", "tool"),
-				"is_featured": tool.get("is_featured", False), "available": is_available, "tags": tool.get("tags", []),
+				"is_featured": tool.get("is_featured", False), "available": is_available,
+				"enabled": tool.get("enabled", True), "tags": tool.get("tags", []),
+				"source": "custom" if tool.get("created_by")!="system" else "system",
+				"contract_role": tool.get("contract_role", "producer"),
+				"selection_visibility": tool.get("selection_visibility", "auto_selectable"),
 				"input_schema": tool.get("input_schema", {}), "output_schema": tool.get("output_schema", {}),
+				"input_contract": tool.get("input_contract", {}), "requires": tool.get("requires", []),
+				"provides": tool.get("provides", []), "output_artifacts": tool.get("output_artifacts", {}),
+				"timeout_class": tool.get("timeout_class", "standard"), "side_effect": tool.get("side_effect", "read"),
+				"implementation_type": tool.get("implementation_type", tool.get("implementation", {}).get("type", "native")),
 				"analytics": {"total_executions": tool.get("analytics", {}).get("total_executions", 0),
 							  "success_rate": tool.get("analytics", {}).get("success_rate", 0),
 							  "avg_latency_ms": tool.get("analytics", {}).get("avg_latency_ms", 0), }}

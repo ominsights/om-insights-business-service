@@ -102,9 +102,15 @@ class Settings(BaseSettings):
 	
 	# Context Engine (for cache invalidation on document changes)
 	context_engine_url: str="http://localhost:8000"
-	context_engine_api_key: Optional[str]=None
+	context_engine_api_key: Optional[str]=Field(
+		default=None,
+		validation_alias=AliasChoices("CONTEXT_ENGINE_API_KEY", "CE_API_KEY"),
+	)
 	context_engine_api_key_secret_name: Optional[str]=None
-	internal_service_api_key: Optional[str]=None
+	internal_service_api_key: Optional[str]=Field(
+		default=None,
+		validation_alias=AliasChoices("INTERNAL_SERVICE_API_KEY", "BS_INTERNAL_API_KEY"),
+	)
 	internal_service_api_key_secret_name: Optional[str]=None
 	# Browser AI queries go through the Business Service REST/Lambda proxy because
 	# the direct CE HTTP API path is capped at 30s. Keep this below the Lambda

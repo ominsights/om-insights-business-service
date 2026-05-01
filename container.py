@@ -38,6 +38,7 @@ class Container:
 		self._tool_request_repo=None
 		self._custom_tool_repo=None
 		self._custom_tool_draft_repo=None
+		self._chat_session_repo=None
 		self._knowledge_base_repo=None
 		self._turn_signal_repo=None
 		self._document_repo=None
@@ -56,6 +57,7 @@ class Container:
 		self._knowledge_base_service=None
 		self._turn_signal_service=None
 		self._tool_catalog_service=None
+		self._chat_session_service=None
 		
 		# Adapters
 		self._email_adapter=None
@@ -134,6 +136,13 @@ class Container:
 			from repositories.custom_tool_draft_repository import CustomToolDraftRepository
 			self._custom_tool_draft_repo=CustomToolDraftRepository(self.mongodb)
 		return self._custom_tool_draft_repo
+
+	@property
+	def chat_session_repo(self):
+		if self._chat_session_repo is None:
+			from repositories.chat_session_repository import ChatSessionRepository
+			self._chat_session_repo=ChatSessionRepository(self.mongodb)
+		return self._chat_session_repo
 
 	@property
 	def turn_signal_repo(self):
@@ -255,6 +264,13 @@ class Container:
 			from services.tool_catalog_service import ToolCatalogService
 			self._tool_catalog_service=ToolCatalogService(self.mongodb.client["mcp-server"])
 		return self._tool_catalog_service
+
+	@property
+	def chat_session_service(self):
+		if self._chat_session_service is None:
+			from services.chat_session_service import ChatSessionService
+			self._chat_session_service=ChatSessionService(repo=self.chat_session_repo)
+		return self._chat_session_service
 
 
 @lru_cache

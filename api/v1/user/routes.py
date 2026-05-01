@@ -1071,8 +1071,11 @@ class CreateProjectRequest(BaseModel):
 @router.get("/me/projects/with-documents", summary="List projects with documents",
 			description="List all projects and their associated documents for the current business.", )
 @api_handler()
-async def list_projects_with_documents(current_user: dict = Depends(get_current_user),
-									   service: ProjectService = Depends(get_project_service), ):
+async def list_projects_with_documents(
+	current_user: dict = Depends(get_current_user),
+	service: ProjectService = Depends(get_project_service),
+	documents_limit: Optional[int] = Query(None, ge=0, le=25),
+):
 	"""List projects and nested documents for current business."""
 	business_id=current_user.get("business_id")
 	
@@ -1080,7 +1083,7 @@ async def list_projects_with_documents(current_user: dict = Depends(get_current_
 		raise HTTPException(status_code=404,
 							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
-	result=service.list_projects_with_documents(business_id=business_id)
+	result=service.list_projects_with_documents(business_id=business_id, documents_limit=documents_limit)
 	return {"success": True, "data": result}
 
 

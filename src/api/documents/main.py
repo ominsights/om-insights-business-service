@@ -66,7 +66,10 @@ def handler(event, context, request_id=""):
 	
 	# GET /v1/businesses/me/projects/with-documents
 	if method=="GET" and "/projects/with-documents" in path:
-		return ok({"success": True, "data": proj_svc.list_projects_with_documents(bid)}, request_id)
+		documents_limit=qp.get("documents_limit")
+		parsed_limit=int(documents_limit) if documents_limit not in (None, "") else None
+		return ok({"success": True, "data": proj_svc.list_projects_with_documents(bid, documents_limit=parsed_limit)},
+				  request_id)
 	
 	# POST /v1/businesses/me/projects
 	if method=="POST" and path.endswith("/me/projects"):

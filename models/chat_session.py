@@ -1,0 +1,85 @@
+"""
+Chat Session Models.
+
+Pydantic models for chat session CRUD operations.
+Used by both FastAPI routes and Lambda handlers.
+"""
+
+from datetime import datetime
+from typing import Optional, List, Dict, Any
+
+from pydantic import BaseModel, Field
+
+
+class ChatMessageModel(BaseModel):
+    """Chat message in a session."""
+    id: str
+    role: str
+    content: str
+    timestamp: datetime
+    tool_used: Optional[str] = None
+    tools_used: List[str] = Field(default_factory=list)
+    selected_tools: List[str] = Field(default_factory=list)
+    sources: List[Dict[str, Any]] = Field(default_factory=list)
+    token_usage: Optional[Dict[str, Any]] = None
+    response_mode: Optional[str] = None
+    structured_data: Optional[Dict[str, Any]] = None
+    context_strategy: Optional[Dict[str, Any]] = None
+    cache: Optional[Dict[str, Any]] = None
+    execution_warnings: List[Dict[str, Any]] = Field(default_factory=list)
+    request_id: Optional[str] = None
+    trace_id: Optional[str] = None
+    isLoading: Optional[bool] = None  # UI transient state — filtered before persistence
+
+
+class ChatSessionModel(BaseModel):
+    """Chat session with messages."""
+    id: str
+    title: str
+    messages: List[ChatMessageModel] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+    document_id: Optional[str] = None
+
+
+class SessionListItem(BaseModel):
+    """Lightweight session metadata for list view (no messages)."""
+    id: str
+    title: str
+    message_count: int
+    last_message_preview: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+    document_id: Optional[str] = None
+
+
+# ── Request Models ────────────────────────────────────────────────────
+
+class CreateSessionRequest(BaseModel):
+    """Request to create a new session."""
+    title: Optional[str] = "New Chat"
+
+
+class SaveSessionRequest(BaseModel):
+    """Request to save/sync a session from frontend."""
+    id: str
+    title: str
+    messages: List[ChatMessageModel]
+    created_at: datetime
+    updated_at: datetime
+    document_id: Optional[str] = None
+
+
+# ── Response Models ───────────────────────────────────────────────────
+
+class SessionListResponse(BaseModel):
+    """Response for session list."""
+    success: bool = True
+    sessions: List[SessionListItem]
+    total: int
+
+
+class SessionResponse(BaseModel):
+    """Response for single session."""
+    success: bool = True
+    session: ChatSessionModel

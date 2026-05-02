@@ -10,6 +10,7 @@ from typing import Optional, List
 from models.business import Business
 from models.requests import ToolConfigRequest, ToolsResponse, ToolInfo
 from repositories.business_repository import BusinessRepository
+from exceptions import CustomToolAuthoringDisabledException
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("business-service")
@@ -67,9 +68,10 @@ class ToolService:
 	5. Disabled tools (business-specific exclusions)
 	"""
 	
-	def __init__(self, business_repo: BusinessRepository):
+	def __init__(self, business_repo: BusinessRepository, custom_tool_authoring_enabled: bool = False):
 		"""Initialize with dependencies."""
 		self._business_repo=business_repo
+		self._custom_tool_authoring_enabled=custom_tool_authoring_enabled
 	
 	def get_tools(self, business_id: str) -> Optional[ToolsResponse]:
 		"""
@@ -138,6 +140,10 @@ class ToolService:
 				disabled_tools.remove(tool_name)
 			# Add to custom if not a standard tool
 			if not self._is_standard_tool(tool_name, business):
+				if not self._custom_tool_authoring_enabled:
+					logger.warning("Rejected custom tool enable request because authoring is disabled",
+								   business_id=business_id, tool_name=tool_name)
+					raise CustomToolAuthoringDisabledException(business_id, tool_name)
 				if tool_name not in custom_tools:
 					custom_tools.append(tool_name)
 		

@@ -17,8 +17,8 @@ grep -Ev '^\s*($|#|-e ../ominsights-shared|pytest|pytest-asyncio|pytest-cov|blac
   "${REPO_ROOT}/requirements.txt" > "${TMP_REQ}"
 
 cat > "${CONSTRAINTS_FILE}" <<'EOF'
-PyMuPDF==1.25.5
-numpy==2.2.6
+PyMuPDF==1.27.2.3
+numpy==2.4.4
 EOF
 
 docker run --rm --platform linux/arm64 \

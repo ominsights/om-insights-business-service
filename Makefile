@@ -23,9 +23,11 @@
 # ── Variables ─────────────────────────────────────────────────────────
 SERVICE_NAME := business-service
 PORT := 8005
-PYTHON := python3
-PIP := pip3
+VENV_DIR ?= .venv
+PYTHON ?= $(if $(wildcard $(VENV_DIR)/bin/python),$(VENV_DIR)/bin/python,python3)
+PIP ?= $(PYTHON) -m pip
 PYTEST := $(PYTHON) -m pytest
+UVICORN ?= $(if $(wildcard $(VENV_DIR)/bin/uvicorn),$(VENV_DIR)/bin/uvicorn,$(PYTHON) -m uvicorn)
 ENVIRONMENT ?= dev
 
 # Colors
@@ -42,6 +44,10 @@ help: ## Show available commands
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  $(BLUE)%-20s$(RESET) %s\n", $$1, $$2}'
 
 # ── Setup ─────────────────────────────────────────────────────────────
+bootstrap: ## Create repo-local Python 3.11+ virtualenv and install dependencies
+	@echo "$(BLUE)[*] Bootstrapping $(SERVICE_NAME) virtualenv$(RESET)"
+	@./scripts/bootstrap_env.sh
+
 install: ## Install dependencies (editable shared layer + requirements)
 	@echo "$(BLUE)[*] Installing shared layer (editable)$(RESET)"
 	@$(PIP) install -e ../ominsights-shared
@@ -51,7 +57,7 @@ install: ## Install dependencies (editable shared layer + requirements)
 # ── Development ───────────────────────────────────────────────────────
 run: ## Run locally with uvicorn (port $(PORT))
 	@echo "$(BLUE)[*] Starting $(SERVICE_NAME) on port $(PORT)$(RESET)"
-	@uvicorn app:app --host 0.0.0.0 --port $(PORT) --reload
+	@$(UVICORN) app:app --host 0.0.0.0 --port $(PORT) --reload
 
 # ── Testing ───────────────────────────────────────────────────────────
 test: ## Run all tests

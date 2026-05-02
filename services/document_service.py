@@ -324,7 +324,7 @@ class DocumentService:
 			import httpx
 			url=f"{self._settings.context_engine_url}/v1/context-engine/cache/{business_id}"
 			with httpx.Client(timeout=2.0) as client:
-				resp=client.delete(url)
+				resp=client.delete(url, headers=self._settings.context_engine_auth_headers)
 				if resp.status_code==200:
 					logger.info("Context cache invalidated", component="DocumentService",
 								operation="invalidate_context_cache", business_id=business_id)

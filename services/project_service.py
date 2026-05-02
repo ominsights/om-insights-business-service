@@ -69,12 +69,12 @@ class ProjectService:
 		project = self._repo.find_default(business_id)
 		return project.get("project_id") if project else None
 
-	def list_projects_with_documents(self, business_id: str) -> List[Dict[str, Any]]:
+	def list_projects_with_documents(self, business_id: str, documents_limit: Optional[int] = None) -> List[Dict[str, Any]]:
 		"""
 		Get all projects with nested documents.
 		Uses $lookup aggregation — single server-side join.
 		"""
-		return self._repo.find_by_business_with_documents(business_id)
+		return self._repo.find_by_business_with_documents(business_id, documents_limit=documents_limit)
 
 	def delete_project(self, project_id: str, business_id: str) -> bool:
 		"""

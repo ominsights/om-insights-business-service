@@ -16,7 +16,9 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from models.kb_requests import (CreateKBEntryRequest, UpdateKBEntryRequest, KBResolveRequest, KBTrackUsageRequest, StyleExtractionRequest, )
+from api.v1.internal_auth import verify_internal_service_key
+from models.kb_requests import (CreateKBEntryRequest, UpdateKBEntryRequest, KBResolveRequest, KBTrackUsageRequest,
+								StyleExtractionRequest, )
 from services.knowledge_base_service import KnowledgeBaseService
 from shared_layer.exceptions import api_handler
 from shared_layer.logging import StructuredLogger
@@ -47,7 +49,7 @@ user_kb_router=APIRouter(prefix="/businesses", tags=["knowledge-base"])
 					 description="Create a Knowledge Base entry (template, style guide, instructions, etc.).")
 @api_handler()
 async def create_kb_entry(request: CreateKBEntryRequest, current_user: dict = Depends(get_current_user()),
-		service: KnowledgeBaseService = Depends(get_kb_service), ):
+						  service: KnowledgeBaseService = Depends(get_kb_service), ):
 	"""Create a new Knowledge Base entry for this business."""
 	business_id=current_user.get("business_id")
 	user_id=current_user.get("sub")
@@ -72,9 +74,10 @@ async def create_kb_entry(request: CreateKBEntryRequest, current_user: dict = De
 					description="List Knowledge Base entries with filtering and pagination.")
 @api_handler()
 async def list_kb_entries(entry_type: Optional[str] = None, scope: Optional[str] = None,
-		is_active: Optional[bool] = None, search: Optional[str] = None, page: int = 1, page_size: int = 20,
-		sort_by: str = "updated_at", sort_order: str = "desc", current_user: dict = Depends(get_current_user()),
-		service: KnowledgeBaseService = Depends(get_kb_service), ):
+						  is_active: Optional[bool] = None, search: Optional[str] = None, page: int = 1,
+						  page_size: int = 20, sort_by: str = "updated_at", sort_order: str = "desc",
+						  current_user: dict = Depends(get_current_user()),
+						  service: KnowledgeBaseService = Depends(get_kb_service), ):
 	"""List KB entries for this business."""
 	business_id=current_user.get("business_id")
 	
@@ -83,7 +86,8 @@ async def list_kb_entries(entry_type: Optional[str] = None, scope: Optional[str]
 							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	result=service.list_entries(business_id=business_id, entry_type=entry_type, scope=scope, is_active=is_active,
-		search=search, page=max(1, page), page_size=min(page_size, 50), sort_by=sort_by, sort_order=sort_order, )
+								search=search, page=max(1, page), page_size=min(page_size, 50), sort_by=sort_by,
+								sort_order=sort_order, )
 	
 	return {"success": True, "data": result}
 
@@ -92,7 +96,7 @@ async def list_kb_entries(entry_type: Optional[str] = None, scope: Optional[str]
 					description="Get usage statistics for Knowledge Base entries.")
 @api_handler()
 async def get_kb_stats(current_user: dict = Depends(get_current_user()),
-		service: KnowledgeBaseService = Depends(get_kb_service), ):
+					   service: KnowledgeBaseService = Depends(get_kb_service), ):
 	"""Get KB usage statistics."""
 	business_id=current_user.get("business_id")
 	
@@ -108,7 +112,7 @@ async def get_kb_stats(current_user: dict = Depends(get_current_user()),
 					 description="Analyze a document and extract reusable style rules as KB entry suggestions.")
 @api_handler()
 async def extract_style(request: StyleExtractionRequest, current_user: dict = Depends(get_current_user()),
-		service: KnowledgeBaseService = Depends(get_kb_service), ):
+						service: KnowledgeBaseService = Depends(get_kb_service), ):
 	"""Extract style rules from a pasted document via Context Engine."""
 	business_id=current_user.get("business_id")
 	
@@ -117,25 +121,20 @@ async def extract_style(request: StyleExtractionRequest, current_user: dict = De
 							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	try:
-		result=service.extract_style(
-			document_text=request.document_text,
-			document_title=request.document_title,
-		)
+		result=service.extract_style(document_text=request.document_text, document_title=request.document_title, )
 		return {"success": True, "data": result}
 	except ValueError as e:
 		error_msg=str(e)
 		if "timed out" in error_msg or "unavailable" in error_msg or "returned an error" in error_msg:
-			raise HTTPException(status_code=502,
-								detail={"code": "STYLE_EXTRACTION_FAILED", "message": error_msg})
-		raise HTTPException(status_code=400,
-							detail={"code": "CONTENT_TOO_SHORT", "message": error_msg})
+			raise HTTPException(status_code=502, detail={"code": "STYLE_EXTRACTION_FAILED", "message": error_msg})
+		raise HTTPException(status_code=400, detail={"code": "CONTENT_TOO_SHORT", "message": error_msg})
 
 
 @user_kb_router.get("/me/knowledge-base/{entry_id}", summary="Get KB entry",
 					description="Get a specific Knowledge Base entry with full content.")
 @api_handler()
 async def get_kb_entry(entry_id: str, current_user: dict = Depends(get_current_user()),
-		service: KnowledgeBaseService = Depends(get_kb_service), ):
+					   service: KnowledgeBaseService = Depends(get_kb_service), ):
 	"""Get a KB entry with full content."""
 	business_id=current_user.get("business_id")
 	
@@ -155,7 +154,8 @@ async def get_kb_entry(entry_id: str, current_user: dict = Depends(get_current_u
 					description="Update a Knowledge Base entry. Only provided fields are updated.")
 @api_handler()
 async def update_kb_entry(entry_id: str, request: UpdateKBEntryRequest,
-		current_user: dict = Depends(get_current_user()), service: KnowledgeBaseService = Depends(get_kb_service), ):
+						  current_user: dict = Depends(get_current_user()),
+						  service: KnowledgeBaseService = Depends(get_kb_service), ):
 	"""Update a KB entry."""
 	business_id=current_user.get("business_id")
 	
@@ -182,7 +182,7 @@ async def update_kb_entry(entry_id: str, request: UpdateKBEntryRequest,
 					   description="Delete a Knowledge Base entry.")
 @api_handler()
 async def delete_kb_entry(entry_id: str, current_user: dict = Depends(get_current_user()),
-		service: KnowledgeBaseService = Depends(get_kb_service), ):
+						  service: KnowledgeBaseService = Depends(get_kb_service), ):
 	"""Delete a KB entry."""
 	business_id=current_user.get("business_id")
 	
@@ -204,7 +204,7 @@ async def delete_kb_entry(entry_id: str, current_user: dict = Depends(get_curren
 					 description="Enable or disable a Knowledge Base entry.")
 @api_handler()
 async def toggle_kb_entry(entry_id: str, current_user: dict = Depends(get_current_user()),
-		service: KnowledgeBaseService = Depends(get_kb_service), ):
+						  service: KnowledgeBaseService = Depends(get_kb_service), ):
 	"""Toggle a KB entry's active state."""
 	business_id=current_user.get("business_id")
 	
@@ -225,14 +225,15 @@ async def toggle_kb_entry(entry_id: str, current_user: dict = Depends(get_curren
 # INTERNAL RESOLVE ROUTE (service-to-service, called by Context Engine)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-internal_kb_router=APIRouter(prefix="/business", tags=["knowledge-base-internal"])
+internal_kb_router=APIRouter(prefix="/business", tags=["knowledge-base-internal"],
+							 dependencies=[Depends(verify_internal_service_key)])
 
 
 @internal_kb_router.post("/{business_id}/knowledge-base/resolve", summary="Resolve KB entries for context",
 						 description="Internal endpoint called by Context Engine to resolve applicable KB entries.")
 @api_handler()
 async def resolve_kb_entries(business_id: str, request: KBResolveRequest,
-		service: KnowledgeBaseService = Depends(get_kb_service), ):
+							 service: KnowledgeBaseService = Depends(get_kb_service), ):
 	"""
 	Resolve applicable KB entries for a given context.
 
@@ -240,8 +241,10 @@ async def resolve_kb_entries(business_id: str, request: KBResolveRequest,
 	within the specified token budget, ready for prompt injection.
 	"""
 	result=service.resolve_for_context(business_id=business_id, domain=request.domain, subdomain=request.subdomain,
-		project_id=request.project_id, document_id=request.document_id, active_tools=request.active_tools,
-		token_budget=request.token_budget, )
+									   project_id=request.project_id, document_id=request.document_id,
+									   active_tools=request.active_tools, token_budget=request.token_budget,
+									   entry_ids=request.entry_ids, auto_apply_only=request.auto_apply_only,
+									   entry_types=request.entry_types, max_entries=request.max_entries, )
 	
 	return {"success": True, "data": result}
 
@@ -250,6 +253,6 @@ async def resolve_kb_entries(business_id: str, request: KBResolveRequest,
 						 description="Internal endpoint called by Context Engine after LLM generation.")
 @api_handler()
 async def track_kb_entry_usage(business_id: str, request: KBTrackUsageRequest,
-		service: KnowledgeBaseService = Depends(get_kb_service), ):
+							   service: KnowledgeBaseService = Depends(get_kb_service), ):
 	service.track_usage(request.entry_ids)
 	return {"success": True}

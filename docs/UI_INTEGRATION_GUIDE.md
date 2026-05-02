@@ -600,11 +600,14 @@ getToolCatalog(category?: string) {
 
 ### Environment Configuration
 
-Added to `environments/environment.ts`:
+AI query calls should use the authenticated Business Service API:
 
 ```typescript
-contextEngineUrl: 'http://localhost:8000'
+apiUrl: 'http://localhost:8005/v1'
 ```
+
+Do not ship Context Engine service credentials in Angular environment files. The UI calls `/v1/query`; Business Service
+validates the JWT, injects trusted business/user context, and signs the Context Engine request server-side.
 
 Added feature flags:
 

@@ -46,3 +46,7 @@ def get_knowledge_base_service():
 
 def get_tool_catalog_service():
 	return get_container().tool_catalog_service
+
+
+def get_chat_session_service():
+	return get_container().chat_session_service

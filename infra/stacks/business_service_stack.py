@@ -7,6 +7,8 @@ from aws_cdk import (
     Stack,
     aws_apigatewayv2 as apigwv2,
     aws_ec2 as ec2,
+    aws_events as events,
+    aws_events_targets as targets,
     aws_iam as iam,
     aws_lambda as _lambda,
     aws_ssm as ssm,
@@ -64,6 +66,9 @@ class BusinessServiceStack(Stack):
                 "MONGODB_DATABASE": "business-service",
                 "MONGODB_SECRET_NAME": "ominsights/prod/mongodb-uri",
                 "JWT_SECRET_NAME": "ominsights/prod/jwt-secret",
+                "CONTEXT_ENGINE_API_KEY_SECRET_NAME": "ominsights/prod/ce-api-key",
+                "INTERNAL_SERVICE_API_KEY_SECRET_NAME": "ominsights/prod/internal-service-api-key",
+                "CUSTOM_TOOL_AUTHORING_ENABLED": "false",
                 "JWT_ISSUER": api_url,
                 "FILE_STORAGE_TYPE": "s3",
                 "S3_BUCKET_NAME": documents_bucket,
@@ -131,3 +136,22 @@ class BusinessServiceStack(Stack):
                 route_key=route_key,
                 target=f"integrations/{integration.ref}",
             )
+
+        events.Rule(
+            self,
+            "ChatSessionCleanupSchedule",
+            schedule=events.Schedule.rate(Duration.hours(6)),
+            targets=[
+                targets.LambdaFunction(
+                    self.bs_lambda,
+                    event=events.RuleTargetInput.from_object({
+                        "source": "aws.events",
+                        "detail": {
+                            "job": "chat_session_cleanup",
+                            "max_delete": 500,
+                            "older_than_hours": 24,
+                        },
+                    }),
+                )
+            ],
+        )

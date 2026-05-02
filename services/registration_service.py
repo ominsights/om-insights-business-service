@@ -159,6 +159,7 @@ class RegistrationService:
 		if category_lower in CATEGORY_MAPPING:
 			return CATEGORY_MAPPING[category_lower]
 		
-		# Default to legal/litigation for unknown categories (our primary vertical)
-		logger.warning("Unknown category, defaulting to legal/litigation", category=category, )
-		return ("legal", "litigation")
+		# Unknown categories must stay neutral. Vertical-specific behavior belongs
+		# in configured mappings/tool metadata, not in a hardcoded fallback.
+		logger.warning("Unknown category, defaulting to all/general", category=category, )
+		return ("all", "general")

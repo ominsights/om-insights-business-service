@@ -7,9 +7,10 @@ Loads configuration from environment variables with sensible defaults.
 import json
 import os
 from functools import lru_cache
-from typing import Optional
+from typing import Dict, Optional
 
 import boto3
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -36,6 +37,8 @@ class Settings(BaseSettings):
 	users_collection: str="users"
 	sessions_collection: str="sessions"
 	otp_codes_collection: str="otp_codes"
+	turn_signals_collection: str="turn_signals"
+	turn_signals_ttl_days: int=90
 	
 	# OTP Configuration (email OTP for auth)
 	otp_length: int=6
@@ -43,7 +46,10 @@ class Settings(BaseSettings):
 	otp_max_attempts: int=3
 	
 	# JWT / OIDC Configuration
-	jwt_secret_key: Optional[str]=None
+	jwt_secret_key: Optional[str]=Field(
+		default=None,
+		validation_alias=AliasChoices("JWT_SECRET_KEY", "JWT_SECRET"),
+	)
 	jwt_secret_name: Optional[str]=None
 	jwt_private_key: Optional[str]=None
 	jwt_public_key: Optional[str]=None
@@ -82,7 +88,10 @@ class Settings(BaseSettings):
 	max_pages_to_crawl: int=5
 	max_file_size_mb: int=10
 	max_files_per_business: int=5
-	max_custom_tools_per_business: int=5
+	custom_tool_limit_free: int=3
+	custom_tool_limit_pro: int=5
+	custom_tool_limit_enterprise: Optional[int]=None
+	custom_tool_authoring_enabled: Optional[bool]=None
 	
 	# File Storage
 	# Storage: "s3" (default for prod/dev) or "local" (only for ENVIRONMENT=local).
@@ -93,6 +102,21 @@ class Settings(BaseSettings):
 	
 	# Context Engine (for cache invalidation on document changes)
 	context_engine_url: str="http://localhost:8000"
+	context_engine_api_key: Optional[str]=Field(
+		default=None,
+		validation_alias=AliasChoices("CONTEXT_ENGINE_API_KEY", "CE_API_KEY"),
+	)
+	context_engine_api_key_secret_name: Optional[str]=None
+	internal_service_api_key: Optional[str]=Field(
+		default=None,
+		validation_alias=AliasChoices("INTERNAL_SERVICE_API_KEY", "BS_INTERNAL_API_KEY"),
+	)
+	internal_service_api_key_secret_name: Optional[str]=None
+	# Browser AI queries go through the Business Service REST/Lambda proxy because
+	# the direct CE HTTP API path is capped at 30s. Keep this below the Lambda
+	# timeout and above the CE internal phase budgets.
+	context_engine_query_timeout_seconds: float=55.0
+	context_engine_session_summary_timeout_seconds: float=10.0
 	
 	# MCP Server (for cache invalidation on tool changes)
 	mcp_server_url: str="http://localhost:8001"
@@ -101,6 +125,35 @@ class Settings(BaseSettings):
 	def is_production(self) -> bool:
 		"""Check if running in production environment."""
 		return self.environment.lower() in {"prod", "production"}
+
+	@property
+	def is_custom_tool_authoring_enabled(self) -> bool:
+		"""
+		Whether users may create or mutate custom tools.
+
+		Staging/prod default to disabled for P0A beta to avoid writing user-created
+		tool data into the direct BS -> mcp-server.tools path before the MCP
+		control-plane contract exists. Local/dev stays enabled unless overridden.
+		"""
+		if self.custom_tool_authoring_enabled is not None:
+			return self.custom_tool_authoring_enabled
+		return self.environment.lower() in {"local", "dev", "development"}
+
+	@property
+	def context_engine_auth_headers(self) -> Dict[str, str]:
+		"""Headers for Business Service -> Context Engine calls."""
+		if not self.context_engine_api_key:
+			return {}
+		return {"X-API-Key": self.context_engine_api_key}
+
+	def custom_tool_limit_for_plan(self, plan: Optional[str]) -> Optional[int]:
+		"""Return the configured custom-tool limit for a business plan."""
+		normalized=(plan or "").strip().lower()
+		if normalized in {"enterprise"}:
+			return self.custom_tool_limit_enterprise
+		if normalized in {"professional", "pro"}:
+			return self.custom_tool_limit_pro
+		return self.custom_tool_limit_free
 
 
 @lru_cache
@@ -113,6 +166,12 @@ def get_settings() -> Settings:
 	settings=Settings()
 	settings.mongodb_uri=settings.mongodb_uri or _resolve_secret_env_value(settings.mongodb_secret_name)
 	settings.jwt_secret_key=settings.jwt_secret_key or _resolve_secret_env_value(settings.jwt_secret_name)
+	settings.context_engine_api_key=(settings.context_engine_api_key
+		or _resolve_secret_env_value(settings.context_engine_api_key_secret_name)
+		or os.getenv("CE_API_KEY"))
+	settings.internal_service_api_key=(settings.internal_service_api_key
+		or _resolve_secret_env_value(settings.internal_service_api_key_secret_name)
+		or os.getenv("INTERNAL_SERVICE_API_KEY"))
 	return settings
 
 

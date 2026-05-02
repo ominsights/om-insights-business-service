@@ -58,10 +58,20 @@ class CustomToolNameConflictException(BusinessServiceException):
 			details={"business_id": business_id, "tool_name": tool_name}, )
 
 
+class CustomToolAuthoringDisabledException(BusinessServiceException):
+	"""Raised when a request attempts to mutate custom tools while authoring is disabled."""
+
+	def __init__(self, business_id: str, tool_name: str):
+		super().__init__(message="Custom tool authoring is paused while the tool boundary is hardened.",
+			stage="tool_config_update", component="ToolService",
+			details={"business_id": business_id, "tool_name": tool_name}, )
+
+
 def register_business_exceptions():
 	"""Register business service exceptions with the error code registry."""
 	ErrorCodeRegistry.register_batch(
 		{BusinessNotFoundException: ("BS-NFD-001", 404), BusinessAlreadyExistsException: ("BS-CNF-001", 409),
 			InvalidStatusTransitionException: ("BS-VAL-001", 400),
 			CustomToolLimitExceededException: ("BS-CTL-001", 400), CustomToolNameConflictException: ("BS-CTL-002", 409),
+			CustomToolAuthoringDisabledException: ("BS-CTL-003", 403),
 			BusinessServiceException: ("BS-GEN-001", 400), })

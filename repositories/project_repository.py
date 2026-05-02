@@ -62,20 +62,46 @@ class ProjectRepository:
             {"business_id": business_id, "is_default": True},
         )
 
-    def find_by_business_with_documents(self, business_id: str) -> List[Dict[str, Any]]:
+    def find_by_business_with_documents(self, business_id: str, documents_limit: Optional[int] = None) -> List[Dict[str, Any]]:
         """
         Get all projects with nested documents using $lookup aggregation.
         Single server-side join — O(1) round trips.
         """
         collection = self._mongodb.db[self._collection]
+        document_pipeline: List[Dict[str, Any]] = [
+            {
+                "$match": {
+                    "$expr": {
+                        "$and": [
+                            {"$eq": ["$project_id", "$$project_id"]},
+                            {"$eq": ["$business_id", "$$business_id"]},
+                        ]
+                    }
+                }
+            },
+            {"$sort": {"created_at": -1}},
+        ]
+        if documents_limit is not None:
+            document_pipeline.append({"$limit": documents_limit})
+        document_pipeline.append({
+            "$project": {
+                "_id": 0,
+                "document_id": 1,
+                "filename": 1,
+                "size_bytes": 1,
+                "created_at": 1,
+                "status": 1,
+            }
+        })
+
         pipeline = [
             {"$match": {"business_id": business_id}},
             {"$sort": {"is_default": -1, "updated_at": -1}},
             {
                 "$lookup": {
                     "from": "documents",
-                    "localField": "project_id",
-                    "foreignField": "project_id",
+                    "let": {"project_id": "$project_id", "business_id": "$business_id"},
+                    "pipeline": document_pipeline,
                     "as": "documents",
                 }
             },
@@ -88,19 +114,7 @@ class ProjectRepository:
                     "tags": 1,
                     "is_default": {"$ifNull": ["$is_default", False]},
                     "updated_at": 1,
-                    "documents": {
-                        "$map": {
-                            "input": "$documents",
-                            "as": "doc",
-                            "in": {
-                                "document_id": "$$doc.document_id",
-                                "filename": "$$doc.filename",
-                                "size_bytes": "$$doc.size_bytes",
-                                "created_at": "$$doc.created_at",
-                                "status": "$$doc.status",
-                            },
-                        }
-                    },
+                    "documents": 1,
                 }
             },
         ]

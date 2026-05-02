@@ -64,6 +64,21 @@ async def setup_indexes():
 	await sessions.create_index("refresh_token_hash")
 	await sessions.create_index("expires_at", expireAfterSeconds=0)
 	print("   ✅ sessions indexes created (with TTL)")
+
+	# =========================================================================
+	# CHAT_SESSIONS COLLECTION
+	# =========================================================================
+	print("\n📁 Setting up 'chat_sessions' collection indexes...")
+	chat_sessions=db["chat_sessions"]
+	await chat_sessions.create_index([("business_id", 1), ("user_id", 1), ("updated_at", -1)],
+		name="idx_chat_sessions_owner_updated")
+	await chat_sessions.create_index([("business_id", 1), ("user_id", 1), ("session_id", 1)],
+		name="idx_chat_sessions_owner_session")
+	await chat_sessions.create_index([("business_id", 1), ("user_id", 1), ("document_id", 1), ("updated_at", -1)],
+		name="idx_chat_sessions_owner_document_updated")
+	await chat_sessions.create_index([("message_count", 1), ("created_at", 1)],
+		name="idx_chat_sessions_cleanup_eligibility")
+	print("   ✅ chat_sessions indexes created")
 	
 	# =========================================================================
 	# OTP_CODES COLLECTION

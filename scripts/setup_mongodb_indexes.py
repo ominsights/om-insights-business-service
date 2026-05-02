@@ -76,6 +76,8 @@ async def setup_indexes():
 		name="idx_chat_sessions_owner_session")
 	await chat_sessions.create_index([("business_id", 1), ("user_id", 1), ("document_id", 1), ("updated_at", -1)],
 		name="idx_chat_sessions_owner_document_updated")
+	await chat_sessions.create_index([("message_count", 1), ("created_at", 1)],
+		name="idx_chat_sessions_cleanup_eligibility")
 	print("   ✅ chat_sessions indexes created")
 	
 	# =========================================================================

@@ -406,6 +406,8 @@ def _tool_catalog(c, method, path, qp, bid, request_id):
 				"source": "custom" if is_custom else "system",
 				"contract_role": doc.get("contract_role", "producer"),
 				"selection_visibility": doc.get("selection_visibility", "auto_selectable"),
+				"side_effect": doc.get("side_effect"),
+				"implementation_type": doc.get("implementation_type", doc.get("implementation", {}).get("type")),
 			}
 		)
 		if is_available:

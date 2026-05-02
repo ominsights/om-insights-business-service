@@ -84,7 +84,10 @@ class ToolCatalogService:
 						  "enabled": tool.get("enabled", True), "tags": tool.get("tags", []),
 						  "source": "custom" if tool.get("created_by")!="system" else "system",
 						  "contract_role": tool.get("contract_role", "producer"),
-						  "selection_visibility": tool.get("selection_visibility", "auto_selectable"), })
+						  "selection_visibility": tool.get("selection_visibility", "auto_selectable"),
+						  "side_effect": tool.get("side_effect"),
+						  "implementation_type": tool.get("implementation_type", tool.get("implementation", {}).get("type")),
+						  })
 			
 			if is_available:
 				available_count+=1

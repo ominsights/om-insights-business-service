@@ -18,11 +18,12 @@ from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from api.dependencies import get_chat_session_service
-from api.v1.auth.dependencies import get_current_user
+from api.v1.auth.dependencies import get_current_admin, get_current_user
 from models.chat_session import (
     ChatSessionModel,
     CreateSessionRequest,
     SaveSessionRequest,
+    SessionCleanupResponse,
     SessionListItem,
     SessionListResponse,
     SessionResponse,
@@ -121,6 +122,33 @@ async def create_session(
     business_id, user_id = _require_business(current_user)
     session = service.create_session(business_id, user_id, title=request.title or "New Chat")
     return SessionResponse(success=True, session=ChatSessionModel(**session))
+
+
+@router.delete(
+    "/cleanup",
+    response_model=SessionCleanupResponse,
+    summary="Cleanup empty chat sessions",
+    description="Admin-only bounded cleanup for empty sessions older than the configured threshold.",
+)
+@api_handler()
+async def cleanup_empty_sessions(
+    max_delete: int = Query(500, ge=1, le=1000),
+    older_than_hours: int = Query(24, ge=1, le=24 * 30),
+    business_id: Optional[str] = None,
+    current_admin: dict = Depends(get_current_admin),
+    service: ChatSessionService = Depends(get_chat_session_service),
+):
+    result = service.cleanup_empty_sessions(
+        max_delete=max_delete,
+        older_than_hours=older_than_hours,
+        business_id=business_id,
+    )
+    logger.info(
+        "Admin requested empty chat session cleanup",
+        admin_id=current_admin.get("sub"),
+        deleted_count=result["deleted_count"],
+    )
+    return SessionCleanupResponse(success=True, **result)
 
 
 @router.put(

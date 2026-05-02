@@ -7,7 +7,7 @@ Both shells call ChatSessionService for all business logic.
 """
 
 from src.api._shared import (
-    handle_errors, require_auth, require_business,
+    handle_errors, require_admin, require_auth, require_business,
     parse_body, get_query_params, get_path_param,
     ok, created, error_response,
 )
@@ -25,6 +25,20 @@ def handler(event, context, request_id=""):
     path = event.get("path", "")
     body = parse_body(event)
     qp = get_query_params(event)
+
+    # ── DELETE /v1/sessions/cleanup ─────────────────────────────────
+    # Admin-only and intentionally before require_business(): platform
+    # admins may not have a business_id claim.
+    if method == "DELETE" and path.endswith("/sessions/cleanup"):
+        require_admin(event, c.auth_service)
+        max_delete = min(max(int(qp.get("max_delete", 500)), 1), 1000)
+        older_than_hours = min(max(int(qp.get("older_than_hours", 24)), 1), 24 * 30)
+        result = svc.cleanup_empty_sessions(
+            max_delete=max_delete,
+            older_than_hours=older_than_hours,
+            business_id=qp.get("business_id"),
+        )
+        return ok({"success": True, **result}, request_id)
 
     user = require_auth(event, c.auth_service)
     bid = require_business(user)

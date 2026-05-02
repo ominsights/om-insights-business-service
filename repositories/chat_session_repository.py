@@ -49,6 +49,11 @@ class ChatSessionRepository:
                 name="idx_chat_sessions_owner_document_updated",
                 background=True,
             )
+            col.create_index(
+                [("message_count", 1), ("created_at", 1)],
+                name="idx_chat_sessions_cleanup_eligibility",
+                background=True,
+            )
         except Exception as exc:
             logger.warning("Failed to ensure chat_sessions indexes", error=str(exc))
 
@@ -92,25 +97,19 @@ class ChatSessionRepository:
                     "created_at": 1,
                     "updated_at": 1,
                     "document_id": 1,
-                    "message_count": {"$size": {"$ifNull": ["$messages", []]}},
-                    "last_message": {"$arrayElemAt": [{"$ifNull": ["$messages", []]}, -1]},
+                    "message_count": {"$ifNull": ["$message_count", 0]},
+                    "last_message_preview": 1,
                 }
             },
         ]
 
         items = []
         for doc in col.aggregate(pipeline):
-            last_msg = doc.get("last_message") or {}
-            preview = None
-            if last_msg:
-                content = last_msg.get("content", "")
-                preview = (content[:100] + "...") if len(content) > 100 else content
-
             items.append({
                 "session_id": doc.get("session_id"),
                 "title": doc.get("title", "New Chat"),
                 "message_count": doc.get("message_count", 0),
-                "last_message_preview": preview,
+                "last_message_preview": doc.get("last_message_preview"),
                 "created_at": doc.get("created_at", datetime.now(timezone.utc)),
                 "updated_at": doc.get("updated_at", datetime.now(timezone.utc)),
                 "document_id": doc.get("document_id"),
@@ -180,3 +179,40 @@ class ChatSessionRepository:
         col = self._mongodb.db[self._collection_name]
         result = col.insert_many(docs)
         return len(result.inserted_ids)
+
+    def find_empty_sessions_for_cleanup(
+        self,
+        *,
+        cutoff: datetime,
+        max_delete: int,
+        business_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Return bounded empty sessions eligible for cleanup.
+
+        Uses stored message_count so the cleanup index can be used. New writes
+        maintain message_count; legacy docs without the field are left alone
+        until touched/backfilled instead of forcing a collection scan.
+        """
+        if max_delete <= 0:
+            return []
+        col = self._mongodb.db[self._collection_name]
+        query: Dict[str, Any] = {
+            "message_count": 0,
+            "created_at": {"$lt": cutoff},
+        }
+        if business_id:
+            query["business_id"] = business_id
+        cursor = col.find(
+            query,
+            {"_id": 1, "business_id": 1, "user_id": 1, "session_id": 1},
+        ).sort("created_at", 1).limit(max_delete)
+        return list(cursor)
+
+    def delete_sessions_by_ids(self, object_ids: List[Any]) -> int:
+        """Delete sessions by Mongo _id. Returns deleted count."""
+        if not object_ids:
+            return 0
+        col = self._mongodb.db[self._collection_name]
+        result = col.delete_many({"_id": {"$in": object_ids}})
+        return int(result.deleted_count or 0)

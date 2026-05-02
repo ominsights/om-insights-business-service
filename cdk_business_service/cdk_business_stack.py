@@ -15,6 +15,9 @@ Architecture:
 
 import os
 
+from aws_cdk import Duration
+from aws_cdk import aws_events as events
+from aws_cdk import aws_events_targets as targets
 from constructs import Construct
 from cdk_business_service.constructs import OmApiStack, OmLambda
 
@@ -94,6 +97,33 @@ class CdkBusinessStack(OmApiStack):
                                        "CONTEXT_ENGINE_URL": os.environ.get("CONTEXT_ENGINE_URL", ""),
                                    })
         self.add_proxy_route(self.v1, "query", query)
+
+        # ── Chat Sessions ────────────────────────────────────────────
+        sessions = self.create_lambda("Sessions", code="src/api/sessions",
+                                      timeout=30, extra_env=db_env)
+        self.add_proxy_route(self.v1, "sessions", sessions)
+
+        # ── Scheduled empty-session cleanup ──────────────────────────
+        session_cleanup = self.create_lambda("SessionCleanup", code="src/api/session_cleanup",
+                                             timeout=60, memory_size=512, extra_env=db_env)
+        self.add_proxy_route(self.v1, "session-cleanup", session_cleanup)
+        events.Rule(
+            self,
+            "SessionCleanupSchedule",
+            schedule=events.Schedule.rate(Duration.hours(6)),
+            targets=[
+                targets.LambdaFunction(
+                    session_cleanup.handler,
+                    event=events.RuleTargetInput.from_object({
+                        "detail": {
+                            "job": "chat_session_cleanup",
+                            "max_delete": 500,
+                            "older_than_hours": 24,
+                        }
+                    }),
+                )
+            ],
+        )
 
         # ── Future: Billing (Stripe/Razorpay) ─────────────────────────
         # billing = (

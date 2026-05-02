@@ -96,6 +96,13 @@ def handler(event, context, request_id=""):
 	body=parse_body(event)
 	if not body or not body.get("query"):
 		return error_response(400, "MISSING_QUERY", "query field is required", request_id)
+
+	idempotency_key=body.get("idempotency_key")
+	if idempotency_key:
+		metadata=dict(body.get("metadata") or {})
+		metadata["idempotency_key"]=idempotency_key
+		metadata["idempotency_key_present"]=True
+		body["metadata"]=metadata
 	
 	# Inject business_id and user_id from auth token (don't trust client)
 	body["business_id"]=bid

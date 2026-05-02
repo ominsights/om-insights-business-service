@@ -814,7 +814,10 @@ async def get_tool_catalog(category: Optional[str] = None, current_user: dict = 
 					  "enabled": doc.get("enabled", True), "tags": doc.get("tags", []),
 					  "source": "custom" if is_custom else "system",
 					  "contract_role": doc.get("contract_role", "producer"),
-					  "selection_visibility": doc.get("selection_visibility", "auto_selectable"), })
+					  "selection_visibility": doc.get("selection_visibility", "auto_selectable"),
+					  "side_effect": doc.get("side_effect"),
+					  "implementation_type": doc.get("implementation_type", doc.get("implementation", {}).get("type")),
+					  })
 		if is_available:
 			available_count+=1
 		else:

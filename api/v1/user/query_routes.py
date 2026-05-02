@@ -74,6 +74,20 @@ def _resolve_single_document_scope(container, business_id: str, ce_body: Dict[st
 	ce_body["filters"]=filters
 
 
+def _safe_ce_error_code(payload: Any) -> str:
+	"""Extract a non-sensitive CE error code without assuming one error shape."""
+	if not isinstance(payload, dict):
+		return "UNKNOWN"
+	error = payload.get("error")
+	if isinstance(error, dict):
+		return str(error.get("code") or payload.get("error_code") or "UNKNOWN")[:80]
+	if payload.get("error_code"):
+		return str(payload.get("error_code"))[:80]
+	if isinstance(error, str) and error:
+		return "CE_ERROR"
+	return "UNKNOWN"
+
+
 class QueryProxyRequest(BaseModel):
 	"""Proxy request — most fields forwarded as-is to Context Engine."""
 	request_id: Optional[str]=None
@@ -85,6 +99,7 @@ class QueryProxyRequest(BaseModel):
 	document_filenames: Optional[list]=None
 	response_mode: Optional[str]="auto"
 	data_type: Optional[str]=None
+	idempotency_key: Optional[str]=Field(None, max_length=100, description="Client-generated retry correlation key")
 	filters: Optional[Dict[str, Any]]=None
 	metadata: Optional[Dict[str, Any]]=None
 	debug: bool=False
@@ -105,6 +120,11 @@ async def execute_query(request: QueryProxyRequest, current_user: dict = Depends
 
 	# Build CE request — inject auth context, don't trust client
 	ce_body=request.model_dump(exclude_none=True)
+	if request.idempotency_key:
+		metadata=dict(ce_body.get("metadata") or {})
+		metadata["idempotency_key"]=request.idempotency_key
+		metadata["idempotency_key_present"]=True
+		ce_body["metadata"]=metadata
 	ce_body["business_id"]=business_id
 	ce_body["user_id"]=current_user.get("id") or current_user.get("sub")
 	ce_body["request_id"]=request.request_id or f"proxy_{business_id}_{request.session_id or 'nosess'}"
@@ -125,11 +145,12 @@ async def execute_query(request: QueryProxyRequest, current_user: dict = Depends
 				payload=None
 			if payload is not None:
 				if resp.status_code != 200:
-					logger.warning("Context Engine error", status=resp.status_code, body=resp.text[:200],
+					logger.warning("Context Engine error", status=resp.status_code,
+								   ce_error_code=_safe_ce_error_code(payload), payload_length=len(resp.text or ""),
 								   business_id=business_id)
 				return JSONResponse(status_code=resp.status_code, content=payload, headers=headers)
-			logger.warning("Context Engine returned non-JSON payload", status=resp.status_code, body=resp.text[:200],
-						   business_id=business_id)
+			logger.warning("Context Engine returned non-JSON payload", status=resp.status_code,
+						   payload_length=len(resp.text or ""), business_id=business_id)
 			raise HTTPException(status_code=resp.status_code,
 								detail={"code": "CE_ERROR", "message": "AI processing failed"})
 	except httpx.TimeoutException:
@@ -162,8 +183,8 @@ async def get_session_summary(session_id: str, current_user: dict = Depends(get_
 			headers=_proxy_trace_headers(resp.headers)
 			if resp.status_code==200:
 				return JSONResponse(status_code=200, content=resp.json(), headers=headers)
-			logger.warning("Context Engine session summary error", status=resp.status_code, body=resp.text[:200],
-						   business_id=business_id, session_id=session_id)
+			logger.warning("Context Engine session summary error", status=resp.status_code,
+						   payload_length=len(resp.text or ""), business_id=business_id, session_id=session_id)
 			raise HTTPException(status_code=resp.status_code,
 								detail={"code": "CE_ERROR", "message": "Could not load session summary"})
 	except httpx.TimeoutException:

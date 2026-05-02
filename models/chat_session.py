@@ -29,6 +29,9 @@ class ChatMessageModel(BaseModel):
     execution_warnings: List[Dict[str, Any]] = Field(default_factory=list)
     request_id: Optional[str] = None
     trace_id: Optional[str] = None
+    idempotency_key: Optional[str] = None
+    retry_snapshot: Optional[Dict[str, Any]] = None
+    is_error: Optional[bool] = None
     isLoading: Optional[bool] = None  # UI transient state — filtered before persistence
 
 
@@ -83,3 +86,13 @@ class SessionResponse(BaseModel):
     """Response for single session."""
     success: bool = True
     session: ChatSessionModel
+
+
+class SessionCleanupResponse(BaseModel):
+    """Response for bounded empty-session cleanup."""
+    success: bool = True
+    deleted_count: int
+    affected_business_count: int
+    duration_ms: int
+    max_delete: int
+    older_than_hours: int

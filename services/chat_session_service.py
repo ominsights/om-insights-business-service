@@ -6,7 +6,9 @@ Delegates all data access to ChatSessionRepository.
 """
 
 import uuid
-from datetime import datetime, timezone
+import hashlib
+import time
+from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any
 
 from repositories.chat_session_repository import ChatSessionRepository
@@ -42,9 +44,27 @@ def _message_to_doc(msg) -> Dict[str, Any]:
             "execution_warnings": msg.execution_warnings,
             "request_id": msg.request_id,
             "trace_id": msg.trace_id,
+            "idempotency_key": getattr(msg, "idempotency_key", None),
+            "retry_snapshot": getattr(msg, "retry_snapshot", None),
+            "is_error": getattr(msg, "is_error", None),
         }
     d.pop("isLoading", None)
     return d
+
+
+def _hash_identifier(value: Any) -> str:
+    """Return a short, stable, non-reversible identifier for logs."""
+    raw = str(value or "").encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:12]
+
+
+def _preview_from_messages(messages: List[Dict[str, Any]]) -> Optional[str]:
+    """Return a short preview from the last non-empty persisted message."""
+    for msg in reversed(messages or []):
+        content = str(msg.get("content") or "").strip()
+        if content:
+            return (content[:100] + "...") if len(content) > 100 else content
+    return None
 
 
 class ChatSessionService:
@@ -105,6 +125,9 @@ class ChatSessionService:
                 "execution_warnings": msg.get("execution_warnings", []),
                 "request_id": msg.get("request_id"),
                 "trace_id": msg.get("trace_id"),
+                "idempotency_key": msg.get("idempotency_key"),
+                "retry_snapshot": msg.get("retry_snapshot"),
+                "is_error": msg.get("is_error"),
             })
 
         return {
@@ -131,6 +154,8 @@ class ChatSessionService:
             "user_id": user_id,
             "title": title,
             "messages": [],
+            "message_count": 0,
+            "last_message_preview": None,
             "created_at": now,
             "updated_at": now,
         })
@@ -165,6 +190,8 @@ class ChatSessionService:
         set_fields: Dict[str, Any] = {
             "title": title,
             "messages": messages_data,
+            "message_count": len(messages_data),
+            "last_message_preview": _preview_from_messages(messages_data),
             "updated_at": now,
         }
         if document_id:
@@ -243,6 +270,8 @@ class ChatSessionService:
                 "user_id": user_id,
                 "title": s_title,
                 "messages": messages_data,
+                "message_count": len(messages_data),
+                "last_message_preview": _preview_from_messages(messages_data),
                 "created_at": s_created,
                 "updated_at": s_updated,
             })
@@ -250,3 +279,54 @@ class ChatSessionService:
         synced = self._repo.insert_many(new_docs)
         logger.info("Sessions synced", user_id=user_id, business_id=business_id, synced_count=synced)
         return synced
+
+    # ── Cleanup ───────────────────────────────────────────────────────
+
+    def cleanup_empty_sessions(
+        self,
+        *,
+        max_delete: int = 500,
+        older_than_hours: int = 24,
+        business_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Delete empty sessions older than the configured threshold.
+
+        The cleanup is intentionally bounded and index-backed. It only deletes
+        sessions with stored message_count=0 so the job never scans large
+        message arrays under production traffic.
+        """
+        start = time.monotonic()
+        safe_max_delete = max(1, min(int(max_delete or 500), 1000))
+        safe_older_than_hours = max(1, int(older_than_hours or 24))
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=safe_older_than_hours)
+
+        candidates = self._repo.find_empty_sessions_for_cleanup(
+            cutoff=cutoff,
+            max_delete=safe_max_delete,
+            business_id=business_id,
+        )
+        deleted_count = self._repo.delete_sessions_by_ids([doc["_id"] for doc in candidates])
+        affected_businesses = {
+            str(doc.get("business_id", "")) for doc in candidates if doc.get("business_id")
+        }
+
+        duration_ms = int((time.monotonic() - start) * 1000)
+        logger.info(
+            "Empty chat session cleanup complete",
+            deleted_count=deleted_count,
+            affected_business_count=len(affected_businesses),
+            affected_business_hashes=[_hash_identifier(bid) for bid in sorted(affected_businesses)[:20]],
+            scoped_business_hash=_hash_identifier(business_id) if business_id else None,
+            max_delete=safe_max_delete,
+            older_than_hours=safe_older_than_hours,
+            duration_ms=duration_ms,
+        )
+
+        return {
+            "deleted_count": deleted_count,
+            "affected_business_count": len(affected_businesses),
+            "duration_ms": duration_ms,
+            "max_delete": safe_max_delete,
+            "older_than_hours": safe_older_than_hours,
+        }

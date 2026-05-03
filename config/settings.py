@@ -117,9 +117,8 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("INTERNAL_SERVICE_API_KEY", "BS_INTERNAL_API_KEY"),
     )
     internal_service_api_key_secret_name: Optional[str] = None
-    # Browser AI queries go through the Business Service REST/Lambda proxy because
-    # the direct CE HTTP API path is capped at 30s. Keep this below the Lambda
-    # timeout and above the CE internal phase budgets.
+    # Browser AI queries go through the Business Service proxy. Deployment stacks
+    # may override this to stay below the active API Gateway/ALB edge deadline.
     context_engine_query_timeout_seconds: float = 55.0
     context_engine_session_summary_timeout_seconds: float = 10.0
 

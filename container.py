@@ -269,7 +269,7 @@ class Container:
 	def chat_session_service(self):
 		if self._chat_session_service is None:
 			from services.chat_session_service import ChatSessionService
-			self._chat_session_service=ChatSessionService(repo=self.chat_session_repo)
+			self._chat_session_service=ChatSessionService(repo=self.chat_session_repo, document_repo=self.document_repo)
 		return self._chat_session_service
 
 

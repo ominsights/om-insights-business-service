@@ -1,5 +1,5 @@
 {
-  "app": "python3 cdk_app.py",
+  "app": "PYTHONPATH=infra python3 infra/app.py",
   "context": {
     "environment": "dev"
   }

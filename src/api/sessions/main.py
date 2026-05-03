@@ -84,6 +84,10 @@ def handler(event, context, request_id=""):
             return error_response(400, "MISSING_SESSION_ID", "session_id is required", request_id)
         session = svc.get_session(session_id, bid, uid)
         if not session:
+            if session_id.startswith("doc_chat_"):
+                empty_session = svc.empty_document_session(session_id, bid)
+                if empty_session:
+                    return ok({"success": True, "session": empty_session}, request_id)
             return error_response(404, "NOT_FOUND", "Session not found", request_id)
         return ok({"success": True, "session": session}, request_id)
 

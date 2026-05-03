@@ -29,6 +29,7 @@ PIP ?= $(PYTHON) -m pip
 PYTEST := $(PYTHON) -m pytest
 UVICORN ?= $(if $(wildcard $(VENV_DIR)/bin/uvicorn),$(VENV_DIR)/bin/uvicorn,$(PYTHON) -m uvicorn)
 ENVIRONMENT ?= dev
+SYNTH_FRONTEND_URL ?= http://localhost:4200
 
 # Colors
 BLUE := \033[96m
@@ -95,7 +96,7 @@ build: clean ## Package the Mangum Lambda artifact for production deploys
 # ── CDK ───────────────────────────────────────────────────────────────
 cdk-synth: ## Synthesize CloudFormation template
 	@echo "$(BLUE)[*] CDK synth$(RESET)"
-	@cdk synth -c environment=$(ENVIRONMENT)
+	@cdk synth -c frontend_url=$(SYNTH_FRONTEND_URL)
 
 cdk-deploy: build ## Deploy to AWS via CDK
 	@echo "$(BLUE)[*] CDK deploy$(RESET)"

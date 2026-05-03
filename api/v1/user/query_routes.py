@@ -2,8 +2,10 @@
 AI Query Proxy Routes.
 
 Proxies query requests to Context Engine. This route exists so the frontend
-can call through the Business Service REST API Gateway (Lambda: 60s timeout)
-instead of the HTTP API Gateway (hard 30s limit).
+can call through the Business Service instead of reaching Context Engine
+directly. Production timeout behavior is controlled by the deployed front door:
+HTTP API stacks must keep this proxy timeout below the edge deadline, while
+REST API stacks may opt into a longer explicit integration timeout.
 
 POST /v1/query → Context Engine /v1/context-engine
 """

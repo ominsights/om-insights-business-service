@@ -25,7 +25,7 @@ from cdk_business_service.constructs import OmApiStack, OmLambda
 class CdkBusinessStack(OmApiStack):
 
     def om_build(self):
-        env = self.environment
+        env = self.deployment_environment
         frontend_url = os.environ.get("FRONTEND_URL", "")
 
         # Common env vars for all Lambdas that need MongoDB + JWT
@@ -91,14 +91,13 @@ class CdkBusinessStack(OmApiStack):
         self.add_proxy_route(self.v1, "admin", admin)
 
         # ── AI Query Proxy ────────────────────────────────────────────
-        # 60s timeout to accommodate LLM processing (CE pipeline: 25-45s)
-        # This bypasses the 30s HTTP API Gateway limit
+        # REST API path: keep Lambda and integration timeouts aligned for longer CE runs.
         query = self.create_lambda("Query", code="src/api/query",
                                    timeout=60, extra_env={
                                        **db_env,
                                        "CONTEXT_ENGINE_URL": os.environ.get("CONTEXT_ENGINE_URL", ""),
                                    })
-        self.add_proxy_route(self.v1, "query", query)
+        self.add_proxy_route(self.v1, "query", query, integration_timeout=Duration.seconds(60))
 
         # ── Chat Sessions ────────────────────────────────────────────
         sessions = self.create_lambda("Sessions", code="src/api/sessions",

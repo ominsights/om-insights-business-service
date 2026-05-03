@@ -22,6 +22,7 @@ from constructs import Construct
 from aws_cdk import (
     Stack,
     RemovalPolicy,
+    Duration,
     aws_lambda as _lambda,
     aws_apigateway as apigw,
     aws_ssm as ssm,
@@ -45,7 +46,7 @@ class OmApiStack(Stack):
     def __init__(self, scope: Construct, construct_id: str, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
-        self.environment = self.node.try_get_context("environment") or "dev"
+        self.deployment_environment = self.node.try_get_context("environment") or "dev"
         self.service_name = self.node.try_get_context("service_name") or "business-service"
         frontend_url = self.node.try_get_context("frontend_url") or os.environ.get("FRONTEND_URL", "")
         cors_origins = [frontend_url] if frontend_url else apigw.Cors.ALL_ORIGINS
@@ -62,14 +63,14 @@ class OmApiStack(Stack):
         # ── API Gateway ───────────────────────────────────────────────
         self.api = apigw.RestApi(
             self, "Api",
-            rest_api_name=f"ominsights-{self.service_name}-{self.environment}",
+            rest_api_name=f"ominsights-{self.service_name}-{self.deployment_environment}",
             description=f"OmInsights {self.service_name} API",
             deploy_options=apigw.StageOptions(
-                stage_name=self.environment,
+                stage_name=self.deployment_environment,
                 throttling_rate_limit=100,   # requests/second (global)
                 throttling_burst_limit=200,  # concurrent requests (global)
                 logging_level=apigw.MethodLoggingLevel.INFO,
-                data_trace_enabled=self.environment != "prod",
+                data_trace_enabled=self.deployment_environment != "prod",
                 metrics_enabled=True,
             ),
             default_cors_preflight_options=apigw.CorsOptions(
@@ -86,7 +87,7 @@ class OmApiStack(Stack):
 
         # ── Outputs ───────────────────────────────────────────────────
         CfnOutput(self, "ApiUrl", value=self.api.url, description="API Gateway URL")
-        CfnOutput(self, "Environment", value=self.environment)
+        CfnOutput(self, "Environment", value=self.deployment_environment)
 
     @abstractmethod
     def om_build(self):
@@ -97,7 +98,7 @@ class OmApiStack(Stack):
             self.api           — API Gateway RestApi
             self.v1            — /v1 resource
             self.service_layer — Lambda Layer with shared code
-            self.environment   — dev/staging/prod
+            self.deployment_environment — dev/staging/prod
             self.service_name  — service identifier
         """
         raise NotImplementedError
@@ -123,7 +124,7 @@ class OmApiStack(Stack):
             code=code,
             timeout=timeout,
             memory_size=memory_size,
-            environment=self.environment,
+            environment=self.deployment_environment,
             service_name=self.service_name,
             layers=[self.service_layer],
             extra_env=extra_env,
@@ -136,6 +137,7 @@ class OmApiStack(Stack):
         parent_resource: apigw.IResource,
         path_part: str,
         lambda_construct: OmLambda,
+        integration_timeout: Optional[Duration] = None,
     ) -> apigw.Resource:
         """
         Add a proxy route: /{path_part} and /{path_part}/{proxy+}
@@ -146,7 +148,10 @@ class OmApiStack(Stack):
             # Creates: /v1/auth and /v1/auth/{proxy+}
         """
         resource = parent_resource.add_resource(path_part)
-        integration = apigw.LambdaIntegration(lambda_construct.handler)
+        integration_options = {}
+        if integration_timeout is not None:
+            integration_options["timeout"] = integration_timeout
+        integration = apigw.LambdaIntegration(lambda_construct.handler, **integration_options)
 
         resource.add_method("ANY", integration)
         resource.add_proxy(

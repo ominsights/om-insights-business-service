@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from hashlib import sha256
 from typing import Any
@@ -22,6 +23,8 @@ from api.verticals.legal.models import (
 from config.settings import Settings
 
 from .exceptions import LegalProviderError
+
+logger = logging.getLogger(__name__)
 
 
 class EcourtsIndiaCourtDataAdapter:
@@ -206,7 +209,7 @@ class EcourtsIndiaCourtDataAdapter:
         request_id: str,
         params: dict[str, Any] | None = None,
         auth_required: bool = True,
-    ) -> dict[str, Any]:
+    ) -> Any:
         return await self._request(
             "GET",
             path,
@@ -223,7 +226,7 @@ class EcourtsIndiaCourtDataAdapter:
         request_id: str,
         params: dict[str, Any] | None = None,
         auth_required: bool = True,
-    ) -> dict[str, Any]:
+    ) -> Any:
         headers = {"Accept": "application/json", "X-Correlation-Id": request_id}
         request_params = dict(params or {})
         token = self._settings.legal_ecourts_india_api_token
@@ -253,6 +256,10 @@ class EcourtsIndiaCourtDataAdapter:
                     params=request_params,
                 )
         except httpx.TimeoutException as exc:
+            logger.warning(
+                "legal_provider_timeout",
+                extra={"provider": self.PROVIDER.value, "request_id": request_id, "method": method},
+            )
             raise LegalProviderError(
                 code="LEGAL_PROVIDER_TIMEOUT",
                 message="The court data provider timed out",
@@ -260,6 +267,10 @@ class EcourtsIndiaCourtDataAdapter:
                 status_code=504,
             ) from exc
         except httpx.RequestError as exc:
+            logger.warning(
+                "legal_provider_unavailable",
+                extra={"provider": self.PROVIDER.value, "request_id": request_id, "method": method},
+            )
             raise LegalProviderError(
                 code="LEGAL_PROVIDER_UNAVAILABLE",
                 message="The court data provider is unavailable",
@@ -267,10 +278,19 @@ class EcourtsIndiaCourtDataAdapter:
                 status_code=502,
             ) from exc
 
-        return self._json_or_error(response)
+        return self._json_or_error(response, request_id=request_id, method=method)
 
-    def _json_or_error(self, response: httpx.Response) -> dict[str, Any]:
+    def _json_or_error(self, response: httpx.Response, *, request_id: str, method: str) -> Any:
         if response.status_code == 429:
+            logger.warning(
+                "legal_provider_rate_limited",
+                extra={
+                    "provider": self.PROVIDER.value,
+                    "request_id": request_id,
+                    "method": method,
+                    "status_code": response.status_code,
+                },
+            )
             raise LegalProviderError(
                 code="LEGAL_PROVIDER_RATE_LIMITED",
                 message="The court data provider rate limit was reached",
@@ -279,6 +299,15 @@ class EcourtsIndiaCourtDataAdapter:
                 retry_after_seconds=self._retry_after(response),
             )
         if response.status_code == 404:
+            logger.warning(
+                "legal_provider_not_found",
+                extra={
+                    "provider": self.PROVIDER.value,
+                    "request_id": request_id,
+                    "method": method,
+                    "status_code": response.status_code,
+                },
+            )
             raise LegalProviderError(
                 code="LEGAL_PROVIDER_NOT_FOUND",
                 message="The court record was not found",
@@ -286,6 +315,15 @@ class EcourtsIndiaCourtDataAdapter:
                 status_code=404,
             )
         if response.status_code >= 400:
+            logger.warning(
+                "legal_provider_http_error",
+                extra={
+                    "provider": self.PROVIDER.value,
+                    "request_id": request_id,
+                    "method": method,
+                    "status_code": response.status_code,
+                },
+            )
             raise LegalProviderError(
                 code="LEGAL_PROVIDER_BAD_RESPONSE",
                 message="The court data provider returned an error",
@@ -295,13 +333,32 @@ class EcourtsIndiaCourtDataAdapter:
         try:
             payload = response.json()
         except ValueError as exc:
+            logger.warning(
+                "legal_provider_unreadable_response",
+                extra={
+                    "provider": self.PROVIDER.value,
+                    "request_id": request_id,
+                    "method": method,
+                    "status_code": response.status_code,
+                },
+            )
             raise LegalProviderError(
                 code="LEGAL_PROVIDER_BAD_RESPONSE",
                 message="The court data provider returned an unreadable response",
                 provider=self.PROVIDER.value,
                 status_code=502,
             ) from exc
-        if not isinstance(payload, dict):
+        if not isinstance(payload, (dict, list)):
+            logger.warning(
+                "legal_provider_unexpected_response",
+                extra={
+                    "provider": self.PROVIDER.value,
+                    "request_id": request_id,
+                    "method": method,
+                    "status_code": response.status_code,
+                    "payload_type": type(payload).__name__,
+                },
+            )
             raise LegalProviderError(
                 code="LEGAL_PROVIDER_BAD_RESPONSE",
                 message="The court data provider returned an unexpected response",
@@ -318,12 +375,16 @@ class EcourtsIndiaCourtDataAdapter:
         include_raw: bool,
     ) -> dict[str, Any]:
         data = self._response_data(raw)
-        warnings = self._warnings_for_missing(
+        warnings = self._warnings_for_missing_aliases(
             data,
             [
-                ("cnr", "CNR number was not present"),
-                ("nextDate", "Next date was not present"),
-                ("caseType", "Case type was not present"),
+                (["cnr", "cnrNumber", "cino"], "CNR number was not present", "cnr"),
+                (
+                    ["nextDate", "next_date", "dateNextList", "nextHearingDate"],
+                    "Next date was not present",
+                    "next_date",
+                ),
+                (["caseType", "type", "caseTypeRaw"], "Case type was not present", "case_type"),
             ],
         )
         matter = LegalMatterImportDraft(
@@ -337,7 +398,9 @@ class EcourtsIndiaCourtDataAdapter:
             filing_number=self._string(self._first_present(data, ["filingNumber", "filingNo"])),
             registration_number=self._string(self._first_present(data, ["registrationNumber", "regNo"])),
             status=self._string(self._first_present(data, ["status", "caseStatus"])),
-            stage=self._string(self._first_present(data, ["stage", "caseStage", "purpose"])),
+            stage=self._string(
+                self._first_present(data, ["stage", "caseStage", "stageOfCase", "stageOfCaseRaw", "purpose"])
+            ),
             title=self._case_title(data),
             petitioners=self._string_list(self._first_present(data, ["petitioners", "petitioner", "appellants"])),
             respondents=self._string_list(self._first_present(data, ["respondents", "respondent"])),
@@ -520,7 +583,9 @@ class EcourtsIndiaCourtDataAdapter:
             stored=False,
         )
 
-    def _response_data(self, raw: dict[str, Any]) -> dict[str, Any]:
+    def _response_data(self, raw: Any) -> dict[str, Any]:
+        if not isinstance(raw, dict):
+            return {"items": raw}
         data = raw.get("data", raw)
         if isinstance(data, dict) and isinstance(data.get("courtCaseData"), dict):
             merged = dict(data["courtCaseData"])
@@ -530,7 +595,9 @@ class EcourtsIndiaCourtDataAdapter:
             return merged
         return data if isinstance(data, dict) else {"items": data}
 
-    def _provider_request_id(self, raw: dict[str, Any]) -> str | None:
+    def _provider_request_id(self, raw: Any) -> str | None:
+        if not isinstance(raw, dict):
+            return None
         meta = raw.get("meta")
         if isinstance(meta, dict):
             return self._string(meta.get("requestId") or meta.get("request_id"))
@@ -540,6 +607,17 @@ class EcourtsIndiaCourtDataAdapter:
         warnings: list[LegalProviderWarning] = []
         for field, message in checks:
             if self._first_present(data, [field]) in (None, "", []):
+                warnings.append(self._warning("FIELD_MISSING", message, field))
+        return warnings
+
+    def _warnings_for_missing_aliases(
+        self,
+        data: dict[str, Any],
+        checks: list[tuple[list[str], str, str]],
+    ) -> list[LegalProviderWarning]:
+        warnings: list[LegalProviderWarning] = []
+        for aliases, message, field in checks:
+            if self._first_present(data, aliases) in (None, "", []):
                 warnings.append(self._warning("FIELD_MISSING", message, field))
         return warnings
 
@@ -570,7 +648,7 @@ class EcourtsIndiaCourtDataAdapter:
             return CourtType.consumer_forum
         if "nclt" in text:
             return CourtType.nclt
-        if "district" in text or "court" in text:
+        if "district" in text or "court" in text or "chief judge" in text or "civil judge" in text:
             return CourtType.district_court
         return CourtType.other
 

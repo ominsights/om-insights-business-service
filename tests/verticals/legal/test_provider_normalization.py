@@ -40,11 +40,41 @@ def test_ecourts_rate_limit_maps_to_safe_provider_error():
     response = httpx.Response(429, headers={"Retry-After": "12"}, json={"error": "slow down"})
 
     with pytest.raises(LegalProviderError) as exc_info:
-        adapter._json_or_error(response)
+        adapter._json_or_error(response, request_id="test-request", method="GET")
 
     assert exc_info.value.code == "LEGAL_PROVIDER_RATE_LIMITED"
     assert exc_info.value.retry_after_seconds == 12
     assert "slow down" not in exc_info.value.message
+
+
+def test_ecourts_case_detail_uses_live_next_hearing_alias_without_false_warning():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "APHC010571632023",
+            "courtName": "APHC",
+            "caseType": "WP_C",
+            "caseStatus": "PENDING",
+            "stageOfCase": "ADMISSION",
+            "nextHearingDate": "2026-02-16",
+            "petitioners": ["A"],
+            "respondents": ["B"],
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+
+    assert result["matter"].next_date == "2026-02-16"
+    assert all(warning.field != "next_date" for warning in result["warnings"])
+
+
+def test_ecourts_json_accepts_array_payloads_for_court_structure():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    response = httpx.Response(200, json=[{"state": "Andhra Pradesh"}])
+
+    payload = adapter._json_or_error(response, request_id="test-request", method="GET")
+
+    assert payload == [{"state": "Andhra Pradesh"}]
 
 
 def test_indian_kanoon_search_result_marks_missing_source_as_cannot_determine():

@@ -10,6 +10,7 @@ Combines all v1 API routes:
 
 from fastapi import APIRouter
 
+from api.verticals.router import vertical_router
 from api.v1.admin import router as admin_router
 from api.v1.auth import router as auth_router
 from api.v1.internal_analytics_routes import internal_analytics_router
@@ -23,3 +24,4 @@ api_router.include_router(user_router)  # /v1/businesses/*
 api_router.include_router(admin_router)  # /v1/admin/*
 api_router.include_router(internal_kb_router)  # /v1/business/{id}/knowledge-base/resolve
 api_router.include_router(internal_analytics_router)  # /v1/business/{id}/turn-signals
+api_router.include_router(vertical_router)  # /v1/businesses/me/verticals/*

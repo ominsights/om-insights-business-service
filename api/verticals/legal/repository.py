@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
 from pymongo import ReturnDocument
-
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 
-from .models import CreateLegalMatterRequest, LegalMatterResponse, UpdateLegalMatterRequest
-
+from .models import (
+    CreateLegalMatterRequest,
+    LegalActionLedgerItemResponse,
+    LegalChangeSignalResponse,
+    LegalMatterResponse,
+    LegalTimelineEventResponse,
+    UpdateLegalMatterRequest,
+)
 
 MISSING_NEXT_DATE_SORT = "9999-12-31"
 
@@ -49,6 +54,8 @@ class LegalMatterRepository:
                 "unique": False,
             },
             {"keys": [("matter_id", 1)], "unique": True},
+            {"keys": [("business_id", 1), ("import_snapshot_id", 1)], "unique": False},
+            {"keys": [("business_id", 1), ("cnr_number", 1), ("is_active", 1)], "unique": False},
         ]
         self.mongodb.ensure_collection_exists(self.COLLECTION_NAME, indexes)
         self._indexes_ready = True
@@ -65,6 +72,41 @@ class LegalMatterRepository:
             **self._serialize_payload(payload.model_dump(mode="json")),
             "next_date_source": "manual",
             "last_verified_at": None,
+            "is_active": True,
+            "created_at": now,
+            "updated_at": now,
+            "deleted_at": None,
+        }
+        matter["next_date_sort"] = self._next_date_sort_value(matter.get("next_date"))
+
+        self.collection.insert_one(matter)
+        return self._to_response_doc(matter)
+
+    def create_from_import(
+        self,
+        business_id: str,
+        payload: CreateLegalMatterRequest,
+        *,
+        snapshot_id: str,
+        provider: str,
+    ) -> dict[str, Any]:
+        self._ensure_indexes()
+
+        now = datetime.now(timezone.utc)
+        matter_id = str(uuid4())
+        matter = {
+            "_id": matter_id,
+            "matter_id": matter_id,
+            "business_id": business_id,
+            **self._serialize_payload(payload.model_dump(mode="json")),
+            "next_date_source": provider,
+            "last_verified_at": None,
+            "import_snapshot_id": snapshot_id,
+            "import_provider": provider,
+            "imported_at": now,
+            "last_synced_at": now,
+            "sync_status": "imported",
+            "trust_state": "ai_extracted_needs_review",
             "is_active": True,
             "created_at": now,
             "updated_at": now,
@@ -113,6 +155,26 @@ class LegalMatterRepository:
             return None
         return self._to_response_doc(matter)
 
+    def find_by_import_snapshot(self, business_id: str, snapshot_id: str) -> dict[str, Any] | None:
+        self._ensure_indexes()
+
+        matter = self.collection.find_one(
+            {"business_id": business_id, "import_snapshot_id": snapshot_id, "is_active": True}
+        )
+        if not matter:
+            return None
+        return self._to_response_doc(matter)
+
+    def find_active_by_cnr(self, business_id: str, cnr_number: str) -> dict[str, Any] | None:
+        self._ensure_indexes()
+
+        matter = self.collection.find_one(
+            {"business_id": business_id, "cnr_number": cnr_number, "is_active": True}
+        )
+        if not matter:
+            return None
+        return self._to_response_doc(matter)
+
     def update(
         self,
         business_id: str,
@@ -129,6 +191,28 @@ class LegalMatterRepository:
         result = self.collection.find_one_and_update(
             {"business_id": business_id, "matter_id": matter_id, "is_active": True},
             {"$set": updates},
+            return_document=ReturnDocument.AFTER,
+        )
+        if not result:
+            return None
+        return self._to_response_doc(result)
+
+    def link_documents(
+        self,
+        business_id: str,
+        matter_id: str,
+        linked_document_ids: list[str],
+    ) -> dict[str, Any] | None:
+        self._ensure_indexes()
+
+        result = self.collection.find_one_and_update(
+            {"business_id": business_id, "matter_id": matter_id, "is_active": True},
+            {
+                "$set": {
+                    "linked_document_ids": list(linked_document_ids),
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            },
             return_document=ReturnDocument.AFTER,
         )
         if not result:
@@ -178,3 +262,410 @@ class LegalMatterRepository:
         response.pop("next_date_sort", None)
         response.pop("deleted_at", None)
         return LegalMatterResponse.model_validate(response).model_dump(mode="json")
+
+
+class LegalCourtImportRepository:
+    """Persistence boundary for raw provider import snapshots."""
+
+    COLLECTION_NAME = "vertical_legal_court_imports"
+    RETENTION_DAYS = 90
+
+    def __init__(self, mongodb: MongoDBAdapter):
+        self.mongodb = mongodb
+        self._indexes_ready = False
+
+    @property
+    def collection(self):
+        return self.mongodb.db[self.COLLECTION_NAME]
+
+    def _ensure_indexes(self) -> None:
+        if self._indexes_ready:
+            return
+        self.mongodb.ensure_collection_exists(
+            self.COLLECTION_NAME,
+            [
+                {"keys": [("snapshot_id", 1)], "unique": True},
+                {"keys": [("business_id", 1), ("created_at", -1)], "unique": False},
+                {"keys": [("business_id", 1), ("matter_id", 1)], "unique": False},
+            ],
+        )
+        self.collection.create_index([("expires_at", 1)], expireAfterSeconds=0)
+        self._indexes_ready = True
+
+    def create_snapshot(
+        self,
+        *,
+        business_id: str,
+        provider: str,
+        request_kind: str,
+        provider_request_id: str | None,
+        request_hash: str | None,
+        raw_payload: dict[str, Any] | list[Any] | None,
+        normalized_payload: dict[str, Any],
+        warnings: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        self._ensure_indexes()
+
+        now = datetime.now(timezone.utc)
+        snapshot_id = str(uuid4())
+        doc = {
+            "_id": snapshot_id,
+            "snapshot_id": snapshot_id,
+            "business_id": business_id,
+            "matter_id": None,
+            "provider": provider,
+            "provider_request_id": provider_request_id,
+            "request_kind": request_kind,
+            "request_hash": request_hash,
+            "raw_payload": raw_payload,
+            "normalized_payload": normalized_payload,
+            "warnings": warnings,
+            "status": "previewed",
+            "redacted": True,
+            "stored": True,
+            "is_active": True,
+            "created_at": now,
+            "updated_at": now,
+            "expires_at": now + timedelta(days=self.RETENTION_DAYS),
+        }
+        self.collection.insert_one(doc)
+        return self._to_public_doc(doc)
+
+    def find_by_id(self, business_id: str, snapshot_id: str) -> dict[str, Any] | None:
+        self._ensure_indexes()
+
+        doc = self.collection.find_one(
+            {
+                "business_id": business_id,
+                "snapshot_id": snapshot_id,
+                "is_active": True,
+                "expires_at": {"$gt": datetime.now(timezone.utc)},
+            }
+        )
+        if not doc:
+            return None
+        return self._to_public_doc(doc)
+
+    def mark_confirmed(self, business_id: str, snapshot_id: str, matter_id: str) -> dict[str, Any] | None:
+        self._ensure_indexes()
+
+        result = self.collection.find_one_and_update(
+            {
+                "business_id": business_id,
+                "snapshot_id": snapshot_id,
+                "is_active": True,
+                "expires_at": {"$gt": datetime.now(timezone.utc)},
+            },
+            {
+                "$set": {
+                    "matter_id": matter_id,
+                    "status": "confirmed",
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if not result:
+            return None
+        return self._to_public_doc(result)
+
+    def _to_public_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
+        response = dict(doc)
+        response.pop("_id", None)
+        return response
+
+
+class LegalTimelineRepository:
+    """Persistence boundary for legal matter timeline events."""
+
+    COLLECTION_NAME = "vertical_legal_matter_timeline"
+
+    def __init__(self, mongodb: MongoDBAdapter):
+        self.mongodb = mongodb
+        self._indexes_ready = False
+
+    @property
+    def collection(self):
+        return self.mongodb.db[self.COLLECTION_NAME]
+
+    def _ensure_indexes(self) -> None:
+        if self._indexes_ready:
+            return
+        self.mongodb.ensure_collection_exists(
+            self.COLLECTION_NAME,
+            [
+                {"keys": [("event_id", 1)], "unique": True},
+                {"keys": [("business_id", 1), ("matter_id", 1), ("event_date", 1)], "unique": False},
+            ],
+        )
+        self._indexes_ready = True
+
+    def create_many(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        snapshot_id: str,
+        events: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        self._ensure_indexes()
+        if not events:
+            return []
+
+        now = datetime.now(timezone.utc)
+        docs = []
+        for event in events:
+            event_id = str(uuid4())
+            docs.append(
+                {
+                    "_id": event_id,
+                    "event_id": event_id,
+                    "business_id": business_id,
+                    "matter_id": matter_id,
+                    **event,
+                    "source_snapshot_id": snapshot_id,
+                    "is_active": True,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+            )
+        self.collection.insert_many(docs)
+        return [self._to_response_doc(doc) for doc in docs]
+
+    def list_by_matter(self, *, business_id: str, matter_id: str) -> list[dict[str, Any]]:
+        self._ensure_indexes()
+        cursor = (
+            self.collection.find({"business_id": business_id, "matter_id": matter_id, "is_active": True})
+            .sort([("event_date", 1), ("created_at", 1)])
+            .limit(500)
+        )
+        return [self._to_response_doc(doc) for doc in cursor]
+
+    def _to_response_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
+        response = dict(doc)
+        response.pop("_id", None)
+        return LegalTimelineEventResponse.model_validate(response).model_dump(mode="json")
+
+
+class LegalActionLedgerRepository:
+    """Persistence boundary for legal matter obligations and action ledger items."""
+
+    COLLECTION_NAME = "vertical_legal_action_ledger"
+
+    def __init__(self, mongodb: MongoDBAdapter):
+        self.mongodb = mongodb
+        self._indexes_ready = False
+
+    @property
+    def collection(self):
+        return self.mongodb.db[self.COLLECTION_NAME]
+
+    def _ensure_indexes(self) -> None:
+        if self._indexes_ready:
+            return
+        self.mongodb.ensure_collection_exists(
+            self.COLLECTION_NAME,
+            [
+                {"keys": [("action_id", 1)], "unique": True},
+                {"keys": [("business_id", 1), ("matter_id", 1), ("status", 1)], "unique": False},
+            ],
+        )
+        self._indexes_ready = True
+
+    def create_many(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        snapshot_id: str,
+        actions: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        self._ensure_indexes()
+        if not actions:
+            return []
+
+        now = datetime.now(timezone.utc)
+        docs = []
+        for action in actions:
+            action_id = str(uuid4())
+            docs.append(
+                {
+                    "_id": action_id,
+                    "action_id": action_id,
+                    "business_id": business_id,
+                    "matter_id": matter_id,
+                    **action,
+                    "source_snapshot_id": snapshot_id,
+                    "is_active": True,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+            )
+        self.collection.insert_many(docs)
+        return [self._to_response_doc(doc) for doc in docs]
+
+    def list_by_matter(self, *, business_id: str, matter_id: str) -> list[dict[str, Any]]:
+        self._ensure_indexes()
+        cursor = (
+            self.collection.find({"business_id": business_id, "matter_id": matter_id, "is_active": True})
+            .sort([("due_date", 1), ("created_at", 1)])
+            .limit(500)
+        )
+        return [self._to_response_doc(doc) for doc in cursor]
+
+    def review_action(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        action_id: str,
+        decision: str,
+        reviewed_by: str,
+    ) -> dict[str, Any] | None:
+        self._ensure_indexes()
+
+        now = datetime.now(timezone.utc)
+        if decision == "accept":
+            updates = {
+                "status": "accepted",
+                "review_status": "verified",
+                "trust_state": "verified",
+                "reviewed_at": now,
+                "reviewed_by": reviewed_by,
+                "updated_at": now,
+            }
+        else:
+            updates = {
+                "status": "dismissed",
+                "review_status": "dismissed",
+                "trust_state": "verified",
+                "reviewed_at": now,
+                "reviewed_by": reviewed_by,
+                "updated_at": now,
+            }
+
+        result = self.collection.find_one_and_update(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "action_id": action_id,
+                "is_active": True,
+            },
+            {"$set": updates},
+            return_document=ReturnDocument.AFTER,
+        )
+        if not result:
+            return None
+        return self._to_response_doc(result)
+
+    def _to_response_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
+        response = dict(doc)
+        response.pop("_id", None)
+        return LegalActionLedgerItemResponse.model_validate(response).model_dump(mode="json")
+
+
+class LegalChangeSignalRepository:
+    """Persistence boundary for imported matter change signals."""
+
+    COLLECTION_NAME = "vertical_legal_change_signals"
+
+    def __init__(self, mongodb: MongoDBAdapter):
+        self.mongodb = mongodb
+        self._indexes_ready = False
+
+    @property
+    def collection(self):
+        return self.mongodb.db[self.COLLECTION_NAME]
+
+    def _ensure_indexes(self) -> None:
+        if self._indexes_ready:
+            return
+        self.mongodb.ensure_collection_exists(
+            self.COLLECTION_NAME,
+            [
+                {"keys": [("change_id", 1)], "unique": True},
+                {"keys": [("business_id", 1), ("matter_id", 1), ("detected_at", -1)], "unique": False},
+            ],
+        )
+        self._indexes_ready = True
+
+    def create_many(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        snapshot_id: str,
+        changes: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        self._ensure_indexes()
+        if not changes:
+            return []
+
+        now = datetime.now(timezone.utc)
+        docs = []
+        for change in changes:
+            change_id = str(uuid4())
+            docs.append(
+                {
+                    "_id": change_id,
+                    "change_id": change_id,
+                    "business_id": business_id,
+                    "matter_id": matter_id,
+                    **change,
+                    "source_snapshot_id": snapshot_id,
+                    "is_active": True,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+            )
+        self.collection.insert_many(docs)
+        return [self._to_response_doc(doc) for doc in docs]
+
+    def list_by_matter(self, *, business_id: str, matter_id: str) -> list[dict[str, Any]]:
+        self._ensure_indexes()
+        cursor = (
+            self.collection.find({"business_id": business_id, "matter_id": matter_id, "is_active": True})
+            .sort("detected_at", -1)
+            .limit(200)
+        )
+        return [self._to_response_doc(doc) for doc in cursor]
+
+    def unreviewed_counts_by_matter(
+        self,
+        *,
+        business_id: str,
+        matter_ids: list[str],
+    ) -> dict[str, dict[str, Any]]:
+        self._ensure_indexes()
+        if not matter_ids:
+            return {}
+
+        cursor = self.collection.aggregate([
+            {
+                "$match": {
+                    "business_id": business_id,
+                    "matter_id": {"$in": matter_ids},
+                    "is_active": True,
+                    "is_new_since_last_review": True,
+                }
+            },
+            {
+                "$group": {
+                    "_id": "$matter_id",
+                    "count": {"$sum": 1},
+                    "latest": {"$max": "$detected_at"},
+                }
+            },
+        ])
+        return {
+            item["_id"]: {
+                "unreviewed_change_signal_count": item.get("count", 0),
+                "latest_change_signal_at": item.get("latest"),
+            }
+            for item in cursor
+        }
+
+    def _to_response_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
+        response = dict(doc)
+        response.pop("_id", None)
+        return LegalChangeSignalResponse.model_validate(response).model_dump(mode="json")

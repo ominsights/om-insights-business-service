@@ -1,19 +1,29 @@
 """Legal vertical dependency wiring and scope guard."""
 
 from dataclasses import dataclass
+from functools import cached_property, lru_cache
 from typing import Any
 
 from fastapi import Depends, HTTPException, status
 
 from api.v1.auth.dependencies import get_current_user
+from config.settings import get_settings
 from container import get_container
 
-from .repository import LegalMatterRepository
+from .adapters import EcourtsIndiaCourtDataAdapter, IndianKanoonLegalResearchAdapter
+from .repository import (
+    LegalActionLedgerRepository,
+    LegalChangeSignalRepository,
+    LegalCourtImportRepository,
+    LegalMatterRepository,
+    LegalTimelineRepository,
+)
 from .service import LegalMatterService
 
 
 @dataclass(frozen=True)
 class LegalScope:
+    user_id: str
     business_id: str
     user: dict[str, Any]
 
@@ -22,23 +32,56 @@ class LegalVerticalContainer:
     """Small vertical-local container backed by core Business Service adapters."""
 
     def __init__(self):
-        core = get_container()
-        self.repository = LegalMatterRepository(core.mongodb)
-        self.service = LegalMatterService(
+        self._core = get_container()
+        self._settings = get_settings()
+
+    @cached_property
+    def repository(self) -> LegalMatterRepository:
+        return LegalMatterRepository(self._core.mongodb)
+
+    @cached_property
+    def import_repository(self) -> LegalCourtImportRepository:
+        return LegalCourtImportRepository(self._core.mongodb)
+
+    @cached_property
+    def timeline_repository(self) -> LegalTimelineRepository:
+        return LegalTimelineRepository(self._core.mongodb)
+
+    @cached_property
+    def action_repository(self) -> LegalActionLedgerRepository:
+        return LegalActionLedgerRepository(self._core.mongodb)
+
+    @cached_property
+    def change_signal_repository(self) -> LegalChangeSignalRepository:
+        return LegalChangeSignalRepository(self._core.mongodb)
+
+    @cached_property
+    def court_data_provider(self) -> EcourtsIndiaCourtDataAdapter:
+        return EcourtsIndiaCourtDataAdapter(self._settings)
+
+    @cached_property
+    def legal_research_provider(self) -> IndianKanoonLegalResearchAdapter:
+        return IndianKanoonLegalResearchAdapter(self._settings)
+
+    @cached_property
+    def service(self) -> LegalMatterService:
+        return LegalMatterService(
             self.repository,
-            core.document_repo,
-            core.project_repo,
+            self.import_repository,
+            self.timeline_repository,
+            self.action_repository,
+            self.change_signal_repository,
+            self._core.document_repo,
+            self._core.project_repo,
+            self._settings,
+            self.court_data_provider,
+            self.legal_research_provider,
         )
 
 
-_legal_container: LegalVerticalContainer | None = None
-
-
+@lru_cache
 def get_legal_container() -> LegalVerticalContainer:
-    global _legal_container
-    if _legal_container is None:
-        _legal_container = LegalVerticalContainer()
-    return _legal_container
+    return LegalVerticalContainer()
 
 
 async def get_legal_scope(current_user: dict[str, Any] = Depends(get_current_user)) -> LegalScope:
@@ -62,7 +105,11 @@ async def get_legal_scope(current_user: dict[str, Any] = Depends(get_current_use
             detail="Legal vertical is only available for legal businesses",
         )
 
-    return LegalScope(business_id=business_id, user=current_user)
+    return LegalScope(
+        user_id=current_user.get("sub") or current_user.get("user_id") or "",
+        business_id=business_id,
+        user=current_user,
+    )
 
 
 def _profile_domain(profile: Any) -> str | None:

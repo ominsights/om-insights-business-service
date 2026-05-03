@@ -32,6 +32,25 @@ class CourtType(str, Enum):
     other = "other"
 
 
+class LegalProviderSource(str, Enum):
+    ecourts_india = "ecourts_india"
+    indian_kanoon = "indian_kanoon"
+    manual = "manual"
+
+
+class LegalProviderTrustState(str, Enum):
+    verified = "verified"
+    ai_extracted_needs_review = "ai_extracted_needs_review"
+    cannot_determine = "cannot_determine"
+    conflicting_sources = "conflicting_sources"
+    manual = "manual"
+
+
+class LegalObligationReviewDecision(str, Enum):
+    accept = "accept"
+    dismiss = "dismiss"
+
+
 class ClientRole(str, Enum):
     petitioner = "petitioner"
     respondent = "respondent"
@@ -219,7 +238,384 @@ class LegalMatterResponse(BaseModel):
 
     next_date_source: str | None = None
     last_verified_at: datetime | None = None
+    import_snapshot_id: str | None = None
+    import_provider: str | None = None
+    imported_at: datetime | None = None
+    last_synced_at: datetime | None = None
+    sync_status: str | None = None
+    trust_state: str | None = None
+    unreviewed_change_signal_count: int = 0
+    latest_change_signal_at: datetime | None = None
 
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class LegalProviderWarning(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    code: str = Field(min_length=1, max_length=120)
+    message: str = Field(min_length=1, max_length=500)
+    field: str | None = Field(default=None, max_length=160)
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.cannot_determine
+
+
+class LegalMatterImportDraft(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    provider: LegalProviderSource
+    provider_request_id: str | None = Field(default=None, max_length=160)
+    cnr_number: str | None = Field(default=None, max_length=80)
+    court_type: CourtType = CourtType.other
+    court_name: str | None = Field(default=None, max_length=240)
+    case_type: str | None = Field(default=None, max_length=160)
+    case_number: str | None = Field(default=None, max_length=120)
+    filing_number: str | None = Field(default=None, max_length=120)
+    registration_number: str | None = Field(default=None, max_length=120)
+    status: str | None = Field(default=None, max_length=120)
+    stage: str | None = Field(default=None, max_length=180)
+    title: str | None = Field(default=None, max_length=300)
+    petitioners: list[str] = Field(default_factory=list)
+    respondents: list[str] = Field(default_factory=list)
+    advocates: list[str] = Field(default_factory=list)
+    acts_sections: list[str] = Field(default_factory=list)
+    next_date: str | None = Field(default=None, max_length=40)
+    filing_date: str | None = Field(default=None, max_length=40)
+    registration_date: str | None = Field(default=None, max_length=40)
+    source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
+    raw_snapshot_id: str | None = Field(default=None, max_length=120)
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
+
+
+class LegalTimelineEventDraft(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    provider: LegalProviderSource
+    event_type: str = Field(min_length=1, max_length=80)
+    event_date: str | None = Field(default=None, max_length=40)
+    title: str = Field(min_length=1, max_length=240)
+    description: str | None = Field(default=None, max_length=2000)
+    source_type: str = Field(default="court_data", max_length=80)
+    source_ref: str | None = Field(default=None, max_length=240)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    review_status: str = Field(default="unreviewed", max_length=80)
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
+    source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
+
+
+class LegalCourtOrderDraft(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    provider: LegalProviderSource
+    order_id: str | None = Field(default=None, max_length=160)
+    order_date: str | None = Field(default=None, max_length=40)
+    title: str | None = Field(default=None, max_length=240)
+    filename: str | None = Field(default=None, max_length=240)
+    order_url: str | None = Field(default=None, max_length=2000)
+    text_available: bool = False
+    text_excerpt: str | None = Field(default=None, max_length=2000)
+    markdown_available: bool = False
+    source_ref: str | None = Field(default=None, max_length=240)
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
+    source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
+
+
+class LegalObligationCandidateDraft(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    provider: LegalProviderSource
+    description: str = Field(min_length=1, max_length=1000)
+    responsible_party: str | None = Field(default=None, max_length=160)
+    due_date: str | None = Field(default=None, max_length=40)
+    source_order_id: str | None = Field(default=None, max_length=160)
+    source_ref: str | None = Field(default=None, max_length=240)
+    proof_required: str | None = Field(default=None, max_length=500)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    review_status: str = Field(default="unreviewed", max_length=80)
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.cannot_determine
+    source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
+
+
+class LegalChangeSignalDraft(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    provider: LegalProviderSource
+    change_kind: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=240)
+    description: str | None = Field(default=None, max_length=1000)
+    detected_at: datetime
+    source_type: str = Field(default="provider", max_length=80)
+    source_ref: str | None = Field(default=None, max_length=240)
+    previous_value: Any | None = None
+    new_value: Any | None = None
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
+    is_new_since_last_review: bool = True
+
+
+class LegalCourtImportSnapshot(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    provider: LegalProviderSource
+    provider_request_id: str | None = Field(default=None, max_length=160)
+    request_kind: str = Field(min_length=1, max_length=120)
+    request_hash: str | None = Field(default=None, max_length=160)
+    normalized_payload: dict[str, Any] = Field(default_factory=dict)
+    raw_payload: dict[str, Any] | list[Any] | None = None
+    warnings: list[LegalProviderWarning] = Field(default_factory=list)
+    created_at: datetime
+    redacted: bool = True
+    stored: bool = False
+
+
+class LegalAuthoritySearchResult(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    provider: LegalProviderSource = LegalProviderSource.indian_kanoon
+    document_id: str = Field(min_length=1, max_length=120)
+    title: str = Field(min_length=1, max_length=500)
+    headline: str | None = Field(default=None, max_length=2000)
+    docsource: str | None = Field(default=None, max_length=240)
+    court: str | None = Field(default=None, max_length=240)
+    date: str | None = Field(default=None, max_length=40)
+    citations: list[str] = Field(default_factory=list)
+    url: str | None = Field(default=None, max_length=2000)
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
+    source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
+
+
+class LegalAuthorityFragment(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    provider: LegalProviderSource = LegalProviderSource.indian_kanoon
+    document_id: str = Field(min_length=1, max_length=120)
+    title: str | None = Field(default=None, max_length=500)
+    query: str | None = Field(default=None, max_length=500)
+    headline: str | None = Field(default=None, max_length=4000)
+    fragment_html: str | None = Field(default=None, max_length=20000)
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
+    source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
+
+
+class LegalCitationCandidate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    provider: LegalProviderSource = LegalProviderSource.indian_kanoon
+    citation: str | None = Field(default=None, max_length=240)
+    title: str | None = Field(default=None, max_length=500)
+    document_id: str | None = Field(default=None, max_length=120)
+    court: str | None = Field(default=None, max_length=240)
+    date: str | None = Field(default=None, max_length=40)
+    source_ref: str | None = Field(default=None, max_length=240)
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.cannot_determine
+    source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
+
+
+class LegalAuthorityDocument(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    provider: LegalProviderSource = LegalProviderSource.indian_kanoon
+    document_id: str = Field(min_length=1, max_length=120)
+    title: str | None = Field(default=None, max_length=500)
+    docsource: str | None = Field(default=None, max_length=240)
+    court: str | None = Field(default=None, max_length=240)
+    date: str | None = Field(default=None, max_length=40)
+    body_html: str | None = None
+    body_text: str | None = None
+    citations: list[LegalCitationCandidate] = Field(default_factory=list)
+    cited_by: list[LegalCitationCandidate] = Field(default_factory=list)
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
+    source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
+
+
+class EcourtsCnrProofRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    cnr_number: str = Field(min_length=8, max_length=32)
+
+
+class EcourtsSearchProofRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    query: str = Field(min_length=1, max_length=240)
+    page: int = Field(default=1, ge=1, le=20)
+
+
+class EcourtsOrderTextProofRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    cnr_number: str = Field(min_length=8, max_length=32)
+    order_identifier: str = Field(min_length=1, max_length=240)
+
+
+class IndianKanoonSearchProofRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    query: str = Field(min_length=1, max_length=500)
+    page: int = Field(default=0, ge=0, le=20)
+
+
+class IndianKanoonDocumentProofRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    document_id: str = Field(min_length=1, max_length=120)
+
+
+class ProviderProofResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    provider: LegalProviderSource
+    normalized: dict[str, Any]
+    warnings: list[LegalProviderWarning] = Field(default_factory=list)
+    raw_snapshot: LegalCourtImportSnapshot | None = None
+
+
+class ImportLegalMatterPreviewRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    cnr_number: str = Field(min_length=8, max_length=32)
+
+
+class ConfirmLegalMatterImportRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    snapshot_id: str = Field(min_length=1, max_length=120)
+    matter: CreateLegalMatterRequest | None = None
+
+
+class ReviewLegalObligationRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    decision: LegalObligationReviewDecision
+
+
+class LinkLegalMatterDocumentsRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    linked_document_ids: list[str] = Field(default_factory=list, max_length=100)
+
+    _normalize_document_ids = field_validator("linked_document_ids", mode="before")(
+        _normalize_document_ids
+    )
+    _trim_unique_document_ids = field_validator("linked_document_ids")(_trim_unique_document_ids)
+
+
+class LegalMatterImportPreviewResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    snapshot_id: str
+    snapshot_expires_at: datetime
+    provider: LegalProviderSource
+    matter: LegalMatterImportDraft
+    timeline_events: list[LegalTimelineEventDraft] = Field(default_factory=list)
+    orders: list[LegalCourtOrderDraft] = Field(default_factory=list)
+    obligation_candidates: list[LegalObligationCandidateDraft] = Field(default_factory=list)
+    change_signals: list[LegalChangeSignalDraft] = Field(default_factory=list)
+    warnings: list[LegalProviderWarning] = Field(default_factory=list)
+
+
+class LegalMatterImportConfirmResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    matter_id: str
+    snapshot_id: str
+    matter: LegalMatterResponse
+    timeline_count: int
+    obligation_count: int
+    change_signal_count: int
+
+
+class LegalMatterSourceSnapshotResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    snapshot_id: str
+    matter_id: str | None = None
+    provider: str
+    provider_request_id: str | None = None
+    request_kind: str
+    request_hash: str | None = None
+    status: str
+    redacted: bool = True
+    stored: bool = True
+    created_at: datetime
+    updated_at: datetime
+    expires_at: datetime
+    warnings: list[LegalProviderWarning] = Field(default_factory=list)
+    normalized_payload: dict[str, Any] = Field(default_factory=dict)
+    raw_payload: dict[str, Any] | list[Any] | None = None
+
+
+class LegalTimelineEventResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    event_id: str
+    matter_id: str
+    business_id: str
+    event_type: str
+    event_date: str | None = None
+    title: str
+    description: str | None = None
+    source_type: str
+    source_ref: str | None = None
+    source_snapshot_id: str | None = None
+    confidence: float | None = None
+    review_status: str
+    trust_state: str
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class LegalActionLedgerItemResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    action_id: str
+    matter_id: str
+    business_id: str
+    action_type: str
+    description: str
+    responsible_party: str | None = None
+    owner_user_id: str | None = None
+    due_date: str | None = None
+    priority: str
+    status: str
+    source_event_id: str | None = None
+    source_order_id: str | None = None
+    source_document_id: str | None = None
+    source_snapshot_id: str | None = None
+    source_ref: str | None = None
+    proof_required: str | None = None
+    proof_document_ids: list[str] = Field(default_factory=list)
+    confidence: float | None = None
+    review_status: str
+    trust_state: str
+    client_safe_summary: str | None = None
+    reviewed_at: datetime | None = None
+    reviewed_by: str | None = None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class LegalChangeSignalResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    change_id: str
+    matter_id: str
+    business_id: str
+    change_kind: str
+    title: str
+    description: str | None = None
+    detected_at: datetime
+    source_type: str
+    source_ref: str | None = None
+    source_snapshot_id: str | None = None
+    previous_value: Any | None = None
+    new_value: Any | None = None
+    trust_state: str
+    is_new_since_last_review: bool
+    reviewed_at: datetime | None = None
+    reviewed_by: str | None = None
     is_active: bool
     created_at: datetime
     updated_at: datetime

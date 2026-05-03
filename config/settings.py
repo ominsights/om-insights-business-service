@@ -15,179 +15,214 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-	"""Application settings loaded from environment variables."""
-	
-	model_config=SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", case_sensitive=False, extra="ignore", )
-	
-	# Environment
-	environment: str="dev"
-	log_level: str="INFO"
-	debug: bool=False
-	service_name: str="business-service"
-	
-	# MongoDB Configuration
-	mongodb_uri: Optional[str]=None
-	mongodb_secret_name: Optional[str]=None
-	mongodb_database: str="business-service"  # Business service owns this database
-	
-	# Collection Names - Business Domain
-	businesses_collection: str="businesses"
-	
-	# Collection Names - User/Auth Domain
-	users_collection: str="users"
-	sessions_collection: str="sessions"
-	otp_codes_collection: str="otp_codes"
-	turn_signals_collection: str="turn_signals"
-	turn_signals_ttl_days: int=90
-	
-	# OTP Configuration (email OTP for auth)
-	otp_length: int=6
-	otp_expiry_minutes: int=10
-	otp_max_attempts: int=3
-	
-	# JWT / OIDC Configuration
-	jwt_secret_key: Optional[str]=Field(
-		default=None,
-		validation_alias=AliasChoices("JWT_SECRET_KEY", "JWT_SECRET"),
-	)
-	jwt_secret_name: Optional[str]=None
-	jwt_private_key: Optional[str]=None
-	jwt_public_key: Optional[str]=None
-	jwt_algorithm: str="HS256"
-	jwt_issuer: str="http://localhost:8005"
-	jwt_audience: str="ominsights-clients"
-	jwt_key_id: str="ominsights-default"
-	access_token_expire_minutes: int=1440  # 24 hours
-	refresh_token_expire_days: int=7
-	
-	# Email Configuration (SMTP)
-	smtp_host: str="smtp.gmail.com"
-	smtp_port: int=587
-	smtp_user: Optional[str]=None
-	smtp_password: Optional[str]=None
-	from_email: str="noreply@ominsights.in"
-	from_name: str="OmInsights"
-	
-	# Business Configuration
-	default_domain: str="all"
-	default_subdomain: str="general"
-	
-	# AWS Configuration (for Lambda)
-	aws_region: str="ap-south-1"
-	document_processing_input_queue_url: Optional[str]=None
-	
-	# OpenAI Configuration (for AI enrichment)
-	openai_api_key: Optional[str]=None
-	openai_model: str="gpt-4o-mini"
+    """Application settings loaded from environment variables."""
 
-	# Frontend / public ingress configuration
-	frontend_url: Optional[str]=None
-	
-	# Enrichment Configuration
-	enrichment_timeout_seconds: int=300
-	max_pages_to_crawl: int=5
-	max_file_size_mb: int=10
-	max_files_per_business: int=5
-	custom_tool_limit_free: int=3
-	custom_tool_limit_pro: int=5
-	custom_tool_limit_enterprise: Optional[int]=None
-	custom_tool_authoring_enabled: Optional[bool]=None
-	
-	# File Storage
-	# Storage: "s3" (default for prod/dev) or "local" (only for ENVIRONMENT=local).
-	# Override via FILE_STORAGE_TYPE env var.
-	file_storage_type: str="s3"
-	s3_bucket_name: str="ominsights-documents"
-	local_upload_dir: str="./uploads/documents"
-	
-	# Context Engine (for cache invalidation on document changes)
-	context_engine_url: str="http://localhost:8000"
-	context_engine_api_key: Optional[str]=Field(
-		default=None,
-		validation_alias=AliasChoices("CONTEXT_ENGINE_API_KEY", "CE_API_KEY"),
-	)
-	context_engine_api_key_secret_name: Optional[str]=None
-	internal_service_api_key: Optional[str]=Field(
-		default=None,
-		validation_alias=AliasChoices("INTERNAL_SERVICE_API_KEY", "BS_INTERNAL_API_KEY"),
-	)
-	internal_service_api_key_secret_name: Optional[str]=None
-	# Browser AI queries go through the Business Service REST/Lambda proxy because
-	# the direct CE HTTP API path is capped at 30s. Keep this below the Lambda
-	# timeout and above the CE internal phase budgets.
-	context_engine_query_timeout_seconds: float=55.0
-	context_engine_session_summary_timeout_seconds: float=10.0
-	
-	# MCP Server (for cache invalidation on tool changes)
-	mcp_server_url: str="http://localhost:8001"
-	
-	@property
-	def is_production(self) -> bool:
-		"""Check if running in production environment."""
-		return self.environment.lower() in {"prod", "production"}
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
 
-	@property
-	def is_custom_tool_authoring_enabled(self) -> bool:
-		"""
-		Whether users may create or mutate custom tools.
+    # Environment
+    environment: str = "dev"
+    log_level: str = "INFO"
+    debug: bool = False
+    service_name: str = "business-service"
 
-		Staging/prod default to disabled for P0A beta to avoid writing user-created
-		tool data into the direct BS -> mcp-server.tools path before the MCP
-		control-plane contract exists. Local/dev stays enabled unless overridden.
-		"""
-		if self.custom_tool_authoring_enabled is not None:
-			return self.custom_tool_authoring_enabled
-		return self.environment.lower() in {"local", "dev", "development"}
+    # MongoDB Configuration
+    mongodb_uri: Optional[str] = None
+    mongodb_secret_name: Optional[str] = None
+    mongodb_database: str = "business-service"  # Business service owns this database
 
-	@property
-	def context_engine_auth_headers(self) -> Dict[str, str]:
-		"""Headers for Business Service -> Context Engine calls."""
-		if not self.context_engine_api_key:
-			return {}
-		return {"X-API-Key": self.context_engine_api_key}
+    # Collection Names - Business Domain
+    businesses_collection: str = "businesses"
 
-	def custom_tool_limit_for_plan(self, plan: Optional[str]) -> Optional[int]:
-		"""Return the configured custom-tool limit for a business plan."""
-		normalized=(plan or "").strip().lower()
-		if normalized in {"enterprise"}:
-			return self.custom_tool_limit_enterprise
-		if normalized in {"professional", "pro"}:
-			return self.custom_tool_limit_pro
-		return self.custom_tool_limit_free
+    # Collection Names - User/Auth Domain
+    users_collection: str = "users"
+    sessions_collection: str = "sessions"
+    otp_codes_collection: str = "otp_codes"
+    turn_signals_collection: str = "turn_signals"
+    turn_signals_ttl_days: int = 90
+
+    # OTP Configuration (email OTP for auth)
+    otp_length: int = 6
+    otp_expiry_minutes: int = 10
+    otp_max_attempts: int = 3
+
+    # JWT / OIDC Configuration
+    jwt_secret_key: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("JWT_SECRET_KEY", "JWT_SECRET"),
+    )
+    jwt_secret_name: Optional[str] = None
+    jwt_private_key: Optional[str] = None
+    jwt_public_key: Optional[str] = None
+    jwt_algorithm: str = "HS256"
+    jwt_issuer: str = "http://localhost:8005"
+    jwt_audience: str = "ominsights-clients"
+    jwt_key_id: str = "ominsights-default"
+    access_token_expire_minutes: int = 1440  # 24 hours
+    refresh_token_expire_days: int = 7
+
+    # Email Configuration (SMTP)
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_user: Optional[str] = None
+    smtp_password: Optional[str] = None
+    from_email: str = "noreply@ominsights.in"
+    from_name: str = "OmInsights"
+
+    # Business Configuration
+    default_domain: str = "all"
+    default_subdomain: str = "general"
+
+    # AWS Configuration (for Lambda)
+    aws_region: str = "ap-south-1"
+    document_processing_input_queue_url: Optional[str] = None
+
+    # OpenAI Configuration (for AI enrichment)
+    openai_api_key: Optional[str] = None
+    openai_model: str = "gpt-4o-mini"
+
+    # Frontend / public ingress configuration
+    frontend_url: Optional[str] = None
+
+    # Enrichment Configuration
+    enrichment_timeout_seconds: int = 300
+    max_pages_to_crawl: int = 5
+    max_file_size_mb: int = 10
+    max_files_per_business: int = 5
+    custom_tool_limit_free: int = 3
+    custom_tool_limit_pro: int = 5
+    custom_tool_limit_enterprise: Optional[int] = None
+    custom_tool_authoring_enabled: Optional[bool] = None
+
+    # File Storage
+    # Storage: "s3" (default for prod/dev) or "local" (only for ENVIRONMENT=local).
+    # Override via FILE_STORAGE_TYPE env var.
+    file_storage_type: str = "s3"
+    s3_bucket_name: str = "ominsights-documents"
+    local_upload_dir: str = "./uploads/documents"
+
+    # Context Engine (for cache invalidation on document changes)
+    context_engine_url: str = "http://localhost:8000"
+    context_engine_api_key: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("CONTEXT_ENGINE_API_KEY", "CE_API_KEY"),
+    )
+    context_engine_api_key_secret_name: Optional[str] = None
+    internal_service_api_key: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("INTERNAL_SERVICE_API_KEY", "BS_INTERNAL_API_KEY"),
+    )
+    internal_service_api_key_secret_name: Optional[str] = None
+    # Browser AI queries go through the Business Service REST/Lambda proxy because
+    # the direct CE HTTP API path is capped at 30s. Keep this below the Lambda
+    # timeout and above the CE internal phase budgets.
+    context_engine_query_timeout_seconds: float = 55.0
+    context_engine_session_summary_timeout_seconds: float = 10.0
+
+    # MCP Server (for cache invalidation on tool changes)
+    mcp_server_url: str = "http://localhost:8001"
+
+    # Legal vertical providers
+    legal_ecourts_india_base_url: str = "https://webapi.ecourtsindia.com"
+    legal_ecourts_india_api_token: Optional[str] = None
+    legal_ecourts_india_api_token_secret_name: Optional[str] = None
+    legal_ecourts_india_auth_mode: str = "bearer"
+    legal_ecourts_india_api_key_query_param: str = "api_key"
+    legal_ecourts_india_timeout_seconds: float = 15.0
+    legal_indian_kanoon_base_url: str = "https://api.indiankanoon.org"
+    legal_indian_kanoon_api_token: Optional[str] = None
+    legal_indian_kanoon_api_token_secret_name: Optional[str] = None
+    legal_indian_kanoon_timeout_seconds: float = 15.0
+    legal_provider_proof_enabled: Optional[bool] = None
+
+    @property
+    def is_production(self) -> bool:
+        """Check if running in production environment."""
+        return self.environment.lower() in {"prod", "production"}
+
+    @property
+    def is_custom_tool_authoring_enabled(self) -> bool:
+        """
+        Whether users may create or mutate custom tools.
+
+        Staging/prod default to disabled for P0A beta to avoid writing user-created
+        tool data into the direct BS -> mcp-server.tools path before the MCP
+        control-plane contract exists. Local/dev stays enabled unless overridden.
+        """
+        if self.custom_tool_authoring_enabled is not None:
+            return self.custom_tool_authoring_enabled
+        return self.environment.lower() in {"local", "dev", "development"}
+
+    @property
+    def context_engine_auth_headers(self) -> Dict[str, str]:
+        """Headers for Business Service -> Context Engine calls."""
+        if not self.context_engine_api_key:
+            return {}
+        return {"X-API-Key": self.context_engine_api_key}
+
+    @property
+    def is_legal_provider_proof_enabled(self) -> bool:
+        """Whether legal provider proof endpoints may call external APIs."""
+        if self.legal_provider_proof_enabled is not None:
+            return self.legal_provider_proof_enabled
+        return self.environment.lower() in {"local", "dev", "development"}
+
+    def custom_tool_limit_for_plan(self, plan: Optional[str]) -> Optional[int]:
+        """Return the configured custom-tool limit for a business plan."""
+        normalized = (plan or "").strip().lower()
+        if normalized in {"enterprise"}:
+            return self.custom_tool_limit_enterprise
+        if normalized in {"professional", "pro"}:
+            return self.custom_tool_limit_pro
+        return self.custom_tool_limit_free
 
 
 @lru_cache
 def get_settings() -> Settings:
-	"""
-	Get cached settings instance.
-	
-	Uses lru_cache to ensure settings are only loaded once.
-	"""
-	settings=Settings()
-	settings.mongodb_uri=settings.mongodb_uri or _resolve_secret_env_value(settings.mongodb_secret_name)
-	settings.jwt_secret_key=settings.jwt_secret_key or _resolve_secret_env_value(settings.jwt_secret_name)
-	settings.context_engine_api_key=(settings.context_engine_api_key
-		or _resolve_secret_env_value(settings.context_engine_api_key_secret_name)
-		or os.getenv("CE_API_KEY"))
-	settings.internal_service_api_key=(settings.internal_service_api_key
-		or _resolve_secret_env_value(settings.internal_service_api_key_secret_name)
-		or os.getenv("INTERNAL_SERVICE_API_KEY"))
-	return settings
+    """
+    Get cached settings instance.
+
+    Uses lru_cache to ensure settings are only loaded once.
+    """
+    settings = Settings()
+    settings.mongodb_uri = settings.mongodb_uri or _resolve_secret_env_value(settings.mongodb_secret_name)
+    settings.jwt_secret_key = settings.jwt_secret_key or _resolve_secret_env_value(settings.jwt_secret_name)
+    settings.context_engine_api_key = (
+        settings.context_engine_api_key
+        or _resolve_secret_env_value(settings.context_engine_api_key_secret_name)
+        or os.getenv("CE_API_KEY")
+    )
+    settings.internal_service_api_key = (
+        settings.internal_service_api_key
+        or _resolve_secret_env_value(settings.internal_service_api_key_secret_name)
+        or os.getenv("INTERNAL_SERVICE_API_KEY")
+    )
+    settings.legal_ecourts_india_api_token = settings.legal_ecourts_india_api_token or _resolve_secret_env_value(
+        settings.legal_ecourts_india_api_token_secret_name
+    )
+    settings.legal_indian_kanoon_api_token = settings.legal_indian_kanoon_api_token or _resolve_secret_env_value(
+        settings.legal_indian_kanoon_api_token_secret_name
+    )
+    return settings
 
 
 @lru_cache
 def _resolve_secret_env_value(secret_name: Optional[str]) -> Optional[str]:
-	if not secret_name:
-		return None
-	region=os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "ap-south-1"
-	client=boto3.client("secretsmanager", region_name=region)
-	payload=client.get_secret_value(SecretId=secret_name).get("SecretString", "")
-	if not payload:
-		return None
-	try:
-		data=json.loads(payload)
-		if isinstance(data, dict):
-			return data.get("value") or data.get("secret") or payload
-	except json.JSONDecodeError:
-		pass
-	return payload
+    if not secret_name:
+        return None
+    region = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "ap-south-1"
+    client = boto3.client("secretsmanager", region_name=region)
+    payload = client.get_secret_value(SecretId=secret_name).get("SecretString", "")
+    if not payload:
+        return None
+    try:
+        data = json.loads(payload)
+        if isinstance(data, dict):
+            return data.get("value") or data.get("secret") or payload
+    except json.JSONDecodeError:
+        pass
+    return payload

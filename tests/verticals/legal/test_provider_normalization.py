@@ -1,0 +1,112 @@
+from datetime import datetime, timezone
+
+import httpx
+import pytest
+
+from api.verticals.legal.adapters import EcourtsIndiaCourtDataAdapter, IndianKanoonLegalResearchAdapter
+from api.verticals.legal.adapters.exceptions import LegalProviderError
+from api.verticals.legal.models import LegalProviderTrustState
+from config.settings import Settings
+
+
+def test_ecourts_case_detail_normalizes_sparse_payload_without_crashing():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "DLHC010001232024",
+            "courtName": "Delhi High Court",
+            "caseType": "Writ Petition",
+            "petitioners": [{"name": "A"}],
+            "respondents": [{"name": "B"}],
+            "hearingHistory": [{"date": "2026-04-01", "purpose": "Arguments"}],
+            "judgmentOrders": [{"filename": "order.pdf", "orderDate": "2026-04-01"}],
+        },
+        "meta": {"requestId": "req_123"},
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=True)
+
+    assert result["matter"].cnr_number == "DLHC010001232024"
+    assert result["matter"].court_type == "high_court"
+    assert result["matter"].title == "A vs B"
+    assert len(result["timeline_events"]) == 1
+    assert len(result["orders"]) == 1
+    assert result["snapshot"].raw_payload is not None
+    assert result["warnings"]
+
+
+def test_ecourts_rate_limit_maps_to_safe_provider_error():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    response = httpx.Response(429, headers={"Retry-After": "12"}, json={"error": "slow down"})
+
+    with pytest.raises(LegalProviderError) as exc_info:
+        adapter._json_or_error(response)
+
+    assert exc_info.value.code == "LEGAL_PROVIDER_RATE_LIMITED"
+    assert exc_info.value.retry_after_seconds == 12
+    assert "slow down" not in exc_info.value.message
+
+
+def test_indian_kanoon_search_result_marks_missing_source_as_cannot_determine():
+    adapter = IndianKanoonLegalResearchAdapter(Settings(legal_indian_kanoon_api_token="token"))
+
+    result = adapter._search_result({"tid": 123, "title": "Example Case", "headline": "Important point"})
+
+    assert result.document_id == "123"
+    assert result.trust_state == LegalProviderTrustState.cannot_determine
+    assert result.source_warnings[0].code == "COURT_SOURCE_MISSING"
+
+
+def test_indian_kanoon_document_normalizes_citations():
+    adapter = IndianKanoonLegalResearchAdapter(Settings(legal_indian_kanoon_api_token="token"))
+
+    document = adapter._document(
+        "123",
+        {
+            "tid": 123,
+            "title": "Example Case",
+            "docsource": "Supreme Court of India",
+            "doc": "<p>Body</p>",
+            "citeList": [{"tid": 456, "title": "Cited Case", "docsource": "Delhi High Court"}],
+            "citedbyList": [{"tid": 789, "title": "Later Case"}],
+        },
+    )
+
+    assert document.document_id == "123"
+    assert document.trust_state == LegalProviderTrustState.ai_extracted_needs_review
+    assert document.citations[0].document_id == "456"
+    assert document.cited_by[0].document_id == "789"
+
+
+def test_indian_kanoon_document_normalizes_live_cites_keys():
+    adapter = IndianKanoonLegalResearchAdapter(Settings(legal_indian_kanoon_api_token="token"))
+
+    document = adapter._document(
+        "123",
+        {
+            "tid": 123,
+            "title": "Example Case",
+            "docsource": "Bangalore District Court",
+            "doc": "<p>Body</p>",
+            "cites": [{"tid": 456, "title": "The Negotiable Instruments Act, 1881"}],
+            "citedby": [{"tid": 789, "title": "Later Case"}],
+        },
+    )
+
+    assert document.citations[0].title == "The Negotiable Instruments Act, 1881"
+    assert document.cited_by[0].document_id == "789"
+
+
+def test_provider_snapshot_redacts_secret_like_keys():
+    adapter = IndianKanoonLegalResearchAdapter(Settings(legal_indian_kanoon_api_token="token"))
+
+    snapshot = adapter._snapshot(
+        raw={"token": "secret", "nested": {"Authorization": "Token secret"}},
+        normalized={"ok": True},
+        request_kind="authority_search",
+        include_raw=True,
+        warnings=[],
+    )
+
+    assert snapshot.created_at <= datetime.now(timezone.utc)
+    assert snapshot.raw_payload == {"token": "[REDACTED]", "nested": {"Authorization": "[REDACTED]"}}

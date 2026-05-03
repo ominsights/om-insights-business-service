@@ -13,9 +13,11 @@ But adapted for our grouped-Lambda + API Gateway proxy pattern.
 """
 
 import json
+import os
 import uuid
 from typing import Optional, Dict, Any
 
+from src.api._error_sanitizer import build_error_body, sanitize_error_code, sanitize_error_message
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("business-service")
@@ -147,9 +149,11 @@ def get_query_params(event: dict) -> dict:
 
 # ── Response Building ─────────────────────────────────────────────────
 
-_CORS_HEADERS={"Content-Type": "application/json", "Access-Control-Allow-Origin": "*",
-	"Access-Control-Allow-Headers": "Content-Type,Authorization,X-Correlation-Id,X-Internal-Service-Key",
-	"Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS", }
+def _cors_headers() -> dict:
+	origin=os.environ.get("FRONTEND_URL") or "*"
+	return {"Content-Type": "application/json", "Access-Control-Allow-Origin": origin,
+		"Access-Control-Allow-Headers": "Content-Type,Authorization,X-Correlation-Id,X-Internal-Service-Key",
+		"Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS", }
 
 
 def ok(body: dict, request_id: str = "") -> dict:
@@ -164,7 +168,7 @@ def created(body: dict, request_id: str = "") -> dict:
 
 def response(status_code: int, body: dict, request_id: str = "") -> dict:
 	"""Build API Gateway proxy response with CORS headers and request ID."""
-	headers=dict(_CORS_HEADERS)
+	headers=_cors_headers()
 	if request_id:
 		headers["X-Correlation-Id"]=request_id
 	
@@ -173,10 +177,7 @@ def response(status_code: int, body: dict, request_id: str = "") -> dict:
 
 def error_response(status_code: int, code: str, message: str, request_id: str = "", details: Optional[dict] = None) -> dict:
 	"""Build standardized error response. Never leaks internal details."""
-	error={"code": code, "message": message}
-	if details:
-		error["details"]=details
-	return response(status_code, {"success": False, "error": error, }, request_id)
+	return response(status_code, build_error_body(code, message, trace_id=request_id or None, details=details), request_id)
 
 
 # ── Handler Wrapper ───────────────────────────────────────────────────
@@ -267,6 +268,12 @@ def from_service_result(result: dict, success_code: int = 200, request_id: str =
 		return response(success_code, result, request_id)
 	
 	error=result.get("error", {})
-	code=error.get("code", "UNKNOWN")
+	code=sanitize_error_code(error.get("code", "UNKNOWN"), default="UNKNOWN")
 	status=_ERROR_STATUS_MAP.get(code, 400)
+	result=dict(result)
+	safe_message=sanitize_error_message(error.get("message") or result.get("message"))
+	result["success"]=False
+	result["data"]=result.get("data")
+	result["message"]=safe_message
+	result["error"]={**error, "code": code, "message": safe_message}
 	return response(status, result, request_id)

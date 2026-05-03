@@ -41,8 +41,8 @@ class RegisterBusinessRequest(BaseModel):
 	subdomain: str=Field(...,
 						 description="Business specialization. Legal: general, litigation, corporate, tax_advisory. CA: general, audit, tax, advisory. Consulting: general, management, technology.",
 						 examples=["general", "litigation", "corporate", "audit", "tax", "advisory"])
-	category: str=Field(..., description="Business category (legacy field, same as subdomain)",
-						examples=["general", "litigation", "corporate", "audit"])
+	category: Optional[str]=Field(None, description="Deprecated legacy category alias. New clients should send domain/subdomain only.",
+								 examples=["general", "litigation", "corporate", "audit"])
 	city: str=Field(..., min_length=2, description="City where the business is located",
 					examples=["Hyderabad", "Mumbai", "Bangalore"])
 	area: str=Field(..., min_length=2, description="Area/locality within the city",

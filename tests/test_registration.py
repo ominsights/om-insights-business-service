@@ -46,7 +46,7 @@ class TestRegistrationService:
 		response=await registration_service.register(valid_request)
 		
 		assert response.business_id.startswith("test_law_firm_hyd")
-		assert response.status==BusinessStatus.DRAFT
+		assert response.status==BusinessStatus.ACTIVE
 		
 		# Verify business was created
 		mock_business_repo.create.assert_called_once()
@@ -89,6 +89,22 @@ class TestRegistrationService:
 		"""Test category mapping for unknown categories."""
 		domain, subdomain=registration_service._map_category("unknown_category")
 		
-		# Should default to legal/litigation for unknown categories
-		assert domain=="legal"
-		assert subdomain=="litigation"
+		# Unknown categories must stay neutral. Vertical-specific behavior belongs
+		# in configured domain catalog/tool metadata, not fallback code.
+		assert domain=="all"
+		assert subdomain=="general"
+
+	@pytest.mark.asyncio
+	async def test_register_without_legacy_category(self, registration_service, mock_business_repo):
+		"""Test new owner registration path without deprecated category."""
+		request=RegisterBusinessRequest(business_name="No Category Firm", domain="legal", subdomain="criminal",
+										city="Hyderabad", area="Banjara Hills", phone="+919876543211",
+										owner_name="Test Owner", owner_email="test@example.com", )
+		
+		response=await registration_service.register(request)
+		
+		assert response.status==BusinessStatus.ACTIVE
+		created_business=mock_business_repo.create.call_args.args[0]
+		assert created_business.domain=="legal"
+		assert created_business.subdomain=="litigation"
+		assert created_business.category=="litigation"

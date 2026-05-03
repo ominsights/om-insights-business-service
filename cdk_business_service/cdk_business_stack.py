@@ -26,6 +26,7 @@ class CdkBusinessStack(OmApiStack):
 
     def om_build(self):
         env = self.environment
+        frontend_url = os.environ.get("FRONTEND_URL", "")
 
         # Common env vars for all Lambdas that need MongoDB + JWT
         db_env = {
@@ -44,6 +45,7 @@ class CdkBusinessStack(OmApiStack):
                 "INTERNAL_SERVICE_API_KEY",
                 "",
             ),
+            "FRONTEND_URL": frontend_url,
         }
 
         # ── Health Check (lightweight) ────────────────────────────────

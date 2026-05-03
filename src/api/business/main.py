@@ -29,6 +29,11 @@ def handler(event, context, request_id=""):
 	# POST /v1/businesses/register
 	if method=="POST" and path.endswith("/businesses/register"):
 		return _register(c, user, body, request_id)
+
+	# GET /v1/businesses/domain-catalog — auth required, business not required
+	if method=="GET" and path.endswith("/businesses/domain-catalog"):
+		from services.domain_catalog_service import get_domain_catalog
+		return ok({"success": True, "data": get_domain_catalog()}, request_id)
 	
 	bid=require_business(user)
 	
@@ -302,6 +307,14 @@ def _is_tier_available(tool_tier: str | None, user_tier: str) -> bool:
 	return (tool_tier or "free") in tier_hierarchy.get(user_tier, {"free"})
 
 
+def _tool_requires_document(tool: dict) -> bool:
+	"""Return whether a tool should prompt for user-selected document context."""
+	if "requires_document" in tool:
+		return bool(tool.get("requires_document"))
+	requires=tool.get("requires") or []
+	return bool(tool.get("use_document_context")) or "evidence_chunks" in requires
+
+
 def _tool_catalog(c, method, path, qp, bid, request_id):
 	"""Dispatch tool catalog routes."""
 	if method!="GET":
@@ -352,6 +365,7 @@ def _tool_catalog(c, method, path, qp, bid, request_id):
 					"input_schema": tool.get("input_schema", {}),
 					"output_schema": tool.get("output_schema", {}),
 					"source": "custom" if tool.get("created_by") != "system" else "system",
+					"requires_document": _tool_requires_document(tool),
 					"use_document_context": tool.get("use_document_context", bool(tool.get("requires"))),
 					"input_contract": tool.get("input_contract", {}),
 					"requires": tool.get("requires", []),
@@ -404,6 +418,7 @@ def _tool_catalog(c, method, path, qp, bid, request_id):
 				"enabled": doc.get("enabled", True),
 				"tags": doc.get("tags", []),
 				"source": "custom" if is_custom else "system",
+				"requires_document": _tool_requires_document(doc),
 				"contract_role": doc.get("contract_role", "producer"),
 				"selection_visibility": doc.get("selection_visibility", "auto_selectable"),
 				"side_effect": doc.get("side_effect"),

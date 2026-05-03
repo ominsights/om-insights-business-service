@@ -22,6 +22,7 @@ from models.custom_tools import CreateCustomToolDraftRequest, UpdateCustomToolDr
 from models.requests import (RegisterBusinessRequest, UpdateBusinessRequest, ToolConfigRequest, CreateCustomToolRequest,
 							 UpdateCustomToolRequest, )
 from services.custom_tool_service import CustomToolService, CustomToolValidationFailed
+from services.domain_catalog_service import get_domain_catalog
 from services.profile_service import ProfileService
 from services.registration_service import RegistrationService
 from services.tool_request_service import (ToolRequestService, CreateToolRequestInput, ToolRequestListResponse)
@@ -65,9 +66,25 @@ def _is_tier_available(tool_tier: Optional[str], user_tier: str) -> bool:
 	return (tool_tier or "free") in tier_hierarchy.get(user_tier, {"free"})
 
 
+def _tool_requires_document(tool: dict) -> bool:
+	"""Return whether a tool should prompt for user-selected document context."""
+	if "requires_document" in tool:
+		return bool(tool.get("requires_document"))
+	requires=tool.get("requires") or []
+	return bool(tool.get("use_document_context")) or "evidence_chunks" in requires
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # BUSINESS REGISTRATION (for authenticated users)
 # ═══════════════════════════════════════════════════════════════════════════════
+
+@router.get("/domain-catalog", summary="Get domain catalog",
+			description="Return vertical/domain choices for business registration. Requires auth but no registered business.", )
+@api_handler()
+async def get_business_domain_catalog(current_user: dict = Depends(get_current_user)):
+	"""Return available domains/subdomains for business registration."""
+	return {"success": True, "data": get_domain_catalog()}
+
 
 @router.post("/register", status_code=status.HTTP_201_CREATED, summary="Register business",
 			 description="Register a new business for the authenticated user. Business is immediately active.", )
@@ -813,6 +830,7 @@ async def get_tool_catalog(category: Optional[str] = None, current_user: dict = 
 					  "icon": doc.get("icon", "tool"), "is_featured": doc.get("is_featured", False), "available": is_available,
 					  "enabled": doc.get("enabled", True), "tags": doc.get("tags", []),
 					  "source": "custom" if is_custom else "system",
+					  "requires_document": _tool_requires_document(doc),
 					  "contract_role": doc.get("contract_role", "producer"),
 					  "selection_visibility": doc.get("selection_visibility", "auto_selectable"),
 					  "side_effect": doc.get("side_effect"),
@@ -869,6 +887,7 @@ async def get_tool_details(tool_slug: str, current_user: dict = Depends(get_curr
 					 "tags": tool.get("tags", []), "input_schema": tool.get("input_schema", {}),
 					 "output_schema": tool.get("output_schema", {}),
 					 "source": "custom" if tool.get("created_by")!="system" else "system",
+					 "requires_document": _tool_requires_document(tool),
 					 "use_document_context": tool.get("use_document_context", bool(tool.get("requires"))),
 					 "input_contract": tool.get("input_contract", {}), "requires": tool.get("requires", []),
 					 "provides": tool.get("provides", []), "output_artifacts": tool.get("output_artifacts", {}),

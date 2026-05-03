@@ -1,0 +1,84 @@
+"""Tests for Business Service error response sanitization."""
+
+import json
+
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from app import app
+from src.api._error_sanitizer import DEFAULT_SAFE_MESSAGE, sanitize_error_message
+from src.api._shared import error_response
+
+
+def test_sanitize_error_message_blocks_internal_details():
+	raw = (
+		"Traceback (most recent call last): File \"/var/task/app.py\", line 10 "
+		"mongodb+srv://user:password@example.mongodb.net/business-service"
+	)
+
+	assert sanitize_error_message(raw) == DEFAULT_SAFE_MESSAGE
+
+
+def test_sanitize_error_message_preserves_safe_validation_copy():
+	assert sanitize_error_message("Email is required") == "Email is required"
+
+
+def test_grouped_lambda_error_response_is_sanitized_and_enveloped():
+	response = error_response(
+		500,
+		"INTERNAL_ERROR",
+		"botocore failed for arn:aws:lambda:ap-south-1:123456789012:function:secret-handler",
+		"req-123",
+	)
+	body = json.loads(response["body"])
+
+	assert body["success"] is False
+	assert body["data"] is None
+	assert body["message"] == DEFAULT_SAFE_MESSAGE
+	assert body["error"]["message"] == DEFAULT_SAFE_MESSAGE
+	assert "arn:aws" not in json.dumps(body).lower()
+
+
+def test_fastapi_unhandled_exception_is_sanitized_and_enveloped():
+	@app.get("/__test/error-sanitization-crash", include_in_schema=False)
+	async def crash_for_error_sanitization_test():
+		raise RuntimeError(
+			"Traceback (most recent call last): File \"/Users/dev/app.py\", line 1 "
+			"redis://localhost:6379"
+		)
+
+	client = TestClient(app, raise_server_exceptions=False)
+	response = client.get("/__test/error-sanitization-crash")
+	body = response.json()
+
+	assert response.status_code == 500
+	assert body["success"] is False
+	assert body["data"] is None
+	assert body["message"] == DEFAULT_SAFE_MESSAGE
+	assert body["error"]["message"] == DEFAULT_SAFE_MESSAGE
+	assert "traceback" not in json.dumps(body).lower()
+	assert "redis://" not in json.dumps(body).lower()
+
+
+def test_fastapi_http_exception_is_sanitized_and_enveloped():
+	@app.get("/__test/error-sanitization-http", include_in_schema=False)
+	async def http_error_for_error_sanitization_test():
+		raise HTTPException(
+			status_code=502,
+			detail={
+				"code": "UPSTREAM_FAILED",
+				"message": "Context Engine failed at http://localhost:8000 with token=secret",
+			},
+		)
+
+	client = TestClient(app, raise_server_exceptions=False)
+	response = client.get("/__test/error-sanitization-http")
+	body = response.json()
+
+	assert response.status_code == 502
+	assert body["success"] is False
+	assert body["data"] is None
+	assert body["message"] == DEFAULT_SAFE_MESSAGE
+	assert body["error"]["code"] == "UPSTREAM_FAILED"
+	assert "localhost" not in json.dumps(body).lower()
+	assert "secret" not in json.dumps(body).lower()

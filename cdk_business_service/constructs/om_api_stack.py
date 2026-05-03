@@ -47,6 +47,8 @@ class OmApiStack(Stack):
 
         self.environment = self.node.try_get_context("environment") or "dev"
         self.service_name = self.node.try_get_context("service_name") or "business-service"
+        frontend_url = self.node.try_get_context("frontend_url") or os.environ.get("FRONTEND_URL", "")
+        cors_origins = [frontend_url] if frontend_url else apigw.Cors.ALL_ORIGINS
 
         # ── Service Layer (Lambda Layer) ──────────────────────────────
         self.service_layer = _lambda.LayerVersion(
@@ -71,7 +73,7 @@ class OmApiStack(Stack):
                 metrics_enabled=True,
             ),
             default_cors_preflight_options=apigw.CorsOptions(
-                allow_origins=apigw.Cors.ALL_ORIGINS,
+                allow_origins=cors_origins,
                 allow_methods=apigw.Cors.ALL_METHODS,
                 allow_headers=["Content-Type", "Authorization", "X-Correlation-Id"],
             ),

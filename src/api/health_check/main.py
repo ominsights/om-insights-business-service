@@ -5,6 +5,9 @@ Lightweight — only connects to MongoDB when deep check is requested.
 """
 
 import json
+import os
+
+from src.api._error_sanitizer import sanitize_error_message
 
 
 def handler(event, context):
@@ -22,7 +25,7 @@ def handler(event, context):
 		get_container().mongodb.client.admin.command("ping")
 		return _ok({"status": "healthy", "service": "business-service"})
 	except Exception as e:
-		return _resp(503, {"status": "unhealthy", "error": str(e)})
+		return _resp(503, {"status": "unhealthy", "error": sanitize_error_message(str(e))})
 
 
 def _ok(body):
@@ -30,5 +33,6 @@ def _ok(body):
 
 
 def _resp(code, body):
-	return {"statusCode": code, "headers": {"Content-Type": "application/json", "Access-Control-Allow-Origin": "*"},
+	return {"statusCode": code, "headers": {"Content-Type": "application/json",
+		"Access-Control-Allow-Origin": os.environ.get("FRONTEND_URL") or "*"},
 		"body": json.dumps(body, default=str), }

@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from aws_cdk import (
@@ -39,6 +40,9 @@ class BusinessServiceStack(Stack):
         )
         alb_dns = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/alb-dns")
         api_url = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/api-gateway-url")
+        frontend_url = self.node.try_get_context("frontend_url") or os.environ.get("FRONTEND_URL")
+        if not frontend_url:
+            raise ValueError("FRONTEND_URL must be provided for the production Business Service stack")
 
         vpc = ec2.Vpc.from_vpc_attributes(
             self,
@@ -57,7 +61,7 @@ class BusinessServiceStack(Stack):
             handler="handler.handler",
             code=_lambda.Code.from_asset(str(artifact_path)),
             memory_size=512,
-            timeout=Duration.seconds(30),
+            timeout=Duration.seconds(60),
             vpc=vpc,
             vpc_subnets=ec2.SubnetSelection(subnets=vpc.private_subnets),
             security_groups=[lambda_sg],
@@ -70,6 +74,7 @@ class BusinessServiceStack(Stack):
                 "INTERNAL_SERVICE_API_KEY_SECRET_NAME": "ominsights/prod/internal-service-api-key",
                 "CUSTOM_TOOL_AUTHORING_ENABLED": "false",
                 "JWT_ISSUER": api_url,
+                "FRONTEND_URL": frontend_url,
                 "FILE_STORAGE_TYPE": "s3",
                 "S3_BUCKET_NAME": documents_bucket,
                 "DOCUMENT_PROCESSING_INPUT_QUEUE_URL": input_queue_url,

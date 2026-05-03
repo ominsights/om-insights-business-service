@@ -6,11 +6,15 @@ Entry point for both local development (uvicorn) and Lambda (Mangum).
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from config.settings import get_settings
-from shared_layer.exceptions import (register_exception_handlers, create_exception_handler, set_default_handler, )
+from src.api._error_sanitizer import (SafeBusinessExceptionHandler, response_from_http_exception,
+	response_from_request_validation_error, )
+from shared_layer.exceptions import (register_exception_handlers, set_default_handler, )
 from shared_layer.logging import StructuredLogger, LoggingMiddleware, DevLoggingMiddleware
 
 logger=StructuredLogger.get_logger("business-service")
@@ -38,9 +42,21 @@ app=FastAPI(title="OmInsights Business Service", description="Business registrat
 	redoc_url="/redoc" if not settings.is_production else None, )
 
 # ── Exception handling ────────────────────────────────────────────────
-exception_handler=create_exception_handler(debug_mode=settings.debug, logger=logger, )
+exception_handler=SafeBusinessExceptionHandler(debug_mode=settings.debug, logger=logger, )
 set_default_handler(exception_handler)
 register_exception_handlers(app, handler=exception_handler)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def sanitized_http_exception_handler(request: Request, exc: StarletteHTTPException):
+	"""Return HTTPException payloads in the sanitized BS error envelope."""
+	return response_from_http_exception(exc, request)
+
+
+@app.exception_handler(RequestValidationError)
+async def sanitized_request_validation_handler(request: Request, exc: RequestValidationError):
+	"""Return request validation failures without echoing submitted values."""
+	return response_from_request_validation_error(exc, request)
 
 # ── Middleware (order matters: first added = last executed) ───────────
 # CORS origins: restrict when FRONTEND_URL is set, otherwise allow all.
@@ -88,7 +104,7 @@ async def health():
 	try:
 		container=get_container()
 		container.mongodb.client.admin.command("ping")
-	except Exception as e:
+	except Exception:
 		checks["status"]="unhealthy"
-		checks["error"]=str(e)
+		checks["error"]="Dependency health check failed"
 	return checks

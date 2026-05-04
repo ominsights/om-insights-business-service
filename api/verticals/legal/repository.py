@@ -15,6 +15,7 @@ from .models import (
     LegalActionLedgerItemResponse,
     LegalChangeSignalResponse,
     LegalMatterResponse,
+    LegalReadinessPacketResponse,
     LegalTimelineEventResponse,
     UpdateLegalMatterRequest,
 )
@@ -208,8 +209,8 @@ class LegalMatterRepository:
         result = self.collection.find_one_and_update(
             {"business_id": business_id, "matter_id": matter_id, "is_active": True},
             {
+                "$addToSet": {"linked_document_ids": {"$each": list(linked_document_ids)}},
                 "$set": {
-                    "linked_document_ids": list(linked_document_ids),
                     "updated_at": datetime.now(timezone.utc),
                 }
             },
@@ -331,17 +332,24 @@ class LegalCourtImportRepository:
         self.collection.insert_one(doc)
         return self._to_public_doc(doc)
 
-    def find_by_id(self, business_id: str, snapshot_id: str) -> dict[str, Any] | None:
+    def find_by_id(
+        self,
+        business_id: str,
+        snapshot_id: str,
+        *,
+        include_expired: bool = False,
+    ) -> dict[str, Any] | None:
         self._ensure_indexes()
 
-        doc = self.collection.find_one(
-            {
-                "business_id": business_id,
-                "snapshot_id": snapshot_id,
-                "is_active": True,
-                "expires_at": {"$gt": datetime.now(timezone.utc)},
-            }
-        )
+        query: dict[str, Any] = {
+            "business_id": business_id,
+            "snapshot_id": snapshot_id,
+            "is_active": True,
+        }
+        if not include_expired:
+            query["expires_at"] = {"$gt": datetime.now(timezone.utc)}
+
+        doc = self.collection.find_one(query)
         if not doc:
             return None
         return self._to_public_doc(doc)
@@ -368,6 +376,23 @@ class LegalCourtImportRepository:
         if not result:
             return None
         return self._to_public_doc(result)
+
+    def soft_delete_by_matter(self, business_id: str, matter_id: str) -> int:
+        self._ensure_indexes()
+
+        now = datetime.now(timezone.utc)
+        result = self.collection.update_many(
+            {"business_id": business_id, "matter_id": matter_id, "is_active": True},
+            {
+                "$set": {
+                    "is_active": False,
+                    "status": "deleted",
+                    "updated_at": now,
+                    "deleted_at": now,
+                }
+            },
+        )
+        return result.modified_count
 
     def _to_public_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
         response = dict(doc)
@@ -441,6 +466,16 @@ class LegalTimelineRepository:
         )
         return [self._to_response_doc(doc) for doc in cursor]
 
+    def soft_delete_by_matter(self, business_id: str, matter_id: str) -> int:
+        self._ensure_indexes()
+
+        now = datetime.now(timezone.utc)
+        result = self.collection.update_many(
+            {"business_id": business_id, "matter_id": matter_id, "is_active": True},
+            {"$set": {"is_active": False, "updated_at": now, "deleted_at": now}},
+        )
+        return result.modified_count
+
     def _to_response_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
         response = dict(doc)
         response.pop("_id", None)
@@ -468,6 +503,7 @@ class LegalActionLedgerRepository:
             [
                 {"keys": [("action_id", 1)], "unique": True},
                 {"keys": [("business_id", 1), ("matter_id", 1), ("status", 1)], "unique": False},
+                {"keys": [("business_id", 1), ("matter_id", 1), ("review_status", 1)], "unique": False},
             ],
         )
         self._indexes_ready = True
@@ -519,28 +555,69 @@ class LegalActionLedgerRepository:
         business_id: str,
         matter_id: str,
         action_id: str,
-        decision: str,
+        review_status: str,
         reviewed_by: str,
+        description: str | None = None,
+        review_note: str | None = None,
     ) -> dict[str, Any] | None:
         self._ensure_indexes()
 
         now = datetime.now(timezone.utc)
-        if decision == "accept":
+        current = self.collection.find_one(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "action_id": action_id,
+                "is_active": True,
+            }
+        )
+        if not current:
+            return None
+
+        if review_status == "verified":
             updates = {
                 "status": "accepted",
                 "review_status": "verified",
-                "trust_state": "verified",
+                "trust_state": "user_verified",
                 "reviewed_at": now,
                 "reviewed_by": reviewed_by,
                 "updated_at": now,
             }
-        else:
+        elif review_status == "dismissed":
             updates = {
                 "status": "dismissed",
                 "review_status": "dismissed",
-                "trust_state": "verified",
+                "trust_state": "user_verified",
                 "reviewed_at": now,
                 "reviewed_by": reviewed_by,
+                "updated_at": now,
+            }
+        elif review_status == "edited":
+            review_metadata = dict(current.get("review_metadata") or {})
+            review_metadata.setdefault("original_description", current.get("description"))
+            updates = {
+                "description": description,
+                "status": "accepted",
+                "review_status": "edited",
+                "trust_state": "user_verified",
+                "review_metadata": {
+                    **review_metadata,
+                    "edited_at": now,
+                    "edited_by": reviewed_by,
+                },
+                "reviewed_at": now,
+                "reviewed_by": reviewed_by,
+                "review_note": review_note,
+                "updated_at": now,
+            }
+        else:
+            updates = {
+                "status": "needs_review",
+                "review_status": "cannot_determine",
+                "trust_state": "cannot_determine",
+                "reviewed_at": now,
+                "reviewed_by": reviewed_by,
+                "review_note": review_note,
                 "updated_at": now,
             }
 
@@ -557,6 +634,16 @@ class LegalActionLedgerRepository:
         if not result:
             return None
         return self._to_response_doc(result)
+
+    def soft_delete_by_matter(self, business_id: str, matter_id: str) -> int:
+        self._ensure_indexes()
+
+        now = datetime.now(timezone.utc)
+        result = self.collection.update_many(
+            {"business_id": business_id, "matter_id": matter_id, "is_active": True},
+            {"$set": {"is_active": False, "updated_at": now, "deleted_at": now}},
+        )
+        return result.modified_count
 
     def _to_response_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
         response = dict(doc)
@@ -585,6 +672,7 @@ class LegalChangeSignalRepository:
             [
                 {"keys": [("change_id", 1)], "unique": True},
                 {"keys": [("business_id", 1), ("matter_id", 1), ("detected_at", -1)], "unique": False},
+                {"keys": [("business_id", 1), ("matter_id", 1), ("is_new_since_last_review", 1)], "unique": False},
             ],
         )
         self._indexes_ready = True
@@ -630,6 +718,60 @@ class LegalChangeSignalRepository:
         )
         return [self._to_response_doc(doc) for doc in cursor]
 
+    def soft_delete_by_matter(self, business_id: str, matter_id: str) -> int:
+        self._ensure_indexes()
+
+        now = datetime.now(timezone.utc)
+        result = self.collection.update_many(
+            {"business_id": business_id, "matter_id": matter_id, "is_active": True},
+            {"$set": {"is_active": False, "updated_at": now, "deleted_at": now}},
+        )
+        return result.modified_count
+
+    def review_signal(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        change_id: str,
+        reviewed: bool,
+        reviewed_by: str,
+        review_note: str | None = None,
+    ) -> dict[str, Any] | None:
+        self._ensure_indexes()
+
+        now = datetime.now(timezone.utc)
+        updates: dict[str, Any] = {
+            "is_new_since_last_review": not reviewed,
+            "updated_at": now,
+        }
+        if reviewed:
+            updates.update({
+                "reviewed_at": now,
+                "reviewed_by": reviewed_by,
+                "review_note": review_note,
+            })
+        else:
+            updates.update({
+                "reviewed_at": None,
+                "reviewed_by": None,
+                "review_note": review_note,
+            })
+
+        result = self.collection.find_one_and_update(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "change_id": change_id,
+                "is_active": True,
+            },
+            {"$set": updates},
+            return_document=ReturnDocument.AFTER,
+        )
+        if not result:
+            return None
+        return self._to_response_doc(result)
+
     def unreviewed_counts_by_matter(
         self,
         *,
@@ -669,3 +811,80 @@ class LegalChangeSignalRepository:
         response = dict(doc)
         response.pop("_id", None)
         return LegalChangeSignalResponse.model_validate(response).model_dump(mode="json")
+
+
+class LegalReadinessPacketRepository:
+    """Persistence boundary for deterministic legal readiness packets."""
+
+    COLLECTION_NAME = "vertical_legal_readiness_packets"
+
+    def __init__(self, mongodb: MongoDBAdapter):
+        self.mongodb = mongodb
+        self._indexes_ready = False
+
+    @property
+    def collection(self):
+        return self.mongodb.db[self.COLLECTION_NAME]
+
+    def _ensure_indexes(self) -> None:
+        if self._indexes_ready:
+            return
+        self.mongodb.ensure_collection_exists(
+            self.COLLECTION_NAME,
+            [
+                {"keys": [("packet_id", 1)], "unique": True},
+                {"keys": [("business_id", 1), ("matter_id", 1), ("generated_at", -1)], "unique": False},
+                {"keys": [("business_id", 1), ("matter_id", 1), ("status", 1)], "unique": False},
+            ],
+        )
+        self._indexes_ready = True
+
+    def create(self, packet: dict[str, Any]) -> dict[str, Any]:
+        self._ensure_indexes()
+
+        doc = {"_id": packet["packet_id"], **packet, "is_active": True}
+        self.collection.insert_one(doc)
+        return self._to_response_doc(doc)
+
+    def find_latest(self, business_id: str, matter_id: str) -> dict[str, Any] | None:
+        self._ensure_indexes()
+
+        doc = self.collection.find_one(
+            {"business_id": business_id, "matter_id": matter_id, "is_active": True},
+            sort=[("generated_at", -1)],
+        )
+        if not doc:
+            return None
+        return self._to_response_doc(doc)
+
+    def find_by_id(self, business_id: str, matter_id: str, packet_id: str) -> dict[str, Any] | None:
+        self._ensure_indexes()
+
+        doc = self.collection.find_one(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "packet_id": packet_id,
+                "is_active": True,
+            }
+        )
+        if not doc:
+            return None
+        return self._to_response_doc(doc)
+
+    def soft_delete_by_matter(self, business_id: str, matter_id: str) -> int:
+        self._ensure_indexes()
+
+        now = datetime.now(timezone.utc)
+        result = self.collection.update_many(
+            {"business_id": business_id, "matter_id": matter_id, "is_active": True},
+            {"$set": {"is_active": False, "updated_at": now, "deleted_at": now}},
+        )
+        return result.modified_count
+
+    def _to_response_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
+        response = dict(doc)
+        response.pop("_id", None)
+        response.pop("is_active", None)
+        response.pop("deleted_at", None)
+        return LegalReadinessPacketResponse.model_validate(response).model_dump(mode="json")

@@ -175,11 +175,11 @@ class DocumentService:
 				if os.path.exists(file_path):
 					with open(file_path, 'r', encoding='utf-8') as f:
 						return f.read()
-				return None
+				return self._parsed_content_from_chunks(document_id, business_id)
 		except Exception as e:
 			logger.warning("Parsed content not found or error reading", component="DocumentService",
 						   operation="get_parsed_content", document_id=document_id, error=str(e))
-			return None
+			return self._parsed_content_from_chunks(document_id, business_id)
 	
 	def delete_document(self, document_id: str, business_id: str, ) -> bool:
 		"""
@@ -253,6 +253,22 @@ class DocumentService:
 			Dict with storage_used_bytes, documents_count
 		"""
 		return self._repo.get_storage_usage(business_id)
+
+	def _parsed_content_from_chunks(self, document_id: str, business_id: str) -> Optional[str]:
+		"""Fallback for older processed documents that have chunks but no extracted.md copy."""
+		chunk_reader = getattr(self._repo, "find_chunks_by_document", None)
+		if not callable(chunk_reader):
+			return None
+		chunks = chunk_reader(document_id, business_id)
+		parts = []
+		for chunk in chunks:
+			metadata = chunk.get("metadata") if isinstance(chunk.get("metadata"), dict) else {}
+			content = chunk.get("content") or metadata.get("content")
+			if isinstance(content, str) and content.strip():
+				parts.append(content.strip())
+		if not parts:
+			return None
+		return "\n\n".join(parts)
 	
 	# ═══════════════════════════════════════════════════════════════════════════
 	# PRIVATE HELPERS

@@ -17,6 +17,7 @@ from api.verticals.legal.models import (
     LegalProviderTrustState,
     LegalTimelineEventDraft,
     LinkLegalMatterDocumentsRequest,
+    ReviewLegalChangeSignalRequest,
     ReviewLegalObligationRequest,
 )
 from api.verticals.legal.service import LegalMatterService
@@ -116,7 +117,7 @@ class FakeImportRepository:
         self.snapshots[snapshot_id] = snapshot
         return snapshot
 
-    def find_by_id(self, business_id: str, snapshot_id: str):
+    def find_by_id(self, business_id: str, snapshot_id: str, *, include_expired: bool = False):
         snapshot = self.snapshots.get(snapshot_id)
         if snapshot and snapshot["business_id"] == business_id:
             return snapshot
@@ -129,6 +130,19 @@ class FakeImportRepository:
         snapshot["matter_id"] = matter_id
         snapshot["status"] = "confirmed"
         return snapshot
+
+    def soft_delete_by_matter(self, business_id: str, matter_id: str):
+        count = 0
+        for snapshot in self.snapshots.values():
+            if (
+                snapshot["business_id"] == business_id
+                and snapshot.get("matter_id") == matter_id
+                and snapshot.get("is_active", True)
+            ):
+                snapshot["is_active"] = False
+                snapshot["status"] = "deleted"
+                count += 1
+        return count
 
 
 class FakeMatterRepository:
@@ -210,6 +224,14 @@ class FakeMatterRepository:
         matter["updated_at"] = datetime.now(timezone.utc)
         return matter
 
+    def soft_delete(self, business_id: str, matter_id: str):
+        matter = self.find_by_id(business_id, matter_id)
+        if not matter:
+            return False
+        matter["is_active"] = False
+        matter["deleted_at"] = datetime.now(timezone.utc)
+        return True
+
 
 class FakeDocumentRepository:
     def __init__(self):
@@ -263,8 +285,10 @@ class FakeWorkflowRepository:
         business_id: str,
         matter_id: str,
         action_id: str,
-        decision: str,
+        review_status: str,
         reviewed_by: str,
+        description: str | None = None,
+        review_note: str | None = None,
     ):
         for row in self.rows:
             if (
@@ -273,11 +297,51 @@ class FakeWorkflowRepository:
                 and row.get("action_id") == action_id
                 and row["is_active"]
             ):
-                row["status"] = "accepted" if decision == "accept" else "dismissed"
-                row["review_status"] = "verified" if decision == "accept" else "dismissed"
-                row["trust_state"] = "verified"
+                if review_status == "verified":
+                    row["status"] = "accepted"
+                    row["review_status"] = "verified"
+                    row["trust_state"] = "user_verified"
+                elif review_status == "dismissed":
+                    row["status"] = "dismissed"
+                    row["review_status"] = "dismissed"
+                    row["trust_state"] = "user_verified"
+                elif review_status == "edited":
+                    row["status"] = "accepted"
+                    row["review_status"] = "edited"
+                    row["trust_state"] = "user_verified"
+                    row["review_metadata"] = {"original_description": row["description"]}
+                    row["description"] = description
+                else:
+                    row["status"] = "needs_review"
+                    row["review_status"] = "cannot_determine"
+                    row["trust_state"] = "cannot_determine"
                 row["reviewed_at"] = datetime.now(timezone.utc)
                 row["reviewed_by"] = reviewed_by
+                row["review_note"] = review_note
+                return row
+        return None
+
+    def review_signal(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        change_id: str,
+        reviewed: bool,
+        reviewed_by: str,
+        review_note: str | None = None,
+    ):
+        for row in self.rows:
+            if (
+                row["business_id"] == business_id
+                and row["matter_id"] == matter_id
+                and row.get("change_id") == change_id
+                and row["is_active"]
+            ):
+                row["is_new_since_last_review"] = not reviewed
+                row["reviewed_at"] = datetime.now(timezone.utc) if reviewed else None
+                row["reviewed_by"] = reviewed_by if reviewed else None
+                row["review_note"] = review_note
                 return row
         return None
 
@@ -299,6 +363,45 @@ class FakeWorkflowRepository:
                     summary["latest_change_signal_at"] = row["detected_at"]
         return counts
 
+    def soft_delete_by_matter(self, business_id: str, matter_id: str):
+        count = 0
+        for row in self.rows:
+            if row["business_id"] == business_id and row["matter_id"] == matter_id and row["is_active"]:
+                row["is_active"] = False
+                row["deleted_at"] = datetime.now(timezone.utc)
+                count += 1
+        return count
+
+
+class FakeReadinessRepository:
+    def __init__(self):
+        self.rows = []
+
+    def create(self, packet: dict):
+        self.rows.append(packet)
+        return packet
+
+    def find_latest(self, business_id: str, matter_id: str):
+        rows = [
+            row for row in self.rows
+            if row["business_id"] == business_id and row["matter_id"] == matter_id
+        ]
+        return rows[-1] if rows else None
+
+    def find_by_id(self, business_id: str, matter_id: str, packet_id: str):
+        return next(
+            (
+                row for row in self.rows
+                if row["business_id"] == business_id
+                and row["matter_id"] == matter_id
+                and row["packet_id"] == packet_id
+            ),
+            None,
+        )
+
+    def soft_delete_by_matter(self, business_id: str, matter_id: str):
+        return 0
+
 
 def build_service():
     matter_repository = FakeMatterRepository()
@@ -306,24 +409,40 @@ def build_service():
     timeline_repository = FakeWorkflowRepository("event_id")
     action_repository = FakeWorkflowRepository("action_id")
     change_signal_repository = FakeWorkflowRepository("change_id")
+    readiness_repository = FakeReadinessRepository()
     service = LegalMatterService(
         repository=matter_repository,
         import_repository=import_repository,
         timeline_repository=timeline_repository,
         action_repository=action_repository,
         change_signal_repository=change_signal_repository,
+        readiness_repository=readiness_repository,
         document_repository=FakeDocumentRepository(),
         project_repository=object(),
         settings=Settings(legal_provider_proof_enabled=True),
         court_data_provider=FakeCourtProvider(),
         legal_research_provider=None,
     )
-    return service, import_repository, timeline_repository, action_repository, change_signal_repository
+    return (
+        service,
+        import_repository,
+        timeline_repository,
+        action_repository,
+        change_signal_repository,
+        readiness_repository,
+    )
 
 
 @pytest.mark.asyncio
 async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_rows():
-    service, import_repository, timeline_repository, action_repository, change_signal_repository = build_service()
+    (
+        service,
+        import_repository,
+        timeline_repository,
+        action_repository,
+        change_signal_repository,
+        readiness_repository,
+    ) = build_service()
 
     preview = await service.preview_import_from_cnr(
         "business-1",
@@ -388,8 +507,42 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
 
     assert reviewed["status"] == "accepted"
     assert reviewed["review_status"] == "verified"
-    assert reviewed["trust_state"] == "verified"
+    assert reviewed["trust_state"] == "user_verified"
     assert reviewed["reviewed_by"] == "user-1"
+
+    edited = service.review_obligation(
+        "business-1",
+        confirmed.matter_id,
+        action_repository.rows[0]["action_id"],
+        ReviewLegalObligationRequest(review_status="edited", description="Review certified copy before hearing"),
+        reviewed_by="user-1",
+    )
+
+    assert edited["review_status"] == "edited"
+    assert edited["description"] == "Review certified copy before hearing"
+    assert edited["review_metadata"]["original_description"]
+
+    cannot_determine = service.review_obligation(
+        "business-1",
+        confirmed.matter_id,
+        action_repository.rows[0]["action_id"],
+        ReviewLegalObligationRequest(review_status="cannot_determine"),
+        reviewed_by="user-1",
+    )
+
+    assert cannot_determine["review_status"] == "cannot_determine"
+    assert cannot_determine["trust_state"] == "cannot_determine"
+
+    reviewed_signal = service.review_change_signal(
+        "business-1",
+        confirmed.matter_id,
+        change_signal_repository.rows[0]["change_id"],
+        ReviewLegalChangeSignalRequest(reviewed=True),
+        reviewed_by="user-1",
+    )
+
+    assert reviewed_signal["is_new_since_last_review"] is False
+    assert reviewed_signal["reviewed_by"] == "user-1"
 
     linked = service.link_documents(
         "business-1",
@@ -398,3 +551,27 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     )
 
     assert linked["linked_document_ids"] == ["doc-1", "doc-2"]
+
+    packet = service.prepare_readiness_packet(
+        "business-1",
+        confirmed.matter_id,
+        generated_by="user-1",
+    )
+
+    section_keys = {section["section_key"] for section in packet["sections"]}
+    assert "matter_facts" in section_keys
+    assert "open_obligations" in section_keys
+    assert packet["ai_sections"] == "pending_phase_3"
+    assert packet["model_metadata"]["ce_invoked"] is False
+    assert packet["source_list"]
+    assert readiness_repository.find_latest("business-1", confirmed.matter_id)["packet_id"] == packet["packet_id"]
+    open_section = next(section for section in packet["sections"] if section["section_key"] == "open_obligations")
+    assert open_section["items"] == []
+
+    assert service.archive_matter("business-1", confirmed.matter_id) is True
+    assert service.get_matter("business-1", confirmed.matter_id) is None
+    assert service.repository.find_by_import_snapshot("business-1", preview.snapshot_id) is None
+    assert import_repository.snapshots[preview.snapshot_id]["is_active"] is False
+    assert not timeline_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
+    assert not action_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
+    assert not change_signal_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)

@@ -22,6 +22,7 @@ from .models import (
     IndianKanoonSearchProofRequest,
     LinkLegalMatterDocumentsRequest,
     MatterStatus,
+    ReviewLegalChangeSignalRequest,
     ReviewLegalObligationRequest,
     UpdateLegalMatterRequest,
 )
@@ -235,6 +236,79 @@ async def list_matter_change_signals(
     except LegalProviderError as exc:
         raise _provider_http_exception(exc) from exc
     return {"success": True, "data": {"change_signals": change_signals}}
+
+
+@router.patch("/matters/{matter_id}/change-signals/{change_id}")
+@api_handler()
+async def review_matter_change_signal(
+    matter_id: str,
+    change_id: str,
+    request: ReviewLegalChangeSignalRequest,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        change_signal = container.service.review_change_signal(
+            scope.business_id,
+            matter_id,
+            change_id,
+            request,
+            reviewed_by=scope.user_id,
+        )
+    except LegalProviderError as exc:
+        raise _provider_http_exception(exc) from exc
+    return {"success": True, "data": {"change_signal": change_signal}}
+
+
+@router.post("/matters/{matter_id}/readiness/prepare")
+@api_handler()
+async def prepare_matter_readiness_packet(
+    matter_id: str,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        packet = container.service.prepare_readiness_packet(
+            scope.business_id,
+            matter_id,
+            generated_by=scope.user_id,
+        )
+    except LegalProviderError as exc:
+        raise _provider_http_exception(exc) from exc
+    return {"success": True, "data": {"packet": packet}}
+
+
+@router.get("/matters/{matter_id}/readiness/latest")
+@api_handler()
+async def get_latest_matter_readiness_packet(
+    matter_id: str,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        packet = container.service.get_latest_readiness_packet(scope.business_id, matter_id)
+    except LegalProviderError as exc:
+        raise _provider_http_exception(exc) from exc
+    if not packet:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Readiness packet not found")
+    return {"success": True, "data": {"packet": packet}}
+
+
+@router.get("/matters/{matter_id}/readiness/{packet_id}")
+@api_handler()
+async def get_matter_readiness_packet(
+    matter_id: str,
+    packet_id: str,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        packet = container.service.get_readiness_packet(scope.business_id, matter_id, packet_id)
+    except LegalProviderError as exc:
+        raise _provider_http_exception(exc) from exc
+    if not packet:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Readiness packet not found")
+    return {"success": True, "data": {"packet": packet}}
 
 
 @router.post("/provider-proofs/ecourts/cnr")

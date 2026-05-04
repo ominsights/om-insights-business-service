@@ -16,6 +16,7 @@ from .repository import (
     LegalChangeSignalRepository,
     LegalCourtImportRepository,
     LegalMatterRepository,
+    LegalReadinessPacketRepository,
     LegalTimelineRepository,
 )
 from .service import LegalMatterService
@@ -56,6 +57,10 @@ class LegalVerticalContainer:
         return LegalChangeSignalRepository(self._core.mongodb)
 
     @cached_property
+    def readiness_repository(self) -> LegalReadinessPacketRepository:
+        return LegalReadinessPacketRepository(self._core.mongodb)
+
+    @cached_property
     def court_data_provider(self) -> EcourtsIndiaCourtDataAdapter:
         return EcourtsIndiaCourtDataAdapter(self._settings)
 
@@ -71,6 +76,7 @@ class LegalVerticalContainer:
             self.timeline_repository,
             self.action_repository,
             self.change_signal_repository,
+            self.readiness_repository,
             self._core.document_repo,
             self._core.project_repo,
             self._settings,

@@ -4,7 +4,7 @@ from datetime import date, datetime
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class MatterType(str, Enum):
@@ -49,6 +49,25 @@ class LegalProviderTrustState(str, Enum):
 class LegalObligationReviewDecision(str, Enum):
     accept = "accept"
     dismiss = "dismiss"
+    verified = "verified"
+    dismissed = "dismissed"
+    edited = "edited"
+    cannot_determine = "cannot_determine"
+
+
+class LegalSourceType(str, Enum):
+    court_order = "court_order"
+    timeline_event = "timeline_event"
+    uploaded_document = "uploaded_document"
+    obligation = "obligation"
+    authority = "authority"
+    matter_field = "matter_field"
+
+
+class LegalReadinessStatus(str, Enum):
+    completed = "completed"
+    partial = "partial"
+    failed = "failed"
 
 
 class ClientRole(str, Enum):
@@ -486,13 +505,44 @@ class ConfirmLegalMatterImportRequest(BaseModel):
 class ReviewLegalObligationRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
 
-    decision: LegalObligationReviewDecision
+    decision: LegalObligationReviewDecision | None = None
+    review_status: LegalObligationReviewDecision | None = None
+    description: str | None = Field(default=None, max_length=1000)
+    review_note: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def _validate_review_payload(self):
+        status_value = self.review_status or self.decision
+        if status_value is None:
+            raise ValueError("decision or review_status is required")
+        if self._review_value(status_value) == LegalObligationReviewDecision.edited.value and not (self.description or "").strip():
+            raise ValueError("description is required when review_status is edited")
+        return self
+
+    def normalized_review_status(self) -> str:
+        value = self.review_status or self.decision
+        review_value = self._review_value(value)
+        if review_value == LegalObligationReviewDecision.accept.value:
+            return LegalObligationReviewDecision.verified.value
+        if review_value == LegalObligationReviewDecision.dismiss.value:
+            return LegalObligationReviewDecision.dismissed.value
+        return review_value
+
+    def _review_value(self, value: LegalObligationReviewDecision | str | None) -> str:
+        return value.value if isinstance(value, LegalObligationReviewDecision) else str(value or "")
+
+
+class ReviewLegalChangeSignalRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    reviewed: bool = True
+    review_note: str | None = Field(default=None, max_length=1000)
 
 
 class LinkLegalMatterDocumentsRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    linked_document_ids: list[str] = Field(default_factory=list, max_length=100)
+    linked_document_ids: list[str] = Field(min_length=1, max_length=100)
 
     _normalize_document_ids = field_validator("linked_document_ids", mode="before")(
         _normalize_document_ids
@@ -540,7 +590,10 @@ class LegalMatterSourceSnapshotResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     expires_at: datetime
+    raw_snapshot_id: str | None = None
+    retained_until: datetime | None = None
     warnings: list[LegalProviderWarning] = Field(default_factory=list)
+    source_refs: list[dict[str, Any]] = Field(default_factory=list)
     normalized_payload: dict[str, Any] = Field(default_factory=dict)
     raw_payload: dict[str, Any] | list[Any] | None = None
 
@@ -619,3 +672,38 @@ class LegalChangeSignalResponse(BaseModel):
     is_active: bool
     created_at: datetime
     updated_at: datetime
+
+
+class LegalReadinessSection(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    section_key: str
+    title: str
+    content: str
+    items: list[dict[str, Any]] = Field(default_factory=list)
+    source_refs: list[str] = Field(default_factory=list)
+    trust_state: str = "unreviewed"
+    warnings: list[str] = Field(default_factory=list)
+
+
+class LegalReadinessPacketResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    packet_id: str
+    business_id: str
+    matter_id: str
+    generated_at: datetime
+    generated_by: str
+    status: LegalReadinessStatus = LegalReadinessStatus.completed
+    sections: list[LegalReadinessSection] = Field(default_factory=list)
+    source_list: list[dict[str, Any]] = Field(default_factory=list)
+    source_map: list[dict[str, Any]] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    linked_document_ids: list[str] = Field(default_factory=list)
+    timeline_event_ids: list[str] = Field(default_factory=list)
+    obligation_ids: list[str] = Field(default_factory=list)
+    change_signal_ids: list[str] = Field(default_factory=list)
+    ai_sections: str = "pending_phase_3"
+    model_metadata: dict[str, Any] = Field(default_factory=dict)
+    latency_ms: int
+    created_at: datetime

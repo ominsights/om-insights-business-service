@@ -262,6 +262,7 @@ class LegalMatterRepository:
         response.pop("_id", None)
         response.pop("next_date_sort", None)
         response.pop("deleted_at", None)
+        response.setdefault("provider", response.get("import_provider"))
         return LegalMatterResponse.model_validate(response).model_dump(mode="json")
 
 
@@ -274,6 +275,7 @@ class LegalCourtImportRepository:
     def __init__(self, mongodb: MongoDBAdapter):
         self.mongodb = mongodb
         self._indexes_ready = False
+        self._ensure_indexes()
 
     @property
     def collection(self):
@@ -290,8 +292,14 @@ class LegalCourtImportRepository:
                 {"keys": [("business_id", 1), ("matter_id", 1)], "unique": False},
             ],
         )
-        self.collection.create_index([("expires_at", 1)], expireAfterSeconds=0)
+        self._ensure_retention_metadata_index()
         self._indexes_ready = True
+
+    def _ensure_retention_metadata_index(self) -> None:
+        for index in self.collection.list_indexes():
+            if list(index.get("key", {}).items()) == [("expires_at", 1)] and "expireAfterSeconds" in index:
+                self.collection.drop_index(index["name"])
+        self.collection.create_index([("expires_at", 1)], name="expires_at_1")
 
     def create_snapshot(
         self,
@@ -352,6 +360,17 @@ class LegalCourtImportRepository:
         doc = self.collection.find_one(query)
         if not doc:
             return None
+        if include_expired and self._is_expired(doc) and doc.get("raw_payload") is not None:
+            self.collection.update_one(
+                {"business_id": business_id, "snapshot_id": snapshot_id, "is_active": True},
+                {
+                    "$set": {
+                        "raw_payload": None,
+                        "updated_at": datetime.now(timezone.utc),
+                    }
+                },
+            )
+            doc["raw_payload"] = None
         return self._to_public_doc(doc)
 
     def mark_confirmed(self, business_id: str, snapshot_id: str, matter_id: str) -> dict[str, Any] | None:
@@ -398,6 +417,14 @@ class LegalCourtImportRepository:
         response = dict(doc)
         response.pop("_id", None)
         return response
+
+    def _is_expired(self, doc: dict[str, Any]) -> bool:
+        expires_at = doc.get("expires_at")
+        if not isinstance(expires_at, datetime):
+            return False
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        return expires_at <= datetime.now(timezone.utc)
 
 
 class LegalTimelineRepository:

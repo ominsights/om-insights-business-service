@@ -32,6 +32,7 @@ from .models import (
     LegalProviderSource,
     LegalProviderTrustState,
     LegalReadinessSection,
+    LegalSourceType,
     LinkLegalMatterDocumentsRequest,
     ProviderProofResponse,
     ReviewLegalChangeSignalRequest,
@@ -56,6 +57,8 @@ SNAPSHOT_SECRET_KEY_PARTS = (
     "secret",
     "credential",
 )
+
+READINESS_SOURCE_TYPES = {source_type.value for source_type in LegalSourceType}
 
 
 class LegalMatterService:
@@ -114,7 +117,10 @@ class LegalMatterService:
         return self.repository.create(business_id, payload)
 
     def get_matter(self, business_id: str, matter_id: str) -> dict[str, Any] | None:
-        return self.repository.find_by_id(business_id, matter_id)
+        matter = self.repository.find_by_id(business_id, matter_id)
+        if not matter:
+            return None
+        return self._with_change_signal_counts(business_id, [matter])[0]
 
     def update_matter(
         self,
@@ -564,13 +570,14 @@ class LegalMatterService:
         snapshot_id = matter.get("import_snapshot_id")
         retained_until = snapshot.get("expires_at") if snapshot else None
         provider = matter.get("import_provider") or "ominsights"
+        matter_source_type = LegalSourceType.timeline_event.value
 
         matter_fields = [
-            ("matter:title", "matter_field", "Matter title", matter.get("title")),
-            ("matter:court_name", "matter_field", "Court name", matter.get("court_name")),
-            ("matter:status", "matter_field", "Matter status", matter.get("status")),
-            ("matter:next_date", "matter_field", "Next hearing date", matter.get("next_date")),
-            ("matter:cnr_number", "matter_field", "CNR number", matter.get("cnr_number")),
+            ("matter:title", matter_source_type, "Matter title", matter.get("title")),
+            ("matter:court_name", matter_source_type, "Court name", matter.get("court_name")),
+            ("matter:status", matter_source_type, "Matter status", matter.get("status")),
+            ("matter:next_date", matter_source_type, "Next hearing date", matter.get("next_date")),
+            ("matter:cnr_number", matter_source_type, "CNR number", matter.get("cnr_number")),
         ]
         for source_ref, source_type, title, value in matter_fields:
             sources.append(self._source_entry(
@@ -642,6 +649,8 @@ class LegalMatterService:
         retained_until: Any | None = None,
         excerpt: str | None = None,
     ) -> dict[str, Any]:
+        if source_type not in READINESS_SOURCE_TYPES:
+            raise ValueError(f"Unsupported legal readiness source_type: {source_type}")
         return {
             "source_ref": source_ref,
             "source_type": source_type,
@@ -896,8 +905,10 @@ class LegalMatterService:
         return expires_at <= datetime.now(timezone.utc)
 
     def _matter_parties(self, matter: dict[str, Any]) -> str:
-        client = matter.get("client_name") or "Client"
-        opponent = matter.get("opponent_name")
+        petitioners = matter.get("petitioners") or []
+        respondents = matter.get("respondents") or []
+        client = petitioners[0] if petitioners else matter.get("client_name") or "Client"
+        opponent = respondents[0] if respondents else matter.get("opponent_name")
         return f"{client} vs {opponent}" if opponent else client
 
     async def proof_ecourts_case_by_cnr(
@@ -1123,7 +1134,7 @@ class LegalMatterService:
             for key, item in value.items():
                 key_lower = str(key).lower()
                 if any(secret in key_lower for secret in SNAPSHOT_SECRET_KEY_PARTS):
-                    redacted[key] = "[REDACTED]"
+                    continue
                 else:
                     redacted[key] = self._redact_snapshot_value(item)
             return redacted
@@ -1247,6 +1258,8 @@ class LegalMatterService:
             client_name=self._clip(petitioner, 200),
             client_role="petitioner",
             opponent_name=self._clip(respondent, 200) if respondent else None,
+            petitioners=draft.petitioners,
+            respondents=draft.respondents,
             next_date=self._safe_date(draft.next_date),
             filing_date=self._safe_date(draft.filing_date),
             limitation_date=None,

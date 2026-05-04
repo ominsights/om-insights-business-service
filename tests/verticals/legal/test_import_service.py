@@ -452,6 +452,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     snapshot = import_repository.snapshots[preview.snapshot_id]
     assert preview.snapshot_id
     assert snapshot["raw_payload"] == {"case": {"cnr": "DLHC010001232026"}}
+    snapshot["raw_payload"]["secret_token"] = "hidden"
     assert snapshot["normalized_payload"]["matter"]["cnr_number"] == "DLHC010001232026"
     assert len(preview.obligation_candidates) == 1
 
@@ -462,6 +463,8 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
 
     assert confirmed.snapshot_id == preview.snapshot_id
     assert confirmed.matter.import_snapshot_id == preview.snapshot_id
+    assert confirmed.matter.petitioners == ["Alpha"]
+    assert confirmed.matter.respondents == ["Beta"]
     assert confirmed.matter_id == confirmed.matter.matter_id
     assert confirmed.timeline_count == 1
     assert confirmed.obligation_count == 1
@@ -475,6 +478,8 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert source_snapshot.snapshot_id == preview.snapshot_id
     assert source_snapshot.matter_id == confirmed.matter_id
     assert source_snapshot.raw_payload == {"case": {"cnr": "DLHC010001232026"}}
+    allowed_source_types = {"court_order", "timeline_event", "uploaded_document", "obligation", "authority"}
+    assert {source["source_type"] for source in source_snapshot.source_refs} <= allowed_source_types
 
     replay = service.confirm_import_from_snapshot(
         "business-1",
@@ -543,6 +548,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
 
     assert reviewed_signal["is_new_since_last_review"] is False
     assert reviewed_signal["reviewed_by"] == "user-1"
+    assert service.get_matter("business-1", confirmed.matter_id)["unreviewed_change_signal_count"] == 0
 
     linked = service.link_documents(
         "business-1",
@@ -564,6 +570,8 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert packet["ai_sections"] == "pending_phase_3"
     assert packet["model_metadata"]["ce_invoked"] is False
     assert packet["source_list"]
+    assert {source["source_type"] for source in packet["source_list"]} <= allowed_source_types
+    assert {source["source_type"] for source in packet["source_map"]} <= allowed_source_types
     assert readiness_repository.find_latest("business-1", confirmed.matter_id)["packet_id"] == packet["packet_id"]
     open_section = next(section for section in packet["sections"] if section["section_key"] == "open_obligations")
     assert open_section["items"] == []

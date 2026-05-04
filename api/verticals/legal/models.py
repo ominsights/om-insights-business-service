@@ -61,7 +61,6 @@ class LegalSourceType(str, Enum):
     uploaded_document = "uploaded_document"
     obligation = "obligation"
     authority = "authority"
-    matter_field = "matter_field"
 
 
 class LegalReadinessStatus(str, Enum):
@@ -124,6 +123,25 @@ def _trim_unique_tags(value: list[str] | None) -> list[str]:
     return tags
 
 
+def _normalize_string_list(value: Any) -> Any:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value]
+    return value
+
+
+def _trim_unique_string_list(value: list[str] | None) -> list[str]:
+    seen: set[str] = set()
+    items: list[str] = []
+    for raw_item in value or []:
+        item = raw_item.strip() if isinstance(raw_item, str) else ""
+        if item and item.lower() not in seen:
+            seen.add(item.lower())
+            items.append(item)
+    return items
+
+
 class LegalMatterBase(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
 
@@ -141,6 +159,8 @@ class LegalMatterBase(BaseModel):
     client_name: str = Field(min_length=1, max_length=200)
     client_role: ClientRole = ClientRole.petitioner
     opponent_name: str | None = Field(default=None, max_length=200)
+    petitioners: list[str] = Field(default_factory=list, max_length=24)
+    respondents: list[str] = Field(default_factory=list, max_length=24)
 
     next_date: date | None = None
     limitation_date: date | None = None
@@ -168,6 +188,10 @@ class LegalMatterBase(BaseModel):
         _normalize_document_ids
     )
     _trim_unique_document_ids = field_validator("linked_document_ids")(_trim_unique_document_ids)
+    _normalize_petitioners = field_validator("petitioners", mode="before")(_normalize_string_list)
+    _trim_unique_petitioners = field_validator("petitioners")(_trim_unique_string_list)
+    _normalize_respondents = field_validator("respondents", mode="before")(_normalize_string_list)
+    _trim_unique_respondents = field_validator("respondents")(_trim_unique_string_list)
     _normalize_tags = field_validator("tags", mode="before")(_normalize_tags)
     _trim_unique_tags = field_validator("tags")(_trim_unique_tags)
 
@@ -193,6 +217,8 @@ class UpdateLegalMatterRequest(BaseModel):
     client_name: str | None = Field(default=None, min_length=1, max_length=200)
     client_role: ClientRole | None = None
     opponent_name: str | None = Field(default=None, max_length=200)
+    petitioners: list[str] | None = Field(default=None, max_length=24)
+    respondents: list[str] | None = Field(default=None, max_length=24)
 
     next_date: date | None = None
     limitation_date: date | None = None
@@ -220,6 +246,10 @@ class UpdateLegalMatterRequest(BaseModel):
         _normalize_document_ids
     )
     _trim_unique_document_ids = field_validator("linked_document_ids")(_trim_unique_document_ids)
+    _normalize_petitioners = field_validator("petitioners", mode="before")(_normalize_string_list)
+    _trim_unique_petitioners = field_validator("petitioners")(_trim_unique_string_list)
+    _normalize_respondents = field_validator("respondents", mode="before")(_normalize_string_list)
+    _trim_unique_respondents = field_validator("respondents")(_trim_unique_string_list)
     _normalize_tags = field_validator("tags", mode="before")(_normalize_tags)
     _trim_unique_tags = field_validator("tags")(_trim_unique_tags)
 
@@ -243,6 +273,8 @@ class LegalMatterResponse(BaseModel):
     client_name: str
     client_role: str
     opponent_name: str | None = None
+    petitioners: list[str] = Field(default_factory=list)
+    respondents: list[str] = Field(default_factory=list)
 
     next_date: str | None = None
     limitation_date: str | None = None
@@ -259,6 +291,7 @@ class LegalMatterResponse(BaseModel):
     last_verified_at: datetime | None = None
     import_snapshot_id: str | None = None
     import_provider: str | None = None
+    provider: str | None = None
     imported_at: datetime | None = None
     last_synced_at: datetime | None = None
     sync_status: str | None = None
@@ -643,6 +676,7 @@ class LegalActionLedgerItemResponse(BaseModel):
     review_status: str
     trust_state: str
     client_safe_summary: str | None = None
+    review_metadata: dict[str, Any] = Field(default_factory=dict)
     reviewed_at: datetime | None = None
     reviewed_by: str | None = None
     is_active: bool

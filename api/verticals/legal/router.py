@@ -1,6 +1,8 @@
 """FastAPI routes for the Legal vertical."""
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from shared_layer.exceptions import api_handler
 
 from api.verticals.legal.adapters import LegalProviderError
@@ -28,6 +30,12 @@ from .models import (
 )
 
 router = APIRouter()
+
+UUID_PATH_PATTERN = r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+MatterId = Annotated[str, Path(pattern=UUID_PATH_PATTERN)]
+ActionId = Annotated[str, Path(pattern=UUID_PATH_PATTERN)]
+ChangeId = Annotated[str, Path(pattern=UUID_PATH_PATTERN)]
+PacketId = Annotated[str, Path(pattern=UUID_PATH_PATTERN)]
 
 
 @router.get("/matters")
@@ -75,7 +83,7 @@ async def create_matter(
 @router.get("/matters/{matter_id}")
 @api_handler()
 async def get_matter(
-    matter_id: str,
+    matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
@@ -88,7 +96,7 @@ async def get_matter(
 @router.patch("/matters/{matter_id}")
 @api_handler()
 async def update_matter(
-    matter_id: str,
+    matter_id: MatterId,
     request: UpdateLegalMatterRequest,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
@@ -105,7 +113,7 @@ async def update_matter(
 @router.delete("/matters/{matter_id}")
 @api_handler()
 async def delete_matter(
-    matter_id: str,
+    matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
@@ -118,7 +126,7 @@ async def delete_matter(
 @router.post("/matters/{matter_id}/documents/link")
 @api_handler()
 async def link_matter_documents(
-    matter_id: str,
+    matter_id: MatterId,
     request: LinkLegalMatterDocumentsRequest,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
@@ -163,7 +171,7 @@ async def confirm_import_from_cnr(
 @router.get("/matters/{matter_id}/source-snapshot")
 @api_handler()
 async def get_matter_source_snapshot(
-    matter_id: str,
+    matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
@@ -177,7 +185,7 @@ async def get_matter_source_snapshot(
 @router.get("/matters/{matter_id}/timeline")
 @api_handler()
 async def list_matter_timeline(
-    matter_id: str,
+    matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
@@ -191,7 +199,7 @@ async def list_matter_timeline(
 @router.get("/matters/{matter_id}/obligations")
 @api_handler()
 async def list_matter_obligations(
-    matter_id: str,
+    matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
@@ -205,8 +213,8 @@ async def list_matter_obligations(
 @router.post("/matters/{matter_id}/obligations/{action_id}/review")
 @api_handler()
 async def review_matter_obligation(
-    matter_id: str,
-    action_id: str,
+    matter_id: MatterId,
+    action_id: ActionId,
     request: ReviewLegalObligationRequest,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
@@ -227,7 +235,7 @@ async def review_matter_obligation(
 @router.get("/matters/{matter_id}/change-signals")
 @api_handler()
 async def list_matter_change_signals(
-    matter_id: str,
+    matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
@@ -241,8 +249,8 @@ async def list_matter_change_signals(
 @router.patch("/matters/{matter_id}/change-signals/{change_id}")
 @api_handler()
 async def review_matter_change_signal(
-    matter_id: str,
-    change_id: str,
+    matter_id: MatterId,
+    change_id: ChangeId,
     request: ReviewLegalChangeSignalRequest,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
@@ -263,7 +271,7 @@ async def review_matter_change_signal(
 @router.post("/matters/{matter_id}/readiness/prepare")
 @api_handler()
 async def prepare_matter_readiness_packet(
-    matter_id: str,
+    matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
@@ -281,7 +289,7 @@ async def prepare_matter_readiness_packet(
 @router.get("/matters/{matter_id}/readiness/latest")
 @api_handler()
 async def get_latest_matter_readiness_packet(
-    matter_id: str,
+    matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
@@ -297,8 +305,8 @@ async def get_latest_matter_readiness_packet(
 @router.get("/matters/{matter_id}/readiness/{packet_id}")
 @api_handler()
 async def get_matter_readiness_packet(
-    matter_id: str,
-    packet_id: str,
+    matter_id: MatterId,
+    packet_id: PacketId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):

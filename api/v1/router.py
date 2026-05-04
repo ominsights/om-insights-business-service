@@ -15,11 +15,13 @@ from api.v1.admin import router as admin_router
 from api.v1.auth import router as auth_router
 from api.v1.internal_analytics_routes import internal_analytics_router
 from api.v1.user import router as user_router
+from api.v1.user.dashboard_routes import router as dashboard_router
 from api.v1.user.kb_routes import internal_kb_router
 
 api_router=APIRouter(prefix="/v1")
 
 api_router.include_router(auth_router)  # /v1/auth/*
+api_router.include_router(dashboard_router)  # /v1/businesses/me/attention
 api_router.include_router(user_router)  # /v1/businesses/*
 api_router.include_router(admin_router)  # /v1/admin/*
 api_router.include_router(internal_kb_router)  # /v1/business/{id}/knowledge-base/resolve

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import date, datetime, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -310,6 +310,55 @@ class LegalMatterService:
         self._ensure_matter_exists(business_id, matter_id)
         return self.change_signal_repository.list_by_matter(business_id=business_id, matter_id=matter_id)
 
+    def list_dashboard_attention(self, business_id: str, *, limit: int = 5) -> list[dict[str, Any]]:
+        """Return legal matter attention records normalized for the Shell dashboard."""
+        matters, _ = self.list_matters(
+            business_id,
+            status="active",
+            query_text=None,
+            page=1,
+            page_size=50,
+        )
+        today = datetime.now(timezone.utc).date()
+        alerts: list[dict[str, Any]] = []
+
+        for matter in matters:
+            next_date = self._parse_date(matter.get("next_date"))
+            if next_date:
+                days_until = (next_date - today).days
+                if days_until < 0:
+                    alerts.append(self._matter_alert(
+                        matter,
+                        alert_id=f"legal:matter:{matter['matter_id']}:overdue",
+                        alert_type="warning",
+                        title="Overdue matter date",
+                        message=f"{matter.get('title', 'Matter')} was listed on {next_date.isoformat()}. Review the next step now.",
+                        priority=0,
+                    ))
+                elif days_until <= 7:
+                    alerts.append(self._matter_alert(
+                        matter,
+                        alert_id=f"legal:matter:{matter['matter_id']}:upcoming",
+                        alert_type="deadline",
+                        title="Matter date coming up",
+                        message=f"{matter.get('title', 'Matter')} is listed on {next_date.isoformat()}. Prepare the file before the hearing.",
+                        priority=1 + days_until,
+                    ))
+
+            change_count = matter.get("unreviewed_change_signal_count") or 0
+            if change_count > 0:
+                alerts.append(self._matter_alert(
+                    matter,
+                    alert_id=f"legal:matter:{matter['matter_id']}:changes",
+                    alert_type="info",
+                    title="Matter has unreviewed changes",
+                    message=f"{matter.get('title', 'Matter')} has {change_count} unreviewed court change signal{'s' if change_count != 1 else ''}.",
+                    priority=20,
+                ))
+
+        alerts.sort(key=lambda item: (item.pop("_priority", 99), item["timestamp"]))
+        return alerts[:max(1, min(limit, 10))]
+
     def get_source_snapshot(
         self,
         business_id: str,
@@ -457,6 +506,40 @@ class LegalMatterService:
                 provider="legal",
                 status_code=404,
             )
+
+    def _matter_alert(
+        self,
+        matter: dict[str, Any],
+        *,
+        alert_id: str,
+        alert_type: str,
+        title: str,
+        message: str,
+        priority: int,
+    ) -> dict[str, Any]:
+        return {
+            "id": alert_id,
+            "type": alert_type,
+            "title": title,
+            "message": message,
+            "actionLabel": "Open matter",
+            "actionRoute": f"/my/business/vertical/legal/matters/{matter['matter_id']}",
+            "timestamp": str(matter.get("next_date") or matter.get("updated_at") or ""),
+            "icon": "!",
+            "_priority": priority,
+        }
+
+    def _parse_date(self, value: Any) -> date | None:
+        if isinstance(value, datetime):
+            return value.date()
+        if isinstance(value, date):
+            return value
+        if not value:
+            return None
+        try:
+            return date.fromisoformat(str(value)[:10])
+        except ValueError:
+            return None
 
     def _ensure_proof_enabled(self) -> None:
         if not self.settings.is_legal_provider_proof_enabled:

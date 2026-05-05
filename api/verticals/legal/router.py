@@ -5,6 +5,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from shared_layer.exceptions import api_handler
 
+from api.v1.business_mode.dependencies import BusinessModeScope
+from api.v1.business_mode.enums import ActionKey
+from api.v1.business_mode.guards import check_entitlement, record_entitled_usage
 from api.verticals.legal.adapters import LegalProviderError
 from api.verticals.legal.dependencies import (
     LegalScope,
@@ -22,7 +25,9 @@ from .models import (
     ImportLegalMatterPreviewRequest,
     IndianKanoonDocumentProofRequest,
     IndianKanoonSearchProofRequest,
+    LinkLegalObligationProofDocumentsRequest,
     LinkLegalMatterDocumentsRequest,
+    LogLegalHearingOutcomeRequest,
     MatterStatus,
     ReviewLegalChangeSignalRequest,
     ReviewLegalObligationRequest,
@@ -31,16 +36,21 @@ from .models import (
 
 router = APIRouter()
 
-UUID_PATH_PATTERN = r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-MatterId = Annotated[str, Path(pattern=UUID_PATH_PATTERN)]
-ActionId = Annotated[str, Path(pattern=UUID_PATH_PATTERN)]
-ChangeId = Annotated[str, Path(pattern=UUID_PATH_PATTERN)]
-PacketId = Annotated[str, Path(pattern=UUID_PATH_PATTERN)]
+OPAQUE_ID_PATH_PATTERN = r"^[A-Za-z0-9_-]{3,96}$"
+MatterId = Annotated[str, Path(pattern=OPAQUE_ID_PATH_PATTERN)]
+ActionId = Annotated[str, Path(pattern=OPAQUE_ID_PATH_PATTERN)]
+ChangeId = Annotated[str, Path(pattern=OPAQUE_ID_PATH_PATTERN)]
+PacketId = Annotated[str, Path(pattern=OPAQUE_ID_PATH_PATTERN)]
+DocumentId = Annotated[str, Path(pattern=OPAQUE_ID_PATH_PATTERN)]
+
+
+def _business_mode_scope(scope: LegalScope) -> BusinessModeScope:
+    return BusinessModeScope.from_user(scope.user, business_id=scope.business_id, user_id=scope.user_id)
 
 
 @router.get("/matters")
 @api_handler()
-async def list_matters(
+def list_matters(
     status_filter: MatterStatus | None = Query(default=None, alias="status"),
     q: str | None = Query(default=None, min_length=1, max_length=120),
     page: int = Query(default=1, ge=1),
@@ -68,21 +78,24 @@ async def list_matters(
 
 @router.post("/matters", status_code=status.HTTP_201_CREATED)
 @api_handler()
-async def create_matter(
+def create_matter(
     request: CreateLegalMatterRequest,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
+    business_mode_scope = _business_mode_scope(scope)
+    check_entitlement(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=business_mode_scope)
     try:
         matter = container.service.create_matter(scope.business_id, request)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    record_entitled_usage(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=business_mode_scope)
     return {"success": True, "data": {"matter": matter}}
 
 
 @router.get("/matters/{matter_id}")
 @api_handler()
-async def get_matter(
+def get_matter(
     matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
@@ -95,7 +108,7 @@ async def get_matter(
 
 @router.patch("/matters/{matter_id}")
 @api_handler()
-async def update_matter(
+def update_matter(
     matter_id: MatterId,
     request: UpdateLegalMatterRequest,
     scope: LegalScope = Depends(get_legal_scope),
@@ -112,7 +125,7 @@ async def update_matter(
 
 @router.delete("/matters/{matter_id}")
 @api_handler()
-async def delete_matter(
+def delete_matter(
     matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
@@ -125,19 +138,36 @@ async def delete_matter(
 
 @router.post("/matters/{matter_id}/documents/link")
 @api_handler()
-async def link_matter_documents(
+def link_matter_documents(
     matter_id: MatterId,
     request: LinkLegalMatterDocumentsRequest,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
+    business_mode_scope = _business_mode_scope(scope)
+    check_entitlement(action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=business_mode_scope)
     try:
         matter = container.service.link_documents(scope.business_id, matter_id, request)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except LegalProviderError as exc:
         raise _provider_http_exception(exc) from exc
+    record_entitled_usage(action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=business_mode_scope)
     return {"success": True, "data": {"matter": matter}}
+
+
+@router.post("/matters/{matter_id}/check-updates")
+@api_handler()
+async def check_matter_updates(
+    matter_id: MatterId,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        result = await container.service.check_for_updates(scope.business_id, matter_id)
+    except LegalProviderError as exc:
+        raise _provider_http_exception(exc) from exc
+    return {"success": True, "data": result.model_dump(mode="json")}
 
 
 @router.post("/matters/import-cnr/preview")
@@ -156,21 +186,24 @@ async def preview_import_from_cnr(
 
 @router.post("/matters/import-cnr/confirm", status_code=status.HTTP_201_CREATED)
 @api_handler()
-async def confirm_import_from_cnr(
+def confirm_import_from_cnr(
     request: ConfirmLegalMatterImportRequest,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
+    business_mode_scope = _business_mode_scope(scope)
+    check_entitlement(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=business_mode_scope)
     try:
         result = container.service.confirm_import_from_snapshot(scope.business_id, request)
     except LegalProviderError as exc:
         raise _provider_http_exception(exc) from exc
+    record_entitled_usage(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=business_mode_scope)
     return {"success": True, "data": result.model_dump(mode="json")}
 
 
 @router.get("/matters/{matter_id}/source-snapshot")
 @api_handler()
-async def get_matter_source_snapshot(
+def get_matter_source_snapshot(
     matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
@@ -184,7 +217,7 @@ async def get_matter_source_snapshot(
 
 @router.get("/matters/{matter_id}/timeline")
 @api_handler()
-async def list_matter_timeline(
+def list_matter_timeline(
     matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
@@ -198,7 +231,7 @@ async def list_matter_timeline(
 
 @router.get("/matters/{matter_id}/obligations")
 @api_handler()
-async def list_matter_obligations(
+def list_matter_obligations(
     matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
@@ -212,7 +245,7 @@ async def list_matter_obligations(
 
 @router.post("/matters/{matter_id}/obligations/{action_id}/review")
 @api_handler()
-async def review_matter_obligation(
+def review_matter_obligation(
     matter_id: MatterId,
     action_id: ActionId,
     request: ReviewLegalObligationRequest,
@@ -232,9 +265,73 @@ async def review_matter_obligation(
     return {"success": True, "data": {"obligation": obligation}}
 
 
+@router.post("/matters/{matter_id}/obligations/{action_id}/proof-documents")
+@api_handler()
+def link_matter_obligation_proof_documents(
+    matter_id: MatterId,
+    action_id: ActionId,
+    request: LinkLegalObligationProofDocumentsRequest,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        obligation = container.service.link_obligation_proof_documents(
+            scope.business_id,
+            matter_id,
+            action_id,
+            request,
+            reviewed_by=scope.user_id,
+        )
+    except LegalProviderError as exc:
+        raise _provider_http_exception(exc) from exc
+    return {"success": True, "data": {"obligation": obligation}}
+
+
+@router.delete("/matters/{matter_id}/obligations/{action_id}/proof-documents/{document_id}")
+@api_handler()
+def unlink_matter_obligation_proof_document(
+    matter_id: MatterId,
+    action_id: ActionId,
+    document_id: DocumentId,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        obligation = container.service.unlink_obligation_proof_document(
+            scope.business_id,
+            matter_id,
+            action_id,
+            document_id,
+            reviewed_by=scope.user_id,
+        )
+    except LegalProviderError as exc:
+        raise _provider_http_exception(exc) from exc
+    return {"success": True, "data": {"obligation": obligation}}
+
+
+@router.post("/matters/{matter_id}/timeline/post-hearing")
+@api_handler()
+def log_matter_hearing_outcome(
+    matter_id: MatterId,
+    request: LogLegalHearingOutcomeRequest,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        result = container.service.log_hearing_outcome(
+            scope.business_id,
+            matter_id,
+            request,
+            created_by=scope.user_id,
+        )
+    except LegalProviderError as exc:
+        raise _provider_http_exception(exc) from exc
+    return {"success": True, "data": result.model_dump(mode="json")}
+
+
 @router.get("/matters/{matter_id}/change-signals")
 @api_handler()
-async def list_matter_change_signals(
+def list_matter_change_signals(
     matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
@@ -248,7 +345,7 @@ async def list_matter_change_signals(
 
 @router.patch("/matters/{matter_id}/change-signals/{change_id}")
 @api_handler()
-async def review_matter_change_signal(
+def review_matter_change_signal(
     matter_id: MatterId,
     change_id: ChangeId,
     request: ReviewLegalChangeSignalRequest,
@@ -270,11 +367,13 @@ async def review_matter_change_signal(
 
 @router.post("/matters/{matter_id}/readiness/prepare")
 @api_handler()
-async def prepare_matter_readiness_packet(
+def prepare_matter_readiness_packet(
     matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
+    business_mode_scope = _business_mode_scope(scope)
+    check_entitlement(action_key=ActionKey.GENERATE_HEARING_PACKET.value, scope=business_mode_scope)
     try:
         packet = container.service.prepare_readiness_packet(
             scope.business_id,
@@ -283,12 +382,13 @@ async def prepare_matter_readiness_packet(
         )
     except LegalProviderError as exc:
         raise _provider_http_exception(exc) from exc
+    record_entitled_usage(action_key=ActionKey.GENERATE_HEARING_PACKET.value, scope=business_mode_scope)
     return {"success": True, "data": {"packet": packet}}
 
 
 @router.get("/matters/{matter_id}/readiness/latest")
 @api_handler()
-async def get_latest_matter_readiness_packet(
+def get_latest_matter_readiness_packet(
     matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
@@ -304,7 +404,7 @@ async def get_latest_matter_readiness_packet(
 
 @router.get("/matters/{matter_id}/readiness/{packet_id}")
 @api_handler()
-async def get_matter_readiness_packet(
+def get_matter_readiness_packet(
     matter_id: MatterId,
     packet_id: PacketId,
     scope: LegalScope = Depends(get_legal_scope),
@@ -365,6 +465,8 @@ async def proof_ecourts_order_text(
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
+    # Cost guard: this calls eCourtsIndia's paid Order + AI path. Keep it proof/on-demand only.
+    # Import, refresh, readiness, and demo flows must use order metadata plus uploaded OmInsights documents.
     try:
         result = await container.service.proof_ecourts_order_text(
             scope.business_id,

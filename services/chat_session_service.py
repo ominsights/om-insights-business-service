@@ -146,8 +146,21 @@ class ChatSessionService:
         now = datetime.now(timezone.utc)
         document_id = session_id.removeprefix("doc_chat_") if session_id.startswith("doc_chat_") else None
         if not document_id or not self._document_repo:
+            logger.warning(
+                "Document chat synthetic session rejected",
+                reason="missing_document_id_or_repository",
+                business_id=business_id,
+                session_id_hash=_hash_identifier(session_id),
+            )
             return None
         if not self._document_repo.find_by_id(document_id, business_id):
+            logger.warning(
+                "Document chat synthetic session rejected",
+                reason="document_not_found_for_tenant",
+                business_id=business_id,
+                session_id_hash=_hash_identifier(session_id),
+                document_id_hash=_hash_identifier(document_id),
+            )
             return None
         return {
             "id": session_id,

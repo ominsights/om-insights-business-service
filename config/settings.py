@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     mongodb_uri: Optional[str] = None
     mongodb_secret_name: Optional[str] = None
     mongodb_database: str = "business-service"  # Business service owns this database
+    mongodb_auto_create_indexes: Optional[bool] = None
 
     # Collection Names - Business Domain
     businesses_collection: str = "businesses"
@@ -155,6 +156,19 @@ class Settings(BaseSettings):
         if self.custom_tool_authoring_enabled is not None:
             return self.custom_tool_authoring_enabled
         return self.environment.lower() in {"local", "dev", "development"}
+
+    @property
+    def should_auto_create_mongodb_indexes(self) -> bool:
+        """
+        Whether application requests may create or verify MongoDB indexes.
+
+        Production deploys should create indexes via the release/setup script so
+        Lambda cold starts and first user requests do not pay index-management
+        round trips against Atlas.
+        """
+        if self.mongodb_auto_create_indexes is not None:
+            return self.mongodb_auto_create_indexes
+        return not self.is_production
 
     @property
     def context_engine_auth_headers(self) -> Dict[str, str]:

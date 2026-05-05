@@ -1,0 +1,35 @@
+import re
+from uuid import uuid4
+
+import pytest
+
+from api.verticals.legal.router import OPAQUE_ID_PATH_PATTERN
+
+
+@pytest.mark.parametrize(
+    "identifier",
+    [
+        str(uuid4()),
+        "demo_legal_case_overdue",
+        "demo_legal_case_readiness",
+        "demo_legal_case_change_signal",
+        "snapshot_demo_legal_case_overdue",
+    ],
+)
+def test_legal_route_ids_accept_uuid_and_demo_slugs(identifier):
+    assert re.fullmatch(OPAQUE_ID_PATH_PATTERN, identifier)
+
+
+@pytest.mark.parametrize(
+    "identifier",
+    [
+        "",
+        "ab",
+        "../secret",
+        "demo.legal.case",
+        "case with space",
+        "x" * 97,
+    ],
+)
+def test_legal_route_ids_reject_unsafe_values(identifier):
+    assert not re.fullmatch(OPAQUE_ID_PATH_PATTERN, identifier)

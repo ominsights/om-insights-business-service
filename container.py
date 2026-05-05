@@ -67,7 +67,11 @@ class Container:
 	@property
 	def mongodb(self) -> MongoDBAdapter:
 		if self._mongodb is None:
-			self._mongodb=MongoDBAdapter(mongo_uri=self.settings.mongodb_uri, db_name=self.settings.mongodb_database, )
+			self._mongodb=MongoDBAdapter(
+				mongo_uri=self.settings.mongodb_uri,
+				db_name=self.settings.mongodb_database,
+				auto_create_indexes=self.settings.should_auto_create_mongodb_indexes,
+			)
 		return self._mongodb
 	
 	# ── Adapters ──────────────────────────────────────────────────────

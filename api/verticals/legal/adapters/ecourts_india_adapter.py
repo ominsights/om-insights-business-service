@@ -26,6 +26,16 @@ from .exceptions import LegalProviderError
 
 logger = logging.getLogger(__name__)
 
+SECRET_KEY_PARTS = (
+    "token",
+    "authorization",
+    "api_key",
+    "apikey",
+    "password",
+    "secret",
+    "credential",
+)
+
 
 class EcourtsIndiaCourtDataAdapter:
     """HTTP adapter and normalizer for eCourtsIndia court data."""
@@ -117,6 +127,9 @@ class EcourtsIndiaCourtDataAdapter:
         request_id: str,
         include_raw: bool = False,
     ) -> dict[str, Any]:
+        # Cost guard: /order-ai is materially more expensive than case detail/refresh and
+        # returns provider AI output. Default product paths should rely on order metadata,
+        # uploaded order PDFs, File Processing, and OmInsights Ask AI instead.
         raw = await self._get(
             f"/api/partner/case/{cnr_number.strip()}/order-ai/{order_identifier.strip()}",
             request_id=request_id,
@@ -712,7 +725,8 @@ class EcourtsIndiaCourtDataAdapter:
         if isinstance(value, dict):
             redacted: dict[str, Any] = {}
             for key, item in value.items():
-                if key.lower() in {"authorization", "token", "api_key", "apikey", "secret"}:
+                key_lower = str(key).lower()
+                if any(secret in key_lower for secret in SECRET_KEY_PARTS):
                     redacted[key] = "[REDACTED]"
                 else:
                     redacted[key] = self._redact(item)

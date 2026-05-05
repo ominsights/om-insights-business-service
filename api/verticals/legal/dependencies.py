@@ -16,10 +16,12 @@ from .repository import (
     LegalChangeSignalRepository,
     LegalCourtImportRepository,
     LegalMatterRepository,
-    LegalReadinessPacketRepository,
     LegalTimelineRepository,
 )
+from .readiness_repository import LegalReadinessPacketRepository
+from .readiness_service import LegalReadinessService
 from .service import LegalMatterService
+from .sync_service import LegalMatterSyncService
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,29 @@ class LegalVerticalContainer:
         return IndianKanoonLegalResearchAdapter(self._settings)
 
     @cached_property
+    def readiness_service(self) -> LegalReadinessService:
+        return LegalReadinessService(
+            self.repository,
+            self.import_repository,
+            self.timeline_repository,
+            self.action_repository,
+            self.change_signal_repository,
+            self.readiness_repository,
+            self._core.document_repo,
+        )
+
+    @cached_property
+    def sync_service(self) -> LegalMatterSyncService:
+        return LegalMatterSyncService(
+            self.repository,
+            self.import_repository,
+            self.timeline_repository,
+            self.action_repository,
+            self.change_signal_repository,
+            self.court_data_provider,
+        )
+
+    @cached_property
     def service(self) -> LegalMatterService:
         return LegalMatterService(
             self.repository,
@@ -82,6 +107,8 @@ class LegalVerticalContainer:
             self._settings,
             self.court_data_provider,
             self.legal_research_provider,
+            self.readiness_service,
+            self.sync_service,
         )
 
 
@@ -90,7 +117,7 @@ def get_legal_container() -> LegalVerticalContainer:
     return LegalVerticalContainer()
 
 
-async def get_legal_scope(current_user: dict[str, Any] = Depends(get_current_user)) -> LegalScope:
+def get_legal_scope(current_user: dict[str, Any] = Depends(get_current_user)) -> LegalScope:
     business_id = current_user.get("business_id")
     if not business_id:
         raise HTTPException(

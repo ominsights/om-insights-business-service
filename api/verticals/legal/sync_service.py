@@ -1,0 +1,486 @@
+"""Manual court-data refresh and diffing for legal matters."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from typing import Any
+
+from .adapters.contracts import LegalCourtDataProvider
+from .adapters.exceptions import LegalProviderError
+from .models import (
+    LegalChangeSignalDraft,
+    LegalCourtOrderDraft,
+    LegalMatterCheckUpdatesResponse,
+    LegalMatterImportDraft,
+    LegalObligationCandidateDraft,
+    LegalProviderSource,
+    LegalProviderTrustState,
+    LegalProviderWarning,
+    LegalTimelineEventDraft,
+)
+from .repository import (
+    LegalActionLedgerRepository,
+    LegalChangeSignalRepository,
+    LegalCourtImportRepository,
+    LegalMatterRepository,
+    LegalTimelineRepository,
+)
+
+
+class LegalMatterSyncService:
+    """Checks provider data on demand and records reviewable deltas."""
+
+    def __init__(
+        self,
+        matter_repository: LegalMatterRepository,
+        import_repository: LegalCourtImportRepository,
+        timeline_repository: LegalTimelineRepository,
+        action_repository: LegalActionLedgerRepository,
+        change_signal_repository: LegalChangeSignalRepository,
+        court_data_provider: LegalCourtDataProvider | None,
+    ):
+        self.matter_repository = matter_repository
+        self.import_repository = import_repository
+        self.timeline_repository = timeline_repository
+        self.action_repository = action_repository
+        self.change_signal_repository = change_signal_repository
+        self.court_data_provider = court_data_provider
+
+    async def check_for_updates(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        request_id: str,
+    ) -> LegalMatterCheckUpdatesResponse:
+        matter = self.matter_repository.find_by_id(business_id, matter_id)
+        if not matter:
+            raise LegalProviderError(
+                code="LEGAL_MATTER_NOT_FOUND",
+                message="Legal matter not found",
+                provider="legal",
+                status_code=404,
+            )
+
+        cnr_number = matter.get("cnr_number")
+        if not cnr_number:
+            updated_matter = self.matter_repository.mark_checked(
+                business_id,
+                matter_id,
+                sync_status="no_cnr",
+            )
+            return self._empty_response(
+                status="no_cnr",
+                message="A CNR is required to check court updates.",
+                matter=updated_matter or matter,
+            )
+        if not self.court_data_provider:
+            updated_matter = self.matter_repository.mark_checked(
+                business_id,
+                matter_id,
+                sync_status="provider_unavailable",
+            )
+            return self._empty_response(
+                status="provider_unavailable",
+                message="Court data provider is not configured.",
+                matter=updated_matter or matter,
+                warning=LegalProviderWarning(
+                    code="LEGAL_PROVIDER_NOT_CONFIGURED",
+                    message="Court data provider is not configured",
+                    field="provider",
+                    trust_state=LegalProviderTrustState.cannot_determine,
+                ),
+            )
+
+        try:
+            result = await self.court_data_provider.refresh_case(
+                str(cnr_number),
+                request_id=request_id,
+                include_raw=True,
+            )
+        except LegalProviderError as exc:
+            updated_matter = self.matter_repository.mark_checked(
+                business_id,
+                matter_id,
+                sync_status="provider_unavailable",
+            )
+            return self._empty_response(
+                status="provider_unavailable",
+                message=exc.message,
+                matter=updated_matter or matter,
+                warning=LegalProviderWarning(
+                    code=exc.code,
+                    message=exc.message,
+                    field="provider",
+                    trust_state=LegalProviderTrustState.cannot_determine,
+                ),
+            )
+
+        fresh_matter = result["matter"]
+        warnings = result.get("warnings") or []
+        orders = result.get("orders") or []
+        timeline_events = result.get("timeline_events") or []
+        obligation_candidates = self._candidate_obligations_for_orders(orders)
+        normalized_payload = {
+            "matter": self._dump_model(fresh_matter),
+            "timeline_events": [self._timeline_doc(event) for event in timeline_events],
+            "orders": [self._dump_model(order) for order in orders],
+            "obligation_candidates": [
+                self._action_doc_from_obligation(candidate)
+                for candidate in obligation_candidates
+            ],
+            "change_signals": [],
+        }
+
+        snapshot_model = result["snapshot"]
+        snapshot = self.import_repository.create_snapshot(
+            business_id=business_id,
+            provider=LegalProviderSource.ecourts_india.value,
+            request_kind="case_refresh",
+            provider_request_id=self._snapshot_value(snapshot_model, "provider_request_id"),
+            request_hash=self._snapshot_value(snapshot_model, "request_hash"),
+            raw_payload=self._snapshot_value(snapshot_model, "raw_payload"),
+            normalized_payload=normalized_payload,
+            warnings=[self._dump_model(warning) for warning in warnings],
+        )
+        snapshot_id = snapshot["snapshot_id"]
+
+        existing_timeline = self.timeline_repository.list_by_matter(
+            business_id=business_id,
+            matter_id=matter_id,
+        )
+        existing_obligations = self.action_repository.list_by_matter(
+            business_id=business_id,
+            matter_id=matter_id,
+        )
+        existing_signals = self.change_signal_repository.list_by_matter(
+            business_id=business_id,
+            matter_id=matter_id,
+        )
+
+        new_timeline_docs = self._new_timeline_docs(existing_timeline, timeline_events)
+        created_timeline = self.timeline_repository.create_many(
+            business_id=business_id,
+            matter_id=matter_id,
+            snapshot_id=snapshot_id,
+            events=new_timeline_docs,
+        )
+
+        new_obligation_docs = self._new_obligation_docs(existing_obligations, obligation_candidates)
+        created_obligations = self.action_repository.create_many(
+            business_id=business_id,
+            matter_id=matter_id,
+            snapshot_id=snapshot_id,
+            actions=new_obligation_docs,
+        )
+
+        change_docs = self._change_signal_docs(
+            matter=matter,
+            fresh_matter=fresh_matter,
+            created_timeline_count=len(created_timeline),
+            created_obligation_count=len(created_obligations),
+            warnings=warnings,
+            snapshot_id=snapshot_id,
+            existing_signals=existing_signals,
+        )
+        created_signals = self.change_signal_repository.create_many(
+            business_id=business_id,
+            matter_id=matter_id,
+            snapshot_id=snapshot_id,
+            changes=change_docs,
+        )
+
+        changed = bool(created_timeline or created_obligations or created_signals)
+        updated_matter = self.matter_repository.mark_checked(
+            business_id,
+            matter_id,
+            sync_status="changes_found" if changed else "no_changes",
+            snapshot_id=snapshot_id,
+        )
+        checked_at = datetime.now(timezone.utc)
+
+        return LegalMatterCheckUpdatesResponse(
+            status="changes_found" if changed else "no_changes",
+            message="New court activity was detected." if changed else "No new court activity found.",
+            checked_at=checked_at,
+            matter=updated_matter or matter,
+            snapshot_id=snapshot_id,
+            created_timeline_count=len(created_timeline),
+            created_obligation_count=len(created_obligations),
+            created_change_signal_count=len(created_signals),
+            changed=changed,
+            warnings=warnings,
+        )
+
+    def _empty_response(
+        self,
+        *,
+        status: str,
+        message: str,
+        matter: dict[str, Any],
+        warning: LegalProviderWarning | None = None,
+    ) -> LegalMatterCheckUpdatesResponse:
+        checked_at = matter.get("last_synced_at")
+        if not isinstance(checked_at, datetime):
+            checked_at = datetime.now(timezone.utc)
+        return LegalMatterCheckUpdatesResponse(
+            status=status,
+            message=message,
+            checked_at=checked_at,
+            matter=matter,
+            changed=False,
+            warnings=[warning] if warning else [],
+        )
+
+    def _new_timeline_docs(
+        self,
+        existing_timeline: list[dict[str, Any]],
+        timeline_events: list[LegalTimelineEventDraft],
+    ) -> list[dict[str, Any]]:
+        existing_refs = {
+            event.get("source_ref") or self._timeline_fallback_key(event)
+            for event in existing_timeline
+        }
+        docs: list[dict[str, Any]] = []
+        for event in timeline_events:
+            event_doc = self._timeline_doc(event)
+            key = event_doc.get("source_ref") or self._timeline_fallback_key(event_doc)
+            if key in existing_refs:
+                continue
+            existing_refs.add(key)
+            docs.append(event_doc)
+        return docs
+
+    def _new_obligation_docs(
+        self,
+        existing_obligations: list[dict[str, Any]],
+        candidates: list[LegalObligationCandidateDraft],
+    ) -> list[dict[str, Any]]:
+        existing_order_keys = {
+            obligation.get("source_order_id") or obligation.get("source_ref")
+            for obligation in existing_obligations
+        }
+        docs: list[dict[str, Any]] = []
+        for candidate in candidates:
+            key = candidate.source_order_id or candidate.source_ref
+            if key and key in existing_order_keys:
+                continue
+            if key:
+                existing_order_keys.add(key)
+            docs.append(self._action_doc_from_obligation(candidate))
+        return docs
+
+    def _change_signal_docs(
+        self,
+        *,
+        matter: dict[str, Any],
+        fresh_matter: LegalMatterImportDraft,
+        created_timeline_count: int,
+        created_obligation_count: int,
+        warnings: list[LegalProviderWarning],
+        snapshot_id: str,
+        existing_signals: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        detected_at = datetime.now(timezone.utc)
+        candidates: list[LegalChangeSignalDraft] = []
+        provider_next_date = self._safe_date(fresh_matter.next_date)
+        self._append_field_change(
+            candidates,
+            change_kind="next_date_changed",
+            title="Next hearing date changed",
+            field_label="next hearing date",
+            previous_value=matter.get("next_date"),
+            new_value=provider_next_date,
+            detected_at=detected_at,
+            source_ref=f"refresh:{snapshot_id}:next_date",
+        )
+        self._append_field_change(
+            candidates,
+            change_kind="status_changed",
+            title="Case status changed",
+            field_label="case status",
+            previous_value=matter.get("status"),
+            new_value=self._matter_status_from_import(fresh_matter.status),
+            detected_at=detected_at,
+            source_ref=f"refresh:{snapshot_id}:status",
+        )
+
+        if created_timeline_count:
+            candidates.append(LegalChangeSignalDraft(
+                provider=LegalProviderSource.ecourts_india,
+                change_kind="new_timeline_events",
+                title="New hearing history found",
+                description=f"{created_timeline_count} new timeline event(s) were found in court data.",
+                detected_at=detected_at,
+                source_type="provider",
+                source_ref=f"refresh:{snapshot_id}:timeline",
+                previous_value=0,
+                new_value=created_timeline_count,
+                trust_state=LegalProviderTrustState.provider_verified,
+            ))
+        if created_obligation_count:
+            candidates.append(LegalChangeSignalDraft(
+                provider=LegalProviderSource.ecourts_india,
+                change_kind="new_order_records",
+                title="New order records found",
+                description=f"{created_obligation_count} new order review candidate(s) were created.",
+                detected_at=detected_at,
+                source_type="provider",
+                source_ref=f"refresh:{snapshot_id}:orders",
+                previous_value=0,
+                new_value=created_obligation_count,
+                trust_state=LegalProviderTrustState.provider_verified,
+            ))
+        if warnings:
+            candidates.append(LegalChangeSignalDraft(
+                provider=LegalProviderSource.ecourts_india,
+                change_kind="provider_warnings",
+                title="Provider returned warnings",
+                description=f"{len(warnings)} provider warning(s) need review.",
+                detected_at=detected_at,
+                source_type="provider",
+                source_ref=f"refresh:{snapshot_id}:warnings",
+                previous_value=0,
+                new_value=len(warnings),
+                trust_state=LegalProviderTrustState.cannot_determine,
+            ))
+
+        existing_keys = {
+            self._signal_duplicate_key(signal.get("change_kind"), signal.get("new_value"))
+            for signal in existing_signals
+            if signal.get("is_new_since_last_review")
+        }
+        docs: list[dict[str, Any]] = []
+        for signal in candidates:
+            key = self._signal_duplicate_key(signal.change_kind, signal.new_value)
+            if key in existing_keys:
+                continue
+            existing_keys.add(key)
+            docs.append(self._change_doc(signal))
+        return docs
+
+    def _append_field_change(
+        self,
+        candidates: list[LegalChangeSignalDraft],
+        *,
+        change_kind: str,
+        title: str,
+        field_label: str,
+        previous_value: Any,
+        new_value: Any,
+        detected_at: datetime,
+        source_ref: str,
+    ) -> None:
+        if not new_value or str(previous_value or "") == str(new_value):
+            return
+        candidates.append(LegalChangeSignalDraft(
+            provider=LegalProviderSource.ecourts_india,
+            change_kind=change_kind,
+            title=title,
+            description=f"Provider now reports {field_label} as {new_value}. Review before updating matter facts.",
+            detected_at=detected_at,
+            source_type="provider",
+            source_ref=source_ref,
+            previous_value=previous_value,
+            new_value=new_value,
+            trust_state=LegalProviderTrustState.provider_verified,
+        ))
+
+    def _candidate_obligations_for_orders(
+        self,
+        orders: list[LegalCourtOrderDraft],
+    ) -> list[LegalObligationCandidateDraft]:
+        candidates: list[LegalObligationCandidateDraft] = []
+        for order in orders:
+            label = order.order_date or order.title or order.filename or order.order_id or "refreshed order"
+            candidates.append(LegalObligationCandidateDraft(
+                provider=LegalProviderSource.ecourts_india,
+                description=f"Review refreshed order record from {label} for possible court directions",
+                source_order_id=order.order_id,
+                source_ref=order.source_ref or order.order_id,
+                proof_required=None,
+                confidence=0.2,
+                review_status="unreviewed",
+                trust_state=LegalProviderTrustState.cannot_determine,
+            ))
+        return candidates
+
+    def _timeline_doc(self, event: LegalTimelineEventDraft) -> dict[str, Any]:
+        value = self._dump_model(event)
+        value.pop("provider", None)
+        value.pop("source_warnings", None)
+        return value
+
+    def _action_doc_from_obligation(self, obligation: LegalObligationCandidateDraft) -> dict[str, Any]:
+        return {
+            "action_type": "imported_order_review",
+            "description": obligation.description,
+            "responsible_party": obligation.responsible_party,
+            "owner_user_id": None,
+            "due_date": obligation.due_date,
+            "priority": "normal",
+            "status": "needs_review",
+            "source_event_id": None,
+            "source_order_id": obligation.source_order_id,
+            "source_document_id": None,
+            "source_ref": obligation.source_ref,
+            "proof_required": obligation.proof_required,
+            "proof_document_ids": [],
+            "confidence": obligation.confidence,
+            "review_status": obligation.review_status,
+            "trust_state": obligation.trust_state.value
+            if isinstance(obligation.trust_state, LegalProviderTrustState)
+            else obligation.trust_state,
+            "client_safe_summary": None,
+        }
+
+    def _change_doc(self, signal: LegalChangeSignalDraft) -> dict[str, Any]:
+        value = self._dump_model(signal)
+        value.pop("provider", None)
+        return value
+
+    def _dump_model(self, value: Any) -> Any:
+        if hasattr(value, "model_dump"):
+            return value.model_dump(mode="json")
+        return value
+
+    def _snapshot_value(self, snapshot: Any, field: str) -> Any:
+        if isinstance(snapshot, dict):
+            return snapshot.get(field)
+        return getattr(snapshot, field, None)
+
+    def _timeline_fallback_key(self, event: dict[str, Any]) -> str:
+        return "|".join([
+            str(event.get("event_date") or ""),
+            str(event.get("title") or ""),
+            str(event.get("event_type") or ""),
+        ])
+
+    def _signal_duplicate_key(self, change_kind: Any, new_value: Any) -> str:
+        return f"{change_kind}:{new_value!r}"
+
+    def _safe_date(self, value: str | None) -> str | None:
+        if not value:
+            return None
+        text = value.strip()
+        if len(text) >= 10:
+            try:
+                return date.fromisoformat(text[:10]).isoformat()
+            except ValueError:
+                pass
+        for date_format in ("%d-%m-%Y", "%d/%m/%Y", "%d.%m.%Y"):
+            try:
+                return datetime.strptime(text, date_format).date().isoformat()
+            except ValueError:
+                continue
+        return None
+
+    def _matter_status_from_import(self, status: str | None) -> str | None:
+        if not status:
+            return None
+        normalized = status.strip().lower()
+        if "disposed" in normalized or "closed" in normalized or "decided" in normalized:
+            return "disposed"
+        if "stay" in normalized:
+            return "stayed"
+        return "active"

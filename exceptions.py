@@ -67,6 +67,19 @@ class CustomToolAuthoringDisabledException(BusinessServiceException):
 			details={"business_id": business_id, "tool_name": tool_name}, )
 
 
+class EntitlementDeniedException(BusinessServiceException):
+	"""Raised when a business plan or grant does not allow a requested action."""
+
+	def __init__(self, denial_detail: dict):
+		message = denial_detail.get("message") or "Your current plan does not include this action."
+		super().__init__(
+			message=message,
+			stage="entitlement_check",
+			component="EntitlementService",
+			details=denial_detail,
+		)
+
+
 def register_business_exceptions():
 	"""Register business service exceptions with the error code registry."""
 	ErrorCodeRegistry.register_batch(
@@ -74,4 +87,5 @@ def register_business_exceptions():
 			InvalidStatusTransitionException: ("BS-VAL-001", 400),
 			CustomToolLimitExceededException: ("BS-CTL-001", 400), CustomToolNameConflictException: ("BS-CTL-002", 409),
 			CustomToolAuthoringDisabledException: ("BS-CTL-003", 403),
+			EntitlementDeniedException: ("BS-ENT-001", 403),
 			BusinessServiceException: ("BS-GEN-001", 400), })

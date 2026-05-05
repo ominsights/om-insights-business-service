@@ -19,6 +19,7 @@ class MatterStatus(str, Enum):
     disposed = "disposed"
     archived = "archived"
     stayed = "stayed"
+    inactive_over_limit = "inactive_over_limit"
 
 
 class CourtType(str, Enum):
@@ -39,6 +40,8 @@ class LegalProviderSource(str, Enum):
 
 
 class LegalProviderTrustState(str, Enum):
+    provider_verified = "provider_verified"
+    user_verified = "user_verified"
     verified = "verified"
     ai_extracted_needs_review = "ai_extracted_needs_review"
     cannot_determine = "cannot_determine"
@@ -56,8 +59,10 @@ class LegalObligationReviewDecision(str, Enum):
 
 
 class LegalSourceType(str, Enum):
+    matter_field = "matter_field"
     court_order = "court_order"
     timeline_event = "timeline_event"
+    change_signal = "change_signal"
     uploaded_document = "uploaded_document"
     obligation = "obligation"
     authority = "authority"
@@ -67,6 +72,15 @@ class LegalReadinessStatus(str, Enum):
     completed = "completed"
     partial = "partial"
     failed = "failed"
+
+
+class LegalMatterDocumentRole(str, Enum):
+    pleading = "pleading"
+    order = "order"
+    evidence = "evidence"
+    correspondence = "correspondence"
+    note = "note"
+    other = "other"
 
 
 class ClientRole(str, Enum):
@@ -102,6 +116,25 @@ def _trim_unique_document_ids(value: list[str] | None) -> list[str]:
             seen.add(document_id)
             document_ids.append(document_id)
     return document_ids
+
+
+def _normalize_document_links(value: Any) -> Any:
+    if value is None:
+        return []
+    return value
+
+
+def _trim_unique_document_links(
+    value: list["LegalMatterDocumentLink"] | None,
+) -> list["LegalMatterDocumentLink"]:
+    seen: set[str] = set()
+    links: list[LegalMatterDocumentLink] = []
+    for link in value or []:
+        document_id = link.document_id.strip()
+        if document_id and document_id not in seen:
+            seen.add(document_id)
+            links.append(link)
+    return links
 
 
 def _normalize_tags(value: Any) -> Any:
@@ -254,6 +287,13 @@ class UpdateLegalMatterRequest(BaseModel):
     _trim_unique_tags = field_validator("tags")(_trim_unique_tags)
 
 
+class LegalMatterDocumentLink(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    document_id: str = Field(min_length=1, max_length=120)
+    role: LegalMatterDocumentRole = LegalMatterDocumentRole.other
+
+
 class LegalMatterResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
@@ -282,6 +322,7 @@ class LegalMatterResponse(BaseModel):
 
     linked_project_id: str | None = None
     linked_document_ids: list[str] = Field(default_factory=list)
+    linked_document_links: list[LegalMatterDocumentLink] = Field(default_factory=list)
 
     practice_area: str | None = None
     notes: str | None = None
@@ -295,6 +336,7 @@ class LegalMatterResponse(BaseModel):
     imported_at: datetime | None = None
     last_synced_at: datetime | None = None
     sync_status: str | None = None
+    last_refresh_snapshot_id: str | None = None
     trust_state: str | None = None
     unreviewed_change_signal_count: int = 0
     latest_change_signal_at: datetime | None = None
@@ -575,12 +617,71 @@ class ReviewLegalChangeSignalRequest(BaseModel):
 class LinkLegalMatterDocumentsRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    linked_document_ids: list[str] = Field(min_length=1, max_length=100)
+    linked_document_ids: list[str] = Field(default_factory=list, max_length=100)
+    linked_documents: list[LegalMatterDocumentLink] = Field(default_factory=list, max_length=100)
 
     _normalize_document_ids = field_validator("linked_document_ids", mode="before")(
         _normalize_document_ids
     )
     _trim_unique_document_ids = field_validator("linked_document_ids")(_trim_unique_document_ids)
+    _normalize_document_links = field_validator("linked_documents", mode="before")(
+        _normalize_document_links
+    )
+    _trim_unique_document_links = field_validator("linked_documents")(_trim_unique_document_links)
+
+    def normalized_links(self) -> list[LegalMatterDocumentLink]:
+        if self.linked_documents:
+            return self.linked_documents
+        return [
+            LegalMatterDocumentLink(document_id=document_id, role=LegalMatterDocumentRole.other)
+            for document_id in self.linked_document_ids
+        ]
+
+
+class LinkLegalObligationProofDocumentsRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    proof_document_ids: list[str] = Field(default_factory=list, max_length=100)
+
+    _normalize_document_ids = field_validator("proof_document_ids", mode="before")(
+        _normalize_document_ids
+    )
+    _trim_unique_document_ids = field_validator("proof_document_ids")(_trim_unique_document_ids)
+
+
+class LogLegalHearingOutcomeRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    hearing_date: date
+    outcome: str = Field(min_length=1, max_length=500)
+    next_date: date | None = None
+    directions: list[str] = Field(default_factory=list, max_length=10)
+
+    _normalize_directions = field_validator("directions", mode="before")(_normalize_string_list)
+    _trim_unique_directions = field_validator("directions")(_trim_unique_string_list)
+
+
+class LegalMatterCheckUpdatesResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    status: str = Field(default="ok", max_length=80)
+    message: str | None = Field(default=None, max_length=300)
+    checked_at: datetime
+    matter: LegalMatterResponse
+    snapshot_id: str | None = None
+    created_timeline_count: int = 0
+    created_obligation_count: int = 0
+    created_change_signal_count: int = 0
+    changed: bool = False
+    warnings: list[LegalProviderWarning] = Field(default_factory=list)
+
+
+class LegalHearingOutcomeResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    matter: LegalMatterResponse
+    timeline_event: "LegalTimelineEventResponse"
+    obligation_candidates: list["LegalActionLedgerItemResponse"] = Field(default_factory=list)
 
 
 class LegalMatterImportPreviewResponse(BaseModel):
@@ -733,6 +834,7 @@ class LegalReadinessPacketResponse(BaseModel):
     source_list: list[dict[str, Any]] = Field(default_factory=list)
     source_map: list[dict[str, Any]] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    staleness_warnings: list[str] = Field(default_factory=list)
     linked_document_ids: list[str] = Field(default_factory=list)
     timeline_event_ids: list[str] = Field(default_factory=list)
     obligation_ids: list[str] = Field(default_factory=list)

@@ -10,6 +10,7 @@ REST API stacks may opt into a longer explicit integration timeout.
 POST /v1/query → Context Engine /v1/context-engine
 """
 
+import time
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -17,6 +18,9 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from api.v1.auth.dependencies import get_current_user
+from api.v1.business_mode.dependencies import BusinessModeScope, get_business_mode_bundle
+from api.v1.business_mode.guards import check_entitlement, record_entitled_usage
+from api.v1.business_mode.enums import ActionKey
 from container import get_container
 from config.settings import get_settings
 from shared_layer.exceptions import api_handler
@@ -32,7 +36,7 @@ def _ce_tier_from_plan(plan: Optional[str]) -> str:
 	normalized=(plan or "").strip().lower()
 	if normalized=="enterprise":
 		return "enterprise"
-	if normalized in {"professional", "pro"}:
+	if normalized in {"professional", "pro", "chambers"}:
 		return "pro"
 	return "free"
 
@@ -90,6 +94,18 @@ def _safe_ce_error_code(payload: Any) -> str:
 	return "UNKNOWN"
 
 
+def _ce_response_counts(payload: Any) -> Dict[str, int]:
+	"""Return safe, machine-readable CE response counts for observability."""
+	if not isinstance(payload, dict):
+		return {"source_count": 0, "tool_count": 0, "warning_count": 0}
+	data=payload.get("data") if isinstance(payload.get("data"), dict) else {}
+	return {
+		"source_count": len(data.get("sources") or []),
+		"tool_count": len(data.get("tools_used") or []),
+		"warning_count": len(data.get("execution_warnings") or []),
+	}
+
+
 class QueryProxyRequest(BaseModel):
 	"""Proxy request — most fields forwarded as-is to Context Engine."""
 	request_id: Optional[str]=None
@@ -118,6 +134,8 @@ async def execute_query(request: QueryProxyRequest, current_user: dict = Depends
 	import httpx
 	settings=get_settings()
 	container=get_container()
+	business_mode_scope=BusinessModeScope.from_user(current_user, business_id=business_id)
+	check_entitlement(action_key=ActionKey.QUERY.value, scope=business_mode_scope)
 	ce_url=f"{settings.context_engine_url}/v1/context-engine"
 
 	# Build CE request — inject auth context, don't trust client
@@ -134,34 +152,90 @@ async def execute_query(request: QueryProxyRequest, current_user: dict = Depends
 	if business and getattr(business, "domain", None):
 		ce_body["domain"]=business.domain
 	if business:
-		ce_body["tier"]=_ce_tier_from_plan(getattr(business, "plan", None))
+		plan_code, _, _, _=get_business_mode_bundle().entitlement_service.resolve_effective_plan(
+			business_id,
+			user_id=business_mode_scope.user_id,
+			legacy_plan=getattr(business, "plan", None),
+		)
+		ce_body["tier"]=_ce_tier_from_plan(plan_code.value)
 	_resolve_single_document_scope(container, business_id, ce_body)
-	
+	document_scoped=bool((ce_body.get("filters") or {}).get("document_id") or ce_body.get("document_filenames"))
+	request_started=time.perf_counter()
+
 	try:
 		async with httpx.AsyncClient(timeout=settings.context_engine_query_timeout_seconds) as client:
 			resp=await client.post(ce_url, json=ce_body, headers=settings.context_engine_auth_headers)
+			duration_ms=round((time.perf_counter() - request_started) * 1000, 2)
 			headers=_proxy_trace_headers(resp.headers)
 			try:
 				payload=resp.json()
 			except ValueError:
 				payload=None
 			if payload is not None:
+				counts=_ce_response_counts(payload)
 				if resp.status_code != 200:
 					logger.warning("Context Engine error", status=resp.status_code,
 								   ce_error_code=_safe_ce_error_code(payload), payload_length=len(resp.text or ""),
-								   business_id=business_id)
+								   business_id=business_id, session_id=request.session_id,
+								   request_id=ce_body.get("request_id"), duration_ms=duration_ms,
+								   document_scoped=document_scoped, **counts)
+				else:
+					logger.info(
+						"Context Engine query completed",
+						status=resp.status_code,
+						business_id=business_id,
+						session_id=request.session_id,
+						request_id=ce_body.get("request_id"),
+						duration_ms=duration_ms,
+						document_scoped=document_scoped,
+						**counts,
+					)
+					if document_scoped and counts["tool_count"] > 0 and counts["source_count"] == 0:
+						logger.warning(
+							"Context Engine document-scoped response missing source refs",
+							business_id=business_id,
+							session_id=request.session_id,
+							request_id=ce_body.get("request_id"),
+							duration_ms=duration_ms,
+							document_scoped=True,
+							**counts,
+						)
+					record_entitled_usage(
+						action_key=ActionKey.QUERY.value,
+						scope=business_mode_scope,
+						metadata={
+							"request_id": ce_body.get("request_id"),
+							"session_id": request.session_id,
+							"document_scoped": document_scoped,
+						},
+					)
 				return JSONResponse(status_code=resp.status_code, content=payload, headers=headers)
 			logger.warning("Context Engine returned non-JSON payload", status=resp.status_code,
-						   payload_length=len(resp.text or ""), business_id=business_id)
+						   payload_length=len(resp.text or ""), business_id=business_id,
+						   session_id=request.session_id, request_id=ce_body.get("request_id"),
+						   duration_ms=duration_ms, document_scoped=document_scoped)
 			raise HTTPException(status_code=resp.status_code,
 								detail={"code": "CE_ERROR", "message": "AI processing failed"})
 	except httpx.TimeoutException:
+		duration_ms=round((time.perf_counter() - request_started) * 1000, 2)
+		logger.warning(
+			"Context Engine query timed out",
+			business_id=business_id,
+			session_id=request.session_id,
+			request_id=ce_body.get("request_id"),
+			timeout_seconds=settings.context_engine_query_timeout_seconds,
+			duration_ms=duration_ms,
+			document_scoped=document_scoped,
+		)
 		raise HTTPException(status_code=504,
 							detail={"code": "CE_TIMEOUT", "message": "AI processing timed out. Please try again."})
 	except HTTPException:
 		raise
 	except Exception as e:
-		logger.error("Context Engine proxy failed", error=str(e), business_id=business_id)
+		duration_ms=round((time.perf_counter() - request_started) * 1000, 2)
+		logger.error("Context Engine proxy failed", error=str(e), business_id=business_id,
+					 session_id=request.session_id, request_id=ce_body.get("request_id"),
+					 duration_ms=duration_ms, document_scoped=document_scoped)
 		raise HTTPException(status_code=502,
 							detail={"code": "CE_UNAVAILABLE", "message": "AI service temporarily unavailable"})
 

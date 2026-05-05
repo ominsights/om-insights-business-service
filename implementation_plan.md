@@ -1,8 +1,8 @@
 # India Legal Vertical Matter Readiness Implementation Plan
 
-Version: 2.0
-Last updated: 2026-05-03
-Status: Pre-beta build plan. Phase 0 provider/import scaffolding is partially implemented; the next work is cross-service beta readiness.
+Version: 2.2
+Last updated: 2026-05-05
+Status: Pre-beta build plan. Phase 0 and Phase 1 are locked; Pre-Phase 3 readiness inputs are built; Phase 2.5 Business Mode must be added before CE-heavy Phase 3 expansion.
 Audience: OmInsights product, engineering, and beta execution
 Primary repo anchor: `om-insights-business-service`
 Cross-service scope: UI, Business Service, Context Engine, MCP Server, File Processing
@@ -11,17 +11,51 @@ Cross-service scope: UI, Business Service, Context Engine, MCP Server, File Proc
 
 This is the implementation plan for the first India Legal vertical product that should be shown to lawyers:
 
-> Paste a CNR. Link key documents. See what changed, what is pending, what is untrusted, and what must be reviewed before the next hearing.
+> Paste a CNR. Link key uploaded documents. See what changed, what is pending, what is untrusted, and what must be reviewed before the next hearing.
 
 The goal is not to build a broad legal operating system before validation. The goal is to build a narrow, high-trust matter readiness product for litigation-heavy solo advocates and small chambers.
 
 This plan replaces the older backend-only Phase 0 plan. The old provider-proof work remains useful, but it is no longer sufficient. The product only becomes defensible when provider data, uploaded documents, AI extraction, lawyer review, and matter history compound into a verified matter readiness graph.
+
+Cost guard: eCourtsIndia Order + AI / order text is a premium, paid, provider-owned AI path and must not be part of default import, refresh, readiness, or demo flows. The default product path is provider order metadata -> lawyer uploads/links the order PDF -> File Processing/CE/MCP analyze OmInsights-owned document chunks.
+
+## 1.1 Current Product Spine
+
+For product and agent planning, do not describe the next work as scattered features. Treat each item as a readiness input that feeds the next-hearing packet.
+
+```text
+Paste CNR -> inspect source -> save matter -> check updates ->
+link key documents -> review obligations -> capture hearing notes ->
+prepare for next hearing -> enforce Business Mode before CE-heavy augmentation.
+```
+
+Lawyer-facing positioning:
+
+> OmInsights is the smart court clerk that already checked what changed, what is pending, what is missing, and what still needs your review before hearing.
+
+Current build spine:
+
+| Order | Item | Status | Why it matters |
+| --- | --- | --- | --- |
+| 0 | Provider contracts and proof | Locked | eCourtsIndia and Indian Kanoon stay separated behind provider-neutral contracts. |
+| 1 | CNR import with source inspection | Locked | Turns blank matter creation into a trusted provider-backed matter record. |
+| 2 | Manual check for updates | Built | Keeps matter state fresh enough for readiness without costly background polling. |
+| 3 | Document role tagging | Built | Lets readiness distinguish pleadings, uploaded orders, evidence, correspondence, and notes. |
+| 4 | Obligation proof-document linking | Built | Lets readiness say which court directions are unproven or verified. |
+| 5 | Post-hearing quick capture | Built | Captures the freshest lawyer memory before eCourts updates arrive. |
+| 6 | Deterministic readiness packet | Built, enrich through beta | Produces useful readiness without CE or LLM dependency; gets stronger as inputs land. |
+| 7 | Business Mode and RBAC-ready access | Next Phase 2.5 | Makes usage, plans, seats, payments, and future chamber collaboration safe before expensive AI expansion. |
+| 8 | CE extraction and hearing brief | Later Phase 3 augmentation | Makes the packet smarter but must not be the first source of truth. |
+
+Layer-later ideas that should not complicate the first beta story: morning brief dashboard, limitation-risk indicator, related-matter detection, client summaries, broad Ask AI, WhatsApp automation, and full daily-desk workflows.
 
 ## 2. Source Anchors
 
 Internal sources already reviewed:
 
 - `Om_docs/LEGAL_VERTICAL_MATTER_READINESS_STRATEGY.md`
+- `Om_docs/platform/features/BUSINESS_MODE_READINESS_PLAN.md`
+- `Om_docs/platform/OMINSIGHTS_PLATFORM_ARCHITECTURE.md`
 - `.ai-playbooks/bs-playbook.md`
 - `.ai-playbooks/bs-vertical-depth-lld.md`
 - `.ai-playbooks/ui-playbook.md`
@@ -52,6 +86,9 @@ Business Service:
 - CNR preview and confirm flow exists.
 - Import snapshots exist.
 - Imported timeline events, candidate obligations, and change signals are persisted.
+- Source snapshot inspection exists.
+- Obligation accept/dismiss review flow exists.
+- Initial deterministic readiness packet endpoints and persistence exist.
 - Provider credentials are configured through settings, not committed source.
 
 Admin Portal UI:
@@ -60,6 +97,8 @@ Admin Portal UI:
 - CNR import preview and confirm flow exists.
 - Matter detail loads timeline, obligations, and change signals.
 - Matter document linking exists through existing project/document data.
+- Import evidence drawer, trust badges, and lightweight field-level source labels exist.
+- Initial pre-hearing readiness panel exists.
 
 Platform:
 
@@ -68,14 +107,13 @@ Platform:
 - MCP Server owns tool definitions and tool execution, including native and template tools.
 - Business Service already proxies AI query paths and owns vertical data.
 
-### Not Beta-Ready Yet
+### Not Product-Beta-Ready Yet
 
-The current implementation is still closer to a good technical proof than a must-use lawyer workflow. Before beta, we still need:
+Phase 0, Phase 1, and Pre-Phase 3 readiness inputs are enough for the import-and-trust foundation. They are not yet the paid, scalable beta product. Before paid beta or CE-heavy Phase 3, we still need:
 
-- Source inspection for raw provider snapshots and normalized fields.
-- Review workflows for obligations and change signals.
-- A source-linked "Prepare for next hearing" readiness packet.
-- Matter-scoped Ask AI that uses matter data, linked documents, and optionally authorities.
+- Business Mode foundation: plan catalog, subscription/access state, entitlement snapshots, usage ledger, rate limits, and contextual upgrade prompts.
+- RBAC-ready collaboration foundation: business membership, seat assignment, and matter access hooks that keep the MVP single-owner friendly but do not bake in "one user per business forever."
+- Copy/export for readiness output.
 - File Processing/document search paths scoped to linked matter documents.
 - Per-lawyer beta capture instrumentation.
 - Explicit beta data deletion and retention behavior.
@@ -122,7 +160,7 @@ These are implementation laws for this vertical.
 | Service | Owns | Must Not Own |
 | --- | --- | --- |
 | Admin Portal UI | Legal user flows, matter screens, source drawers, review controls, readiness packet display | Direct CE/MCP calls, provider tokens, duplicated backend rules |
-| Business Service | Legal vertical APIs, auth, tenant scope, provider adapters, matter/timeline/obligation/change/readiness persistence, beta capture | Prompt assembly, LLM orchestration, document parsing |
+| Business Service | Legal vertical APIs, auth, tenant scope, membership and future RBAC enforcement, plan/entitlement/usage state, provider adapters, matter/timeline/obligation/change/readiness persistence, beta capture | Prompt assembly, LLM orchestration, document parsing |
 | Context Engine | Legal reasoning workflows, source-grounded synthesis, tool selection, KB/memory use, typed AI result envelopes | Provider API credentials, legal data persistence, UI contracts |
 | MCP Server | Tool definitions and execution for document search, matter context lookup, legal authority search, and analysis tools | Long-lived legal state mutation, direct UI contracts |
 | File Processing | Parse/chunk/embed uploaded documents and persist searchable chunks | Legal reasoning, obligation decisions, matter workflow state |
@@ -137,17 +175,20 @@ The first lawyer experience must be this tight:
 4. See a preview in normal provider latency, target under 10 seconds.
 5. Inspect the provider source and warnings before confirming.
 6. Confirm import and land on a populated matter detail page.
-7. Link key uploaded documents to the matter.
-8. Review imported timeline, candidate obligations, and change signals.
-9. Click "Prepare for next hearing."
-10. See useful deterministic matter facts within 5 seconds and the full packet target under 15 seconds for normal beta-size matters.
-11. Copy/export the packet and inspect every source-backed AI claim.
+7. Click "Check for updates" when preparing or when the matter looks stale.
+8. Link key uploaded documents to the matter with simple roles.
+9. Review imported timeline, candidate obligations, and change signals.
+10. Link proof documents to obligations where available.
+11. Capture what happened after a hearing if eCourts is not updated yet.
+12. Click "Prepare for next hearing."
+13. See useful deterministic matter facts within 5 seconds and the full packet target under 15 seconds for normal beta-size matters.
+14. Copy/export the packet and inspect every source-backed AI claim.
 
 If the lawyer cannot reach a useful populated matter detail page in under 5 minutes, onboarding is too slow.
 
 ## 7. Beta Scope
 
-### Must Include Before Lawyer Demos
+### Must Include Before Product Beta
 
 - CNR import preview and confirm.
 - Matter detail page with canonical fields.
@@ -157,26 +198,39 @@ If the lawyer cannot reach a useful populated matter detail page in under 5 minu
 - Review, verify, dismiss, and edit obligation actions.
 - Change signal list after import or refresh.
 - Linked document selection from existing project documents.
+- Manual "Check for updates" with diff detection.
+- Document role tagging for linked matter files.
+- Proof-document linking for obligations.
+- Post-hearing quick capture.
 - Matter-scoped readiness packet.
 - Copy/export readiness packet.
 - Per-lawyer beta capture.
 - Delete beta matter data on request.
+- Business Mode MVP if beta has any public paid, metered, or heavy AI usage:
+  - plan catalog;
+  - entitlement snapshot;
+  - usage ledger;
+  - packet/query/upload/export guards;
+  - plan-aware rate limits;
+  - usage meters and clear upgrade prompts;
+  - RBAC-ready membership and seat data model.
 
 ### Must Not Include Before Beta
 
 - Full legal OS.
-- Billing and invoicing.
+- Full accounting back office, reseller billing, or complex enterprise contract billing.
 - Client portal.
 - WhatsApp automation.
 - Autonomous background refresh at scale.
 - Drafting marketplace.
 - Mobile app.
 - All-practice templates.
+- Full team collaboration UI or a granular RBAC matrix beyond owner/member/seat foundations.
 - Unreviewed AI actions presented as lawyer-approved.
 
 ## 8. Phase 0: Provider Proof And Current Scaffolding
 
-Status: Partially implemented.
+Status: Locked foundation.
 
 Purpose:
 
@@ -209,28 +263,19 @@ Existing provider split:
 - eCourtsIndia supports matter import, court lifecycle, orders, cause-list-oriented data, and refresh.
 - Indian Kanoon supports authority search, document retrieval, fragments, and citation-like metadata.
 
-Remaining Phase 0 work:
+Locked Phase 0 proof:
 
-- Build a small provider validation suite with representative CNRs:
-  - active district matter
-  - disposed district matter
-  - high court matter
-  - invalid CNR
-  - matter with orders
-  - matter with missing/partial fields
-- Capture normalized payload diffs for each provider response.
-- Confirm provider error mapping:
-  - invalid CNR
-  - provider timeout
-  - rate limit
-  - provider schema drift
-  - missing order text
-- Keep proof endpoints gated by environment flag.
-- Do not expose raw provider payloads to normal users without source-inspection controls.
+- Provider contracts are separated into court lifecycle and legal research domains.
+- eCourtsIndia is the primary court lifecycle provider.
+- Indian Kanoon is the legal research and citation provider.
+- AP/Telangana live-provider validation covered 5+ representative CNR paths, including active, disposed, order metadata, missing-field warning, and invalid-CNR safe failure.
+- Manual live-provider validation exists at `tests/verticals/legal/live_provider_validation.py` and must remain out of CI because it consumes live provider credits.
+- Proof endpoints stay gated by environment flag.
+- Raw provider payloads are only visible through controlled source-inspection paths.
 
 Exit criteria:
 
-- Provider adapters return stable normalized models for the validation suite.
+- Provider adapters return stable normalized models for the AP/Telangana validation suite.
 - No provider token is committed or logged.
 - Proof endpoints fail safely with typed provider errors.
 - Import preview and confirm are usable with real CNRs.
@@ -340,7 +385,7 @@ Build the first real workflow lock-in: a lawyer-reviewed ledger of what must be 
 
 ### Business Service
 
-Add endpoints:
+Add or keep these endpoints:
 
 ```text
 PATCH /v1/businesses/me/verticals/legal/matters/{matter_id}/obligations/{obligation_id}
@@ -400,7 +445,7 @@ legal_order_obligation_extraction
 Input from BS:
 
 - matter summary
-- source order text or normalized order excerpt
+- linked uploaded order PDF chunks or document refs
 - existing timeline events
 - existing obligations
 - extraction policy
@@ -475,6 +520,257 @@ Build obligation review UX:
 - The system can report acceptance rate per lawyer and per provider/order source.
 - Unreviewed obligations are visually impossible to confuse with verified obligations.
 
+### 10.1 Pre-Phase 3 Readiness Inputs
+
+These are the next build items before the readiness packet becomes the product beta surface. They are not independent feature branches; each one creates a concrete input the packet can use.
+
+```text
+Check updates -> document roles -> proof links -> hearing notes -> deterministic readiness packet
+```
+
+| Order | Readiness input | Build now | Feeds packet question |
+| --- | --- | --- | --- |
+| 1 | Manual check for updates | Yes | "Is this matter state fresh?" |
+| 2 | Document role tagging | Yes | "What documents are linked as pleadings, orders, evidence, correspondence, or notes?" |
+| 3 | Obligation proof-document linking | Yes | "Which directions have proof and which are unproven?" |
+| 4 | Post-hearing quick capture | Yes | "What happened today before eCourts updates?" |
+| 5 | Deterministic readiness packet | Initial version exists; enrich as inputs land | "What can we know without AI, and what still needs review?" |
+
+Manual check for updates:
+
+- Add a matter-level `Check for updates` action.
+- Call the approved eCourtsIndia refresh/detail path within provider cost and timeout limits.
+- Diff fresh normalized data against stored matter, timeline, order, obligation, and change-signal state.
+- Create change signals for new hearing entries, new orders, next-date changes, status/stage changes, and notable provider warnings.
+- Show `last_checked_at`, stale-state warning, and refresh failure in plain language.
+
+Document role tagging:
+
+- Keep roles intentionally small for beta: `pleading`, `order`, `evidence`, `correspondence`, `note`, `other`.
+- Store roles on the Business Service matter-document link, not inside File Processing chunks unless retrieval later requires it.
+- Avoid practice-area-specific required-document templates until beta lawyers prove the need.
+
+Obligation proof-document linking:
+
+- Allow one or more linked matter documents to be associated with an obligation as proof.
+- Preserve the obligation review state separately from proof links.
+- The packet can then say `verified`, `reviewed but no proof`, or `unreviewed` without pretending legal compliance is automatic.
+
+Post-hearing quick capture:
+
+- Add a low-friction matter action for the lawyer to record what happened today.
+- Capture hearing date, free-text outcome, next date if known, and possible directions.
+- Persist a timeline event immediately and create unreviewed obligation candidates only when the lawyer enters possible directions.
+- Treat lawyer-entered hearing notes as fresher than provider data until the next successful refresh.
+
+Deterministic readiness packet:
+
+- Keep the first packet useful without CE/MCP dependency.
+- Assemble from matter facts, latest provider snapshot metadata, timeline events, obligations, proof links, linked document roles, change signals, and hearing notes.
+- Every section must be source-checkable or explicitly marked as missing/needs review.
+- `model_metadata` must clearly say CE/MCP were not invoked.
+
+## 10.2 Phase 2.5: Business Mode, Entitlements, And RBAC-Ready Collaboration
+
+Purpose:
+
+Make OmInsights safe to monetize, meter, and later share across a chamber before Phase 3 adds heavier CE/MCP usage. Phase 2.5 is not a detour into enterprise admin software. It is the minimum platform layer that prevents Phase 3 from growing on leaky pricing, single-owner assumptions, and unbounded AI cost.
+
+Reference plan:
+
+```text
+Om_docs/platform/features/BUSINESS_MODE_READINESS_PLAN.md
+```
+
+### Why This Must Happen Before Phase 3
+
+Phase 3 introduces higher-cost behavior:
+
+- CE-backed readiness packets;
+- linked-document retrieval;
+- optional authority lookup;
+- matter-scoped Ask AI;
+- packet copy/export;
+- repeat usage before hearings.
+
+If these ship without Business Mode, the platform cannot answer:
+
+- what plan the business is on;
+- whether packet generation is allowed;
+- whether the user has a seat;
+- whether the current user can manage billing/team access;
+- how many actions have been used this cycle;
+- whether a denial should be a hard stop, soft warning, or upgrade prompt.
+
+### MVP Build Now
+
+Business Service:
+
+- Add server-owned `PlanConfig` and `PlanVersion` definitions.
+- Add `SubscriptionRecord` with states `free`, `active`, `past_due`, `cancelled`, and `expired`.
+- Add `AccessGrant` for temporary beta, founding, coupon, or trial access; do not overload Free as trial.
+- Add `EntitlementSnapshot` API for UI rendering.
+- Add `UsageEvent`, `UsageCounter`, and `InternalCostEvent` records.
+- Add `PlanService`, `EntitlementService`, `UsageService`, `BillingService`, `PaymentService`, and `RateLimitService` boundaries.
+- Add repositories for subscriptions, usage, payments, and webhook idempotency.
+- Add plan-aware guards for:
+  - `POST /v1/query`;
+  - document upload / ingestion trigger;
+  - legal matter create/import when it increases active matter count;
+  - readiness packet generation;
+  - packet export / AI-generated output export;
+  - custom tool publish/enable;
+  - KB entry creation once enforced.
+- Add denial responses with blocked action, current plan, usage, and recommended plan.
+- Add per-minute operational rate limits separately from monthly/daily entitlements.
+
+Admin Portal UI:
+
+- Add subscription/usage surface in settings.
+- Add contextual upgrade prompts on the legal matter and packet flows.
+- Show usage meters from Business Service, not local constants.
+- Keep Free first-value flow useful: one matter, source-grounded answer, and one packet taste.
+
+Payments:
+
+- Wire Razorpay only after entitlement guards and usage ledgers exist.
+- Capture GSTIN/legal name for usable India B2B invoices.
+- Treat annual Professional as first-class, not a fallback.
+- Preserve own-data access on downgrade or failed renewal.
+
+### Future-Ready Access Model
+
+The MVP can still behave like a single-owner workspace in the UI, but new Business Mode data must not assume that forever.
+
+Add or reserve these concepts in the Business Service model:
+
+```text
+business_memberships
+business_invitations
+business_seat_assignments
+matter_access_policies
+```
+
+MVP role set:
+
+```text
+owner
+admin
+member
+```
+
+Future role/action vocabulary should be action-based, not page-based:
+
+```text
+business.read
+business.update
+billing.manage
+subscription.manage
+team.manage
+document.upload
+document.delete
+kb.manage
+matter.read
+matter.create
+matter.update
+matter.delete
+matter.export
+matter.manage_access
+ai.generate
+custom_tool.manage
+```
+
+MVP access behavior:
+
+- Existing `User.business_id` remains compatible.
+- The business owner gets an implicit `owner` membership.
+- Matter data remains business-scoped by default.
+- New records should persist `created_by`, `updated_by`, and action actor IDs where practical.
+- Matter-level access policies can default to `business_all_members` for MVP.
+- Do not build a granular permissions UI in Phase 2.5.
+
+Future collaboration behavior:
+
+- A Chambers plan can invite multiple authenticated users into one business workspace.
+- Multiple users can work on the same matter through explicit membership/seat checks.
+- A future matter can be restricted to selected users or teams without migrating every matter row.
+- External counsel or client access, if ever built, must use explicit matter access policies, not fake business membership.
+- No user from another business can access a matter without a deliberate future cross-business collaboration model.
+
+Seat and concurrency policy:
+
+- Allow unlimited registered devices per seat.
+- Allow one active AI-generating session per seat at a time.
+- Permit read-only browsing from multiple devices.
+- If two authenticated users share one seat and generate AI concurrently, queue or show a seat-upgrade prompt.
+- Chambers starts with 3 included seats because small chambers will otherwise share Starter/Professional logins.
+
+### Phase 2.5 Build Sequence
+
+Phase 2.5A: Plan and access foundation.
+
+- Plan catalog.
+- Subscription/access-grant models.
+- Membership and seat model.
+- Entitlement snapshot API.
+- Action-key registry.
+- Test plan resolution and implicit owner membership.
+
+Phase 2.5B: Usage, limits, and enforcement.
+
+- Usage ledger.
+- Internal cost events.
+- Redis/Valkey fast counters.
+- Query/upload/matter/packet/export/custom-tool guards.
+- One-active-AI-generation-per-seat policy.
+- Denial response contract.
+
+Phase 2.5C: UI business mode.
+
+- Settings subscription surface.
+- Usage meters.
+- Legal matter and packet upgrade prompts.
+- Downgrade matter selection UX.
+- Concurrent AI-session prompt.
+
+Phase 2.5D: Payments and invoices.
+
+- Razorpay checkout.
+- Signature-verified webhook.
+- Idempotent payment records.
+- Annual upgrade credit and renewal grace.
+- GSTIN capture and invoice/receipt surface.
+
+Phase 2.5E: Launch validation.
+
+- Cost dashboard.
+- Entitlement denial analytics.
+- Free-to-paid and Starter-to-Professional funnel events.
+- Founding offer cohort tracking.
+- 90-day pricing review gate.
+
+### Exit Criteria
+
+- `GET /v1/businesses/me/subscription` returns plan, status, entitlements, usage, renewal state, and recommended upgrade if any.
+- Backend rejects over-limit expensive actions even if UI is bypassed.
+- UI can render usage and upgrade prompts without hardcoded plan constants.
+- Packet generation and export are entitlement-guarded before CE is invoked.
+- Own uploaded documents remain exportable on every plan.
+- AI-generated output export is gated separately.
+- Downgraded users can read their data and choose which matters stay active.
+- Existing single-owner businesses still work without a migration cliff.
+- The data model can support invited users, seats, and matter-level access later.
+
+### Non-Goals For Phase 2.5
+
+- Full enterprise RBAC matrix.
+- Client portal.
+- Cross-business matter collaboration.
+- Reseller billing.
+- Booster packs.
+- Usage-based overage billing.
+- Plan-based answer-quality degradation.
+
 ## 11. Phase 3: Prepare For Next Hearing Packet
 
 Purpose:
@@ -483,7 +779,7 @@ Create the "aha" workflow: a matter readiness packet generated from court data, 
 
 ### Business Service
 
-Add endpoints:
+Initial deterministic endpoints exist and must stay stable:
 
 ```text
 POST /v1/businesses/me/verticals/legal/matters/{matter_id}/readiness/prepare
@@ -494,6 +790,7 @@ GET  /v1/businesses/me/verticals/legal/matters/{matter_id}/readiness/{packet_id}
 BS responsibilities:
 
 - Authorize the matter.
+- Check plan, seat, and matter-access entitlement before expensive generation.
 - Load deterministic matter data:
   - matter fields
   - linked documents
@@ -502,7 +799,9 @@ BS responsibilities:
   - change signals
   - source snapshot metadata
 - Return deterministic sections immediately when possible.
-- Call CE for AI-generated sections.
+- Keep deterministic sections useful before CE.
+- Call CE for AI-generated sections only after the deterministic packet is trusted.
+- Do not call CE if entitlement denial should stop the action.
 - Persist packet result in `vertical_legal_readiness_packets`.
 - Store packet source map and generation metadata.
 
@@ -526,7 +825,7 @@ model_metadata
 latency_ms
 ```
 
-Required packet sections:
+Packet sections over full Phase 3. The deterministic packet starts with source-checkable matter state; CE adds the hearing brief later:
 
 - matter facts
 - next hearing status
@@ -534,7 +833,7 @@ Required packet sections:
 - open obligations
 - missing proof/documents
 - document readiness
-- AI-generated hearing brief
+- AI-generated hearing brief, after CE augmentation
 - cannot-determine warnings
 - source list
 
@@ -709,6 +1008,7 @@ Make the product safe enough for real lawyer data.
 Rules:
 
 - Beta matter data is stored in production-shaped MongoDB collections scoped by `business_id`.
+- Business membership, seat assignment, and future matter-access records are scoped by `business_id`.
 - No beta matter content is used for model training or fine-tuning.
 - Document embeddings are stored in the standard document chunk store and scoped by business/document ownership.
 - Deleting a beta business must delete:
@@ -728,6 +1028,8 @@ Rules:
 Required checks:
 
 - No cross-business matter read.
+- No cross-membership matter access once memberships exist.
+- No member without the required action can export, delete, or manage access on a matter.
 - No cross-business document retrieval.
 - No cross-business CE session contamination.
 - No raw provider payload leak to another user.
@@ -750,6 +1052,10 @@ Log events:
 - readiness packet completed/failed
 - packet copied/exported
 - matter Ask AI query
+- entitlement allowed/denied
+- plan upgraded/downgraded
+- seat concurrency blocked
+- membership invited/accepted/removed
 
 Track:
 
@@ -758,9 +1064,13 @@ Track:
 - MCP tool latency
 - packet generation latency
 - token cost
+- internal cost units per action key
 - Indian Kanoon/eCourtsIndia API cost
 - obligation acceptance rate
 - packet repeat usage
+- free-to-paid conversion
+- entitlement denial rate by action
+- seat-sharing/concurrency prompts
 - CNR import success rate
 
 ### Per-Lawyer Beta Capture
@@ -807,6 +1117,7 @@ Only go to lawyers when this checklist passes.
 ### Engineering Gate
 
 - BS legal tests pass.
+- Business Mode entitlement tests pass for plan resolution, denial responses, usage counting, implicit owner membership, and seat concurrency.
 - UI production build passes after UI changes.
 - CE structured output tests pass for legal readiness and obligation extraction.
 - MCP legal tool tests pass.
@@ -826,54 +1137,89 @@ Only go to lawyers when this checklist passes.
 
 ## 15. Service-by-Service Build Order
 
-### Milestone A: Finish Provider And Source Trust
+### Milestone A: Locked Provider And Source Trust
 
 Business Service:
 
-- Finish source snapshot endpoint.
-- Add snapshot redaction/safe raw excerpt behavior.
-- Add indexes for `business_id`, `matter_id`, `cnr_number`, `raw_snapshot_id`, and TTL expiration.
-- Add provider validation tests.
+- Keep source snapshot endpoint and redaction behavior stable.
+- Keep indexes for `business_id`, `matter_id`, `cnr_number`, `raw_snapshot_id`, and TTL expiration.
+- Rerun live-provider validation before provider changes or beta launch.
 
 UI:
 
-- Add source drawer and warning display.
-- Tighten CNR preview UX.
-- Make trust badges visible on list and detail.
+- Keep source drawer and warning display prominent.
+- Keep CNR preview plain-language: found, missing, needs review.
+- Keep trust badges visible on list and detail.
 
 MCP/CE/FP:
 
 - No major change yet.
 
-### Milestone B: Obligation Review Loop
+### Milestone B: Pre-Phase 3 Readiness Inputs
 
 Business Service:
 
-- Add obligation update/review endpoints.
-- Add review audit metadata.
-- Add acceptance-rate beta events.
-
-CE:
-
-- Add structured obligation extraction workflow.
-
-MCP:
-
-- Add read-only matter/document tools needed by CE.
+- Add manual `Check for updates` endpoint with provider refresh/detail call, normalized diff, and change-signal generation.
+- Add document roles on matter-document links.
+- Add proof-document links on obligations.
+- Add post-hearing quick-capture endpoint that creates timeline rows and optional unreviewed obligation candidates.
 
 UI:
 
-- Build obligation review controls.
-- Show unreviewed, edited, dismissed, and verified states.
+- Add `Check for updates` button, loading state, last-checked copy, and refresh warnings.
+- Let lawyers choose a simple role when linking a document.
+- Let lawyers link proof documents from the obligation row/detail.
+- Add one low-friction `Log hearing outcome` action.
 
-### Milestone C: Readiness Packet
+CE/MCP/FP:
+
+- No CE extraction yet.
+- FP remains the source of document processing state.
+- MCP read-only tools come with CE augmentation, not before the deterministic packet needs them.
+
+### Milestone C: Deterministic Readiness Packet
 
 Business Service:
 
-- Add packet generation endpoints.
-- Assemble deterministic packet sections.
-- Persist packets and source maps.
-- Call CE for AI sections.
+- Keep packet generation endpoints stable.
+- Enrich deterministic packet sections from matter facts, source metadata, timeline, obligations, proof links, document roles, hearing notes, and change signals.
+- Keep packets and source maps persisted.
+- Do not call CE in the first packet version.
+- Set `model_metadata` to show CE/MCP were not invoked.
+
+UI:
+
+- Keep "Prepare for next hearing" visible.
+- Improve progressive packet screen as readiness inputs become richer.
+- Add copy/export.
+
+FP:
+
+- Surface document processing readiness in the legal matter detail.
+
+### Milestone C2: Business Mode And Access Foundation
+
+Business Service:
+
+- Add plan catalog, subscription/access grant models, entitlement snapshots, usage ledger, and internal cost events.
+- Add membership and seat-assignment foundations with implicit owner membership for existing businesses.
+- Add action-key guards for query, upload, legal matter count, packet generation, export, KB creation, and custom tools.
+- Add plan-aware rate limits and one-active-AI-generation-per-seat policy.
+- Add Razorpay/GST only after entitlement denial and usage tracking work.
+
+UI:
+
+- Add subscription and usage surfaces.
+- Add legal matter/packet upgrade prompts.
+- Add downgrade active-matter selection and concurrent-session messaging.
+
+CE/MCP/FP:
+
+- No new orchestration ownership.
+- Respect BS entitlement decisions before costly AI/document retrieval paths.
+- Keep retrieval and generation source-scoped by `business_id`, `user_id`, and future matter-access context.
+
+### Milestone D: CE-Augmented Readiness
 
 CE:
 
@@ -887,20 +1233,15 @@ MCP:
 
 UI:
 
-- Add "Prepare for next hearing."
-- Add progressive packet screen.
-- Add source inspection and copy/export.
+- Add AI-generated sections after deterministic sections are already useful.
 
-FP:
-
-- Surface document processing readiness in the legal matter detail.
-
-### Milestone D: Matter Ask AI
+### Milestone E: Matter Ask AI
 
 Business Service:
 
 - Add matter-scoped query envelope.
 - Pass allowed sources and linked document IDs to CE.
+- Check plan, seat, and matter-access entitlement before sending the matter-scoped query to CE.
 
 CE:
 
@@ -916,7 +1257,7 @@ UI:
 
 - Add matter-scoped Ask AI entry point and source filters.
 
-### Milestone E: Beta Ops And Learning
+### Milestone F: Beta Ops And Learning
 
 Business Service:
 
@@ -945,16 +1286,20 @@ provider_verified
 user_verified
 ai_inferred
 unreviewed
+ai_extracted_needs_review
 cannot_determine
+conflicting_sources
 stale
 ```
 
 Rules:
 
 - Provider-derived facts start as `provider_verified` only when source data is clear.
-- AI-created obligations start as `unreviewed` or `ai_inferred`.
+- Provider-normalized candidates from imports start as `ai_extracted_needs_review` or `cannot_determine`.
+- Future CE-created obligations start as `unreviewed` or `ai_inferred` until reviewed.
 - User edits can create `user_verified`.
 - Ambiguous fields must use `cannot_determine`.
+- Source disagreement must use `conflicting_sources`.
 - Old provider data after a refresh gap must use `stale`.
 
 ### Readiness Section Contract
@@ -999,6 +1344,37 @@ Rules:
 }
 ```
 
+### Business Mode Access Contract
+
+Entitlement and future RBAC checks should be action-key based:
+
+```json
+{
+  "business_id": "string",
+  "user_id": "string",
+  "membership_role": "owner|admin|member",
+  "plan_code": "free|starter|professional|chambers|enterprise",
+  "action": "matter.export",
+  "resource_type": "legal_matter",
+  "resource_id": "string|null",
+  "allowed": true,
+  "reason": "within_plan_and_role",
+  "usage": {
+    "used": 4,
+    "limit": 20,
+    "cycle": "monthly"
+  }
+}
+```
+
+Rules:
+
+- Use `business_id` as the hard tenant boundary.
+- Use membership and role/action checks as the future user-level boundary.
+- Use matter access policy as the future resource-level boundary.
+- Use plan entitlements as the commercial boundary.
+- Do not mix these boundaries into one boolean field; a denial should tell whether the blocker is tenant, role, resource access, plan, usage, seat, or abuse/rate limit.
+
 ## 17. Failure And Degradation Behavior
 
 Provider unavailable:
@@ -1036,9 +1412,9 @@ Provider schema drift:
 - Unknown or missing fields create warnings.
 - BS never silently overwrites verified user data with partial provider data.
 
-## 18. What Creates Moat Before Lawyers See It
+## 18. What Creates Moat Before Product Beta
 
-Build these before broad demos:
+Build these before treating beta as the product gate:
 
 1. Source inspection.
    If a lawyer cannot see where a field came from, they will not trust the product.
@@ -1069,12 +1445,18 @@ Track these as first-order product signals:
 
 - CNR import success rate.
 - Time from first login to populated matter.
+- Time from first login to first source-grounded value.
 - Percentage of imported fields edited.
 - Number of linked documents per matter.
 - Obligation acceptance rate.
 - Readiness packets per active lawyer per week.
 - Packet copy/export rate.
 - Matter Ask AI repeat usage.
+- Free-to-paid conversion.
+- Starter-to-Professional conversion.
+- Entitlement denials by action.
+- Cost per active matter and active paid business.
+- Concurrent AI-session prompts per account.
 - Trust objections per packet.
 - Provider/API cost per active lawyer.
 - Lawyers returning 3+ sessions per week.
@@ -1137,7 +1519,7 @@ Run only the commands relevant to the service changed, except the UI production 
 
 ## 21. Implementation Status Tracker
 
-Last updated: 2026-05-03
+Last updated: 2026-05-05
 
 ### Phase 0: Provider Proof — COMPLETE
 
@@ -1150,10 +1532,10 @@ Last updated: 2026-05-03
 - [x] Settings for both providers
 - [x] Live validation with real CNRs
 - [x] Provider normalization tests
-- [ ] Full validation suite with 5+ representative CNRs (active district, disposed, HC, orders, invalid)
-- [ ] Provider error mapping verification (rate limit, schema drift)
+- [x] Full validation suite with 5+ representative CNRs (active district, disposed, HC, orders, invalid)
+- [x] Provider error mapping verification for beta smoke paths
 
-### Phase 1: Matter Data Backbone — IN PROGRESS
+### Phase 1: Matter Data Backbone — LOCKED FOUNDATION
 
 Core backbone (done):
 - [x] CNR import preview endpoint
@@ -1173,26 +1555,61 @@ Core backbone (done):
 - [x] Confirm idempotency enforced
 - [x] Document linking via matter update flow
 
-Demo-readiness gap (remaining before lawyer demo):
+Foundation trust surface (done):
 - [x] Source snapshot read endpoint (GET /matters/{id}/source-snapshot)
 - [x] Source inspection drawer in UI (from Import Audit card)
 - [x] Explicit document linking endpoint (POST /matters/{id}/documents/link)
 - [x] Import preview warnings tightened to Found / Missing / Needs review
-- [ ] Beta data deletion flow
+- [x] Initial deterministic readiness packet endpoint, persistence, and UI panel
+- [ ] Beta data deletion flow (Phase 5 beta hardening, not a Phase 1 blocker)
 
-### Phase 2: Obligation Ledger Deep + CE Extraction — NOT STARTED
+### Pre-Phase 3 Readiness Inputs — BUILT
+
+- [x] Manual Check for updates refresh with diff detection
+- [x] Change signal generation from refresh diff
+- [x] Last checked / stale-data copy on matter detail
+- [x] Document role tagging on matter-document links
+- [x] Obligation proof-document linking UI and endpoint
+- [x] Post-hearing quick capture into timeline
+- [x] Optional obligation candidates from post-hearing notes
+- [x] Enrich deterministic readiness packet with the above inputs
+
+### Phase 2.5: Business Mode + RBAC-Ready Access — NOT STARTED
+
+- [ ] Plan catalog and PlanVersion definitions
+- [ ] SubscriptionRecord with free/active/past_due/cancelled/expired states
+- [ ] AccessGrant for beta/founding/trial overrides
+- [ ] EntitlementSnapshot API
+- [ ] UsageEvent, UsageCounter, and InternalCostEvent ledger
+- [ ] EntitlementService and action-key registry
+- [ ] Query/upload/matter/packet/export/custom-tool guards
+- [ ] KB entry limit guard and downgrade read-only semantics
+- [ ] Plan-aware rate limits
+- [ ] Business membership model with implicit owner membership
+- [ ] Seat assignment model and one-active-AI-generation-per-seat policy
+- [ ] Reserved matter access policy model for future restricted matters
+- [ ] UI subscription settings and usage meters
+- [ ] Legal matter and packet upgrade prompts
+- [ ] Downgrade active-matter selection UX
+- [ ] Razorpay checkout and signature-verified webhook
+- [ ] GSTIN capture and invoice/receipt surface
+- [ ] 90-day pricing review dashboard
+
+### Phase 2: Obligation Ledger Deep + CE Extraction — DEFER UNTIL AFTER PHASE 2.5
 
 - [ ] CE structured obligation extraction workflow (legal_order_obligation_extraction)
 - [ ] MCP read-only matter/document tools
-- [ ] Obligation extraction from order text via CE
+- [ ] Obligation extraction from linked uploaded order PDFs via CE/MCP document retrieval
 - [ ] Obligation edit with audit trail (original preserved)
 - [ ] Acceptance rate tracking per lawyer/source
 - [ ] cannot_determine review state in UI
 
-### Phase 3: Prepare for Next Hearing — NOT STARTED
+### Phase 3: Prepare for Next Hearing — INITIAL DETERMINISTIC VERSION EXISTS
 
-- [ ] Readiness packet generation endpoint
-- [ ] Readiness packet persistence (vertical_legal_readiness_packets)
+- [x] Readiness packet generation endpoint
+- [x] Readiness packet persistence (vertical_legal_readiness_packets)
+- [x] Deterministic BS readiness service with CE/MCP not invoked
+- [x] Readiness UI panel on matter detail
 - [ ] CE legal_matter_readiness_packet workflow
 - [ ] Progressive loading UI (deterministic sections first, AI sections after)
 - [ ] Source map per packet section
@@ -1228,12 +1645,16 @@ Demo-readiness gap (remaining before lawyer demo):
 
 Build in this order:
 
-1. Source trust and snapshot inspection.
-2. Obligation review loop.
-3. Readiness packet.
-4. Matter-scoped Ask AI.
-5. Indian Kanoon authority augmentation.
-6. Beta instrumentation and deletion flow.
+1. Keep Phase 0 and Phase 1 locked; do not expand import scope before beta feedback.
+2. Build manual Check for updates with diff-based change signals.
+3. Add document role tagging on matter-document links.
+4. Add obligation proof-document linking.
+5. Add post-hearing quick capture.
+6. Enrich the deterministic readiness packet from those inputs.
+7. Add Phase 2.5 Business Mode before CE-heavy Phase 3: plan catalog, entitlement enforcement, usage ledger, seats, RBAC-ready membership, usage UI, and payment activation.
+8. Add CE-powered obligation extraction and hearing-brief sections only after the deterministic packet is useful and entitlement-guarded.
+9. Add matter-scoped Ask AI and Indian Kanoon authority augmentation later.
+10. Add beta instrumentation, deletion flow, provider cost tracking, and trust/privacy notice before real product beta.
 
 The product should not go to lawyers as "AI for legal documents." It should go to lawyers as:
 

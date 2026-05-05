@@ -127,7 +127,7 @@ class Business(MongoModel):
 	# Data Sources (for tracking where data came from)
 	data_sources: DataSources=Field(default_factory=DataSources, description="Data source tracking")
 	
-	# Subscription (future use)
+	# Subscription (legacy fallback; use EntitlementService.resolve_effective_plan() as authoritative plan)
 	plan: str=Field(default="starter", description="Subscription plan")
 	plan_expires_at: Optional[datetime]=Field(None, description="Plan expiry date")
 	

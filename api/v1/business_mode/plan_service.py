@@ -1,0 +1,85 @@
+"""Plan catalog service."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .config import ACTION_KEYS, COST_UNIT_WEIGHTS, PLAN_CATALOG, PLAN_ORDER, RATE_LIMITS
+from .enums import PlanCode
+from .models import PlanConfig
+from .repositories import PlanConfigRepository
+
+
+class PlanService:
+    """Loads plan catalog from MongoDB with hardcoded fallback."""
+
+    def __init__(self, repo: PlanConfigRepository | None = None):
+        self._repo = repo
+
+    def get_catalog(self) -> list[PlanConfig]:
+        docs = self._repo.list_active() if self._repo else []
+        plans = [self._from_doc(doc) for doc in docs] if docs else self._fallback_catalog()
+        return sorted(plans, key=lambda plan: plan.sort_order)
+
+    def get_plan(self, plan_code: str | PlanCode | None) -> PlanConfig:
+        code = self.normalize_plan_code(plan_code)
+        if self._repo:
+            doc = self._repo.find_by_code(code.value)
+            if doc:
+                return self._from_doc(doc)
+        return self._fallback_by_code(code)
+
+    def get_limit(self, plan_code: str | PlanCode | None, limit_key: str) -> int | bool:
+        return self.get_plan(plan_code).limits.get(limit_key, 0)
+
+    def get_cost_weight(self, action_or_weight_key: str, plan_code: str | PlanCode | None = None) -> int:
+        catalog = self.get_plan(plan_code or PlanCode.FREE).cost_unit_weights or COST_UNIT_WEIGHTS
+        return int(catalog.get(action_or_weight_key, COST_UNIT_WEIGHTS.get(action_or_weight_key, 1)))
+
+    def recommended_plan_for(self, limit_key: str, current_plan: str | PlanCode | None) -> PlanCode | None:
+        current = self.normalize_plan_code(current_plan)
+        current_rank = PLAN_ORDER[current.value]
+        for plan in self.get_catalog():
+            if PLAN_ORDER[plan.plan_code.value] <= current_rank:
+                continue
+            value = plan.limits.get(limit_key, 0)
+            if value == -1 or (isinstance(value, int) and value > 0):
+                return plan.plan_code
+        return None
+
+    def normalize_plan_code(self, plan_code: str | PlanCode | None) -> PlanCode:
+        value = plan_code.value if isinstance(plan_code, PlanCode) else str(plan_code or "").strip().lower()
+        aliases = {"pro": "professional", "professional_plus": "chambers", "firm": "chambers"}
+        value = aliases.get(value, value)
+        try:
+            return PlanCode(value)
+        except ValueError:
+            return PlanCode.FREE
+
+    def plan_rank(self, plan_code: str | PlanCode | None) -> int:
+        return PLAN_ORDER[self.normalize_plan_code(plan_code).value]
+
+    def _fallback_catalog(self) -> list[PlanConfig]:
+        return [self._fallback_by_code(PlanCode(code)) for code in PLAN_CATALOG]
+
+    def _fallback_by_code(self, plan_code: PlanCode) -> PlanConfig:
+        payload = PLAN_CATALOG[plan_code.value]
+        return PlanConfig(
+            plan_code=plan_code,
+            display_name=payload["display_name"],
+            price_monthly_inr=payload.get("price_monthly_inr"),
+            price_annual_inr=payload.get("price_annual_inr"),
+            limits=payload["limits"],
+            rate_limits=payload.get("rate_limits") or RATE_LIMITS[plan_code.value],
+            action_keys=list(ACTION_KEYS),
+            cost_unit_weights=dict(COST_UNIT_WEIGHTS),
+            sort_order=payload["sort_order"],
+        )
+
+    def _from_doc(self, doc: dict[str, Any]) -> PlanConfig:
+        payload = dict(doc)
+        payload.pop("_id", None)
+        payload.setdefault("action_keys", ACTION_KEYS)
+        payload.setdefault("cost_unit_weights", COST_UNIT_WEIGHTS)
+        payload.setdefault("rate_limits", RATE_LIMITS.get(str(payload.get("plan_code")), RATE_LIMITS["free"]))
+        return PlanConfig.model_validate(payload)

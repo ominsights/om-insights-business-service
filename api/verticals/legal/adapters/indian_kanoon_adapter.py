@@ -23,6 +23,16 @@ from config.settings import Settings
 
 from .exceptions import LegalProviderError
 
+SECRET_KEY_PARTS = (
+    "token",
+    "authorization",
+    "api_key",
+    "apikey",
+    "password",
+    "secret",
+    "credential",
+)
+
 
 class IndianKanoonLegalResearchAdapter:
     """HTTP adapter and normalizer for Indian Kanoon legal research APIs."""
@@ -395,7 +405,8 @@ class IndianKanoonLegalResearchAdapter:
         if isinstance(value, dict):
             redacted: dict[str, Any] = {}
             for key, item in value.items():
-                if key.lower() in {"authorization", "token", "api_key", "apikey", "secret"}:
+                key_lower = str(key).lower()
+                if any(secret in key_lower for secret in SECRET_KEY_PARTS):
                     redacted[key] = "[REDACTED]"
                 else:
                     redacted[key] = self._redact(item)

@@ -102,6 +102,35 @@ class DocumentRepository:
         )
         return list(cursor)
 
+    def find_chunks_by_document(self, document_id: str, business_id: str) -> List[Dict[str, Any]]:
+        """Find parsed chunks for a document with a strict business ownership check."""
+        collection = self._mongodb.db["document_chunks"]
+        queries = [
+            {"document_id": document_id, "business_id": business_id},
+            {"metadata.document_id": document_id, "metadata.business_id": business_id},
+        ]
+        chunks: List[Dict[str, Any]] = []
+        seen_ids = set()
+        for query in queries:
+            cursor = collection.find(query, {"embedding": 0, "vector": 0})
+            for chunk in cursor:
+                chunk_id = str(chunk.get("_id") or chunk.get("id") or "")
+                if chunk_id and chunk_id in seen_ids:
+                    continue
+                if chunk_id:
+                    seen_ids.add(chunk_id)
+                chunks.append(chunk)
+
+        def chunk_order(chunk: Dict[str, Any]) -> int:
+            metadata = chunk.get("metadata") if isinstance(chunk.get("metadata"), dict) else {}
+            value = chunk.get("chunk_index", metadata.get("chunk_index", 0))
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                return 0
+
+        return sorted(chunks, key=chunk_order)
+
     def delete(self, document_id: str, business_id: str) -> bool:
         """Delete a document by ID with ownership check."""
         result = self._mongodb.db[self._collection].delete_one(

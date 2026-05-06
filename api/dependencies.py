@@ -6,6 +6,7 @@ Each function returns a service instance for use with Depends().
 """
 
 from container import get_container
+from shared_layer.adapters.mongodb_adapter import MongoDBAdapter  # Legacy test patch target.
 
 
 def get_registration_service():

@@ -1,0 +1,745 @@
+"""Deterministic legal matter readiness packet assembly."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from time import perf_counter
+from typing import Any
+from uuid import uuid4
+
+from repositories.document_repository import DocumentRepository
+
+from .adapters.exceptions import LegalProviderError
+from .models import LegalProviderTrustState, LegalReadinessSection, LegalSourceType
+from .repository import (
+    LegalActionLedgerRepository,
+    LegalChangeSignalRepository,
+    LegalCourtImportRepository,
+    LegalMatterRepository,
+    LegalTimelineRepository,
+)
+from .readiness_repository import LegalReadinessPacketRepository
+
+READINESS_SOURCE_TYPES = {source_type.value for source_type in LegalSourceType}
+
+
+class LegalReadinessService:
+    """Builds source-checkable pre-hearing readiness packets."""
+
+    def __init__(
+        self,
+        matter_repository: LegalMatterRepository,
+        import_repository: LegalCourtImportRepository,
+        timeline_repository: LegalTimelineRepository,
+        action_repository: LegalActionLedgerRepository,
+        change_signal_repository: LegalChangeSignalRepository,
+        readiness_repository: LegalReadinessPacketRepository,
+        document_repository: DocumentRepository,
+    ):
+        self.matter_repository = matter_repository
+        self.import_repository = import_repository
+        self.timeline_repository = timeline_repository
+        self.action_repository = action_repository
+        self.change_signal_repository = change_signal_repository
+        self.readiness_repository = readiness_repository
+        self.document_repository = document_repository
+
+    def prepare_packet(
+        self,
+        business_id: str,
+        matter_id: str,
+        *,
+        generated_by: str,
+    ) -> dict[str, Any]:
+        started_at = perf_counter()
+        matter = self._get_matter_or_raise(business_id, matter_id)
+
+        timeline = self.timeline_repository.list_by_matter(business_id=business_id, matter_id=matter_id)
+        obligations = self.action_repository.list_by_matter(business_id=business_id, matter_id=matter_id)
+        change_signals = self.change_signal_repository.list_by_matter(
+            business_id=business_id,
+            matter_id=matter_id,
+        )
+        documents, document_warnings = self._document_readiness_items(business_id, matter)
+        source_snapshot = self._source_snapshot_for_packet(business_id, matter)
+        source_list = self._readiness_source_list(
+            matter,
+            timeline,
+            obligations,
+            change_signals,
+            documents,
+            source_snapshot,
+        )
+        warnings = self._readiness_warnings(matter, timeline, obligations, documents, source_snapshot)
+        warnings.extend(document_warnings)
+
+        sections = [
+            self._matter_facts_section(matter, source_list),
+            self._court_sync_section(matter, change_signals),
+            self._next_hearing_section(matter),
+            self._recent_timeline_section(timeline),
+            self._hearing_notes_section(timeline),
+            self._open_obligations_section(obligations),
+            self._document_readiness_section(documents),
+            self._document_roles_section(documents),
+            self._proof_link_status_section(obligations, documents),
+            self._missing_proof_section(matter, obligations, documents),
+            self._cannot_determine_section(matter, obligations, source_snapshot),
+            self._source_list_section(source_list),
+        ]
+
+        now = datetime.now(timezone.utc)
+        latency_ms = int((perf_counter() - started_at) * 1000)
+        packet = {
+            "packet_id": str(uuid4()),
+            "business_id": business_id,
+            "matter_id": matter_id,
+            "generated_at": now,
+            "generated_by": generated_by,
+            "status": "completed",
+            "sections": [section.model_dump(mode="json") for section in sections],
+            "source_list": source_list,
+            "source_map": source_list,
+            "warnings": warnings,
+            "staleness_warnings": self._staleness_warnings(matter),
+            "linked_document_ids": list(matter.get("linked_document_ids") or []),
+            "timeline_event_ids": [event["event_id"] for event in timeline if event.get("event_id")],
+            "obligation_ids": [item["action_id"] for item in obligations if item.get("action_id")],
+            "change_signal_ids": [item["change_id"] for item in change_signals if item.get("change_id")],
+            "ai_sections": "pending_phase_3",
+            "model_metadata": {
+                "ce_invoked": False,
+                "mcp_invoked": False,
+                "mode": "bs_deterministic_pre_phase_3",
+            },
+            "latency_ms": latency_ms,
+            "created_at": now,
+        }
+        return self.readiness_repository.create(packet)
+
+    def get_latest_packet(self, business_id: str, matter_id: str) -> dict[str, Any] | None:
+        self._ensure_matter_exists(business_id, matter_id)
+        return self.readiness_repository.find_latest(business_id, matter_id)
+
+    def get_packet(self, business_id: str, matter_id: str, packet_id: str) -> dict[str, Any] | None:
+        self._ensure_matter_exists(business_id, matter_id)
+        return self.readiness_repository.find_by_id(business_id, matter_id, packet_id)
+
+    def source_refs_from_snapshot(
+        self,
+        snapshot: dict[str, Any],
+        matter: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        normalized = snapshot.get("normalized_payload") or {}
+        return self._readiness_source_list(
+            matter,
+            normalized.get("timeline_events") or [],
+            normalized.get("obligation_candidates") or [],
+            normalized.get("change_signals") or [],
+            [],
+            snapshot,
+        )
+
+    def is_snapshot_expired(self, snapshot: dict[str, Any]) -> bool:
+        expires_at = snapshot.get("expires_at")
+        if not isinstance(expires_at, datetime):
+            return False
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        return expires_at <= datetime.now(timezone.utc)
+
+    def _get_matter_or_raise(self, business_id: str, matter_id: str) -> dict[str, Any]:
+        matter = self.matter_repository.find_by_id(business_id, matter_id)
+        if not matter:
+            raise LegalProviderError(
+                code="LEGAL_MATTER_NOT_FOUND",
+                message="Legal matter not found",
+                provider="legal",
+                status_code=404,
+            )
+        return matter
+
+    def _ensure_matter_exists(self, business_id: str, matter_id: str) -> None:
+        self._get_matter_or_raise(business_id, matter_id)
+
+    def _source_snapshot_for_packet(
+        self,
+        business_id: str,
+        matter: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        snapshot_id = matter.get("import_snapshot_id")
+        if not snapshot_id:
+            return None
+        snapshot = self.import_repository.find_by_id(
+            business_id,
+            snapshot_id,
+            include_expired=True,
+        )
+        if not snapshot or snapshot.get("matter_id") not in {None, matter.get("matter_id")}:
+            return None
+        return snapshot
+
+    def _readiness_source_list(
+        self,
+        matter: dict[str, Any],
+        timeline: list[dict[str, Any]],
+        obligations: list[dict[str, Any]],
+        change_signals: list[dict[str, Any]],
+        documents: list[dict[str, Any]],
+        snapshot: dict[str, Any] | None,
+    ) -> list[dict[str, Any]]:
+        sources: list[dict[str, Any]] = []
+        snapshot_id = matter.get("import_snapshot_id")
+        retained_until = snapshot.get("expires_at") if snapshot else None
+        provider = matter.get("import_provider") or "ominsights"
+        matter_source_type = LegalSourceType.matter_field.value
+
+        matter_fields = [
+            ("matter:title", matter_source_type, "Matter title", matter.get("title")),
+            ("matter:court_name", matter_source_type, "Court name", matter.get("court_name")),
+            ("matter:status", matter_source_type, "Matter status", matter.get("status")),
+            ("matter:next_date", matter_source_type, "Next hearing date", matter.get("next_date")),
+            ("matter:cnr_number", matter_source_type, "CNR number", matter.get("cnr_number")),
+        ]
+        for source_ref, source_type, title, value in matter_fields:
+            if not value:
+                continue
+            sources.append(self._source_entry(
+                source_ref=source_ref,
+                source_type=source_type,
+                provider=provider,
+                title=title,
+                snapshot_id=snapshot_id,
+                retained_until=retained_until,
+                excerpt=str(value) if value else None,
+            ))
+
+        for event in timeline:
+            source_ref = event.get("source_ref") or f"timeline:{event.get('event_id')}"
+            sources.append(self._source_entry(
+                source_ref=source_ref,
+                source_type="timeline_event",
+                provider=provider,
+                title=event.get("title") or event.get("event_type") or "Timeline event",
+                snapshot_id=event.get("source_snapshot_id") or snapshot_id,
+                retained_until=retained_until,
+                excerpt=event.get("description"),
+            ))
+
+        for obligation in obligations:
+            source_ref = obligation.get("source_ref") or f"obligation:{obligation.get('action_id')}"
+            sources.append(self._source_entry(
+                source_ref=source_ref,
+                source_type="obligation",
+                provider=provider,
+                title=obligation.get("description") or "Obligation",
+                document_id=obligation.get("source_document_id"),
+                snapshot_id=obligation.get("source_snapshot_id") or snapshot_id,
+                retained_until=retained_until,
+                excerpt=obligation.get("proof_required"),
+            ))
+
+        for document in documents:
+            document_id = document.get("document_id")
+            if not document_id:
+                continue
+            sources.append(self._source_entry(
+                source_ref=f"document:{document_id}",
+                source_type="uploaded_document",
+                provider="ominsights",
+                title=document.get("filename") or "Linked document",
+                document_id=document_id,
+                excerpt=document.get("role"),
+            ))
+
+        for signal in change_signals:
+            source_ref = signal.get("source_ref") or f"change_signal:{signal.get('change_id')}"
+            sources.append(self._source_entry(
+                source_ref=source_ref,
+                source_type=LegalSourceType.change_signal.value,
+                provider=provider,
+                title=signal.get("title") or "Change signal",
+                snapshot_id=signal.get("source_snapshot_id") or snapshot_id,
+                retained_until=retained_until,
+                excerpt=signal.get("description"),
+            ))
+
+        seen: set[str] = set()
+        unique_sources: list[dict[str, Any]] = []
+        for source in sources:
+            key = source["source_ref"]
+            if key in seen:
+                continue
+            seen.add(key)
+            unique_sources.append(source)
+        return unique_sources
+
+    def _source_entry(
+        self,
+        *,
+        source_ref: str,
+        source_type: str,
+        provider: str,
+        title: str,
+        document_id: str | None = None,
+        snapshot_id: str | None = None,
+        retained_until: Any | None = None,
+        excerpt: str | None = None,
+    ) -> dict[str, Any]:
+        if source_type not in READINESS_SOURCE_TYPES:
+            raise ValueError(f"Unsupported legal readiness source_type: {source_type}")
+        return {
+            "source_ref": source_ref,
+            "source_type": source_type,
+            "provider": provider if provider in {"ecourts_india", "indian_kanoon", "ominsights"} else "ominsights",
+            "title": title,
+            "document_id": document_id,
+            "snapshot_id": snapshot_id,
+            "retained_until": retained_until.isoformat() if isinstance(retained_until, datetime) else retained_until,
+            "excerpt": excerpt,
+        }
+
+    def _matter_facts_section(
+        self,
+        matter: dict[str, Any],
+        source_list: list[dict[str, Any]],
+    ) -> LegalReadinessSection:
+        source_refs = [
+            source["source_ref"]
+            for source in source_list
+            if source["source_ref"].startswith("matter:")
+        ]
+        facts = [
+            {"label": "Court", "value": matter.get("court_name")},
+            {"label": "Parties", "value": self._matter_parties(matter)},
+            {"label": "Status", "value": matter.get("status")},
+            {"label": "Next date", "value": matter.get("next_date")},
+            {"label": "CNR", "value": matter.get("cnr_number")},
+        ]
+        return LegalReadinessSection(
+            section_key="matter_facts",
+            title="Matter facts",
+            content="Core matter facts assembled by Business Service.",
+            items=facts,
+            source_refs=source_refs,
+            trust_state="provider_verified" if matter.get("import_provider") else "user_verified",
+            warnings=[],
+        )
+
+    def _next_hearing_section(self, matter: dict[str, Any]) -> LegalReadinessSection:
+        next_date = self._parse_date(matter.get("next_date"))
+        item: dict[str, Any] = {"date": matter.get("next_date"), "status": "no_date", "days_until": None}
+        warnings: list[str] = []
+        if next_date:
+            days_until = (next_date - datetime.now(timezone.utc).date()).days
+            if days_until < 0:
+                status = "overdue"
+            elif days_until == 0:
+                status = "today"
+            else:
+                status = "upcoming"
+            item = {"date": next_date.isoformat(), "status": status, "days_until": days_until}
+        else:
+            warnings.append("No next hearing date is available.")
+        return LegalReadinessSection(
+            section_key="next_hearing_status",
+            title="Next hearing status",
+            content=item["status"],
+            items=[item],
+            source_refs=["matter:next_date"] if matter.get("next_date") else [],
+            trust_state="provider_verified" if matter.get("next_date_source") else "cannot_determine",
+            warnings=warnings,
+        )
+
+    def _court_sync_section(
+        self,
+        matter: dict[str, Any],
+        change_signals: list[dict[str, Any]],
+    ) -> LegalReadinessSection:
+        unreviewed = [
+            signal for signal in change_signals
+            if signal.get("is_new_since_last_review")
+        ]
+        status = matter.get("sync_status") or "not_checked"
+        last_checked = matter.get("last_synced_at")
+        warnings: list[str] = []
+        if not last_checked:
+            warnings.append("Court data has not been checked after matter creation.")
+        if status in {"refresh_failed", "provider_unavailable"}:
+            warnings.append("Last court-data check failed.")
+        if status == "no_cnr":
+            warnings.append("Court sync is unavailable until a CNR is linked.")
+        if unreviewed:
+            warnings.append("Review court change signals before relying on packet facts.")
+        return LegalReadinessSection(
+            section_key="court_sync_status",
+            title="Court sync status",
+            content=f"{status} with {len(unreviewed)} unreviewed change signal(s).",
+            items=[{
+                "last_checked_at": last_checked,
+                "sync_status": status,
+                "unreviewed_change_signals": len(unreviewed),
+                "last_refresh_snapshot_id": matter.get("last_refresh_snapshot_id"),
+            }],
+            source_refs=(
+                self._change_signal_source_refs(unreviewed)
+                or (["matter:cnr_number"] if matter.get("cnr_number") else [])
+            ),
+            trust_state="unreviewed" if unreviewed else "provider_verified" if last_checked else "cannot_determine",
+            warnings=warnings,
+        )
+
+    def _recent_timeline_section(self, timeline: list[dict[str, Any]]) -> LegalReadinessSection:
+        recent = sorted(
+            timeline,
+            key=lambda event: (event.get("event_date") or "", event.get("created_at") or ""),
+            reverse=True,
+        )[:5]
+        return LegalReadinessSection(
+            section_key="recent_timeline_changes",
+            title="Recent timeline changes",
+            content=f"{len(recent)} recent timeline events.",
+            items=recent,
+            source_refs=[self._timeline_source_ref(event) for event in recent],
+            trust_state="provider_verified" if recent else "cannot_determine",
+            warnings=[] if recent else ["No timeline events are available."],
+        )
+
+    def _open_obligations_section(self, obligations: list[dict[str, Any]]) -> LegalReadinessSection:
+        open_items = [
+            obligation
+            for obligation in obligations
+            if (obligation.get("review_status") or "unreviewed") == "unreviewed"
+            and obligation.get("is_active", True)
+        ]
+        return LegalReadinessSection(
+            section_key="open_obligations",
+            title="Open obligations",
+            content=f"{len(open_items)} unreviewed obligations need lawyer review.",
+            items=open_items,
+            source_refs=[self._obligation_source_ref(item) for item in open_items],
+            trust_state="unreviewed" if open_items else "user_verified",
+            warnings=[],
+        )
+
+    def _document_readiness_section(self, documents: list[dict[str, Any]]) -> LegalReadinessSection:
+        return LegalReadinessSection(
+            section_key="document_readiness",
+            title="Document readiness",
+            content=f"{len(documents)} linked documents checked.",
+            items=documents,
+            source_refs=[
+                f"document:{document['document_id']}"
+                for document in documents
+                if document.get("document_id")
+            ],
+            trust_state="user_verified" if documents else "cannot_determine",
+            warnings=[] if documents else ["No documents are linked to this matter."],
+        )
+
+    def _document_roles_section(self, documents: list[dict[str, Any]]) -> LegalReadinessSection:
+        role_counts: dict[str, int] = {}
+        for document in documents:
+            role = document.get("role") or "other"
+            role_counts[role] = role_counts.get(role, 0) + 1
+        items = [
+            {"role": role, "count": count}
+            for role, count in sorted(role_counts.items())
+        ]
+        return LegalReadinessSection(
+            section_key="document_roles",
+            title="Document roles",
+            content=f"{len(items)} document role group(s) available.",
+            items=items,
+            source_refs=[
+                f"document:{document['document_id']}"
+                for document in documents
+                if document.get("document_id")
+            ],
+            trust_state="user_verified" if documents else "cannot_determine",
+            warnings=[] if documents else ["No document roles are available."],
+        )
+
+    def _proof_link_status_section(
+        self,
+        obligations: list[dict[str, Any]],
+        documents: list[dict[str, Any]],
+    ) -> LegalReadinessSection:
+        linked_document_ids = {document.get("document_id") for document in documents}
+        items: list[dict[str, Any]] = []
+        for obligation in obligations:
+            proof_ids = [
+                document_id for document_id in obligation.get("proof_document_ids") or []
+                if document_id in linked_document_ids
+            ]
+            if proof_ids:
+                status = "verified_with_proof"
+            elif obligation.get("review_status") in {"verified", "edited"}:
+                status = "reviewed_no_proof"
+            else:
+                status = "unreviewed"
+            items.append({
+                "obligation_id": obligation.get("action_id"),
+                "status": status,
+                "has_proof": bool(proof_ids),
+                "proof_document_ids": proof_ids,
+                "description": obligation.get("description"),
+                "source_ref": obligation.get("source_ref") or f"obligation:{obligation.get('action_id')}",
+            })
+        no_proof = [item for item in items if item["status"] != "verified_with_proof"]
+        return LegalReadinessSection(
+            section_key="proof_link_status",
+            title="Proof link status",
+            content=f"{len(no_proof)} obligation(s) still need proof review.",
+            items=items,
+            source_refs=[
+                item.get("source_ref") or f"document:{document_id}"
+                for item in items
+                for document_id in (item.get("proof_document_ids") or [None])
+                if item.get("source_ref") or document_id
+            ],
+            trust_state="cannot_determine" if no_proof else "user_verified",
+            warnings=[] if not no_proof else ["Some obligations have no linked proof document."],
+        )
+
+    def _missing_proof_section(
+        self,
+        matter: dict[str, Any],
+        obligations: list[dict[str, Any]],
+        documents: list[dict[str, Any]],
+    ) -> LegalReadinessSection:
+        warnings: list[dict[str, Any]] = []
+        if not matter.get("cnr_number"):
+            warnings.append({
+                "field": "cnr_number",
+                "message": "No CNR is linked to this matter.",
+            })
+        if not documents:
+            warnings.append({
+                "field": "linked_document_ids",
+                "message": "No uploaded documents are linked.",
+            })
+        for obligation in obligations:
+            if obligation.get("proof_required") and not obligation.get("proof_document_ids"):
+                warnings.append({
+                    "field": "proof_document_ids",
+                    "message": obligation.get("proof_required"),
+                    "obligation_id": obligation.get("action_id"),
+                    "source_ref": obligation.get("source_ref") or f"obligation:{obligation.get('action_id')}",
+                })
+        return LegalReadinessSection(
+            section_key="missing_proof_warnings",
+            title="Missing proof warnings",
+            content=f"{len(warnings)} missing proof warnings.",
+            items=warnings,
+            source_refs=[warning["source_ref"] for warning in warnings if warning.get("source_ref")],
+            trust_state="cannot_determine" if warnings else "user_verified",
+            warnings=[],
+        )
+
+    def _cannot_determine_section(
+        self,
+        matter: dict[str, Any],
+        obligations: list[dict[str, Any]],
+        snapshot: dict[str, Any] | None,
+    ) -> LegalReadinessSection:
+        warnings: list[dict[str, Any]] = []
+        for field in ("court_name", "next_date", "cnr_number"):
+            if not matter.get(field):
+                warnings.append({
+                    "field": field,
+                    "message": f"{field} cannot be determined from current matter data.",
+                })
+        for obligation in obligations:
+            if obligation.get("trust_state") == "cannot_determine" or obligation.get("review_status") == "cannot_determine":
+                warnings.append({
+                    "field": "obligation",
+                    "obligation_id": obligation.get("action_id"),
+                    "message": obligation.get("description"),
+                    "source_ref": obligation.get("source_ref") or f"obligation:{obligation.get('action_id')}",
+                })
+        if snapshot and self.is_snapshot_expired(snapshot):
+            warnings.append({
+                "field": "source_snapshot",
+                "message": "Raw source snapshot retention has expired.",
+                "source_ref": "matter:title",
+            })
+        return LegalReadinessSection(
+            section_key="cannot_determine_warnings",
+            title="Cannot determine warnings",
+            content=f"{len(warnings)} cannot-determine items.",
+            items=warnings,
+            source_refs=[warning["source_ref"] for warning in warnings if warning.get("source_ref")],
+            trust_state="cannot_determine" if warnings else "user_verified",
+            warnings=[],
+        )
+
+    def _hearing_notes_section(self, timeline: list[dict[str, Any]]) -> LegalReadinessSection:
+        notes = [
+            event for event in timeline
+            if event.get("event_type") in {"post_hearing_note", "hearing_outcome"}
+        ]
+        recent = sorted(
+            notes,
+            key=lambda event: (event.get("event_date") or "", event.get("created_at") or ""),
+            reverse=True,
+        )[:3]
+        return LegalReadinessSection(
+            section_key="post_hearing_notes",
+            title="Post-hearing notes",
+            content=f"{len(recent)} lawyer-captured hearing note(s).",
+            items=recent,
+            source_refs=[self._timeline_source_ref(event) for event in recent],
+            trust_state="user_verified" if recent else "cannot_determine",
+            warnings=[] if recent else ["No post-hearing notes have been captured."],
+        )
+
+    def _source_list_section(self, source_list: list[dict[str, Any]]) -> LegalReadinessSection:
+        has_provider_source = any(
+            source.get("provider") in {"ecourts_india", "indian_kanoon"}
+            for source in source_list
+        )
+        trust_state = (
+            "provider_verified"
+            if has_provider_source
+            else "user_verified" if source_list else "cannot_determine"
+        )
+        return LegalReadinessSection(
+            section_key="source_list",
+            title="Source list",
+            content=f"{len(source_list)} source references.",
+            items=source_list,
+            source_refs=[source["source_ref"] for source in source_list],
+            trust_state=trust_state,
+            warnings=[],
+        )
+
+    def _document_readiness_items(
+        self,
+        business_id: str,
+        matter: dict[str, Any],
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        documents: list[dict[str, Any]] = []
+        warnings: list[str] = []
+        for document_id in matter.get("linked_document_ids") or []:
+            role = self._document_role(matter, document_id)
+            document = self.document_repository.find_by_id(document_id, business_id)
+            if not document:
+                documents.append({
+                    "document_id": document_id,
+                    "filename": None,
+                    "role": role,
+                    "role_label": self._document_role_label(role),
+                    "status": "missing",
+                    "parsed_available": False,
+                })
+                warnings.append(f"Linked document is no longer available: {document_id}")
+                continue
+            status = document.get("status") or "unknown"
+            documents.append({
+                "document_id": document_id,
+                "filename": document.get("filename"),
+                "role": role,
+                "role_label": self._document_role_label(role),
+                "status": status,
+                "parsed_available": status in {"processed", "completed"},
+                "project_id": document.get("project_id"),
+            })
+        return documents, warnings
+
+    def _document_role(self, matter: dict[str, Any], document_id: str) -> str:
+        for link in matter.get("linked_document_links") or []:
+            if link.get("document_id") == document_id:
+                return link.get("role") or "other"
+        return "other"
+
+    def _document_role_label(self, role: str) -> str:
+        return {
+            "pleading": "Pleading",
+            "order": "Order",
+            "evidence": "Evidence",
+            "correspondence": "Correspondence",
+            "note": "Note",
+            "other": "Other",
+        }.get(role, "Other")
+
+    def _staleness_warnings(self, matter: dict[str, Any]) -> list[str]:
+        if not matter.get("cnr_number"):
+            return []
+        last_checked = self._parse_datetime(matter.get("last_synced_at"))
+        status = matter.get("sync_status")
+        warnings: list[str] = []
+        if not last_checked:
+            warnings.append("Court data has never been refreshed.")
+        else:
+            age_days = (datetime.now(timezone.utc) - last_checked).days
+            if age_days >= 7:
+                warnings.append(f"Court data was last checked {age_days} days ago.")
+        if status in {"refresh_failed", "provider_unavailable"}:
+            warnings.append("The last court-data refresh did not complete.")
+        return warnings
+
+    def _readiness_warnings(
+        self,
+        matter: dict[str, Any],
+        timeline: list[dict[str, Any]],
+        obligations: list[dict[str, Any]],
+        documents: list[dict[str, Any]],
+        snapshot: dict[str, Any] | None,
+    ) -> list[str]:
+        warnings: list[str] = []
+        if not matter.get("next_date"):
+            warnings.append("Matter has no next hearing date.")
+        if not timeline:
+            warnings.append("Matter has no timeline events.")
+        if not obligations:
+            warnings.append("Matter has no obligation candidates.")
+        if not documents:
+            warnings.append("Matter has no linked documents.")
+        if matter.get("import_snapshot_id") and not snapshot:
+            warnings.append("Matter import snapshot metadata could not be read.")
+        if snapshot and self.is_snapshot_expired(snapshot):
+            warnings.append("Matter source snapshot retention has expired.")
+        return warnings
+
+    def _parse_date(self, value: Any) -> date | None:
+        if isinstance(value, datetime):
+            return value.date()
+        if isinstance(value, date):
+            return value
+        if not value:
+            return None
+        try:
+            return date.fromisoformat(str(value)[:10])
+        except ValueError:
+            return None
+
+    def _parse_datetime(self, value: Any) -> datetime | None:
+        if isinstance(value, datetime):
+            return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        if not value:
+            return None
+        try:
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+
+    def _matter_parties(self, matter: dict[str, Any]) -> str:
+        petitioners = matter.get("petitioners") or []
+        respondents = matter.get("respondents") or []
+        client = petitioners[0] if petitioners else matter.get("client_name") or "Client"
+        opponent = respondents[0] if respondents else matter.get("opponent_name")
+        return f"{client} vs {opponent}" if opponent else client
+
+    def _timeline_source_ref(self, event: dict[str, Any]) -> str:
+        return event.get("source_ref") or f"timeline:{event.get('event_id')}"
+
+    def _obligation_source_ref(self, obligation: dict[str, Any]) -> str:
+        return obligation.get("source_ref") or f"obligation:{obligation.get('action_id')}"
+
+    def _change_signal_source_refs(self, signals: list[dict[str, Any]]) -> list[str]:
+        return [
+            signal.get("source_ref") or f"change_signal:{signal.get('change_id')}"
+            for signal in signals
+        ]

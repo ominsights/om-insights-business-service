@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from aws_cdk import (
@@ -14,6 +15,10 @@ from aws_cdk import (
     aws_ssm as ssm,
 )
 from constructs import Construct
+
+
+HTTP_API_INTEGRATION_TIMEOUT_MS = 30_000
+PROD_CONTEXT_ENGINE_QUERY_TIMEOUT_SECONDS = 25
 
 
 class BusinessServiceStack(Stack):
@@ -39,6 +44,9 @@ class BusinessServiceStack(Stack):
         )
         alb_dns = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/alb-dns")
         api_url = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/api-gateway-url")
+        frontend_url = self.node.try_get_context("frontend_url") or os.environ.get("FRONTEND_URL")
+        if not frontend_url:
+            raise ValueError("FRONTEND_URL must be provided for the production Business Service stack")
 
         vpc = ec2.Vpc.from_vpc_attributes(
             self,
@@ -57,7 +65,7 @@ class BusinessServiceStack(Stack):
             handler="handler.handler",
             code=_lambda.Code.from_asset(str(artifact_path)),
             memory_size=512,
-            timeout=Duration.seconds(30),
+            timeout=Duration.seconds(60),
             vpc=vpc,
             vpc_subnets=ec2.SubnetSelection(subnets=vpc.private_subnets),
             security_groups=[lambda_sg],
@@ -68,8 +76,13 @@ class BusinessServiceStack(Stack):
                 "JWT_SECRET_NAME": "ominsights/prod/jwt-secret",
                 "CONTEXT_ENGINE_API_KEY_SECRET_NAME": "ominsights/prod/ce-api-key",
                 "INTERNAL_SERVICE_API_KEY_SECRET_NAME": "ominsights/prod/internal-service-api-key",
+                # The shared public API is HTTP API v2, whose Lambda integration
+                # cannot outwait 30s. Keep BS below that edge deadline so users
+                # get the sanitized CE_TIMEOUT path instead of an API Gateway 503.
+                "CONTEXT_ENGINE_QUERY_TIMEOUT_SECONDS": str(PROD_CONTEXT_ENGINE_QUERY_TIMEOUT_SECONDS),
                 "CUSTOM_TOOL_AUTHORING_ENABLED": "false",
                 "JWT_ISSUER": api_url,
+                "FRONTEND_URL": frontend_url,
                 "FILE_STORAGE_TYPE": "s3",
                 "S3_BUCKET_NAME": documents_bucket,
                 "DOCUMENT_PROCESSING_INPUT_QUEUE_URL": input_queue_url,
@@ -108,6 +121,7 @@ class BusinessServiceStack(Stack):
             integration_type="AWS_PROXY",
             integration_uri=lambda_integration_uri,
             payload_format_version="2.0",
+            timeout_in_millis=HTTP_API_INTEGRATION_TIMEOUT_MS,
         )
 
         self.bs_lambda.add_permission(

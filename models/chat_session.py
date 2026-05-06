@@ -2,7 +2,7 @@
 Chat Session Models.
 
 Pydantic models for chat session CRUD operations.
-Used by both FastAPI routes and Lambda handlers.
+Used by the FastAPI/Mangum chat-session routes.
 """
 
 from datetime import datetime

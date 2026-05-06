@@ -1,0 +1,73 @@
+"""MCP Server outbound adapter."""
+
+from __future__ import annotations
+
+import time
+
+import httpx
+
+from config.settings import Settings
+from shared_layer.logging import StructuredLogger
+
+logger = StructuredLogger.get_logger("business-service")
+
+
+class McpServerAdapter:
+	"""HTTP adapter for MCP Server control-plane calls."""
+
+	def __init__(
+		self,
+		settings: Settings,
+		*,
+		timeout_seconds: float = 2.0,
+		attempts: int = 2,
+		retry_sleep_seconds: float = 1.0,
+	):
+		self._base_url = settings.mcp_server_url.rstrip("/")
+		self._timeout_seconds = timeout_seconds
+		self._attempts = attempts
+		self._retry_sleep_seconds = retry_sleep_seconds
+
+	def invalidate_tool_cache(
+		self,
+		business_id: str,
+		*,
+		tool_id: str | None = None,
+		action: str = "custom_tool_change",
+		request_id: str | None = None,
+	) -> bool:
+		"""Best-effort tool cache invalidation. Never raises to callers."""
+		headers = {"X-Correlation-Id": request_id} if request_id else None
+		last_error_type: str | None = None
+		for attempt in range(1, self._attempts + 1):
+			try:
+				response = httpx.post(
+					f"{self._base_url}/internal/cache/invalidate-tools",
+					params={"business_id": business_id},
+					headers=headers,
+					timeout=self._timeout_seconds,
+				)
+				response.raise_for_status()
+				if attempt > 1:
+					logger.info(
+						"MCP cache invalidation succeeded after retry",
+						business_id=business_id,
+						tool_id=tool_id,
+						action=action,
+						attempt=attempt,
+					)
+				return True
+			except Exception as exc:
+				last_error_type = type(exc).__name__
+				if attempt < self._attempts:
+					time.sleep(self._retry_sleep_seconds)
+
+		logger.warning(
+			"MCP cache invalidation failed after retries",
+			business_id=business_id,
+			tool_id=tool_id,
+			action=action,
+			attempts=self._attempts,
+			error_type=last_error_type,
+		)
+		return False

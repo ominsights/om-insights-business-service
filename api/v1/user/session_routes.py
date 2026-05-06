@@ -9,8 +9,8 @@ Endpoints for managing user chat sessions:
 - Delete session
 - Sync sessions across devices
 
-Dual-path: Lambda handler lives in src/api/sessions/main.py.
-Both shells call ChatSessionService for all business logic.
+Production uses the Mangum FastAPI handler, so these routes are the canonical
+HTTP shell around ChatSessionService.
 """
 
 from typing import Optional, List
@@ -102,6 +102,10 @@ async def get_session(
     business_id, user_id = _require_business(current_user)
     session = service.get_session(session_id, business_id, user_id)
     if not session:
+        if session_id.startswith("doc_chat_"):
+            empty_session = service.empty_document_session(session_id, business_id)
+            if empty_session:
+                return SessionResponse(success=True, session=ChatSessionModel(**empty_session))
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Session not found"})
     return SessionResponse(success=True, session=ChatSessionModel(**session))
 

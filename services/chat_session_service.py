@@ -12,6 +12,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any
 
 from repositories.chat_session_repository import ChatSessionRepository
+from repositories.document_repository import DocumentRepository
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("business-service")
@@ -75,8 +76,9 @@ class ChatSessionService:
     Never raises HTTPException — raises ValueError for validation issues.
     """
 
-    def __init__(self, repo: ChatSessionRepository):
+    def __init__(self, repo: ChatSessionRepository, document_repo: Optional[DocumentRepository] = None):
         self._repo = repo
+        self._document_repo = document_repo
 
     # ── List ──────────────────────────────────────────────────────────
 
@@ -137,6 +139,36 @@ class ChatSessionService:
             "created_at": doc.get("created_at", datetime.now(timezone.utc)),
             "updated_at": doc.get("updated_at", datetime.now(timezone.utc)),
             "document_id": doc.get("document_id"),
+        }
+
+    def empty_document_session(self, session_id: str, business_id: str) -> Optional[Dict[str, Any]]:
+        """Return a non-persisted empty document-chat session after tenant document validation."""
+        now = datetime.now(timezone.utc)
+        document_id = session_id.removeprefix("doc_chat_") if session_id.startswith("doc_chat_") else None
+        if not document_id or not self._document_repo:
+            logger.warning(
+                "Document chat synthetic session rejected",
+                reason="missing_document_id_or_repository",
+                business_id=business_id,
+                session_id_hash=_hash_identifier(session_id),
+            )
+            return None
+        if not self._document_repo.find_by_id(document_id, business_id):
+            logger.warning(
+                "Document chat synthetic session rejected",
+                reason="document_not_found_for_tenant",
+                business_id=business_id,
+                session_id_hash=_hash_identifier(session_id),
+                document_id_hash=_hash_identifier(document_id),
+            )
+            return None
+        return {
+            "id": session_id,
+            "title": "Document chat",
+            "messages": [],
+            "created_at": now,
+            "updated_at": now,
+            "document_id": document_id,
         }
 
     # ── Create ────────────────────────────────────────────────────────

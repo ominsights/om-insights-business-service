@@ -16,6 +16,9 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from api.v1.business_mode.dependencies import BusinessModeScope
+from api.v1.business_mode.enums import ActionKey
+from api.v1.business_mode.guards import check_entitlement, record_entitled_usage
 from api.v1.internal_auth import verify_internal_service_key
 from models.kb_requests import (CreateKBEntryRequest, UpdateKBEntryRequest, KBResolveRequest, KBTrackUsageRequest,
 								StyleExtractionRequest, )
@@ -45,6 +48,10 @@ def get_current_user():
 user_kb_router=APIRouter(prefix="/businesses", tags=["knowledge-base"])
 
 
+def _business_mode_scope(current_user: dict, business_id: str) -> BusinessModeScope:
+	return BusinessModeScope.from_user(current_user, business_id=business_id)
+
+
 @user_kb_router.post("/me/knowledge-base", status_code=status.HTTP_201_CREATED, summary="Create KB entry",
 					 description="Create a Knowledge Base entry (template, style guide, instructions, etc.).")
 @api_handler()
@@ -57,12 +64,15 @@ async def create_kb_entry(request: CreateKBEntryRequest, current_user: dict = De
 	if not business_id:
 		raise HTTPException(status_code=404,
 							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
+	business_mode_scope=_business_mode_scope(current_user, business_id)
+	check_entitlement(action_key=ActionKey.CREATE_KB_ENTRY.value, scope=business_mode_scope)
 	
 	try:
 		result=service.create_entry(business_id=business_id, user_id=user_id, data=request.model_dump(), )
 		
 		logger.info("KB entry created via API", user_id=user_id, business_id=business_id,
 					entry_id=result.get("entry_id"))
+		record_entitled_usage(action_key=ActionKey.CREATE_KB_ENTRY.value, scope=business_mode_scope)
 		
 		return {"success": True, "message": "Knowledge base entry created!", "data": result}
 	

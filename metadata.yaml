@@ -50,7 +50,7 @@ databases:
 # Deployment
 deployment:
   runtime: python3.11
-  handlers: src/api/*/main.py
+  handler: handler.handler
   memory: 512
   timeout: 30
   environment:

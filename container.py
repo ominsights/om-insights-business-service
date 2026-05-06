@@ -61,13 +61,19 @@ class Container:
 		
 		# Adapters
 		self._email_adapter=None
+		self._context_engine_adapter=None
+		self._mcp_server_adapter=None
 	
 	# ── Infrastructure ────────────────────────────────────────────────
 	
 	@property
 	def mongodb(self) -> MongoDBAdapter:
 		if self._mongodb is None:
-			self._mongodb=MongoDBAdapter(mongo_uri=self.settings.mongodb_uri, db_name=self.settings.mongodb_database, )
+			self._mongodb=MongoDBAdapter(
+				mongo_uri=self.settings.mongodb_uri,
+				db_name=self.settings.mongodb_database,
+				auto_create_indexes=self.settings.should_auto_create_mongodb_indexes,
+			)
 		return self._mongodb
 	
 	# ── Adapters ──────────────────────────────────────────────────────
@@ -78,6 +84,20 @@ class Container:
 			from adapters.email_adapter import EmailAdapter
 			self._email_adapter=EmailAdapter(self.settings)
 		return self._email_adapter
+
+	@property
+	def context_engine_adapter(self):
+		if self._context_engine_adapter is None:
+			from adapters.context_engine_adapter import ContextEngineAdapter
+			self._context_engine_adapter=ContextEngineAdapter(self.settings)
+		return self._context_engine_adapter
+
+	@property
+	def mcp_server_adapter(self):
+		if self._mcp_server_adapter is None:
+			from adapters.mcp_server_adapter import McpServerAdapter
+			self._mcp_server_adapter=McpServerAdapter(self.settings)
+		return self._mcp_server_adapter
 	
 	# ── Repositories ──────────────────────────────────────────────────
 	
@@ -176,7 +196,8 @@ class Container:
 		if self._auth_service is None:
 			from services.auth_service import AuthService
 			self._auth_service=AuthService(user_repo=self.user_repo, session_repo=self.session_repo,
-				otp_repo=self.otp_repo, email_adapter=self.email_adapter, settings=self.settings, )
+				otp_repo=self.otp_repo, email_adapter=self.email_adapter, settings=self.settings,
+				business_repo=self.business_repo, )
 		return self._auth_service
 	
 	@property
@@ -220,7 +241,8 @@ class Container:
 	def document_service(self):
 		if self._document_service is None:
 			from services.document_service import DocumentService
-			self._document_service=DocumentService(document_repo=self.document_repo, settings=self.settings, )
+			self._document_service=DocumentService(document_repo=self.document_repo, settings=self.settings,
+				context_engine_adapter=self.context_engine_adapter, )
 		return self._document_service
 	
 	@property
@@ -237,7 +259,8 @@ class Container:
 			self._custom_tool_service=CustomToolService(repo=self.custom_tool_repo,
 				draft_repo=self.custom_tool_draft_repo,
 				settings=self.settings,
-				mcp_server_url=self.settings.mcp_server_url, )
+				mcp_server_url=self.settings.mcp_server_url,
+				mcp_server_adapter=self.mcp_server_adapter, )
 		return self._custom_tool_service
 	
 	@property
@@ -245,7 +268,8 @@ class Container:
 		if self._knowledge_base_service is None:
 			from services.knowledge_base_service import KnowledgeBaseService
 			self._knowledge_base_service=KnowledgeBaseService(repo=self.knowledge_base_repo, settings=self.settings,
-				max_entries=getattr(self.settings, 'max_kb_entries_per_business', 50), )
+				max_entries=getattr(self.settings, 'max_kb_entries_per_business', 50),
+				context_engine_adapter=self.context_engine_adapter, )
 		return self._knowledge_base_service
 
 	@property
@@ -269,7 +293,7 @@ class Container:
 	def chat_session_service(self):
 		if self._chat_session_service is None:
 			from services.chat_session_service import ChatSessionService
-			self._chat_session_service=ChatSessionService(repo=self.chat_session_repo)
+			self._chat_session_service=ChatSessionService(repo=self.chat_session_repo, document_repo=self.document_repo)
 		return self._chat_session_service
 
 

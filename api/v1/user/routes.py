@@ -14,16 +14,23 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from api.dependencies import (get_registration_service, get_profile_service, get_tool_service, get_tool_request_service,
-							  get_document_service, get_project_service, get_custom_tool_service, )
+							  get_document_service, get_project_service, get_custom_tool_service,
+							  get_tool_catalog_service, )
 from api.v1.auth.dependencies import get_current_user, get_auth_container
+from api.v1.business_mode.config import mcp_tier_for_plan
+from api.v1.business_mode.dependencies import BusinessModeScope, get_business_mode_bundle
+from api.v1.business_mode.enums import ActionKey
+from api.v1.business_mode.guards import check_entitlement, record_entitled_usage
 from config.settings import get_settings
 from exceptions import BusinessNotFoundException, BusinessAlreadyExistsException
 from models.custom_tools import CreateCustomToolDraftRequest, UpdateCustomToolDraftRequest
 from models.requests import (RegisterBusinessRequest, UpdateBusinessRequest, ToolConfigRequest, CreateCustomToolRequest,
 							 UpdateCustomToolRequest, )
 from services.custom_tool_service import CustomToolService, CustomToolValidationFailed
+from services.domain_catalog_service import get_domain_catalog
 from services.profile_service import ProfileService
 from services.registration_service import RegistrationService
+from services.tool_catalog_service import ToolCatalogService
 from services.tool_request_service import (ToolRequestService, CreateToolRequestInput, ToolRequestListResponse)
 from services.tool_service import ToolService
 from shared_layer.exceptions import api_handler
@@ -38,36 +45,24 @@ def _ensure_custom_tool_authoring_enabled(operation: str, current_user: dict) ->
 	"""Reject beta custom-tool mutations unless the deployment explicitly enables them."""
 	if get_settings().is_custom_tool_authoring_enabled:
 		return
-	
+
 	logger.info("Custom tool mutation rejected because authoring is disabled", component="UserRoutes",
 				operation=operation, user_id=current_user.get("sub"), business_id=current_user.get("business_id"))
 	raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"code": "CUSTOM_TOOL_AUTHORING_DISABLED",
 																	   "message": "Custom tool authoring is paused for beta while the tool boundary is hardened."})
 
 
-def _tool_tier_from_plan(plan: Optional[str]) -> str:
-	"""Normalize Business.plan values into tool-tier labels."""
-	normalized=(plan or "").strip().lower()
-	if normalized in {"enterprise"}:
-		return "enterprise"
-	if normalized in {"professional", "pro"}:
-		return "pro"
-	return "free"
-
-
-def _is_tier_available(tool_tier: Optional[str], user_tier: str) -> bool:
-	"""Return whether a tool tier is available to the current business plan."""
-	tier_hierarchy={
-		"free": {"free"},
-		"pro": {"free", "pro"},
-		"enterprise": {"free", "pro", "enterprise"},
-	}
-	return (tool_tier or "free") in tier_hierarchy.get(user_tier, {"free"})
-
-
 # ═══════════════════════════════════════════════════════════════════════════════
 # BUSINESS REGISTRATION (for authenticated users)
 # ═══════════════════════════════════════════════════════════════════════════════
+
+@router.get("/domain-catalog", summary="Get domain catalog",
+			description="Return vertical/domain choices for business registration. Requires auth but no registered business.", )
+@api_handler()
+async def get_business_domain_catalog(current_user: dict = Depends(get_current_user)):
+	"""Return available domains/subdomains for business registration."""
+	return {"success": True, "data": get_domain_catalog()}
+
 
 @router.post("/register", status_code=status.HTTP_201_CREATED, summary="Register business",
 			 description="Register a new business for the authenticated user. Business is immediately active.", )
@@ -76,7 +71,7 @@ async def register_business(request: RegisterBusinessRequest, current_user: dict
 							service: RegistrationService = Depends(get_registration_service), ):
 	"""
 	Register a new business for the current user.
-	
+
 	SIMPLIFIED FLOW (Jan 2026):
 	- Business is set to ACTIVE immediately after registration
 	- No enrichment/crawling step - users get immediate access to tools
@@ -85,14 +80,14 @@ async def register_business(request: RegisterBusinessRequest, current_user: dict
 	logger.info("Registration request received", component="UserRoutes", operation="register_business",
 				user_id=current_user.get("sub"), has_business_id=bool(current_user.get("business_id")),
 				domain=request.domain, subdomain=request.subdomain)
-	
+
 	# Check if user already has a business
 	if current_user.get("business_id"):
 		logger.warning("User already has a business", component="UserRoutes", operation="register_business_rejected",
 					   user_id=current_user.get("sub"), existing_business_id=current_user.get("business_id"))
 		raise HTTPException(status_code=400,
 							detail={"code": "BUSINESS_EXISTS", "message": "You already have a registered business"})
-	
+
 	try:
 		response=await service.register(request)
 		
@@ -530,9 +525,16 @@ async def publish_custom_tool_draft(draft_id: str, current_user: dict = Depends(
 		raise HTTPException(status_code=404,
 							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	_ensure_custom_tool_authoring_enabled("publish_custom_tool_draft", current_user)
+	business_mode_scope=BusinessModeScope.from_user(current_user, business_id=business_id)
+	check_entitlement(action_key=ActionKey.PUBLISH_CUSTOM_TOOL.value, scope=business_mode_scope)
 	business=profile_service.get_profile(business_id)
 	vertical=getattr(business, 'domain', 'all') if business else 'all'
-	business_plan=getattr(business, 'plan', 'starter') if business else 'starter'
+	plan_code, _, _, _=get_business_mode_bundle().entitlement_service.resolve_effective_plan(
+		business_id,
+		user_id=business_mode_scope.user_id,
+		legacy_plan=getattr(business, 'plan', None) if business else None,
+	)
+	business_plan=plan_code.value
 	try:
 		result=service.publish_draft(draft_id, business_id, user_id, vertical, business_plan)
 	except CustomToolValidationFailed as e:
@@ -540,6 +542,15 @@ async def publish_custom_tool_draft(draft_id: str, current_user: dict = Depends(
 													 "message": str(e), "validation": e.validation.model_dump()})
 	except ValueError as e:
 		raise HTTPException(status_code=400, detail={"code": "INVALID_CUSTOM_TOOL_DRAFT", "message": str(e)})
+	get_business_mode_bundle().resource_counter_service.record_delta(
+		business_id=business_id,
+		resource="custom_tools",
+		delta=1,
+		source="custom_tool_draft_publish",
+		idempotency_key=f"custom_tool_draft_publish:{business_id}:{draft_id}",
+		metadata={"draft_id": draft_id, "tool_id": result.get("tool_id")},
+	)
+	record_entitled_usage(action_key=ActionKey.PUBLISH_CUSTOM_TOOL.value, scope=business_mode_scope)
 	return {"success": True, "message": "Tool published successfully!", "data": result}
 
 
@@ -580,11 +591,18 @@ async def create_custom_tool(request: CreateCustomToolRequest, current_user: dic
 							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
 	_ensure_custom_tool_authoring_enabled("create_custom_tool", current_user)
+	business_mode_scope=BusinessModeScope.from_user(current_user, business_id=business_id)
+	check_entitlement(action_key=ActionKey.PUBLISH_CUSTOM_TOOL.value, scope=business_mode_scope)
 	
 	# Get business domain for vertical scoping
 	business=profile_service.get_profile(business_id)
 	vertical=getattr(business, 'domain', 'all') if business else 'all'
-	business_plan=getattr(business, 'plan', 'starter') if business else 'starter'
+	plan_code, _, _, _=get_business_mode_bundle().entitlement_service.resolve_effective_plan(
+		business_id,
+		user_id=business_mode_scope.user_id,
+		legacy_plan=getattr(business, 'plan', None) if business else None,
+	)
+	business_plan=plan_code.value
 	
 	try:
 		result=service.create_tool(
@@ -599,6 +617,15 @@ async def create_custom_tool(request: CreateCustomToolRequest, current_user: dic
 													 "message": str(e), "validation": e.validation.model_dump()})
 	
 	logger.info("Custom tool created", user_id=user_id, business_id=business_id, tool_id=result.get("tool_id"))
+	get_business_mode_bundle().resource_counter_service.record_delta(
+		business_id=business_id,
+		resource="custom_tools",
+		delta=1,
+		source="custom_tool_create",
+		idempotency_key=f"custom_tool_create:{business_id}:{result.get('tool_id')}",
+		metadata={"tool_id": result.get("tool_id")},
+	)
+	record_entitled_usage(action_key=ActionKey.PUBLISH_CUSTOM_TOOL.value, scope=business_mode_scope)
 	
 	return {"success": True, "message": "Tool created successfully!", "data": result}
 
@@ -618,8 +645,15 @@ async def list_custom_tools(current_user: dict = Depends(get_current_user),
 	
 	tools=service.list_tools(business_id)
 	business=profile_service.get_profile(business_id)
-	business_plan=getattr(business, 'plan', 'starter') if business else 'starter'
-	limit=service.get_tool_limit(business_plan)
+	business_mode_scope=BusinessModeScope.from_user(current_user, business_id=business_id)
+	plan_code, _, _, _=get_business_mode_bundle().entitlement_service.resolve_effective_plan(
+		business_id,
+		user_id=business_mode_scope.user_id,
+		legacy_plan=getattr(business, 'plan', None) if business else None,
+	)
+	business_plan=plan_code.value
+	limit_value=get_business_mode_bundle().plan_service.get_limit(business_plan, "custom_tools")
+	limit=None if limit_value == -1 else int(limit_value or 0)
 	total=len(tools)
 	return {
 		"success": True,
@@ -628,7 +662,7 @@ async def list_custom_tools(current_user: dict = Depends(get_current_user),
 		"limit": limit,
 		"remaining": None if limit is None else max(limit - total, 0),
 		"authoring_enabled": get_settings().is_custom_tool_authoring_enabled,
-		"business_tier": _tool_tier_from_plan(business_plan),
+		"business_tier": mcp_tier_for_plan(business_plan),
 	}
 
 
@@ -709,6 +743,14 @@ async def delete_custom_tool(tool_id: str, current_user: dict = Depends(get_curr
 													 "message": "Custom tool not found or not owned by your business"})
 	
 	logger.info("Custom tool deleted", user_id=current_user.get("sub"), business_id=business_id, tool_id=tool_id)
+	get_business_mode_bundle().resource_counter_service.record_delta(
+		business_id=business_id,
+		resource="custom_tools",
+		delta=-1,
+		source="custom_tool_delete",
+		idempotency_key=f"custom_tool_delete:{business_id}:{tool_id}",
+		metadata={"tool_id": tool_id},
+	)
 	
 	return {"success": True, "message": "Tool deleted"}
 
@@ -749,7 +791,8 @@ async def toggle_custom_tool(tool_id: str, current_user: dict = Depends(get_curr
 			description="Get all available tools for your business based on domain and subscription tier.", )
 @api_handler()
 async def get_tool_catalog(category: Optional[str] = None, current_user: dict = Depends(get_current_user),
-						   profile_service: ProfileService = Depends(get_profile_service), ):
+						   profile_service: ProfileService = Depends(get_profile_service),
+						   tool_catalog_service: ToolCatalogService = Depends(get_tool_catalog_service), ):
 	"""
 	Get tool catalog for current business.
 	
@@ -759,8 +802,6 @@ async def get_tool_catalog(category: Optional[str] = None, current_user: dict = 
 	
 	Tools are loaded from MongoDB (Tools as Data pattern).
 	"""
-	from container import get_container
-	
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
@@ -773,68 +814,32 @@ async def get_tool_catalog(category: Optional[str] = None, current_user: dict = 
 		raise HTTPException(status_code=404, detail={"code": "BUSINESS_NOT_FOUND", "message": "Business not found"})
 	
 	# Get tier from business plan
-	business_tier=getattr(business, 'plan', 'starter')
-	tier_mapping={'starter': 'free', 'professional': 'pro', 'enterprise': 'enterprise'}
-	user_tier=tier_mapping.get(business_tier, 'free')
+	business_mode_scope=BusinessModeScope.from_user(current_user, business_id=business_id)
+	plan_code, _, _, _=get_business_mode_bundle().entitlement_service.resolve_effective_plan(
+		business_id,
+		user_id=business_mode_scope.user_id,
+		legacy_plan=getattr(business, 'plan', None),
+	)
+	user_tier=mcp_tier_for_plan(plan_code)
 	
 	# Get domain from business
 	business_domain=getattr(business, 'domain', 'all')
-	
-	# Query tools from mcp-server database (tools are owned by MCP Server)
-	container=get_container()
-	mcp_db=container.mongodb.client["mcp-server"]
-	tools_collection=mcp_db["tools"]
-	
-	# Build query - system tools (no business_id) + custom tools (owned by this business)
-	# Both branches enforce enabled: True so disabled custom tools don't leak into catalog
-	query={"enabled": True}
-	if category:
-		query["category"]=category
-	
-	query["$or"]=[  # System tools are global only when explicitly system-owned.
-		{"created_by": "system", "vertical": {"$in": [business_domain, "all"]}},
-		# Custom tools: owned by this business (enabled filter already in top-level)
-		{"business_id": business_id, "created_by": {"$ne": "system"}}, ]
-	
-	# Get tools
-	cursor=tools_collection.find(query).sort("display_order", 1)
-	
-	tools=[]
-	available_count=0
-	locked_count=0
-	
-	for doc in cursor:
-		is_custom=doc.get("created_by")!="system"
-		tool_tier=doc.get("tier", "free")
-		is_available=is_custom or _is_tier_available(tool_tier, user_tier)
-		tools.append({"tool_id": doc.get("_id", ""), "name": doc.get("name", ""), "slug": doc.get("slug", ""),
-					  "description": doc.get("description", ""), "short_description": doc.get("short_description", ""),
-					  "category": doc.get("category", ""), "tier": tool_tier,
-					  "icon": doc.get("icon", "tool"), "is_featured": doc.get("is_featured", False), "available": is_available,
-					  "enabled": doc.get("enabled", True), "tags": doc.get("tags", []),
-					  "source": "custom" if is_custom else "system",
-					  "contract_role": doc.get("contract_role", "producer"),
-					  "selection_visibility": doc.get("selection_visibility", "auto_selectable"),
-					  "side_effect": doc.get("side_effect"),
-					  "implementation_type": doc.get("implementation_type", doc.get("implementation", {}).get("type")),
-					  })
-		if is_available:
-			available_count+=1
-		else:
-			locked_count+=1
-	
-	return {"success": True, "tools": tools, "business_tier": user_tier, "business_domain": business_domain,
-			"total_available": available_count, "total_locked": locked_count}
+	data=tool_catalog_service.get_business_catalog(
+		business_id=business_id,
+		user_tier=user_tier,
+		business_domain=business_domain,
+		category=category,
+	)
+	return {"success": True, **data}
 
 
 @router.get("/me/tool-catalog/{tool_slug}", summary="Get tool details",
 			description="Get detailed information about a specific tool.", )
 @api_handler()
 async def get_tool_details(tool_slug: str, current_user: dict = Depends(get_current_user),
-						   profile_service: ProfileService = Depends(get_profile_service), ):
+						   profile_service: ProfileService = Depends(get_profile_service),
+						   tool_catalog_service: ToolCatalogService = Depends(get_tool_catalog_service), ):
 	"""Get detailed tool information including input/output schema."""
-	from container import get_container
-	
 	business_id=current_user.get("business_id")
 	
 	if not business_id:
@@ -843,43 +848,26 @@ async def get_tool_details(tool_slug: str, current_user: dict = Depends(get_curr
 	
 	# Get business tier
 	business=profile_service.get_profile(business_id)
-	business_tier=getattr(business, 'plan', 'starter') if business else 'starter'
-	tier_mapping={'starter': 'free', 'professional': 'pro', 'enterprise': 'enterprise'}
-	user_tier=tier_mapping.get(business_tier, 'free')
-	
-	# Query tool from mcp-server database
-	container=get_container()
-	mcp_db=container.mongodb.client["mcp-server"]
-	tool=mcp_db["tools"].find_one({"slug": tool_slug, "enabled": True,
-		"$or": [
-			{"created_by": "system", "vertical": {"$in": [getattr(business, 'domain', 'all') if business else 'all', "all"]}},
-			{"business_id": business_id, "created_by": {"$ne": "system"}},
-		], })
+	business_mode_scope=BusinessModeScope.from_user(current_user, business_id=business_id)
+	plan_code, _, _, _=get_business_mode_bundle().entitlement_service.resolve_effective_plan(
+		business_id,
+		user_id=business_mode_scope.user_id,
+		legacy_plan=getattr(business, 'plan', None) if business else None,
+	)
+	user_tier=mcp_tier_for_plan(plan_code)
+	business_domain=getattr(business, 'domain', 'all') if business else 'all'
+	tool=tool_catalog_service.get_business_tool(
+		tool_slug=tool_slug,
+		business_id=business_id,
+		user_tier=user_tier,
+		business_domain=business_domain,
+	)
 	
 	if not tool:
 		raise HTTPException(status_code=404,
 							detail={"code": "TOOL_NOT_FOUND", "message": f"Tool '{tool_slug}' not found"})
 	
-	return {"success": True,
-			"tool": {"tool_id": tool.get("_id", ""), "name": tool.get("name", ""), "slug": tool.get("slug", ""),
-					 "description": tool.get("description", ""), "short_description": tool.get("short_description", ""),
-					 "category": tool.get("category", ""), "tier": tool.get("tier", "free"),
-					 "icon": tool.get("icon", "tool"), "is_featured": tool.get("is_featured", False),
-					 "available": tool.get("created_by") != "system" or _is_tier_available(tool.get("tier", "free"), user_tier),
-					 "tags": tool.get("tags", []), "input_schema": tool.get("input_schema", {}),
-					 "output_schema": tool.get("output_schema", {}),
-					 "source": "custom" if tool.get("created_by")!="system" else "system",
-					 "use_document_context": tool.get("use_document_context", bool(tool.get("requires"))),
-					 "input_contract": tool.get("input_contract", {}), "requires": tool.get("requires", []),
-					 "provides": tool.get("provides", []), "output_artifacts": tool.get("output_artifacts", {}),
-					 "contract_role": tool.get("contract_role", "producer"),
-					 "selection_visibility": tool.get("selection_visibility", "auto_selectable"),
-					 "timeout_class": tool.get("timeout_class", "standard"),
-					 "side_effect": tool.get("side_effect", "read"),
-					 "implementation_type": tool.get("implementation_type", tool.get("implementation", {}).get("type", "native")),
-					 "analytics": {"total_executions": tool.get("analytics", {}).get("total_executions", 0),
-								   "success_rate": tool.get("analytics", {}).get("success_rate", 0),
-								   "avg_latency_ms": tool.get("analytics", {}).get("avg_latency_ms", 0), }}}
+	return {"success": True, "tool": tool}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -893,7 +881,7 @@ from services.document_processing_trigger import trigger_document_processing
 
 
 @router.post("/me/documents", status_code=status.HTTP_201_CREATED, summary="Upload document",
-			 description="Upload a document for RAG processing. Supported: PDF, DOC, DOCX, TXT (max 10MB).", )
+			 description="Upload a document for RAG processing. Supported: PDF, DOC, DOCX, TXT.", )
 @api_handler()
 async def upload_document(file: UploadFile = File(...), project_id: Optional[str] = Form(None),
 						  current_user: dict = Depends(get_current_user),
@@ -936,31 +924,59 @@ async def upload_document(file: UploadFile = File(...), project_id: Optional[str
 	# Read file content
 	content=await file.read()
 	
-	# Validate file size (10MB max)
-	max_size=10 * 1024 * 1024  # 10MB
+	# Validate file size using Business Service config.
+	max_size_mb=get_settings().max_file_size_mb
+	max_size=max_size_mb * 1024 * 1024
 	if len(content) > max_size:
 		raise HTTPException(status_code=400,
-							detail={"code": "FILE_TOO_LARGE", "message": "File size exceeds 10MB limit"})
+							detail={"code": "FILE_TOO_LARGE", "message": f"File size exceeds {max_size_mb}MB limit"})
+	business_mode_scope=BusinessModeScope.from_user(current_user, business_id=business_id)
+	check_entitlement(
+		action_key=ActionKey.UPLOAD_DOCUMENT.value,
+		scope=business_mode_scope,
+		metadata={"upload_size_bytes": len(content)},
+	)
 	
 	try:
 		result=service.upload_document(business_id=business_id, filename=filename, content=content,
 									   mime_type=file.content_type or "application/octet-stream", project_id=project_id)
-		
-		logger.info("Document uploaded", user_id=current_user.get("sub"), business_id=business_id,
-					document_id=result["document_id"], filename=filename)
-		
-		# Trigger document processing (local: direct call, prod: SQS)
+	except Exception as e:
+		logger.error("Document storage/metadata creation failed", user_id=current_user.get("sub"),
+					 business_id=business_id, filename=filename, error=str(e))
+		raise HTTPException(status_code=500, detail={"code": "UPLOAD_FAILED", "message": "Failed to upload document"})
+
+	logger.info("Document uploaded", user_id=current_user.get("sub"), business_id=business_id,
+				document_id=result["document_id"], filename=filename)
+
+	# Trigger document processing (local: direct call, prod: SQS)
+	try:
 		trigger_document_processing(
 			{"document_id": result["document_id"], "user_id": current_user.get("sub"), "business_id": business_id,
 			 "filename": filename, "mime_type": file.content_type or "application/octet-stream",
 			 "storage_key": f"documents/{business_id}/{result['document_id']}.{filename.rsplit('.', 1)[-1] if '.' in filename else 'bin'}",
 			 "file_size": len(content), "vertical": current_user.get("vertical", "all"), })
-		
-		return {"success": True, "message": "Document uploaded successfully. Processing started.", "data": result}
-	
 	except Exception as e:
-		logger.error("Document upload failed", user_id=current_user.get("sub"), business_id=business_id, error=str(e))
-		raise HTTPException(status_code=500, detail={"code": "UPLOAD_FAILED", "message": "Failed to upload document"})
+		logger.error("Document processing trigger failed", user_id=current_user.get("sub"), business_id=business_id,
+					 document_id=result["document_id"], filename=filename, error=str(e))
+		try:
+			service.delete_document(result["document_id"], business_id)
+		except Exception as cleanup_error:
+			logger.error("Document cleanup after trigger failure failed", user_id=current_user.get("sub"),
+						 business_id=business_id, document_id=result["document_id"], error=str(cleanup_error))
+		raise HTTPException(status_code=500, detail={"code": "PROCESSING_TRIGGER_FAILED",
+													 "message": "Document uploaded but processing could not be started"})
+
+	try:
+		record_entitled_usage(
+			action_key=ActionKey.UPLOAD_DOCUMENT.value,
+			scope=business_mode_scope,
+			metadata={"upload_size_bytes": len(content), "document_id": result["document_id"]},
+		)
+	except Exception as e:
+		logger.error("Document upload usage recording failed", user_id=current_user.get("sub"),
+					 business_id=business_id, document_id=result["document_id"], error=str(e))
+
+	return {"success": True, "message": "Document uploaded successfully. Processing started.", "data": result}
 
 
 @router.get("/me/documents", summary="List documents", description="List all documents for the current business.", )

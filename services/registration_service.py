@@ -6,34 +6,14 @@ Uses shared_layer for logging.
 """
 
 import re
-from typing import Tuple
 
 from models.business import Business, BusinessStatus, Location, Contact, ToolConfig
 from models.requests import RegisterBusinessRequest, RegisterBusinessResponse
 from repositories.business_repository import BusinessRepository
+from services.domain_catalog_service import map_category, normalize_subdomain
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("business-service")
-
-# Category to domain/subdomain mapping
-# Primary verticals: Legal (lawyers) and CA (chartered accountants)
-# These are the professionals who benefit most from RAG + customized tools
-CATEGORY_MAPPING={  # Legal Vertical (Primary)
-	"lawyer": ("legal", "general"), "advocate": ("legal", "litigation"), "law firm": ("legal", "general"),
-	"legal consultant": ("legal", "corporate"), "corporate lawyer": ("legal", "corporate"),
-	"litigation lawyer": ("legal", "litigation"), "criminal lawyer": ("legal", "litigation"),
-	"civil lawyer": ("legal", "litigation"), "property lawyer": ("legal", "corporate"),
-	"family lawyer": ("legal", "litigation"), "tax lawyer": ("legal", "tax_advisory"),
-	"ip lawyer": ("legal", "corporate"), "legal": ("legal", "general"),
-	
-	# CA Vertical (Primary)
-	"ca": ("ca", "general"), "chartered accountant": ("ca", "general"), "ca firm": ("ca", "general"),
-	"tax consultant": ("ca", "tax"), "auditor": ("ca", "audit"), "accountant": ("ca", "advisory"),
-	"gst consultant": ("ca", "tax"), "financial advisor": ("ca", "advisory"),
-	
-	# Consulting (Future)
-	"consultant": ("consulting", "general"), "management consultant": ("consulting", "management"),
-	"business consultant": ("consulting", "management"), }
 
 
 class RegistrationService:
@@ -80,17 +60,19 @@ class RegistrationService:
 			business_id=f"{base_id}_{counter:03d}"
 			counter+=1
 		
-		# Use domain/subdomain from request (sent by UI)
-		# Fall back to category mapping only if not provided
-		if hasattr(request, 'domain') and request.domain:
+		# Use domain/subdomain from request. Legacy category is accepted only
+		# as a fallback for older clients.
+		legacy_domain, legacy_subdomain=map_category(request.category)
+		if getattr(request, 'domain', None):
 			domain=request.domain
 		else:
-			domain, _=self._map_category(request.category)
+			domain=legacy_domain
 		
-		if hasattr(request, 'subdomain') and request.subdomain:
-			subdomain=request.subdomain
+		if getattr(request, 'subdomain', None):
+			subdomain=normalize_subdomain(domain, request.subdomain)
 		else:
-			_, subdomain=self._map_category(request.category)
+			subdomain=normalize_subdomain(domain, legacy_subdomain)
+		category=getattr(request, 'category', None) or subdomain
 		
 		# Create business entity
 		# Get website and google URLs from request
@@ -102,7 +84,7 @@ class RegistrationService:
 		owner_email=getattr(request, 'email', None) or getattr(request, 'owner_email', None)
 		
 		business=Business(business_id=business_id, business_name=request.business_name, domain=domain,
-						  subdomain=subdomain, category=request.category,
+						  subdomain=subdomain, category=category,
 						  location=Location(city=request.city, area=request.area, address=address),
 						  contact=Contact(phone=request.phone, website=website_url, email=owner_email, ),
 						  owner_name=request.owner_name, owner_phone=request.phone, owner_email=owner_email,
@@ -146,20 +128,8 @@ class RegistrationService:
 		text=text.strip("_")
 		
 		return text
+
+	def _map_category(self, category: str):
+		"""Legacy wrapper for tests/older callers. Domain catalog service owns mapping."""
+		return map_category(category)
 	
-	def _map_category(self, category: str) -> Tuple[str, str]:
-		"""
-		Map user-friendly category to domain/subdomain.
-		
-		Returns:
-			Tuple of (domain, subdomain)
-		"""
-		category_lower=category.lower().strip()
-		
-		if category_lower in CATEGORY_MAPPING:
-			return CATEGORY_MAPPING[category_lower]
-		
-		# Unknown categories must stay neutral. Vertical-specific behavior belongs
-		# in configured mappings/tool metadata, not in a hardcoded fallback.
-		logger.warning("Unknown category, defaulting to all/general", category=category, )
-		return ("all", "general")

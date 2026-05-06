@@ -1,0 +1,160 @@
+from types import SimpleNamespace
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from api.v1.user import routes as user_routes
+
+
+class FakeDocumentService:
+	def __init__(self, *, upload_error=None, cleanup_error=None):
+		self.upload_error = upload_error
+		self.cleanup_error = cleanup_error
+		self.upload_calls = []
+		self.delete_calls = []
+
+	def upload_document(self, **kwargs):
+		self.upload_calls.append(kwargs)
+		if self.upload_error:
+			raise self.upload_error
+		return {
+			"document_id": "doc_1",
+			"filename": kwargs["filename"],
+			"status": "uploaded",
+		}
+
+	def delete_document(self, document_id, business_id):
+		self.delete_calls.append((document_id, business_id))
+		if self.cleanup_error:
+			raise self.cleanup_error
+		return True
+
+
+class FakeProjectService:
+	def get_default_project_id(self, business_id):
+		return "project_general"
+
+	def create_default_project(self, business_id):
+		return {"project_id": "project_general"}
+
+
+def build_client(monkeypatch, document_service):
+	app = FastAPI()
+	app.include_router(user_routes.router)
+	app.dependency_overrides[user_routes.get_current_user] = lambda: {
+		"sub": "user_1",
+		"business_id": "biz_1",
+		"role": "owner",
+		"vertical": "all",
+	}
+	app.dependency_overrides[user_routes.get_document_service] = lambda: document_service
+	app.dependency_overrides[user_routes.get_project_service] = lambda: FakeProjectService()
+	monkeypatch.setattr(user_routes, "check_entitlement", lambda **_kwargs: None)
+	monkeypatch.setattr(user_routes, "get_settings", lambda: SimpleNamespace(max_file_size_mb=10))
+	return TestClient(app)
+
+
+def test_upload_trigger_failure_cleans_up_created_document(monkeypatch):
+	document_service = FakeDocumentService()
+	trigger_calls = []
+	usage_calls = []
+
+	def fail_trigger(payload):
+		trigger_calls.append(payload)
+		raise RuntimeError("sqs unavailable")
+
+	monkeypatch.setattr(user_routes, "trigger_document_processing", fail_trigger)
+	monkeypatch.setattr(user_routes, "record_entitled_usage", lambda **kwargs: usage_calls.append(kwargs))
+	client = build_client(monkeypatch, document_service)
+
+	response = client.post(
+		"/businesses/me/documents",
+		files={"file": ("contract.txt", b"contract text", "text/plain")},
+	)
+
+	assert response.status_code == 500
+	assert response.json()["detail"]["code"] == "PROCESSING_TRIGGER_FAILED"
+	assert trigger_calls[0]["document_id"] == "doc_1"
+	assert document_service.delete_calls == [("doc_1", "biz_1")]
+	assert usage_calls == []
+
+
+def test_upload_trigger_failure_still_returns_error_when_cleanup_fails(monkeypatch):
+	document_service = FakeDocumentService(cleanup_error=RuntimeError("cleanup failed"))
+
+	def fail_trigger(_payload):
+		raise RuntimeError("sqs unavailable")
+
+	monkeypatch.setattr(user_routes, "trigger_document_processing", fail_trigger)
+	monkeypatch.setattr(user_routes, "record_entitled_usage", lambda **_kwargs: None)
+	client = build_client(monkeypatch, document_service)
+
+	response = client.post(
+		"/businesses/me/documents",
+		files={"file": ("contract.txt", b"contract text", "text/plain")},
+	)
+
+	assert response.status_code == 500
+	assert response.json()["detail"]["code"] == "PROCESSING_TRIGGER_FAILED"
+	assert document_service.delete_calls == [("doc_1", "biz_1")]
+
+
+def test_upload_usage_recording_failure_does_not_fail_successful_upload(monkeypatch):
+	document_service = FakeDocumentService()
+	trigger_calls = []
+
+	monkeypatch.setattr(user_routes, "trigger_document_processing", lambda payload: trigger_calls.append(payload))
+	monkeypatch.setattr(
+		user_routes,
+		"record_entitled_usage",
+		lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("usage write failed")),
+	)
+	client = build_client(monkeypatch, document_service)
+
+	response = client.post(
+		"/businesses/me/documents",
+		files={"file": ("contract.txt", b"contract text", "text/plain")},
+	)
+
+	assert response.status_code == 201
+	assert response.json()["success"] is True
+	assert response.json()["data"]["document_id"] == "doc_1"
+	assert trigger_calls[0]["document_id"] == "doc_1"
+	assert document_service.delete_calls == []
+
+
+def test_upload_storage_failure_does_not_trigger_processing(monkeypatch):
+	document_service = FakeDocumentService(upload_error=RuntimeError("storage failed"))
+	trigger_calls = []
+
+	monkeypatch.setattr(user_routes, "trigger_document_processing", lambda payload: trigger_calls.append(payload))
+	monkeypatch.setattr(user_routes, "record_entitled_usage", lambda **_kwargs: None)
+	client = build_client(monkeypatch, document_service)
+
+	response = client.post(
+		"/businesses/me/documents",
+		files={"file": ("contract.txt", b"contract text", "text/plain")},
+	)
+
+	assert response.status_code == 500
+	assert response.json()["detail"]["code"] == "UPLOAD_FAILED"
+	assert trigger_calls == []
+	assert document_service.delete_calls == []
+
+
+def test_upload_size_limit_uses_settings(monkeypatch):
+	document_service = FakeDocumentService()
+	client = build_client(monkeypatch, document_service)
+	monkeypatch.setattr(user_routes, "get_settings", lambda: SimpleNamespace(max_file_size_mb=1))
+
+	response = client.post(
+		"/businesses/me/documents",
+		files={"file": ("large.txt", b"x" * (1024 * 1024 + 1), "text/plain")},
+	)
+
+	assert response.status_code == 400
+	assert response.json()["detail"] == {
+		"code": "FILE_TOO_LARGE",
+		"message": "File size exceeds 1MB limit",
+	}
+	assert document_service.upload_calls == []

@@ -1,8 +1,8 @@
 # India Legal Vertical Matter Readiness Implementation Plan
 
-Version: 2.3
-Last updated: 2026-05-05
-Status: Pre-beta build plan. Phase 0 and Phase 1 are locked; Pre-Phase 3 readiness inputs are built; Phase 2.5 Business Mode core is implemented; payments and full team RBAC remain deferred before paid beta.
+Version: 2.4
+Last updated: 2026-05-06
+Status: Pre-CE-Phase-2 / pre-Phase-3 execution plan. Phase 0, Phase 1, and Pre-Phase-3 readiness inputs are built; Phase 2.5 Business Mode and the local/test-mode Payment Architecture Gate foundation are implemented; browser gates for Legal Matter workflows have passed. Live eCourts credential certification, real Razorpay test-mode E2E, CE/MCP augmentation, copy/export, full team RBAC, target Atlas index/grant seeding, and beta operations remain before paid beta.
 Audience: OmInsights product, engineering, and beta execution
 Primary repo anchor: `om-insights-business-service`
 Cross-service scope: UI, Business Service, Context Engine, MCP Server, File Processing
@@ -43,11 +43,43 @@ Current build spine:
 | 3 | Document role tagging | Built | Lets readiness distinguish pleadings, uploaded orders, evidence, correspondence, and notes. |
 | 4 | Obligation proof-document linking | Built | Lets readiness say which court directions are unproven or verified. |
 | 5 | Post-hearing quick capture | Built | Captures the freshest lawyer memory before eCourts updates arrive. |
-| 6 | Deterministic readiness packet | Built, enrich through beta | Produces useful readiness without CE or LLM dependency; gets stronger as inputs land. |
-| 7 | Business Mode and RBAC-ready access | Core built; payments deferred | Makes usage, plans, actor scope, and future chamber collaboration safe before expensive AI expansion. |
-| 8 | CE extraction and hearing brief | Later Phase 3 augmentation | Makes the packet smarter but must not be the first source of truth. |
+| 6 | Deterministic readiness packet | Built, enrich before beta | Produces useful readiness without CE or LLM dependency; gets stronger as inputs land. |
+| 7 | Business Mode and RBAC-ready access | Built foundation; explicit team RBAC later | Makes usage, plans, actor scope, rate limits, and future chamber collaboration safe before expensive AI expansion. |
+| 8 | Payment Architecture Gate | Built in local/test-mode foundation; live provider E2E still required | Keeps paid activation webhook-owned and money-safe before live Razorpay keys or paid beta. |
+| 9 | Browser QA reliability gate | Passed controlled local gate | Proves the Legal Matter workflow is usable enough for CE augmentation without hiding broken matter/data paths. |
+| 10 | CE extraction and hearing brief | Next CE Phase 2 / Phase 3 augmentation | Makes the packet smarter but must not become the first source of truth. |
 
 Layer-later ideas that should not complicate the first beta story: morning brief dashboard, limitation-risk indicator, related-matter detection, client summaries, broad Ask AI, WhatsApp automation, and full daily-desk workflows.
+
+## 1.2 Current Sign-Off Snapshot
+
+As of 2026-05-06, treat the product as ready to move into CE Phase 2 augmentation, not ready for live paid beta.
+
+Built and browser-proven:
+
+- Controlled CNR preview, import, and confirm from the Legal Matter UI.
+- Duplicate CNR import UX with clear "already in your matters" behavior.
+- Manual provider refresh with changed court data, change signals, and duplicate-prevention on repeated refresh.
+- Cross-business direct URL isolation for tested legal matter routes.
+- Status transitions through the edit UI.
+- Network-loss recovery that keeps the user on the same matter route and shows retryable errors.
+- Concurrent edit behavior with last-write-wins and no partial corruption.
+- Long, special-character, and Devanagari matter content rendering as text without layout or script execution issues.
+
+Test-proven in the scoped backend suites:
+
+- `tests/business_mode tests/verticals/legal`: 146 passed.
+- All 5 plans enforce their published limits.
+- Best-valid-access-wins resolves correctly across grants and subscriptions.
+- Annual checkout, fake/test webhook activation, duplicate webhook, failed first charge, amount/currency mismatch, downgrade safety, renewal restoration, and payment/invoice isolation are covered in local/test-mode QA.
+
+Not yet live-certified:
+
+- Real eCourts provider credential E2E against current production-like provider behavior.
+- Real Razorpay test-mode checkout and signed webhook E2E with provider test keys.
+- Target Atlas index verification and seeded beta/founding grants.
+- Production alerts for webhook failures, duplicate spikes, amount mismatch, checkout creation failures, and subscription activation repair.
+- CE/MCP source-grounded legal readiness workflows and linked-document retrieval.
 
 ## 2. Source Anchors
 
@@ -55,6 +87,11 @@ Internal sources already reviewed:
 
 - `Om_docs/LEGAL_VERTICAL_MATTER_READINESS_STRATEGY.md`
 - `Om_docs/platform/features/BUSINESS_MODE_READINESS_PLAN.md`
+- `Om_docs/platform/features/PAYMENT_ARCHITECTURE_GATE_REQUIREMENTS.md`
+- `Om_docs/platform/features/PAYMENT_ARCHITECTURE_GATE_DESIGN.md`
+- `Om_docs/QA/QA_WORK_10_PAYMENT_GATE_E2E_2026-05-05.md`
+- `Om_docs/QA/QA_WORK_11_PLAN_ENFORCEMENT_MATRIX_2026-05-05.md`
+- `Om_docs/platform/qa/QA_WORK_15_BROWSER_CE_PHASE2_GATE_2026-05-06.md`
 - `Om_docs/platform/OMINSIGHTS_PLATFORM_ARCHITECTURE.md`
 - `.ai-playbooks/bs-playbook.md`
 - `.ai-playbooks/bs-vertical-depth-lld.md`
@@ -106,15 +143,20 @@ Platform:
 - Context Engine owns memory, prompt assembly, tool orchestration, KB application, and post-LLM persistence.
 - MCP Server owns tool definitions and tool execution, including native and template tools.
 - Business Service already proxies AI query paths and owns vertical data.
+- Business Mode owns plan catalog, subscription/access-grant resolution, usage ledger, plan-aware rate limits, resource counters, downgrade safety, and entitlement denial payloads.
+- Payment Architecture Gate owns annual checkout intents, fake/test-mode Razorpay adapter boundary, webhook-only activation, billing profile, payment/invoice records, and webhook idempotency inside the Business Mode bounded context.
+- Resource counters now support paid limits without core importing vertical internals; Legal calls the Business Mode counter contract after matter mutations.
 
 ### Not Product-Beta-Ready Yet
 
-Phase 0, Phase 1, Pre-Phase 3 readiness inputs, and Phase 2.5 Business Mode core are enough for the import-and-trust foundation plus entitlement guardrails. They are not yet the paid, scalable beta product. Before paid beta or CE-heavy Phase 3, we still need:
+Phase 0, Phase 1, Pre-Phase 3 readiness inputs, Phase 2.5 Business Mode, and the local/test-mode Payment Architecture Gate are enough for the import-and-trust foundation, entitlement guardrails, and CE Phase 2 augmentation. They are not yet the paid, scalable beta product. Before paid beta or live money, we still need:
 
-- Payment activation: Razorpay, webhook idempotency, GSTIN/invoice surface, seeded founding/beta grants, and target Atlas index verification.
-- Full collaboration UI and RBAC collections: business memberships, seat assignments, matter access policies, and one-active-AI-generation-per-seat enforcement.
+- Live provider certification: real eCourts credential E2E against current provider behavior, including changed-data refresh, duplicate prevention, stale-data warnings, and provider outage handling.
+- Live payment certification: real Razorpay test-mode order creation, checkout completion, signed webhook receipt, subscription activation, payment/invoice creation, and UI polling confirmation.
+- Payment operations: seeded founding/beta grants, target Atlas index verification, webhook/checkout alerting, GST invoice decision, annual renewal/grace job, and support repair workflow.
+- Full collaboration UI and RBAC collections: business memberships, seat assignments, matter access policies, invited-user workflows, and one-active-AI-generation-per-seat enforcement.
 - Copy/export for readiness output.
-- File Processing/document search paths scoped to linked matter documents.
+- CE/MCP source-grounded augmentation: linked-document retrieval scoped to matter documents, structured legal readiness packet output, cannot-determine behavior, and source maps for every substantive AI claim.
 - Per-lawyer beta capture instrumentation.
 - Explicit beta data deletion and retention behavior.
 - Performance budgets for import and readiness generation.
@@ -190,6 +232,8 @@ If the lawyer cannot reach a useful populated matter detail page in under 5 minu
 
 ### Must Include Before Product Beta
 
+Current status note: most import, matter, refresh, readiness-input, Business Mode, and local/test-mode payment foundations below are built. Items still marked as beta blockers are live-provider certification, live Razorpay test-mode E2E, copy/export, beta deletion/retention, production observability, and CE/MCP source-grounded augmentation.
+
 - CNR import preview and confirm.
 - Matter detail page with canonical fields.
 - Provider source inspection and stale-data warnings.
@@ -214,6 +258,14 @@ If the lawyer cannot reach a useful populated matter detail page in under 5 minu
   - plan-aware rate limits;
   - usage meters and clear upgrade prompts;
   - RBAC-ready actor, grant, and seat fields.
+- Payment Architecture Gate for live paid access:
+  - annual checkout intent and idempotency;
+  - verified webhook-only activation;
+  - duplicate webhook safety;
+  - amount/currency tamper rejection;
+  - failed checkout with no access mutation;
+  - billing profile, payment record, invoice record, and test/live mode tags;
+  - live Razorpay test-mode E2E before real money.
 
 ### Must Not Include Before Beta
 
@@ -602,18 +654,18 @@ If these ship without Business Mode, the platform cannot answer:
 - how many actions have been used this cycle;
 - whether a denial should be a hard stop, soft warning, or upgrade prompt.
 
-### MVP Build Now
+### Implemented Foundation
 
 Business Service:
 
-- Add server-owned `PlanConfig` and `PlanVersion` definitions.
-- Add `SubscriptionRecord` with states `free`, `active`, `past_due`, `cancelled`, and `expired`.
-- Add `AccessGrant` for temporary beta, founding, coupon, or trial access; do not overload Free as trial.
-- Add `EntitlementSnapshot` API for UI rendering.
-- Add `UsageEvent`, `UsageCounter`, and `InternalCostEvent` records.
-- Add `PlanService`, `EntitlementService`, `UsageService`, `BillingService`, `PaymentService`, and `RateLimitService` boundaries.
-- Add repositories for subscriptions, usage, payments, and webhook idempotency.
-- Add plan-aware guards for:
+- Server-owned `PlanConfig` and versioned code fallback exist, with MongoDB override support.
+- `SubscriptionRecord` exists with states `free`, `active`, `past_due`, `cancelled`, and `expired`.
+- `AccessGrant` exists for temporary beta, founding, coupon, trial, and support access; Free is not overloaded as trial.
+- `EntitlementSnapshot` API exists for UI rendering.
+- `UsageEvent`, `UsageSummary`, rate-limit windows, and resource counters exist for guard decisions.
+- `PlanService`, `EntitlementService`, `UsageService`, `PaymentService`, `RateLimitService`, and `BusinessModeResourceCounterService` boundaries exist inside the approved Business Mode feature-module bundle.
+- Repositories exist for subscriptions, usage, resource counters, billing profile, checkout intents, payment records, invoices, and webhook idempotency.
+- Plan-aware guards exist for:
   - `POST /v1/query`;
   - document upload / ingestion trigger;
   - legal matter create/import when it increases active matter count;
@@ -621,22 +673,25 @@ Business Service:
   - packet export / AI-generated output export;
   - custom tool publish/enable;
   - KB entry creation once enforced.
-- Add denial responses with blocked action, current plan, usage, and recommended plan.
-- Add per-minute operational rate limits separately from monthly/daily entitlements.
+- Denial responses include blocked action, current plan, usage, and recommended plan.
+- Per-minute operational rate limits are separate from monthly/daily entitlements.
+- Best-valid-access-wins is the resolver rule: highest valid access among active grants, usable subscription, and Free fallback wins; subscription remains the billing metadata source even when a higher grant wins effective access.
+- Payment activation is webhook-owned; frontend redirects or checkout close events never activate paid access.
 
 Admin Portal UI:
 
-- Add subscription/usage surface in settings.
-- Add contextual upgrade prompts on the legal matter and packet flows.
-- Show usage meters from Business Service, not local constants.
-- Keep Free first-value flow useful: one matter, source-grounded answer, and one packet taste.
+- Subscription/usage surface exists under the owner workspace Plan & Usage route.
+- Contextual upgrade prompts exist on legal matter and packet flows.
+- Usage meters render from Business Service snapshots, not local plan constants.
+- Free first-value flow stays useful: one active matter, limited AI actions, one packet taste, and readable own data.
 
 Payments:
 
-- Wire Razorpay only after entitlement guards and usage ledgers exist.
-- Capture GSTIN/legal name for usable India B2B invoices.
-- Treat annual Professional as first-class, not a fallback.
-- Preserve own-data access on downgrade or failed renewal.
+- Annual checkout intent, fake/test Razorpay adapter, signature-verified webhook route, payment records, invoice records, billing profile, and webhook idempotency are implemented in local/test mode.
+- Live Razorpay test-mode E2E with provider test keys remains required before enabling live credentials.
+- GSTIN/legal-name/state capture exists at the data-contract level; final invoice/PDF decision remains a paid-beta operations item.
+- Annual Professional remains the first-class paid path; monthly recurring subscriptions are intentionally later.
+- Own-data access remains readable on downgrade, cancellation, expiry, or failed renewal.
 
 ### Future-Ready Access Model
 
@@ -707,47 +762,49 @@ Seat and concurrency policy:
 
 ### Phase 2.5 Build Sequence
 
-Phase 2.5A: Plan and access foundation.
+Phase 2.5A: Plan and access foundation — implemented.
 
 - Plan catalog.
 - Subscription/access-grant models.
-- Membership and seat model.
+- RBAC-ready actor, grant, and seat fields.
 - Entitlement snapshot API.
 - Action-key registry.
-- Test plan resolution and implicit owner membership.
+- Test plan resolution and implicit owner scope.
 
-Phase 2.5B: Usage, limits, and enforcement.
+Phase 2.5B: Usage, limits, and enforcement — implemented for MVP.
 
 - Usage ledger.
-- Internal cost events.
-- Redis/Valkey fast counters.
+- Config-driven internal cost units.
+- MongoDB-backed rate limits and resource counters for MVP; Redis/Valkey remains the scale target if write pressure or latency requires it.
 - Query/upload/matter/packet/export/custom-tool guards.
-- One-active-AI-generation-per-seat policy.
+- One-active-AI-generation-per-seat policy is reserved but not enforced until explicit seat assignments land.
 - Denial response contract.
 
-Phase 2.5C: UI business mode.
+Phase 2.5C: UI business mode — implemented for MVP.
 
 - Settings subscription surface.
 - Usage meters.
 - Legal matter and packet upgrade prompts.
-- Downgrade matter selection UX.
-- Concurrent AI-session prompt.
+- Downgrade matter selection UX remains future; backend currently uses deterministic non-destructive selection and keeps data readable.
+- Concurrent AI-session prompt remains future with seat enforcement.
 
-Phase 2.5D: Payments and invoices.
+Phase 2.5D: Payments and invoices — local/test-mode foundation implemented; live provider E2E pending.
 
-- Razorpay checkout.
-- Signature-verified webhook.
-- Idempotent payment records.
-- Annual upgrade credit and renewal grace.
-- GSTIN capture and invoice/receipt surface.
+- Annual checkout intent and checkout idempotency.
+- Signature-verified webhook route outside JWT-authenticated user routes.
+- Idempotent payment records, invoice records, and webhook ledger.
+- Failed first checkout produces no subscription state change.
+- Amount/currency mismatch rejects activation.
+- GSTIN capture and billing profile.
+- Live Razorpay test-mode checkout and signed webhook remain before real money.
+- Annual upgrade credit, renewal reminders, and expiry/grace jobs remain product-operations work.
 
-Phase 2.5E: Launch validation.
+Phase 2.5E: Launch validation — started through QA; production launch gates remain.
 
-- Cost dashboard.
-- Entitlement denial analytics.
-- Free-to-paid and Starter-to-Professional funnel events.
-- Founding offer cohort tracking.
-- 90-day pricing review gate.
+- Plan enforcement matrix: all 5 plans tested.
+- Payment runtime QA: local/test-mode money-path safety tested.
+- Browser navigation/responsive/matter gates: major flows tested and fixed.
+- Cost dashboard, entitlement analytics, funnel events, founding cohort tracking, and 90-day pricing review remain before scaled paid beta.
 
 ### Exit Criteria
 
@@ -1201,17 +1258,17 @@ FP:
 
 Business Service:
 
-- Add plan catalog, subscription/access grant models, entitlement snapshots, usage ledger, and internal cost events.
-- Add membership and seat-assignment foundations with implicit owner membership for existing businesses.
-- Add action-key guards for query, upload, legal matter count, packet generation, export, KB creation, and custom tools.
-- Add plan-aware rate limits and one-active-AI-generation-per-seat policy.
-- Add Razorpay/GST only after entitlement denial and usage tracking work.
+- Keep plan catalog, subscription/access grant models, entitlement snapshots, usage ledger, resource counters, and local/test-mode payment records stable.
+- Keep implicit owner scope compatible with current single-owner businesses while explicit membership and seat-assignment collections remain future work.
+- Keep action-key guards wired for query, upload, legal matter count, packet generation, export, KB creation, and custom tools.
+- Keep plan-aware rate limits active; add one-active-AI-generation-per-seat only when seat assignment exists.
+- Finish live Razorpay test-mode E2E, target Atlas index verification, beta/founding grants, and payment alerts before live money.
 
 UI:
 
-- Add subscription and usage surfaces.
-- Add legal matter/packet upgrade prompts.
-- Add downgrade active-matter selection and concurrent-session messaging.
+- Keep subscription and usage surfaces under Plan & Usage.
+- Keep legal matter/packet upgrade prompts contextual and vertical-agnostic in shared components.
+- Add downgrade active-matter selection and concurrent-session messaging when explicit memberships/seats land.
 
 CE/MCP/FP:
 
@@ -1483,8 +1540,8 @@ Business Service:
 
 ```bash
 cd /Users/yaswanthmuppala/Om_Projects/om-insights-business-service
-python -m compileall api/verticals/legal
-python -m pytest tests/verticals/legal -q
+python3 -m compileall api/verticals/legal api/v1/business_mode
+python3 -m pytest tests/business_mode tests/verticals/legal -q
 ```
 
 Admin Portal UI, required after UI changes:
@@ -1519,7 +1576,7 @@ Run only the commands relevant to the service changed, except the UI production 
 
 ## 21. Implementation Status Tracker
 
-Last updated: 2026-05-05
+Last updated: 2026-05-06
 
 ### Phase 0: Provider Proof — COMPLETE
 
@@ -1574,9 +1631,13 @@ Foundation trust surface (done):
 - [x] Optional obligation candidates from post-hearing notes
 - [x] Enrich deterministic readiness packet with the above inputs
 
-### Phase 2.5: Business Mode + RBAC-Ready Access — CORE IMPLEMENTED, PAYMENTS DEFERRED
+### Phase 2.5: Business Mode + RBAC-Ready Access — MVP IMPLEMENTED, LIVE MONEY GATED
 
-Reference signoff: `Om_docs/QA/QA_WORK_10_BUSINESS_MODE_REVIEW_2026-05-05.md`.
+Reference signoffs:
+
+- `Om_docs/QA/QA_WORK_10_BUSINESS_MODE_REVIEW_2026-05-05.md`
+- `Om_docs/QA/QA_WORK_10_PAYMENT_GATE_E2E_2026-05-05.md`
+- `Om_docs/QA/QA_WORK_11_PLAN_ENFORCEMENT_MATRIX_2026-05-05.md`
 
 Completed core:
 
@@ -1597,6 +1658,14 @@ Completed core:
 - [x] Dashboard/settings plan summary links into Plan & Usage
 - [x] Legal matter and packet upgrade prompts
 - [x] Non-destructive downgrade backend semantics (`inactive_over_limit`, readable data)
+- [x] Best-valid-access-wins across active grants, usable subscription, and Free fallback
+- [x] Payment Architecture Gate annual checkout intent and idempotency
+- [x] Signature-verified webhook route mounted outside JWT-authenticated user routes
+- [x] Payment, invoice, checkout-intent, billing-profile, and webhook-event records
+- [x] Local/test-mode fake Razorpay activation path
+- [x] Payment runtime safety: duplicate webhook no-op, failed first checkout no state mutation, amount/currency mismatch rejection, unknown order no subscription mutation
+- [x] Plan enforcement matrix across Free, Starter, Professional, Chambers, and Enterprise
+- [x] Resource counter idempotency and downgrade restoration primitives
 
 Deferred intentionally:
 
@@ -1604,12 +1673,15 @@ Deferred intentionally:
 - [ ] Seat assignment model and one-active-AI-generation-per-seat enforcement
 - [ ] Matter access policy collection for restricted matters
 - [ ] User-selected downgrade active-matter choice UX
-- [ ] Razorpay checkout and signature-verified webhook
-- [ ] GSTIN capture and invoice/receipt surface
-- [ ] Dedicated PaymentRecord/InternalCostEvent collections
+- [ ] Real Razorpay test-mode E2E with provider test keys before live credentials
+- [ ] GST invoice/PDF decision and production invoice surface
+- [ ] Annual renewal reminder/grace job and subscription repair runbook
+- [ ] Target Atlas index verification and seeded beta/founding grants
+- [ ] Payment webhook/checkout production alerts
+- [ ] Dedicated InternalCostEvent collection or analytics sink if plan-cost calibration needs event-level cost history
 - [ ] 90-day pricing review dashboard and funnel analytics
 
-### Phase 2: Obligation Ledger Deep + CE Extraction — DEFER UNTIL AFTER PHASE 2.5
+### Phase 2: Obligation Ledger Deep + CE Extraction — NEXT CE PHASE 2 SLICE
 
 - [ ] CE structured obligation extraction workflow (legal_order_obligation_extraction)
 - [ ] MCP read-only matter/document tools
@@ -1618,12 +1690,13 @@ Deferred intentionally:
 - [ ] Acceptance rate tracking per lawyer/source
 - [ ] cannot_determine review state in UI
 
-### Phase 3: Prepare for Next Hearing — INITIAL DETERMINISTIC VERSION EXISTS
+### Phase 3: Prepare for Next Hearing — DETERMINISTIC VERSION EXISTS, CE AUGMENTATION NEXT
 
 - [x] Readiness packet generation endpoint
 - [x] Readiness packet persistence (vertical_legal_readiness_packets)
 - [x] Deterministic BS readiness service with CE/MCP not invoked
 - [x] Readiness UI panel on matter detail
+- [x] Browser gate passed for matter import, duplicate import, refresh duplicate prevention, status transitions, network-loss recovery, cross-business direct URL isolation, and long/special-character rendering
 - [ ] CE legal_matter_readiness_packet workflow
 - [ ] Progressive loading UI (deterministic sections first, AI sections after)
 - [ ] Source map per packet section
@@ -1637,9 +1710,13 @@ Deferred intentionally:
 - [ ] Source category display (court data vs document vs authority)
 - [ ] Indian Kanoon authority search integration in CE/MCP
 
-### Phase 5: Beta Hardening — NOT STARTED
+### Phase 5: Beta Hardening — PARTIALLY STARTED THROUGH QA
 
-- [ ] Cross-business isolation verification
+- [x] Browser direct-URL cross-business matter isolation checked for the Legal Matter route
+- [x] Network-loss error-state behavior checked for Legal Matter detail
+- [x] Duplicate CNR import UX checked and fixed
+- [x] Concurrent edit behavior checked; current accepted behavior is last-write-wins
+- [ ] Broader cross-business matter, document, packet, source snapshot, payment, invoice, and session isolation test pass
 - [ ] Beta capture events
 - [ ] Beta deletion flow
 - [ ] Provider cost tracking
@@ -1659,16 +1736,16 @@ Deferred intentionally:
 
 Build in this order:
 
-1. Keep Phase 0 and Phase 1 locked; do not expand import scope before beta feedback.
-2. Build manual Check for updates with diff-based change signals.
-3. Add document role tagging on matter-document links.
-4. Add obligation proof-document linking.
-5. Add post-hearing quick capture.
-6. Enrich the deterministic readiness packet from those inputs.
-7. Build on the implemented Phase 2.5 Business Mode core before CE-heavy Phase 3: finish payment activation, seed beta/founding grants, verify target indexes, and keep full membership/seat/matter-access RBAC as the next collaboration layer.
-8. Add CE-powered obligation extraction and hearing-brief sections only after the deterministic packet is useful and entitlement-guarded.
-9. Add matter-scoped Ask AI and Indian Kanoon authority augmentation later.
-10. Add beta instrumentation, deletion flow, provider cost tracking, and trust/privacy notice before real product beta.
+1. Keep Phase 0, Phase 1, and Pre-Phase-3 readiness inputs locked; do not expand import scope before beta feedback.
+2. Proceed to CE Phase 2 with linked-document-scoped retrieval, structured obligation extraction, and source-linked cannot-determine behavior.
+3. Add CE-powered hearing-brief sections only after deterministic packet sections render first and entitlement checks run before CE cost.
+4. Add packet copy/export and gate AI-generated export separately from own-data access.
+5. Run real eCourts credential certification in parallel, but treat it as external-provider readiness, not a blocker for controlled CE Phase 2.
+6. Finish live Razorpay test-mode E2E, seed beta/founding grants, verify target Atlas indexes, and add payment/webhook alerts before live paid access.
+7. Keep explicit team RBAC, memberships, seat assignment, and matter-access policies as the next collaboration layer; do not block CE Phase 2 on the full team UI.
+8. Add matter-scoped Ask AI and Indian Kanoon authority augmentation only after the readiness packet is source-grounded and useful.
+9. Add beta instrumentation, deletion flow, provider cost tracking, and trust/privacy notice before real product beta.
+10. Use pilot evidence, not demo excitement, to decide whether to broaden beyond pre-hearing matter readiness.
 
 The product should not go to lawyers as "AI for legal documents." It should go to lawyers as:
 

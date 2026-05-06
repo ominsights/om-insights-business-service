@@ -6,8 +6,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app import app
-from src.api._error_sanitizer import DEFAULT_SAFE_MESSAGE, sanitize_error_message
-from src.api._shared import error_response
+from api.error_sanitizer import DEFAULT_SAFE_MESSAGE, build_error_body, sanitize_error_message
 
 
 def test_sanitize_error_message_blocks_internal_details():
@@ -23,14 +22,12 @@ def test_sanitize_error_message_preserves_safe_validation_copy():
 	assert sanitize_error_message("Email is required") == "Email is required"
 
 
-def test_grouped_lambda_error_response_is_sanitized_and_enveloped():
-	response = error_response(
-		500,
+def test_error_body_is_sanitized_and_enveloped():
+	body = build_error_body(
 		"INTERNAL_ERROR",
 		"botocore failed for arn:aws:lambda:ap-south-1:123456789012:function:secret-handler",
-		"req-123",
+		trace_id="req-123",
 	)
-	body = json.loads(response["body"])
 
 	assert body["success"] is False
 	assert body["data"] is None

@@ -10,7 +10,6 @@ from .models import AccessGrant, SubscriptionRecord
 from .plan_service import PlanService
 from .repositories import AccessGrantRepository, SubscriptionRepository, UsageRepository
 
-
 VALID_TRANSITIONS = {
     SubscriptionStatus.FREE: {SubscriptionStatus.ACTIVE},
     SubscriptionStatus.ACTIVE: {SubscriptionStatus.PAST_DUE, SubscriptionStatus.CANCELLED, SubscriptionStatus.EXPIRED},
@@ -79,8 +78,15 @@ class SubscriptionService:
         new_status: str | SubscriptionStatus,
         updated_by: str | None = None,
         plan_code: str | PlanCode | None = None,
+        period_start: datetime | None = None,
         period_end: datetime | None = None,
         grace_ends_at: datetime | None = None,
+        provider: str | None = None,
+        provider_subscription_id: str | None = None,
+        provider_order_id: str | None = None,
+        provider_payment_id: str | None = None,
+        billing_cycle: str | None = None,
+        is_test: bool | None = None,
     ) -> SubscriptionRecord:
         target = new_status if isinstance(new_status, SubscriptionStatus) else SubscriptionStatus(str(new_status))
         current = self.get_subscription(business_id)
@@ -90,10 +96,24 @@ class SubscriptionService:
         fields: dict[str, Any] = {"status": target.value, "created_by": current.created_by or updated_by}
         if plan_code is not None:
             fields["plan_code"] = self._plan_service.normalize_plan_code(plan_code).value
+        if period_start is not None:
+            fields["period_start"] = period_start
         if period_end is not None:
             fields["period_end"] = period_end
         if grace_ends_at is not None:
             fields["grace_ends_at"] = grace_ends_at
+        if provider is not None:
+            fields["provider"] = provider
+        if provider_subscription_id is not None:
+            fields["provider_subscription_id"] = provider_subscription_id
+        if provider_order_id is not None:
+            fields["provider_order_id"] = provider_order_id
+        if provider_payment_id is not None:
+            fields["provider_payment_id"] = provider_payment_id
+        if billing_cycle is not None:
+            fields["billing_cycle"] = billing_cycle
+        if is_test is not None:
+            fields["is_test"] = is_test
         doc = self._subscription_repo.upsert(business_id, fields)
         payload = dict(doc)
         payload.pop("_id", None)
@@ -103,10 +123,26 @@ class SubscriptionService:
         plan = self._plan_service.get_plan(target_plan)
         matter_limit = int(plan.limits.get("active_matters", 0))
         kb_limit = int(plan.limits.get("kb_entries", 0))
-        matters_marked = 0 if matter_limit == -1 else self._usage_repo.mark_over_limit_matters(business_id, matter_limit)
+        matters_marked = (
+            0
+            if matter_limit == -1
+            else self._usage_repo.mark_over_limit_matters(business_id, matter_limit)
+        )
         kb_deactivated = 0 if kb_limit == -1 else self._usage_repo.deactivate_over_limit_kb_entries(
             business_id,
             kb_limit,
         )
         return {"matters_marked_inactive": matters_marked, "kb_entries_deactivated": kb_deactivated}
 
+    def handle_paid_activation(self, business_id: str, target_plan: str | PlanCode) -> dict[str, int]:
+        """Restore system-inactivated resources that now fit under a paid plan.
+
+        Only resources marked inactive by downgrade are restored. User archived
+        or deleted resources are intentionally untouched.
+        """
+        plan = self._plan_service.get_plan(target_plan)
+        matter_limit = int(plan.limits.get("active_matters", 0))
+        kb_limit = int(plan.limits.get("kb_entries", 0))
+        matters_restored = self._usage_repo.restore_over_limit_matters(business_id, matter_limit)
+        kb_restored = self._usage_repo.restore_over_limit_kb_entries(business_id, kb_limit)
+        return {"matters_restored": matters_restored, "kb_entries_restored": kb_restored}

@@ -1,8 +1,8 @@
 # India Legal Vertical Matter Readiness Implementation Plan
 
-Version: 2.2
+Version: 2.3
 Last updated: 2026-05-05
-Status: Pre-beta build plan. Phase 0 and Phase 1 are locked; Pre-Phase 3 readiness inputs are built; Phase 2.5 Business Mode must be added before CE-heavy Phase 3 expansion.
+Status: Pre-beta build plan. Phase 0 and Phase 1 are locked; Pre-Phase 3 readiness inputs are built; Phase 2.5 Business Mode core is implemented; payments and full team RBAC remain deferred before paid beta.
 Audience: OmInsights product, engineering, and beta execution
 Primary repo anchor: `om-insights-business-service`
 Cross-service scope: UI, Business Service, Context Engine, MCP Server, File Processing
@@ -26,7 +26,7 @@ For product and agent planning, do not describe the next work as scattered featu
 ```text
 Paste CNR -> inspect source -> save matter -> check updates ->
 link key documents -> review obligations -> capture hearing notes ->
-prepare for next hearing -> enforce Business Mode before CE-heavy augmentation.
+prepare for next hearing -> use Business Mode guardrails before CE-heavy augmentation.
 ```
 
 Lawyer-facing positioning:
@@ -44,7 +44,7 @@ Current build spine:
 | 4 | Obligation proof-document linking | Built | Lets readiness say which court directions are unproven or verified. |
 | 5 | Post-hearing quick capture | Built | Captures the freshest lawyer memory before eCourts updates arrive. |
 | 6 | Deterministic readiness packet | Built, enrich through beta | Produces useful readiness without CE or LLM dependency; gets stronger as inputs land. |
-| 7 | Business Mode and RBAC-ready access | Next Phase 2.5 | Makes usage, plans, seats, payments, and future chamber collaboration safe before expensive AI expansion. |
+| 7 | Business Mode and RBAC-ready access | Core built; payments deferred | Makes usage, plans, actor scope, and future chamber collaboration safe before expensive AI expansion. |
 | 8 | CE extraction and hearing brief | Later Phase 3 augmentation | Makes the packet smarter but must not be the first source of truth. |
 
 Layer-later ideas that should not complicate the first beta story: morning brief dashboard, limitation-risk indicator, related-matter detection, client summaries, broad Ask AI, WhatsApp automation, and full daily-desk workflows.
@@ -109,10 +109,10 @@ Platform:
 
 ### Not Product-Beta-Ready Yet
 
-Phase 0, Phase 1, and Pre-Phase 3 readiness inputs are enough for the import-and-trust foundation. They are not yet the paid, scalable beta product. Before paid beta or CE-heavy Phase 3, we still need:
+Phase 0, Phase 1, Pre-Phase 3 readiness inputs, and Phase 2.5 Business Mode core are enough for the import-and-trust foundation plus entitlement guardrails. They are not yet the paid, scalable beta product. Before paid beta or CE-heavy Phase 3, we still need:
 
-- Business Mode foundation: plan catalog, subscription/access state, entitlement snapshots, usage ledger, rate limits, and contextual upgrade prompts.
-- RBAC-ready collaboration foundation: business membership, seat assignment, and matter access hooks that keep the MVP single-owner friendly but do not bake in "one user per business forever."
+- Payment activation: Razorpay, webhook idempotency, GSTIN/invoice surface, seeded founding/beta grants, and target Atlas index verification.
+- Full collaboration UI and RBAC collections: business memberships, seat assignments, matter access policies, and one-active-AI-generation-per-seat enforcement.
 - Copy/export for readiness output.
 - File Processing/document search paths scoped to linked matter documents.
 - Per-lawyer beta capture instrumentation.
@@ -206,14 +206,14 @@ If the lawyer cannot reach a useful populated matter detail page in under 5 minu
 - Copy/export readiness packet.
 - Per-lawyer beta capture.
 - Delete beta matter data on request.
-- Business Mode MVP if beta has any public paid, metered, or heavy AI usage:
+- Business Mode MVP core for any public paid, metered, or heavy AI usage:
   - plan catalog;
   - entitlement snapshot;
   - usage ledger;
   - packet/query/upload/export guards;
   - plan-aware rate limits;
   - usage meters and clear upgrade prompts;
-  - RBAC-ready membership and seat data model.
+  - RBAC-ready actor, grant, and seat fields.
 
 ### Must Not Include Before Beta
 
@@ -1574,26 +1574,40 @@ Foundation trust surface (done):
 - [x] Optional obligation candidates from post-hearing notes
 - [x] Enrich deterministic readiness packet with the above inputs
 
-### Phase 2.5: Business Mode + RBAC-Ready Access — NOT STARTED
+### Phase 2.5: Business Mode + RBAC-Ready Access — CORE IMPLEMENTED, PAYMENTS DEFERRED
 
-- [ ] Plan catalog and PlanVersion definitions
-- [ ] SubscriptionRecord with free/active/past_due/cancelled/expired states
-- [ ] AccessGrant for beta/founding/trial overrides
-- [ ] EntitlementSnapshot API
-- [ ] UsageEvent, UsageCounter, and InternalCostEvent ledger
-- [ ] EntitlementService and action-key registry
-- [ ] Query/upload/matter/packet/export/custom-tool guards
-- [ ] KB entry limit guard and downgrade read-only semantics
-- [ ] Plan-aware rate limits
-- [ ] Business membership model with implicit owner membership
-- [ ] Seat assignment model and one-active-AI-generation-per-seat policy
-- [ ] Reserved matter access policy model for future restricted matters
-- [ ] UI subscription settings and usage meters
-- [ ] Legal matter and packet upgrade prompts
-- [ ] Downgrade active-matter selection UX
+Reference signoff: `Om_docs/QA/QA_WORK_10_BUSINESS_MODE_REVIEW_2026-05-05.md`.
+
+Completed core:
+
+- [x] Server-owned plan catalog with MongoDB override and code fallback
+- [x] SubscriptionRecord with free/active/past_due/cancelled/expired states
+- [x] AccessGrant for beta/founding/trial/coupon/support overrides
+- [x] EntitlementSnapshot API (`GET /v1/businesses/me/subscription`)
+- [x] UsageEvent and UsageSummary ledger with config-driven cost units
+- [x] EntitlementService and action-key registry
+- [x] Query, upload/storage, legal matter, hearing packet, custom-tool, and KB guards
+- [x] AI export action key and limit ready for the Phase 3 export route
+- [x] KB entry limit guard and downgrade read-only semantics
+- [x] Plan-aware rate limits with MongoDB-backed sliding windows
+- [x] RBAC-ready actor fields: `user_id`, `user_role`, `granted_to_user_id`, and `team_seats`
+- [x] Implicit owner scope through `BusinessModeScope.from_user`
+- [x] UI subscription settings and usage meters
+- [x] Public plan catalog rendering from Business Service
+- [x] Dashboard/settings plan summary links into Plan & Usage
+- [x] Legal matter and packet upgrade prompts
+- [x] Non-destructive downgrade backend semantics (`inactive_over_limit`, readable data)
+
+Deferred intentionally:
+
+- [ ] Full `business_memberships` collection and explicit owner membership rows
+- [ ] Seat assignment model and one-active-AI-generation-per-seat enforcement
+- [ ] Matter access policy collection for restricted matters
+- [ ] User-selected downgrade active-matter choice UX
 - [ ] Razorpay checkout and signature-verified webhook
 - [ ] GSTIN capture and invoice/receipt surface
-- [ ] 90-day pricing review dashboard
+- [ ] Dedicated PaymentRecord/InternalCostEvent collections
+- [ ] 90-day pricing review dashboard and funnel analytics
 
 ### Phase 2: Obligation Ledger Deep + CE Extraction — DEFER UNTIL AFTER PHASE 2.5
 
@@ -1651,7 +1665,7 @@ Build in this order:
 4. Add obligation proof-document linking.
 5. Add post-hearing quick capture.
 6. Enrich the deterministic readiness packet from those inputs.
-7. Add Phase 2.5 Business Mode before CE-heavy Phase 3: plan catalog, entitlement enforcement, usage ledger, seats, RBAC-ready membership, usage UI, and payment activation.
+7. Build on the implemented Phase 2.5 Business Mode core before CE-heavy Phase 3: finish payment activation, seed beta/founding grants, verify target indexes, and keep full membership/seat/matter-access RBAC as the next collaboration layer.
 8. Add CE-powered obligation extraction and hearing-brief sections only after the deterministic packet is useful and entitlement-guarded.
 9. Add matter-scoped Ask AI and Indian Kanoon authority augmentation later.
 10. Add beta instrumentation, deletion flow, provider cost tracking, and trust/privacy notice before real product beta.

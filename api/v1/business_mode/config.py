@@ -21,6 +21,51 @@ COST_UNIT_WEIGHTS: dict[str, int] = {
     "ocr_upload": 2,
 }
 
+USAGE_LABELS: dict[str, str] = {
+    "active_matters": "Active matters",
+    "ai_actions": "AI actions",
+    "hearing_packets": "Hearing packets",
+    "ai_exports": "AI exports",
+    "storage_bytes": "Storage",
+    "linked_documents": "Documents",
+    "kb_entries": "Knowledge entries",
+    "custom_tools": "Custom tools",
+}
+
+USAGE_UPGRADE_LABELS: dict[str, str] = {
+    "active_matters": "View plans for more active matters",
+    "ai_actions": "View plans for more AI actions",
+    "hearing_packets": "View plans for more hearing packets",
+    "storage_bytes": "View plans for more document storage",
+    "custom_tools": "View plans to add custom tools",
+}
+
+LIMIT_LABELS: dict[str, str] = {
+    "active_matters": "Matters",
+    "ai_actions_daily": "AI actions",
+    "ai_actions_monthly": "AI actions",
+    "hearing_packets_monthly": "Packets",
+    "storage_bytes": "Storage",
+    "kb_entries": "KB entries",
+    "custom_tools": "Custom tools",
+}
+
+LIMIT_DISPLAY_KEYS: dict[str, list[str]] = {
+    "free": ["active_matters", "ai_actions_daily", "hearing_packets_monthly", "storage_bytes", "kb_entries", "custom_tools"],
+    "starter": ["active_matters", "ai_actions_monthly", "hearing_packets_monthly", "storage_bytes", "kb_entries", "custom_tools"],
+    "professional": ["active_matters", "ai_actions_monthly", "hearing_packets_monthly", "storage_bytes", "kb_entries", "custom_tools"],
+    "chambers": ["active_matters", "ai_actions_monthly", "hearing_packets_monthly", "storage_bytes", "kb_entries", "custom_tools"],
+    "enterprise": ["active_matters", "ai_actions_monthly", "hearing_packets_monthly", "storage_bytes", "kb_entries", "custom_tools"],
+}
+
+PLAN_PROMISES: dict[str, str] = {
+    "free": "Try one real matter-readiness loop",
+    "starter": "Prepare up to 3 active matters",
+    "professional": "Run your full solo practice with 25 active matters",
+    "chambers": "Share matter readiness across a small team",
+    "enterprise": "Custom access, seats, support, and controls",
+}
+
 RATE_LIMITS: dict[str, dict[str, int]] = {
     "free": {"query_per_minute": 10, "general_per_minute": 30},
     "starter": {"query_per_minute": 20, "general_per_minute": 60},

@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import Depends, HTTPException, status
 
 from api.v1.auth.dependencies import get_current_user
+from api.v1.business_mode.dependencies import get_business_mode_bundle
 from config.settings import get_settings
 from container import get_container
 
@@ -109,6 +110,7 @@ class LegalVerticalContainer:
             self.legal_research_provider,
             self.readiness_service,
             self.sync_service,
+            get_business_mode_bundle().resource_counter_service,
         )
 
 

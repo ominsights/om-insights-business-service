@@ -1,12 +1,10 @@
 import pytest
 
-from exceptions import EntitlementDeniedException
-
 from api.v1.business_mode.dependencies import BusinessModeScope
-from api.v1.business_mode.entitlement_service import EntitlementService
 from api.v1.business_mode.enums import ActionKey
 from api.v1.business_mode.guards import check_entitlement, entitlement_exception, rate_limit_http_exception
 from api.v1.business_mode.models import EntitlementDecision, RateLimitDecision
+from exceptions import EntitlementDeniedException
 
 
 def test_denial_domain_exception_shape():
@@ -35,7 +33,7 @@ def test_denial_domain_exception_shape():
 
 def test_check_entitlement_raises_on_denial(monkeypatch):
     class FakeBundle:
-        class entitlement_service:
+        class EntitlementService:
             @staticmethod
             def can_perform(**kwargs):
                 return EntitlementDecision(
@@ -46,6 +44,8 @@ def test_check_entitlement_raises_on_denial(monkeypatch):
                     used=8,
                     limit=8,
                 )
+
+        entitlement_service = EntitlementService()
 
     monkeypatch.setattr("api.v1.business_mode.guards.get_business_mode_bundle", lambda: FakeBundle())
     scope = BusinessModeScope(business_id="biz_1", user_id="user_1", user_role="owner", user={})
@@ -77,7 +77,7 @@ def test_rate_limit_http_exception_shape():
 
 def test_check_entitlement_raises_on_rate_limit(monkeypatch):
     class FakeBundle:
-        class entitlement_service:
+        class EntitlementService:
             @staticmethod
             def can_perform(**kwargs):
                 return EntitlementDecision(
@@ -89,7 +89,7 @@ def test_check_entitlement_raises_on_rate_limit(monkeypatch):
                     limit=8,
                 )
 
-        class rate_limit_service:
+        class RateLimitService:
             @staticmethod
             def check_and_increment(**kwargs):
                 return RateLimitDecision(
@@ -100,6 +100,9 @@ def test_check_entitlement_raises_on_rate_limit(monkeypatch):
                     retry_after_seconds=30,
                     current_plan="free",
                 )
+
+        entitlement_service = EntitlementService()
+        rate_limit_service = RateLimitService()
 
     monkeypatch.setattr("api.v1.business_mode.guards.get_business_mode_bundle", lambda: FakeBundle())
     scope = BusinessModeScope(business_id="biz_1", user_id="user_1", user_role="owner", user={})

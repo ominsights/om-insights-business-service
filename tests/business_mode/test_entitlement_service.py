@@ -29,7 +29,7 @@ def test_no_subscription_defaults_to_free():
     assert status.value == "free"
 
 
-def test_access_grant_overrides_subscription():
+def test_higher_access_grant_overrides_lower_subscription_access():
     now = datetime.now(timezone.utc)
     service = make_service(
         subscription={"business_id": "biz_1", "plan_code": "starter", "status": "active"},
@@ -50,6 +50,58 @@ def test_access_grant_overrides_subscription():
     plan_code, _, _, grant = service.resolve_effective_plan("biz_1", now=now)
 
     assert plan_code.value == "professional"
+    assert grant is not None
+
+
+def test_higher_subscription_overrides_lower_active_grant():
+    now = datetime.now(timezone.utc)
+    service = make_service(
+        subscription={"business_id": "biz_1", "plan_code": "professional", "status": "active"},
+        grants=[{
+            "grant_id": "grant_1",
+            "business_id": "biz_1",
+            "grant_type": "trial",
+            "plan_code": "starter",
+            "starts_at": now - timedelta(days=1),
+            "expires_at": now + timedelta(days=1),
+            "granted_by": "admin",
+            "created_at": now,
+            "updated_at": now,
+            "revoked_at": None,
+        }],
+    )
+
+    plan_code, status, subscription, grant = service.resolve_effective_plan("biz_1", now=now)
+
+    assert plan_code.value == "professional"
+    assert status.value == "active"
+    assert subscription is not None
+    assert grant is not None
+
+
+def test_equal_founding_grant_and_paid_subscription_keeps_subscription_metadata():
+    now = datetime.now(timezone.utc)
+    service = make_service(
+        subscription={"business_id": "biz_1", "plan_code": "professional", "status": "active"},
+        grants=[{
+            "grant_id": "grant_1",
+            "business_id": "biz_1",
+            "grant_type": "founding",
+            "plan_code": "professional",
+            "starts_at": now - timedelta(days=1),
+            "expires_at": now + timedelta(days=90),
+            "granted_by": "admin",
+            "created_at": now,
+            "updated_at": now,
+            "revoked_at": None,
+        }],
+    )
+
+    plan_code, status, subscription, grant = service.resolve_effective_plan("biz_1", now=now)
+
+    assert plan_code.value == "professional"
+    assert status.value == "active"
+    assert subscription is not None
     assert grant is not None
 
 

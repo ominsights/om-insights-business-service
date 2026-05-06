@@ -15,6 +15,12 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _ensure_utc(value: Any) -> Any:
+    if isinstance(value, datetime) and value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
 def _normalize_action_counter_key(value: Any) -> str:
     raw = value.value if isinstance(value, ActionKey) else str(value)
     if raw.startswith("ActionKey."):
@@ -57,6 +63,11 @@ class PlanConfig(BaseModel):
     rate_limits: dict[str, int] = Field(default_factory=dict)
     action_keys: list[ActionKey] = Field(default_factory=list)
     cost_unit_weights: dict[str, int] = Field(default_factory=dict)
+    usage_labels: dict[str, str] = Field(default_factory=dict)
+    usage_upgrade_labels: dict[str, str] = Field(default_factory=dict)
+    limit_labels: dict[str, str] = Field(default_factory=dict)
+    limit_display_keys: list[str] = Field(default_factory=list)
+    plan_promise: str | None = None
     sort_order: int = 0
     is_active: bool = True
     created_at: datetime = Field(default_factory=utc_now)
@@ -74,8 +85,21 @@ class SubscriptionRecord(BaseModel):
     seats: int = 1
     provider: str | None = None
     provider_subscription_id: str | None = None
+    provider_order_id: str | None = None
+    provider_payment_id: str | None = None
+    billing_cycle: str | None = None
+    is_test: bool = True
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+    _normalize_datetimes = field_validator(
+        "period_start",
+        "period_end",
+        "grace_ends_at",
+        "created_at",
+        "updated_at",
+        mode="before",
+    )(_ensure_utc)
 
     def is_usable(self, now: datetime | None = None) -> bool:
         current = now or utc_now()
@@ -101,6 +125,15 @@ class AccessGrant(BaseModel):
     revoked_at: datetime | None = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+    _normalize_datetimes = field_validator(
+        "starts_at",
+        "expires_at",
+        "revoked_at",
+        "created_at",
+        "updated_at",
+        mode="before",
+    )(_ensure_utc)
 
     @model_validator(mode="after")
     def validate_window(self) -> "AccessGrant":

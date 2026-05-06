@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 
 import httpx
 
+from adapters.mcp_server_adapter import McpServerAdapter
 from services.custom_tool_service import CustomToolService
 
 
@@ -26,6 +27,8 @@ def _valid_payload() -> dict:
 
 
 class FakeSettings:
+	mcp_server_url = "http://localhost:8001"
+
 	def custom_tool_limit_for_plan(self, _plan):
 		return 3
 
@@ -149,7 +152,7 @@ def test_publish_draft_is_idempotent_for_retries(monkeypatch):
 
 
 def test_mcp_cache_invalidation_retries_and_logs_context(monkeypatch):
-	service, _, _ = _service_with_draft()
+	adapter = McpServerAdapter(FakeSettings())
 	calls = []
 	warnings = []
 
@@ -164,33 +167,33 @@ def test_mcp_cache_invalidation_retries_and_logs_context(monkeypatch):
 		return OkResponse()
 
 	monkeypatch.setattr(httpx, "post", fake_post)
-	monkeypatch.setattr("services.custom_tool_service.time.sleep", lambda _seconds: None)
+	monkeypatch.setattr("adapters.mcp_server_adapter.time.sleep", lambda _seconds: None)
 	monkeypatch.setattr(
-		"services.custom_tool_service.logger.warning",
+		"adapters.mcp_server_adapter.logger.warning",
 		lambda message, **kwargs: warnings.append((message, kwargs)),
 	)
 
-	service._invalidate_mcp_cache("biz_1", tool_id="tool_1", action="publish_draft")
+	assert adapter.invalidate_tool_cache("biz_1", tool_id="tool_1", action="publish_draft") is True
 
 	assert len(calls) == 2
 	assert warnings == []
 
 
 def test_mcp_cache_invalidation_logs_tool_context_after_retry_exhaustion(monkeypatch):
-	service, _, _ = _service_with_draft()
+	adapter = McpServerAdapter(FakeSettings())
 	warnings = []
 
 	def failing_post(*_args, **_kwargs):
 		raise httpx.ConnectError("MCP still unavailable")
 
 	monkeypatch.setattr(httpx, "post", failing_post)
-	monkeypatch.setattr("services.custom_tool_service.time.sleep", lambda _seconds: None)
+	monkeypatch.setattr("adapters.mcp_server_adapter.time.sleep", lambda _seconds: None)
 	monkeypatch.setattr(
-		"services.custom_tool_service.logger.warning",
+		"adapters.mcp_server_adapter.logger.warning",
 		lambda message, **kwargs: warnings.append((message, kwargs)),
 	)
 
-	service._invalidate_mcp_cache("biz_1", tool_id="tool_1", action="toggle_tool")
+	assert adapter.invalidate_tool_cache("biz_1", tool_id="tool_1", action="toggle_tool") is False
 
 	assert len(warnings) == 1
 	assert warnings[0][0] == "MCP cache invalidation failed after retries"
@@ -198,3 +201,4 @@ def test_mcp_cache_invalidation_logs_tool_context_after_retry_exhaustion(monkeyp
 	assert warnings[0][1]["tool_id"] == "tool_1"
 	assert warnings[0][1]["action"] == "toggle_tool"
 	assert warnings[0][1]["attempts"] == 2
+	assert warnings[0][1]["error_type"] == "ConnectError"

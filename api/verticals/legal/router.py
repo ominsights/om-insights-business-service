@@ -20,7 +20,6 @@ from .models import (
     ConfirmLegalMatterImportRequest,
     CreateLegalMatterRequest,
     EcourtsCnrProofRequest,
-    EcourtsOrderTextProofRequest,
     EcourtsSearchProofRequest,
     ImportLegalMatterPreviewRequest,
     IndianKanoonDocumentProofRequest,
@@ -448,27 +447,6 @@ async def proof_ecourts_search(
 ):
     try:
         result = await container.service.proof_ecourts_search(
-            scope.business_id,
-            request,
-            include_raw=include_raw,
-        )
-    except LegalProviderError as exc:
-        raise _provider_http_exception(exc) from exc
-    return {"success": True, "data": result.model_dump(mode="json")}
-
-
-@router.post("/provider-proofs/ecourts/order-text")
-@api_handler()
-async def proof_ecourts_order_text(
-    request: EcourtsOrderTextProofRequest,
-    include_raw: bool = Query(default=False),
-    scope: LegalScope = Depends(get_legal_scope),
-    container: LegalVerticalContainer = Depends(get_legal_container),
-):
-    # Cost guard: this calls eCourtsIndia's paid Order + AI path. Keep it proof/on-demand only.
-    # Import, refresh, readiness, and demo flows must use order metadata plus uploaded OmInsights documents.
-    try:
-        result = await container.service.proof_ecourts_order_text(
             scope.business_id,
             request,
             include_raw=include_raw,

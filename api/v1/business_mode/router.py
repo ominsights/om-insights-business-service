@@ -1,11 +1,14 @@
 """Business Mode API routes."""
 
+from time import perf_counter
 from typing import Annotated
-from pydantic import BaseModel, Field
+
 from fastapi import APIRouter, Body, Depends, HTTPException, status
+from pydantic import BaseModel, Field
+from shared_layer.exceptions import api_handler
+from shared_layer.logging import StructuredLogger
 
 from api.v1.auth.dependencies import get_current_admin
-from shared_layer.exceptions import api_handler
 
 from .dependencies import (
     BusinessModeScope,
@@ -14,12 +17,13 @@ from .dependencies import (
     get_plan_service,
     get_subscription_service,
 )
-from .enums import GrantType, PlanCode
 from .entitlement_service import EntitlementService
+from .enums import GrantType, PlanCode
 from .plan_service import PlanService
 from .subscription_service import SubscriptionService
 
 router = APIRouter(prefix="/businesses", tags=["business-mode"])
+logger = StructuredLogger.get_logger("business-service.business-mode")
 
 
 class CreateAccessGrantRequest(BaseModel):
@@ -44,6 +48,7 @@ def get_subscription(
     scope: BusinessModeScope = Depends(get_business_mode_scope),
     entitlement_service: EntitlementService = Depends(get_entitlement_service),
 ):
+    started = perf_counter()
     snapshot = entitlement_service.get_snapshot(
         scope.business_id,
         user_id=scope.user_id,
@@ -51,7 +56,7 @@ def get_subscription(
     )
     subscription = snapshot.subscription
     renews_at = subscription.period_end if subscription else None
-    return {
+    response = {
         "success": True,
         "data": {
             "plan": snapshot.effective_plan.value,
@@ -66,6 +71,15 @@ def get_subscription(
             "recommended_upgrade": None,
         },
     }
+    logger.info(
+        "Business Mode subscription snapshot endpoint completed",
+        business_id=scope.business_id,
+        user_id=scope.user_id,
+        plan=snapshot.effective_plan.value,
+        status=snapshot.status.value,
+        duration_ms=round((perf_counter() - started) * 1000, 2),
+    )
+    return response
 
 
 @router.get("/me/usage", summary="Get current usage snapshot")
@@ -74,12 +88,13 @@ def get_usage(
     scope: BusinessModeScope = Depends(get_business_mode_scope),
     entitlement_service: EntitlementService = Depends(get_entitlement_service),
 ):
+    started = perf_counter()
     snapshot = entitlement_service.get_snapshot(
         scope.business_id,
         user_id=scope.user_id,
         user_role=scope.user_role,
     )
-    return {
+    response = {
         "success": True,
         "data": {
             "plan": snapshot.effective_plan.value,
@@ -87,6 +102,15 @@ def get_usage(
             "usage": {key: value.model_dump(mode="json") for key, value in snapshot.usage.items()},
         },
     }
+    logger.info(
+        "Business Mode usage snapshot endpoint completed",
+        business_id=scope.business_id,
+        user_id=scope.user_id,
+        plan=snapshot.effective_plan.value,
+        status=snapshot.status.value,
+        duration_ms=round((perf_counter() - started) * 1000, 2),
+    )
+    return response
 
 
 @router.post("/me/subscription/access-grant", status_code=status.HTTP_201_CREATED, summary="Create access grant")

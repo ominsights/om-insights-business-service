@@ -35,7 +35,7 @@ class DocumentService:
 	3. Document listing and deletion
 	"""
 	
-	def __init__(self, document_repo, settings: Settings, ):
+	def __init__(self, document_repo, settings: Settings, context_engine_adapter=None, ):
 		"""
 		Initialize document service.
 		
@@ -45,6 +45,7 @@ class DocumentService:
 		"""
 		self._repo=document_repo
 		self._settings=settings
+		self._context_engine_adapter=context_engine_adapter
 		
 		# Initialize S3 client if using S3 storage
 		self._s3_client=None
@@ -336,19 +337,9 @@ class DocumentService:
 		Runs synchronously but with a short timeout (2s) to avoid blocking
 		the caller for long. Safe for Lambda (no background threads).
 		"""
-		try:
-			import httpx
-			url=f"{self._settings.context_engine_url}/v1/context-engine/cache/{business_id}"
-			with httpx.Client(timeout=2.0) as client:
-				resp=client.delete(url, headers=self._settings.context_engine_auth_headers)
-				if resp.status_code==200:
-					logger.info("Context cache invalidated", component="DocumentService",
-								operation="invalidate_context_cache", business_id=business_id)
-				else:
-					logger.warning("Context cache invalidation returned non-200", component="DocumentService",
-								   operation="invalidate_context_cache", business_id=business_id,
-								   status_code=resp.status_code)
-		except Exception as e:
-			# Non-fatal — cache will expire via TTL anyway
-			logger.warning("Context cache invalidation failed (non-fatal)", component="DocumentService",
-						   operation="invalidate_context_cache", business_id=business_id, error=str(e))
+		if not self._context_engine_adapter:
+			logger.warning("Skipping cache invalidation — ContextEngineAdapter missing.",
+						   component="DocumentService", operation="invalidate_context_cache",
+						   business_id=business_id)
+			return
+		self._context_engine_adapter.invalidate_cache(business_id, source="DocumentService")

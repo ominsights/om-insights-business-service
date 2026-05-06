@@ -62,12 +62,9 @@ Local development uses the FastAPI app:
 make run
 ```
 
-Production deployment is currently dual-stack and must be verified before infra-sensitive changes:
-
-- `infra/app.py`: Mangum single Lambda stack.
-- `cdk_business_service/`: grouped handler Lambda stack.
-
-Both stacks must preserve the same route/service/repository contracts. New endpoints go into FastAPI routes first. Do not add new grouped-handler-only behavior.
+Production deployment uses the Mangum single-Lambda stack under `infra/`.
+`handler.py` wraps the FastAPI app, so FastAPI routes are the canonical HTTP surface
+for both local development and production.
 
 ## Local Development Bootstrap
 
@@ -174,8 +171,7 @@ Use `/docs` locally for exact request/response schemas.
 | `repositories/` | MongoDB access and tenant-scoped persistence |
 | `models/` | Pydantic entities and request/response models |
 | `services/custom_tools/` | Custom tool validation, compile, publish helpers |
-| `src/api/` | Grouped Lambda handler compatibility path |
-| `infra/`, `cdk_business_service/` | CDK deployment stacks |
+| `infra/` | CDK deployment stack for the Mangum Lambda |
 
 ## Development Rules
 

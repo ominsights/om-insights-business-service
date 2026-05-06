@@ -165,6 +165,22 @@ async def update_profile(request: UpdateProfileRequest, current_user: dict = Dep
 	return result
 
 
+@router.delete("/me", summary="Delete current account",
+			   description="Soft-delete the current user account and linked business workspace.", )
+@api_handler()
+async def delete_me(current_user: dict = Depends(get_current_user), service: AuthService = Depends(get_auth_service), ):
+	"""Delete the currently authenticated user account."""
+	result=await service.delete_account(current_user["sub"])
+
+	if not result["success"]:
+		error=result["error"]
+		if error["code"]=="USER_NOT_FOUND":
+			raise HTTPException(status_code=404, detail=error)
+		raise HTTPException(status_code=400, detail=error)
+
+	return result
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # PASSWORD MANAGEMENT
 # ═══════════════════════════════════════════════════════════════════════════════

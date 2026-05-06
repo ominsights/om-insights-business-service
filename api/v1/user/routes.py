@@ -542,6 +542,14 @@ async def publish_custom_tool_draft(draft_id: str, current_user: dict = Depends(
 													 "message": str(e), "validation": e.validation.model_dump()})
 	except ValueError as e:
 		raise HTTPException(status_code=400, detail={"code": "INVALID_CUSTOM_TOOL_DRAFT", "message": str(e)})
+	get_business_mode_bundle().resource_counter_service.record_delta(
+		business_id=business_id,
+		resource="custom_tools",
+		delta=1,
+		source="custom_tool_draft_publish",
+		idempotency_key=f"custom_tool_draft_publish:{business_id}:{draft_id}",
+		metadata={"draft_id": draft_id, "tool_id": result.get("tool_id")},
+	)
 	record_entitled_usage(action_key=ActionKey.PUBLISH_CUSTOM_TOOL.value, scope=business_mode_scope)
 	return {"success": True, "message": "Tool published successfully!", "data": result}
 
@@ -609,6 +617,14 @@ async def create_custom_tool(request: CreateCustomToolRequest, current_user: dic
 													 "message": str(e), "validation": e.validation.model_dump()})
 	
 	logger.info("Custom tool created", user_id=user_id, business_id=business_id, tool_id=result.get("tool_id"))
+	get_business_mode_bundle().resource_counter_service.record_delta(
+		business_id=business_id,
+		resource="custom_tools",
+		delta=1,
+		source="custom_tool_create",
+		idempotency_key=f"custom_tool_create:{business_id}:{result.get('tool_id')}",
+		metadata={"tool_id": result.get("tool_id")},
+	)
 	record_entitled_usage(action_key=ActionKey.PUBLISH_CUSTOM_TOOL.value, scope=business_mode_scope)
 	
 	return {"success": True, "message": "Tool created successfully!", "data": result}
@@ -727,6 +743,14 @@ async def delete_custom_tool(tool_id: str, current_user: dict = Depends(get_curr
 													 "message": "Custom tool not found or not owned by your business"})
 	
 	logger.info("Custom tool deleted", user_id=current_user.get("sub"), business_id=business_id, tool_id=tool_id)
+	get_business_mode_bundle().resource_counter_service.record_delta(
+		business_id=business_id,
+		resource="custom_tools",
+		delta=-1,
+		source="custom_tool_delete",
+		idempotency_key=f"custom_tool_delete:{business_id}:{tool_id}",
+		metadata={"tool_id": tool_id},
+	)
 	
 	return {"success": True, "message": "Tool deleted"}
 

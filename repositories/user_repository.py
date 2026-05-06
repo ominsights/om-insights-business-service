@@ -118,6 +118,38 @@ class UserRepository:
 	def verify_user(self, user_id: str) -> Optional[User]:
 		"""Mark user as verified."""
 		return self.update(user_id, {"is_verified": True, "status": UserStatus.VERIFIED.value})
+
+	def soft_delete(self, user_id: str) -> bool:
+		"""
+		Soft delete and anonymize a user account.
+
+		The original email/phone are released from unique indexes so the user
+		can register again later with the same contact details.
+		"""
+		existing = self.get_by_id(user_id)
+		if not existing or not existing.is_active:
+			return False
+
+		now = datetime.now(timezone.utc)
+		success = self._mongodb.update_one(
+			self._collection,
+			{"_id": user_id},
+			{
+				"email": f"deleted+{user_id}@deleted.ominsights.local",
+				"phone": f"deleted:{user_id}",
+				"name": "Deleted User",
+				"avatar_url": None,
+				"business_id": None,
+				"status": UserStatus.SUSPENDED.value,
+				"is_active": False,
+				"deleted_at": now,
+				"updated_at": now,
+			},
+			upsert=False,
+		)
+		if success:
+			logger.info("Soft deleted user", user_id=user_id)
+		return success
 	
 	def delete(self, user_id: str) -> bool:
 		"""

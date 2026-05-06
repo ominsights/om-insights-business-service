@@ -8,7 +8,7 @@ from fastapi import Depends, HTTPException, status
 
 from exceptions import EntitlementDeniedException
 
-from .dependencies import BusinessModeScope, get_business_mode_scope, get_business_mode_bundle
+from .dependencies import BusinessModeScope, get_business_mode_bundle, get_business_mode_scope
 from .models import EntitlementDecision, RateLimitDecision
 
 

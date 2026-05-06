@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 from pymongo import ReturnDocument
 from pymongo.collection import Collection
-
+from pymongo.errors import DuplicateKeyError, OperationFailure
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.logging import StructuredLogger
 
@@ -32,16 +32,34 @@ def _action_key_value(value: Any) -> str:
     return raw
 
 
+def _safe_create_index(collection: Collection, keys: list[tuple[str, Any]] | str, **kwargs: Any) -> None:
+    try:
+        collection.create_index(keys, **kwargs)
+    except OperationFailure as exc:
+        if exc.code in {85, 86}:  # IndexOptionsConflict / IndexKeySpecsConflict
+            logger.warning(
+                "Skipping existing MongoDB index conflict",
+                collection=collection.name,
+                keys=keys,
+                error=str(exc),
+            )
+            return
+        raise
+
+
 class PlanConfigRepository:
     COLLECTION = "plan_configs"
 
     def __init__(self, mongodb: MongoDBAdapter):
+        self._mongodb = mongodb
         self._collection: Collection = mongodb.db[self.COLLECTION]
         self._ensure_indexes()
 
     def _ensure_indexes(self) -> None:
-        self._collection.create_index([("plan_code", 1)], unique=True)
-        self._collection.create_index([("is_active", 1), ("sort_order", 1)])
+        if not getattr(self._mongodb, "auto_create_indexes", True):
+            return
+        _safe_create_index(self._collection, [("plan_code", 1)], unique=True)
+        _safe_create_index(self._collection, [("is_active", 1), ("sort_order", 1)])
 
     def list_active(self) -> list[dict[str, Any]]:
         return list(self._collection.find({"is_active": True}).sort("sort_order", 1))
@@ -54,12 +72,15 @@ class SubscriptionRepository:
     COLLECTION = "subscriptions"
 
     def __init__(self, mongodb: MongoDBAdapter):
+        self._mongodb = mongodb
         self._collection: Collection = mongodb.db[self.COLLECTION]
         self._ensure_indexes()
 
     def _ensure_indexes(self) -> None:
-        self._collection.create_index([("business_id", 1)], unique=True)
-        self._collection.create_index([("business_id", 1), ("status", 1)])
+        if not getattr(self._mongodb, "auto_create_indexes", True):
+            return
+        _safe_create_index(self._collection, [("business_id", 1)], unique=True)
+        _safe_create_index(self._collection, [("business_id", 1), ("status", 1)])
 
     def find_by_business(self, business_id: str) -> dict[str, Any] | None:
         return self._collection.find_one({"business_id": business_id})
@@ -79,13 +100,16 @@ class AccessGrantRepository:
     COLLECTION = "access_grants"
 
     def __init__(self, mongodb: MongoDBAdapter):
+        self._mongodb = mongodb
         self._collection: Collection = mongodb.db[self.COLLECTION]
         self._ensure_indexes()
 
     def _ensure_indexes(self) -> None:
-        self._collection.create_index([("grant_id", 1)], unique=True)
-        self._collection.create_index([("business_id", 1), ("expires_at", 1)])
-        self._collection.create_index([("business_id", 1), ("granted_to_user_id", 1)])
+        if not getattr(self._mongodb, "auto_create_indexes", True):
+            return
+        _safe_create_index(self._collection, [("grant_id", 1)], unique=True)
+        _safe_create_index(self._collection, [("business_id", 1), ("expires_at", 1)])
+        _safe_create_index(self._collection, [("business_id", 1), ("granted_to_user_id", 1)])
 
     def create(self, grant: dict[str, Any]) -> dict[str, Any]:
         self._collection.insert_one(grant)
@@ -126,20 +150,26 @@ class UsageRepository:
     EVENTS = "usage_events"
     SUMMARIES = "usage_summaries"
     RESOURCE_COUNTS = "business_mode_resource_counts"
+    RESOURCE_EVENTS = "business_mode_resource_count_events"
 
     def __init__(self, mongodb: MongoDBAdapter):
         self._mongodb = mongodb
         self._events: Collection = mongodb.db[self.EVENTS]
         self._summaries: Collection = mongodb.db[self.SUMMARIES]
         self._resource_counts: Collection = mongodb.db[self.RESOURCE_COUNTS]
+        self._resource_events: Collection = mongodb.db[self.RESOURCE_EVENTS]
         self._ensure_indexes()
 
     def _ensure_indexes(self) -> None:
-        self._events.create_index([("business_id", 1), ("action_key", 1), ("cycle_key", 1)])
-        self._events.create_index([("business_id", 1), ("occurred_at", -1)])
-        self._summaries.create_index([("business_id", 1), ("cycle_key", 1)], unique=True)
-        self._resource_counts.create_index([("business_id", 1), ("resource", 1)], unique=True)
-        self._resource_counts.create_index([("expires_at", 1)])
+        if not getattr(self._mongodb, "auto_create_indexes", True):
+            return
+        _safe_create_index(self._events, [("business_id", 1), ("action_key", 1), ("cycle_key", 1)])
+        _safe_create_index(self._events, [("business_id", 1), ("occurred_at", -1)])
+        _safe_create_index(self._summaries, [("business_id", 1), ("cycle_key", 1)], unique=True)
+        _safe_create_index(self._resource_counts, [("business_id", 1), ("resource", 1)], unique=True)
+        _safe_create_index(self._resource_counts, [("expires_at", 1)])
+        _safe_create_index(self._resource_events, [("idempotency_key", 1)], unique=True)
+        _safe_create_index(self._resource_events, [("business_id", 1), ("resource", 1), ("created_at", -1)])
 
     def insert_event_and_increment(self, event: dict[str, Any]) -> dict[str, Any]:
         self._events.insert_one(event)
@@ -160,12 +190,36 @@ class UsageRepository:
         return self._summaries.find_one({"business_id": business_id, "cycle_key": cycle_key})
 
     def count_active_matters(self, business_id: str) -> int:
-        return self.matter_usage(business_id)["active_matters"]
+        count = self.get_resource_count(business_id, "active_matters")
+        if count is not None:
+            return count
+        repaired = self._direct_matter_usage(business_id)["active_matters"]
+        self.set_resource_count(
+            business_id=business_id,
+            resource="active_matters",
+            count=repaired,
+            source="repair_direct_matter_usage",
+        )
+        return repaired
 
     def count_linked_matter_documents(self, business_id: str) -> int:
         return self.matter_usage(business_id)["linked_documents"]
 
     def matter_usage(self, business_id: str) -> dict[str, int]:
+        direct = self._direct_matter_usage(business_id)
+        count = self.get_resource_count(business_id, "active_matters")
+        if count is not None:
+            direct["active_matters"] = count
+        else:
+            self.set_resource_count(
+                business_id=business_id,
+                resource="active_matters",
+                count=direct["active_matters"],
+                source="repair_direct_matter_usage",
+            )
+        return direct
+
+    def _direct_matter_usage(self, business_id: str) -> dict[str, int]:
         collection = self._mongodb.db["vertical_legal_matters"]
         pipeline = [
             {
@@ -198,7 +252,9 @@ class UsageRepository:
             {"$group": {"_id": None, "count": {"$sum": 1}, "bytes": {"$sum": "$size_bytes"}}},
         ]
         result = list(collection.aggregate(pipeline))
-        return {"count": int(result[0]["count"]), "bytes": int(result[0]["bytes"] or 0)} if result else {"count": 0, "bytes": 0}
+        if not result:
+            return {"count": 0, "bytes": 0}
+        return {"count": int(result[0]["count"]), "bytes": int(result[0]["bytes"] or 0)}
 
     def count_kb_entries(self, business_id: str) -> int:
         return self._mongodb.db["knowledge_base_entries"].count_documents(
@@ -206,29 +262,96 @@ class UsageRepository:
         )
 
     def count_custom_tools(self, business_id: str) -> int:
-        now = _now()
-        cached = self._resource_counts.find_one(
-            {"business_id": business_id, "resource": "custom_tools", "expires_at": {"$gt": now}}
-        )
-        if cached:
-            return int(cached.get("count") or 0)
+        count = self.get_resource_count(business_id, "custom_tools")
+        if count is not None:
+            return count
 
         count = self._mongodb.client["mcp-server"]["tools"].count_documents(
             {"business_id": business_id, "created_by": {"$ne": "system"}}
         )
-        self._resource_counts.update_one(
-            {"business_id": business_id, "resource": "custom_tools"},
+        self.set_resource_count(
+            business_id=business_id,
+            resource="custom_tools",
+            count=int(count),
+            source="repair_direct_custom_tool_count",
+        )
+        return int(count)
+
+    def get_resource_count(self, business_id: str, resource: str) -> int | None:
+        doc = self._resource_counts.find_one({"business_id": business_id, "resource": resource})
+        if not doc:
+            return None
+        if doc.get("expires_at") is not None:
+            return None
+        return int(doc.get("count") or 0)
+
+    def set_resource_count(self, *, business_id: str, resource: str, count: int, source: str) -> dict[str, Any]:
+        now = _now()
+        return self._resource_counts.find_one_and_update(
+            {"business_id": business_id, "resource": resource},
             {
                 "$set": {
-                    "count": int(count),
-                    "expires_at": now + timedelta(seconds=60),
+                    "count": max(int(count), 0),
+                    "source": source,
                     "updated_at": now,
                 },
+                "$unset": {"expires_at": ""},
                 "$setOnInsert": {"created_at": now},
             },
             upsert=True,
+            return_document=ReturnDocument.AFTER,
         )
-        return int(count)
+
+    def record_resource_delta(
+        self,
+        *,
+        business_id: str,
+        resource: str,
+        delta: int,
+        source: str,
+        idempotency_key: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        now = _now()
+        event = {
+            "business_id": business_id,
+            "resource": resource,
+            "delta": int(delta),
+            "source": source,
+            "idempotency_key": idempotency_key,
+            "metadata": metadata or {},
+            "created_at": now,
+        }
+        try:
+            self._resource_events.insert_one(event)
+        except DuplicateKeyError:
+            current = self._resource_counts.find_one({"business_id": business_id, "resource": resource})
+            return current or self.set_resource_count(
+                business_id=business_id,
+                resource=resource,
+                count=0,
+                source="idempotent_duplicate_default",
+            )
+
+        updated = self._resource_counts.find_one_and_update(
+            {"business_id": business_id, "resource": resource},
+            {
+                "$inc": {"count": int(delta)},
+                "$set": {"source": source, "updated_at": now},
+                "$unset": {"expires_at": ""},
+                "$setOnInsert": {"created_at": now},
+            },
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        if int(updated.get("count") or 0) < 0:
+            return self.set_resource_count(
+                business_id=business_id,
+                resource=resource,
+                count=0,
+                source=f"{source}:clamped",
+            )
+        return updated
 
     def mark_over_limit_matters(self, business_id: str, keep_limit: int) -> int:
         collection = self._mongodb.db["vertical_legal_matters"]
@@ -246,10 +369,89 @@ class UsageRepository:
         )
         matter_ids = [doc["matter_id"] for doc in cursor if doc.get("matter_id")]
         if not matter_ids:
+            active_count = collection.count_documents(
+                {
+                    "business_id": business_id,
+                    "is_active": True,
+                    "status": {"$ne": "inactive_over_limit"},
+                }
+            )
+            self.set_resource_count(
+                business_id=business_id,
+                resource="active_matters",
+                count=active_count,
+                source="mark_over_limit_matters",
+            )
             return 0
         result = collection.update_many(
             {"business_id": business_id, "matter_id": {"$in": matter_ids}},
             {"$set": {"status": "inactive_over_limit", "updated_at": _now()}},
+        )
+        active_count = collection.count_documents(
+            {
+                "business_id": business_id,
+                "is_active": True,
+                "status": {"$ne": "inactive_over_limit"},
+            }
+        )
+        self.set_resource_count(
+            business_id=business_id,
+            resource="active_matters",
+            count=active_count,
+            source="mark_over_limit_matters",
+        )
+        return result.modified_count
+
+    def restore_over_limit_matters(self, business_id: str, target_limit: int) -> int:
+        collection = self._mongodb.db["vertical_legal_matters"]
+        if target_limit == -1:
+            slots = None
+            active_count = collection.count_documents(
+                {
+                    "business_id": business_id,
+                    "is_active": True,
+                    "status": {"$ne": "inactive_over_limit"},
+                }
+            )
+        else:
+            active_count = collection.count_documents(
+                {
+                    "business_id": business_id,
+                    "is_active": True,
+                    "status": {"$ne": "inactive_over_limit"},
+                }
+            )
+            slots = max(int(target_limit) - int(active_count), 0)
+            if slots == 0:
+                return 0
+        cursor = collection.find(
+            {
+                "business_id": business_id,
+                "is_active": True,
+                "status": "inactive_over_limit",
+            },
+            {"matter_id": 1},
+        ).sort([("next_date_sort", 1), ("updated_at", -1)])
+        if slots is not None:
+            cursor = cursor.limit(slots)
+        matter_ids = [doc["matter_id"] for doc in cursor if doc.get("matter_id")]
+        if not matter_ids:
+            self.set_resource_count(
+                business_id=business_id,
+                resource="active_matters",
+                count=active_count,
+                source="restore_over_limit_matters",
+            )
+            return 0
+        result = collection.update_many(
+            {"business_id": business_id, "matter_id": {"$in": matter_ids}, "status": "inactive_over_limit"},
+            {"$set": {"status": "active", "updated_at": _now()}},
+        )
+        self.set_resource_count(
+            business_id=business_id,
+            resource="active_matters",
+            count=int(active_count) + int(result.modified_count),
+            source="restore_over_limit_matters",
         )
         return result.modified_count
 
@@ -269,18 +471,44 @@ class UsageRepository:
         )
         return result.modified_count
 
+    def restore_over_limit_kb_entries(self, business_id: str, target_limit: int) -> int:
+        collection = self._mongodb.db["knowledge_base_entries"]
+        active_count = collection.count_documents({"business_id": business_id, "is_active": {"$ne": False}})
+        if target_limit != -1:
+            slots = max(int(target_limit) - int(active_count), 0)
+            if slots == 0:
+                return 0
+        else:
+            slots = None
+        cursor = collection.find({"business_id": business_id, "is_active": False}, {"entry_id": 1}).sort(
+            [("updated_at", -1)]
+        )
+        if slots is not None:
+            cursor = cursor.limit(slots)
+        entry_ids = [doc["entry_id"] for doc in cursor if doc.get("entry_id")]
+        if not entry_ids:
+            return 0
+        result = collection.update_many(
+            {"business_id": business_id, "entry_id": {"$in": entry_ids}, "is_active": False},
+            {"$set": {"is_active": True, "updated_at": _now()}},
+        )
+        return result.modified_count
+
 
 class RateLimitRepository:
     COLLECTION = "rate_limit_windows"
 
     def __init__(self, mongodb: MongoDBAdapter):
+        self._mongodb = mongodb
         self._collection: Collection = mongodb.db[self.COLLECTION]
         self._ensure_indexes()
 
     def _ensure_indexes(self) -> None:
-        self._collection.create_index([("window_key", 1)], unique=True)
-        self._collection.create_index([("expires_at", 1)], expireAfterSeconds=0)
-        self._collection.create_index([("business_id", 1), ("scope", 1), ("window_start", -1)])
+        if not getattr(self._mongodb, "auto_create_indexes", True):
+            return
+        _safe_create_index(self._collection, [("window_key", 1)], unique=True)
+        _safe_create_index(self._collection, [("expires_at", 1)], expireAfterSeconds=0)
+        _safe_create_index(self._collection, [("business_id", 1), ("scope", 1), ("window_start", -1)])
 
     def increment_window(
         self,

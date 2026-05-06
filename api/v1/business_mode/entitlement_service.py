@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from time import monotonic
 from typing import Any
+
+from shared_layer.logging import StructuredLogger
 
 from .config import ACTION_LIMIT_FIELD, PLAN_ORDER
 from .enums import ActionKey, PlanCode, SubscriptionStatus
@@ -19,12 +22,22 @@ from .plan_service import PlanService
 from .repositories import AccessGrantRepository, SubscriptionRepository, UsageRepository
 from .usage_service import UsageService
 
-
 _SNAPSHOT_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="business-mode-snapshot")
+_SLOW_SNAPSHOT_THRESHOLD_MS = 1200
+
+logger = StructuredLogger.get_logger("business-service.business-mode")
+
+
+def _timed_snapshot_read(label: str, fn: Any, *args: Any, **kwargs: Any) -> tuple[str, Any, float]:
+    started = monotonic()
+    result = fn(*args, **kwargs)
+    return label, result, round((monotonic() - started) * 1000, 2)
 
 
 class EntitlementService:
     """Resolves effective plan and answers can/cannot decisions."""
+
+    LEGACY_PLAN_CACHE_TTL_SECONDS = 30
 
     def __init__(
         self,
@@ -42,6 +55,7 @@ class EntitlementService:
         self._subscription_repo = subscription_repo
         self._grant_repo = grant_repo
         self._business_repo = business_repo
+        self._legacy_plan_cache: dict[str, tuple[float, str | None]] = {}
 
     def resolve_effective_plan(
         self,
@@ -52,28 +66,44 @@ class EntitlementService:
         now: datetime | None = None,
     ) -> tuple[PlanCode, SubscriptionStatus, SubscriptionRecord | None, AccessGrant | None]:
         current = now or datetime.now(timezone.utc)
-        grants = [
-            AccessGrant.model_validate(self._strip_id(doc))
-            for doc in self._grant_repo.find_active(business_id, user_id=user_id, now=current)
-        ]
-        if grants:
-            grant = sorted(
-                grants,
-                key=lambda item: (PLAN_ORDER[item.plan_code.value], item.expires_at),
-                reverse=True,
-            )[0]
-            return grant.plan_code, SubscriptionStatus.ACTIVE, None, grant
+        grant_future = _SNAPSHOT_EXECUTOR.submit(
+            self._grant_repo.find_active,
+            business_id,
+            user_id=user_id,
+            now=current,
+        )
+        subscription_future = _SNAPSHOT_EXECUTOR.submit(self._subscription_repo.find_by_business, business_id)
+        legacy_future = (
+            None
+            if legacy_plan is not None
+            else _SNAPSHOT_EXECUTOR.submit(self._legacy_plan_for_business, business_id)
+        )
 
-        sub_doc = self._subscription_repo.find_by_business(business_id)
+        grants = [AccessGrant.model_validate(self._strip_id(doc)) for doc in grant_future.result()]
+        best_grant = self._best_grant(grants)
+
+        sub_doc = subscription_future.result()
         subscription = SubscriptionRecord.model_validate(self._strip_id(sub_doc)) if sub_doc else None
-        if subscription and subscription.is_usable(current):
-            return subscription.plan_code, subscription.status, subscription, None
 
-        fallback = legacy_plan or self._legacy_plan_for_business(business_id)
+        candidates: list[tuple[PlanCode, SubscriptionStatus, int, str]] = [
+            (PlanCode.FREE, SubscriptionStatus.FREE, 0, "free")
+        ]
+        if subscription and subscription.is_usable(current):
+            candidates.append((subscription.plan_code, subscription.status, 2, "subscription"))
+        if best_grant:
+            candidates.append((best_grant.plan_code, SubscriptionStatus.ACTIVE, 1, "grant"))
+
+        fallback = legacy_plan if legacy_plan is not None else legacy_future.result() if legacy_future else None
         fallback_code = self._plan_service.normalize_plan_code(fallback)
         if fallback_code in {PlanCode.PROFESSIONAL, PlanCode.CHAMBERS, PlanCode.ENTERPRISE}:
-            return fallback_code, SubscriptionStatus.ACTIVE, subscription, None
-        return PlanCode.FREE, SubscriptionStatus.FREE, subscription, None
+            candidates.append((fallback_code, SubscriptionStatus.ACTIVE, 0, "legacy"))
+
+        plan_code, status, _, source = max(
+            candidates,
+            key=lambda item: (PLAN_ORDER[item[0].value], item[2]),
+        )
+        selected_grant = best_grant if best_grant and source == "grant" else (best_grant if best_grant else None)
+        return plan_code, status, subscription, selected_grant
 
     def can_perform(
         self,
@@ -136,19 +166,44 @@ class EntitlementService:
         user_role: str = "owner",
         now: datetime | None = None,
     ) -> EntitlementSnapshot:
+        snapshot_started = monotonic()
         current = now or datetime.now(timezone.utc)
+        plan_started = monotonic()
         plan_code, status, subscription, grant = self.resolve_effective_plan(
             business_id,
             user_id=user_id,
             now=current,
         )
+        plan_resolve_ms = round((monotonic() - plan_started) * 1000, 2)
         plan = self._plan_service.get_plan(plan_code)
         futures = {
-            "matter_usage": _SNAPSHOT_EXECUTOR.submit(self._usage_repo.matter_usage, business_id),
-            "document_usage": _SNAPSHOT_EXECUTOR.submit(self._usage_repo.document_usage, business_id),
-            "kb_entries": _SNAPSHOT_EXECUTOR.submit(self._usage_repo.count_kb_entries, business_id),
-            "custom_tools": _SNAPSHOT_EXECUTOR.submit(self._usage_repo.count_custom_tools, business_id),
+            "matter_usage": _SNAPSHOT_EXECUTOR.submit(
+                _timed_snapshot_read,
+                "matter_usage",
+                self._usage_repo.matter_usage,
+                business_id,
+            ),
+            "document_usage": _SNAPSHOT_EXECUTOR.submit(
+                _timed_snapshot_read,
+                "document_usage",
+                self._usage_repo.document_usage,
+                business_id,
+            ),
+            "kb_entries": _SNAPSHOT_EXECUTOR.submit(
+                _timed_snapshot_read,
+                "kb_entries",
+                self._usage_repo.count_kb_entries,
+                business_id,
+            ),
+            "custom_tools": _SNAPSHOT_EXECUTOR.submit(
+                _timed_snapshot_read,
+                "custom_tools",
+                self._usage_repo.count_custom_tools,
+                business_id,
+            ),
             "ai_actions": _SNAPSHOT_EXECUTOR.submit(
+                _timed_snapshot_read,
+                "ai_actions",
                 self._action_limit,
                 business_id,
                 ActionKey.QUERY,
@@ -157,6 +212,8 @@ class EntitlementService:
                 current,
             ),
             "hearing_packets": _SNAPSHOT_EXECUTOR.submit(
+                _timed_snapshot_read,
+                "hearing_packets",
                 self._action_limit,
                 business_id,
                 ActionKey.GENERATE_HEARING_PACKET,
@@ -165,6 +222,8 @@ class EntitlementService:
                 current,
             ),
             "ai_exports": _SNAPSHOT_EXECUTOR.submit(
+                _timed_snapshot_read,
+                "ai_exports",
                 self._action_limit,
                 business_id,
                 ActionKey.EXPORT_MATTER_PACKET,
@@ -173,13 +232,20 @@ class EntitlementService:
                 current,
             ),
         }
-        matter_usage = futures["matter_usage"].result()
-        document_usage = futures["document_usage"].result()
+        read_timings_ms: dict[str, float] = {}
+
+        def _read_result(name: str) -> Any:
+            label, value, duration_ms = futures[name].result()
+            read_timings_ms[label] = duration_ms
+            return value
+
+        matter_usage = _read_result("matter_usage")
+        document_usage = _read_result("document_usage")
         usage = {
             "active_matters": self._limit("active_matters", matter_usage["active_matters"], plan),
-            "ai_actions": futures["ai_actions"].result(),
-            "hearing_packets": futures["hearing_packets"].result(),
-            "ai_exports": futures["ai_exports"].result(),
+            "ai_actions": _read_result("ai_actions"),
+            "hearing_packets": _read_result("hearing_packets"),
+            "ai_exports": _read_result("ai_exports"),
             "storage_bytes": self._limit(
                 "storage_bytes",
                 document_usage["bytes"],
@@ -190,9 +256,22 @@ class EntitlementService:
                 matter_usage["linked_documents"],
                 plan,
             ),
-            "kb_entries": self._limit("kb_entries", futures["kb_entries"].result(), plan),
-            "custom_tools": self._limit("custom_tools", futures["custom_tools"].result(), plan),
+            "kb_entries": self._limit("kb_entries", _read_result("kb_entries"), plan),
+            "custom_tools": self._limit("custom_tools", _read_result("custom_tools"), plan),
         }
+        total_duration_ms = round((monotonic() - snapshot_started) * 1000, 2)
+        log_method = logger.warning if total_duration_ms >= _SLOW_SNAPSHOT_THRESHOLD_MS else logger.info
+        log_method(
+            "Business Mode entitlement snapshot assembled",
+            business_id=business_id,
+            user_id=user_id,
+            plan=plan_code.value,
+            status=status.value,
+            duration_ms=total_duration_ms,
+            plan_resolve_ms=plan_resolve_ms,
+            read_timings_ms=read_timings_ms,
+            slow_threshold_ms=_SLOW_SNAPSHOT_THRESHOLD_MS,
+        )
         return EntitlementSnapshot(
             business_id=business_id,
             effective_plan=plan_code,
@@ -224,8 +303,9 @@ class EntitlementService:
             doc_usage = self._usage_repo.document_usage(business_id)
             upload_size = int(metadata.get("upload_size_bytes") or 0)
             storage_limit = self._plan_service.get_plan(plan_code).limits.get("storage_bytes", 0)
-            if isinstance(storage_limit, int) and storage_limit != -1 and doc_usage["bytes"] + upload_size > storage_limit:
-                return doc_usage["bytes"] + upload_size, "storage_bytes"
+            projected_storage = doc_usage["bytes"] + upload_size
+            if isinstance(storage_limit, int) and storage_limit != -1 and projected_storage > storage_limit:
+                return projected_storage, "storage_bytes"
             return doc_usage["count"], None
         return self._usage_service.get_action_count(business_id, action, plan_code, now)
 
@@ -278,6 +358,14 @@ class EntitlementService:
             return "Resets monthly"
         return "Current workspace total"
 
+    def _best_grant(self, grants: list[AccessGrant]) -> AccessGrant | None:
+        if not grants:
+            return None
+        return max(
+            grants,
+            key=lambda item: (PLAN_ORDER[item.plan_code.value], item.expires_at),
+        )
+
     def _denial_message(
         self,
         action: ActionKey,
@@ -295,8 +383,14 @@ class EntitlementService:
     def _legacy_plan_for_business(self, business_id: str) -> str | None:
         if not self._business_repo:
             return None
+        cached = self._legacy_plan_cache.get(business_id)
+        current = monotonic()
+        if cached and current - cached[0] < self.LEGACY_PLAN_CACHE_TTL_SECONDS:
+            return cached[1]
         business = self._business_repo.get_by_id(business_id)
-        return getattr(business, "plan", None) if business else None
+        plan = getattr(business, "plan", None) if business else None
+        self._legacy_plan_cache[business_id] = (current, plan)
+        return plan
 
     def _deny_unknown(self, action_key: str) -> EntitlementDecision:
         return EntitlementDecision(

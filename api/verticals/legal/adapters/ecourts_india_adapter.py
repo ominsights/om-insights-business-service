@@ -119,55 +119,6 @@ class EcourtsIndiaCourtDataAdapter:
             "snapshot": normalized["snapshot"],
         }
 
-    async def fetch_order_text(
-        self,
-        cnr_number: str,
-        order_identifier: str,
-        *,
-        request_id: str,
-        include_raw: bool = False,
-    ) -> dict[str, Any]:
-        # Cost guard: /order-ai is materially more expensive than case detail/refresh and
-        # returns provider AI output. Default product paths should rely on order metadata,
-        # uploaded order PDFs, File Processing, and OmInsights Ask AI instead.
-        raw = await self._get(
-            f"/api/partner/case/{cnr_number.strip()}/order-ai/{order_identifier.strip()}",
-            request_id=request_id,
-        )
-        data = self._response_data(raw)
-        text = self._first_present(data, ["markdownContent", "markdown", "text", "orderText", "content"])
-        warnings: list[LegalProviderWarning] = []
-        if not text:
-            warnings.append(self._warning("ORDER_TEXT_MISSING", "Order text was not present", "text"))
-
-        order = LegalCourtOrderDraft(
-            provider=self.PROVIDER,
-            order_id=str(self._first_present(data, ["orderId", "id", "filename"]) or order_identifier),
-            title=self._first_present(data, ["title", "orderTitle"]),
-            filename=str(self._first_present(data, ["filename"]) or order_identifier),
-            text_available=bool(text),
-            text_excerpt=self._excerpt(text),
-            markdown_available=bool(self._first_present(data, ["markdownContent", "markdown"])),
-            source_ref=order_identifier,
-            trust_state=(
-                LegalProviderTrustState.ai_extracted_needs_review
-                if text
-                else LegalProviderTrustState.cannot_determine
-            ),
-            source_warnings=warnings,
-        )
-        return {
-            "order": order,
-            "warnings": warnings,
-            "snapshot": self._snapshot(
-                raw=raw,
-                normalized=order.model_dump(mode="json"),
-                request_kind="order_text",
-                include_raw=include_raw,
-                warnings=warnings,
-            ),
-        }
-
     async def fetch_cause_list(
         self,
         params: dict[str, Any],

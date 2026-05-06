@@ -25,8 +25,14 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
 
+from adapters.context_engine_adapter import (
+	ContextEngineAdapterError,
+	ContextEngineTimeoutError,
+	ContextEngineUnavailableError,
+)
 from repositories.knowledge_base_repository import KnowledgeBaseRepository
 from shared_layer.logging import StructuredLogger
+from utils.tokens import estimate_tokens
 
 logger=StructuredLogger.get_logger("business-service")
 
@@ -43,30 +49,15 @@ _PREVIEW_LENGTH=200
 _MAX_TOKENS_PER_ENTRY=2500
 
 
-def _estimate_tokens(text: str) -> int:
-	"""
-	Estimate token count from text.
-
-	Uses the ~4 chars/token heuristic. For production, swap with tiktoken
-	if the dependency is available.
-	"""
-	try:
-		import tiktoken
-		enc=tiktoken.encoding_for_model("gpt-4")
-		return len(enc.encode(text))
-	except ImportError:
-		# Fallback: ~4 chars per token
-		return max(1, len(text) // 4)
-
-
 class KnowledgeBaseService:
 	"""Business logic for KB entry CRUD and resolution."""
 	
 	def __init__(self, repo: KnowledgeBaseRepository, settings: Any = None,
-			max_entries: int = _MAX_ENTRIES_PER_BUSINESS, ):
+			max_entries: int = _MAX_ENTRIES_PER_BUSINESS, context_engine_adapter=None, ):
 		self._repo=repo
 		self._settings=settings
 		self._max_entries=max_entries
+		self._context_engine_adapter=context_engine_adapter
 	
 	# ══════════════════════════════════════════════════════════════════════
 	# CREATE
@@ -105,7 +96,7 @@ class KnowledgeBaseService:
 							 f"'{existing.get('title', 'Untitled')}' (ID: {existing.get('entry_id')})")
 		
 		# Compute token count
-		token_count=_estimate_tokens(content)
+		token_count=estimate_tokens(content)
 		if token_count > _MAX_TOKENS_PER_ENTRY:
 			raise ValueError(f"Knowledge Base entry too large ({token_count} tokens). "
 							 f"Limit is {_MAX_TOKENS_PER_ENTRY} tokens per entry to ensure AI stability.")
@@ -222,7 +213,7 @@ class KnowledgeBaseService:
 		if "content" in data and data["content"] is not None:
 			new_content=data["content"]
 			
-			token_count=_estimate_tokens(new_content)
+			token_count=estimate_tokens(new_content)
 			if token_count > _MAX_TOKENS_PER_ENTRY:
 				raise ValueError(f"Knowledge Base entry too large ({token_count} tokens). "
 								 f"Limit is {_MAX_TOKENS_PER_ENTRY} tokens per entry to ensure AI stability.")
@@ -394,24 +385,16 @@ class KnowledgeBaseService:
 		Raises:
 			ValueError: On timeout, connection error, or CE failure
 		"""
-		try:
-			import httpx
-			url=f"{self._settings.context_engine_url}/v1/context-engine/extract-style"
-			response=httpx.post(url, json={
-				"document_text": document_text,
-				"document_title": document_title,
-			}, headers=self._settings.context_engine_auth_headers,
-				timeout=65.0)  # 65s > CE's 60s StyleExtractor timeout
-			
-			if response.status_code == 200:
-				data=response.json()
-				return data.get("data", {"entries": []})
-			else:
-				raise ValueError("Style extraction service returned an error")
-		except httpx.TimeoutException:
-			raise ValueError("Style extraction timed out. Try with a shorter document.")
-		except httpx.ConnectError:
+		if not self._context_engine_adapter:
 			raise ValueError("Style extraction service is temporarily unavailable")
+		try:
+			return self._context_engine_adapter.extract_style(document_text, document_title)
+		except ContextEngineTimeoutError:
+			raise ValueError("Style extraction timed out. Try with a shorter document.")
+		except ContextEngineUnavailableError:
+			raise ValueError("Style extraction service is temporarily unavailable")
+		except ContextEngineAdapterError:
+			raise ValueError("Style extraction service returned an error")
 	
 	# ══════════════════════════════════════════════════════════════════════
 	# HELPERS
@@ -443,22 +426,9 @@ class KnowledgeBaseService:
 		Notify Context Engine to clear cached answers for this business.
 		If KB entries change, prior exact/semantic cache hits might ignore them.
 		"""
-		if not self._settings or not hasattr(self._settings, "context_engine_url"):
-			logger.warning("Skipping cache invalidation — settings/context_engine_url missing.")
+		if not self._context_engine_adapter:
+			logger.warning("Skipping cache invalidation — ContextEngineAdapter missing.",
+						   component="KnowledgeBaseService", operation="invalidate_context_cache",
+						   business_id=business_id)
 			return
-		
-		try:
-			import httpx
-			url=f"{self._settings.context_engine_url}/v1/context-engine/cache/{business_id}"
-			with httpx.Client(timeout=2.0) as client:
-				resp=client.delete(url, headers=self._settings.context_engine_auth_headers)
-			if resp.status_code==200:
-				logger.info("Context cache invalidated (KB update)", component="KnowledgeBaseService",
-							operation="invalidate_context_cache", business_id=business_id)
-			else:
-				logger.warning("Context cache invalidation returned non-200", component="KnowledgeBaseService",
-							   operation="invalidate_context_cache", business_id=business_id,
-							   status_code=resp.status_code)
-		except Exception as e:
-			logger.warning("Context cache invalidation failed (non-fatal)", component="KnowledgeBaseService",
-						   operation="invalidate_context_cache", business_id=business_id, error=str(e))
+		self._context_engine_adapter.invalidate_cache(business_id, source="KnowledgeBaseService")

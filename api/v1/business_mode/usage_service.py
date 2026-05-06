@@ -10,7 +10,6 @@ from .models import UsageEvent, UsageSummary
 from .plan_service import PlanService
 from .repositories import UsageRepository
 
-
 ACTION_WEIGHT_KEY = {
     ActionKey.QUERY.value: "query",
     ActionKey.GENERATE_HEARING_PACKET.value: "hearing_packet",

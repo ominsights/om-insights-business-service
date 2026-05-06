@@ -8,7 +8,6 @@ Only validated, compiled tools are written into ``mcp-server.tools``. CE and
 MCP continue to use the standard runtime path.
 """
 
-import time
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from uuid import uuid4
@@ -41,11 +40,13 @@ class CustomToolService:
 		draft_repo: CustomToolDraftRepository,
 		settings: Settings,
 		mcp_server_url: str = "http://localhost:8001",
+		mcp_server_adapter=None,
 	):
 		self._repo = repo
 		self._draft_repo = draft_repo
 		self._settings = settings
 		self._mcp_server_url = mcp_server_url
+		self._mcp_server_adapter = mcp_server_adapter
 		self._validator = ToolQualityValidator()
 		self._compiler = CustomToolCompiler()
 		self._publisher = CustomToolPublisher(repo)
@@ -285,30 +286,11 @@ class CustomToolService:
 
 	def _invalidate_mcp_cache(self, business_id: str, *, tool_id: Optional[str] = None,
 							  action: str = "custom_tool_change") -> None:
-		import httpx
-
-		attempts = 2
-		last_error: Optional[Exception] = None
-		for attempt in range(1, attempts + 1):
-			try:
-				response = httpx.post(
-					f"{self._mcp_server_url}/internal/cache/invalidate-tools",
-					params={"business_id": business_id},
-					timeout=2.0,
-				)
-				response.raise_for_status()
-				if attempt > 1:
-					logger.info("MCP cache invalidation succeeded after retry",
-								business_id=business_id, tool_id=tool_id, action=action, attempt=attempt)
-				return
-			except Exception as exc:
-				last_error = exc
-				if attempt < attempts:
-					time.sleep(1.0)
-
-		logger.warning("MCP cache invalidation failed after retries",
-					   business_id=business_id, tool_id=tool_id, action=action, attempts=attempts,
-					   error=str(last_error))
+		if not self._mcp_server_adapter:
+			logger.warning("Skipping MCP cache invalidation — McpServerAdapter missing",
+						   business_id=business_id, tool_id=tool_id, action=action)
+			return
+		self._mcp_server_adapter.invalidate_tool_cache(business_id, tool_id=tool_id, action=action)
 
 	@staticmethod
 	def _clean_payload(data: Dict[str, Any]) -> Dict[str, Any]:

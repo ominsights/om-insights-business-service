@@ -535,13 +535,6 @@ class EcourtsSearchProofRequest(BaseModel):
     page: int = Field(default=1, ge=1, le=20)
 
 
-class EcourtsOrderTextProofRequest(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
-
-    cnr_number: str = Field(min_length=8, max_length=32)
-    order_identifier: str = Field(min_length=1, max_length=240)
-
-
 class IndianKanoonSearchProofRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 

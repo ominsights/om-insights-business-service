@@ -18,6 +18,7 @@ from config.settings import Settings
 from security.jwt_provider import JWTProvider
 from models.auth import (RegisterUserRequest, LoginRequest, ChangePasswordRequest, UpdateProfileRequest, )
 from models.user import User, Session, OTPCode, UserRole, UserStatus
+from repositories.business_repository import BusinessRepository
 from repositories.user_repository import UserRepository, SessionRepository, OTPRepository
 from shared_layer.logging import StructuredLogger
 
@@ -37,12 +38,13 @@ class AuthService:
 	"""
 	
 	def __init__(self, user_repo: UserRepository, session_repo: SessionRepository, otp_repo: OTPRepository,
-				 email_adapter: EmailAdapter, settings: Settings, ):
+				 email_adapter: EmailAdapter, settings: Settings, business_repo: BusinessRepository, ):
 		self._user_repo=user_repo
 		self._session_repo=session_repo
 		self._otp_repo=otp_repo
 		self._email_adapter=email_adapter
 		self._settings=settings
+		self._business_repo=business_repo
 		
 		# JWT settings
 		self._jwt_provider=JWTProvider(settings)
@@ -123,7 +125,7 @@ class AuthService:
 		"""
 		user=self._user_repo.get_by_email(request.email)
 		
-		if not user:
+		if not user or not user.is_active:
 			return {"success": False, "error": {"code": "INVALID_CREDENTIALS", "message": "Invalid email or password"}}
 		
 		# Verify password
@@ -287,7 +289,7 @@ class AuthService:
 		Change user password.
 		"""
 		user=self._user_repo.get_by_id(user_id)
-		if not user:
+		if not user or not user.is_active:
 			return {"success": False, "error": {"code": "USER_NOT_FOUND", "message": "User not found"}}
 		
 		# Verify current password
@@ -314,7 +316,7 @@ class AuthService:
 		Get current user profile with associated business.
 		"""
 		user=self._user_repo.get_by_id(user_id)
-		if not user:
+		if not user or not user.is_active:
 			return None
 		
 		result={"user": self._to_user_response(user), "business": None}
@@ -358,6 +360,28 @@ class AuthService:
 		
 		return {"success": True, "message": "Profile updated successfully",
 				"data": {"user": self._to_user_response(user)}}
+
+	async def delete_account(self, user_id: str) -> Dict[str, Any]:
+		"""
+		Soft delete the current user account and linked business workspace.
+		"""
+		user = self._user_repo.get_by_id(user_id)
+		if not user or not user.is_active:
+			return {"success": False, "error": {"code": "USER_NOT_FOUND", "message": "User not found"}}
+
+		business_id = user.business_id
+		if business_id:
+			self._business_repo.soft_delete(business_id)
+
+		deleted = self._user_repo.soft_delete(user_id)
+		if not deleted:
+			return {"success": False, "error": {"code": "USER_NOT_FOUND", "message": "User not found"}}
+
+		self._session_repo.invalidate_all_for_user(user_id)
+
+		logger.info("Account deleted", user_id=user_id, business_id=business_id)
+
+		return {"success": True, "data": None, "message": "Your account has been deleted"}
 	
 	# ═══════════════════════════════════════════════════════════════════════════
 	# TOKEN VALIDATION (for middleware)

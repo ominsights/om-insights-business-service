@@ -1,8 +1,8 @@
 """
 Safe API error response helpers.
 
-This module is intentionally small and transport-neutral so both FastAPI/Mangum
-and grouped Lambda handlers return sanitized, UI-compatible error envelopes.
+This module is intentionally small and transport-neutral so FastAPI/Mangum
+returns sanitized, UI-compatible error envelopes.
 """
 
 from __future__ import annotations

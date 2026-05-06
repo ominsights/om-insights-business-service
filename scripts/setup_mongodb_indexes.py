@@ -12,7 +12,65 @@ import asyncio
 import os
 from urllib.parse import urlsplit
 
-from motor.motor_asyncio import AsyncIOMotorClient
+try:
+	from motor.motor_asyncio import AsyncIOMotorClient
+except ModuleNotFoundError:
+	from pymongo import MongoClient
+	from pymongo.errors import OperationFailure
+
+	class _AwaitableValue:
+		def __init__(self, value):
+			self.value=value
+
+		def __await__(self):
+			async def _result():
+				return self.value
+
+			return _result().__await__()
+
+	class _SyncCollectionShim:
+		def __init__(self, collection):
+			self._collection=collection
+			self.name=collection.name
+
+		def create_index(self, *args, **kwargs):
+			try:
+				return _AwaitableValue(self._collection.create_index(*args, **kwargs))
+			except OperationFailure as exc:
+				if exc.code in {85, 86}:
+					return _AwaitableValue(None)
+				raise
+
+		def drop_index(self, *args, **kwargs):
+			return _AwaitableValue(self._collection.drop_index(*args, **kwargs))
+
+		def index_information(self):
+			return _AwaitableValue(self._collection.index_information())
+
+		def count_documents(self, *args, **kwargs):
+			return _AwaitableValue(self._collection.count_documents(*args, **kwargs))
+
+	class _SyncDatabaseShim:
+		def __init__(self, database):
+			self._database=database
+
+		def __getitem__(self, name):
+			return _SyncCollectionShim(self._database[name])
+
+		def list_collection_names(self):
+			return _AwaitableValue(self._database.list_collection_names())
+
+	class AsyncIOMotorClient:  # type: ignore[no-redef]
+		"""Tiny async-compatible shim for environments that only install PyMongo."""
+
+		def __init__(self, *args, **kwargs):
+			self._client=MongoClient(*args, **kwargs)
+
+		def __getitem__(self, name):
+			return _SyncDatabaseShim(self._client[name])
+
+		def close(self):
+			self._client.close()
 
 
 def _safe_mongodb_target(uri: str) -> str:
@@ -25,6 +83,41 @@ def _safe_mongodb_target(uri: str) -> str:
 		return f"{parsed.scheme or 'mongodb'}://{host or '<unknown-host>'}"
 	except Exception:
 		return "<redacted-mongodb-target>"
+
+
+def _default_index_name(keys):
+	"""Match PyMongo's default index name for the common setup-script cases."""
+	if isinstance(keys, str):
+		return f"{keys}_1"
+	return "_".join(f"{key}_{direction}" for key, direction in keys)
+
+
+async def _create_or_replace_index(collection, keys, **kwargs):
+	"""
+	Create an index, repairing same-name option drift from older local/beta runs.
+
+	The application runtime must not drop indexes. This release/setup script may
+	repair known index option drift so payment idempotency has the required unique
+	guarantees before live money is enabled.
+	"""
+	name=kwargs.get("name") or _default_index_name(keys)
+	existing=(await collection.index_information()).get(name)
+	if existing:
+		requested_key=keys if not isinstance(keys, str) else [(keys, 1)]
+		existing_key=list(existing.get("key") or [])
+		requested_unique=bool(kwargs.get("unique", False))
+		existing_unique=bool(existing.get("unique", False))
+		requested_partial=kwargs.get("partialFilterExpression")
+		existing_partial=existing.get("partialFilterExpression")
+		if (
+			existing_key == requested_key
+			and (existing_unique != requested_unique or existing_partial != requested_partial)
+		):
+			print(f"   ⚠️ Replacing drifted index {collection.name}.{name}")
+			await collection.drop_index(name)
+		elif existing_key == requested_key:
+			return name
+	return await collection.create_index(keys, **kwargs)
 
 
 async def setup_indexes():
@@ -203,10 +296,48 @@ async def setup_indexes():
 	await resource_counts.create_index([("business_id", 1), ("resource", 1)], unique=True)
 	await resource_counts.create_index([("expires_at", 1)])
 
+	resource_events=db["business_mode_resource_count_events"]
+	await resource_events.create_index([("idempotency_key", 1)], unique=True)
+	await resource_events.create_index([("business_id", 1), ("resource", 1), ("created_at", -1)])
+
 	rate_limit_windows=db["rate_limit_windows"]
 	await rate_limit_windows.create_index([("window_key", 1)], unique=True)
 	await rate_limit_windows.create_index([("expires_at", 1)], expireAfterSeconds=0)
 	await rate_limit_windows.create_index([("business_id", 1), ("scope", 1), ("window_start", -1)])
+
+	checkout_intents=db["checkout_intents"]
+	await checkout_intents.create_index([("idempotency_key", 1), ("is_test", 1)], unique=True)
+	await checkout_intents.create_index([("business_id", 1), ("status", 1), ("created_at", -1)])
+	await checkout_intents.create_index([("business_id", 1), ("plan_code", 1), ("billing_cycle", 1), ("is_test", 1), ("status", 1), ("created_at", -1)])
+	await checkout_intents.create_index([("provider_order_id", 1), ("is_test", 1)])
+	await checkout_intents.create_index([("provider_subscription_id", 1), ("is_test", 1)])
+	await checkout_intents.create_index([("expires_at", 1)])
+
+	payment_records=db["payment_records"]
+	await payment_records.create_index(
+		[("provider_payment_id", 1), ("is_test", 1)],
+		unique=True,
+		partialFilterExpression={"provider_payment_id": {"$type": "string"}},
+	)
+	await payment_records.create_index([("business_id", 1), ("created_at", -1)])
+	await payment_records.create_index([("provider_order_id", 1), ("is_test", 1)])
+	await payment_records.create_index([("provider_subscription_id", 1), ("is_test", 1)])
+	await payment_records.create_index([("status", 1), ("created_at", -1)])
+
+	billing_profiles=db["billing_profiles"]
+	await billing_profiles.create_index([("business_id", 1)], unique=True)
+
+	invoice_records=db["invoice_records"]
+	await _create_or_replace_index(invoice_records, [("invoice_id", 1)], unique=True)
+	await _create_or_replace_index(invoice_records, [("business_id", 1), ("issued_at", -1)])
+	await _create_or_replace_index(invoice_records, [("payment_id", 1)], unique=True)
+
+	webhook_events=db["webhook_event_records"]
+	await webhook_events.create_index([("provider_event_id", 1), ("is_test", 1)], unique=True)
+	await webhook_events.create_index([("status", 1), ("received_at", -1)])
+	await webhook_events.create_index([("provider_order_id", 1), ("is_test", 1)])
+	await webhook_events.create_index([("provider_payment_id", 1), ("is_test", 1)])
+	await webhook_events.create_index([("provider_subscription_id", 1), ("is_test", 1)])
 	print("   ✅ business mode indexes created")
 	
 	# =========================================================================

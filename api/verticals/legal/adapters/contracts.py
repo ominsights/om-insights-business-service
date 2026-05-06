@@ -45,17 +45,6 @@ class LegalCourtDataProvider(Protocol):
     ) -> dict[str, Any]:
         ...
 
-    async def fetch_order_text(
-        self,
-        cnr_number: str,
-        order_identifier: str,
-        *,
-        request_id: str,
-        include_raw: bool = False,
-    ) -> dict[str, Any]:
-        """Fetch provider AI-derived order text for explicit proof/premium use only."""
-        ...
-
     async def fetch_cause_list(
         self,
         params: dict[str, Any],

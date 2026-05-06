@@ -30,7 +30,8 @@ class RateLimitService:
     ) -> RateLimitDecision:
         current = now or datetime.now(timezone.utc)
         plan = self._plan_service.get_plan(plan_code)
-        scope = "query" if str(action_key.value if isinstance(action_key, ActionKey) else action_key) == "query" else "general"
+        normalized_action = action_key.value if isinstance(action_key, ActionKey) else str(action_key)
+        scope = "query" if normalized_action == ActionKey.QUERY.value else "general"
         limit_key = f"{scope}_per_minute"
         limit = int(plan.rate_limits.get(limit_key, 0))
         if limit <= 0:

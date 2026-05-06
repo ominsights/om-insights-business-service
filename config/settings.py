@@ -89,6 +89,19 @@ class Settings(BaseSettings):
     # Frontend / public ingress configuration
     frontend_url: Optional[str] = None
 
+    # Razorpay / billing configuration
+    razorpay_key_id: Optional[str] = None
+    razorpay_key_secret: Optional[str] = None
+    razorpay_key_secret_name: Optional[str] = None
+    razorpay_webhook_secret: Optional[str] = None
+    razorpay_webhook_secret_name: Optional[str] = None
+    razorpay_test_mode: bool = True
+    payment_checkout_idempotency_minutes: int = 30
+    payment_order_expiry_minutes: int = 30
+    annual_subscription_grace_days: int = 14
+    annual_renewal_reminder_offsets_days: str = "30,14,7,1"
+    ominsights_gst_state_code: str = "29"
+
     # Enrichment Configuration
     enrichment_timeout_seconds: int = 300
     max_pages_to_crawl: int = 5
@@ -162,13 +175,14 @@ class Settings(BaseSettings):
         """
         Whether application requests may create or verify MongoDB indexes.
 
-        Production deploys should create indexes via the release/setup script so
-        Lambda cold starts and first user requests do not pay index-management
-        round trips against Atlas.
+        Deploys and local QA should create indexes via the release/setup script
+        so Lambda cold starts and first user requests do not pay index-management
+        round trips against Atlas. Set MONGODB_AUTO_CREATE_INDEXES=true only for
+        throwaway local databases where request-time index creation is acceptable.
         """
         if self.mongodb_auto_create_indexes is not None:
             return self.mongodb_auto_create_indexes
-        return not self.is_production
+        return False
 
     @property
     def context_engine_auth_headers(self) -> Dict[str, str]:
@@ -219,6 +233,12 @@ def get_settings() -> Settings:
     )
     settings.legal_indian_kanoon_api_token = settings.legal_indian_kanoon_api_token or _resolve_secret_env_value(
         settings.legal_indian_kanoon_api_token_secret_name
+    )
+    settings.razorpay_key_secret = settings.razorpay_key_secret or _resolve_secret_env_value(
+        settings.razorpay_key_secret_name
+    )
+    settings.razorpay_webhook_secret = settings.razorpay_webhook_secret or _resolve_secret_env_value(
+        settings.razorpay_webhook_secret_name
     )
     return settings
 

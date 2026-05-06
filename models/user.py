@@ -60,12 +60,14 @@ class User(MongoModel):
 	# Status
 	status: UserStatus=Field(default=UserStatus.PENDING_VERIFICATION, description="Account status")
 	is_verified: bool=Field(default=False, description="Whether phone/email is verified")
+	is_active: bool=Field(default=True, description="Soft delete flag")
 	
 	# Timestamps
 	created_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc),
 							   description="Account creation timestamp")
 	updated_at: datetime=Field(default_factory=lambda: datetime.now(timezone.utc), description="Last update timestamp")
 	last_login: Optional[datetime]=Field(None, description="Last successful login timestamp")
+	deleted_at: Optional[datetime]=Field(None, description="Soft deletion timestamp")
 	
 	# Metadata
 	metadata: Dict[str, Any]=Field(default_factory=lambda: {"registration_source": "web", "referral_code": None, },

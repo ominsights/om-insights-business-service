@@ -17,7 +17,6 @@ from .models import (
     ConfirmLegalMatterImportRequest,
     CreateLegalMatterRequest,
     EcourtsCnrProofRequest,
-    EcourtsOrderTextProofRequest,
     EcourtsSearchProofRequest,
     ImportLegalMatterPreviewRequest,
     IndianKanoonDocumentProofRequest,
@@ -79,6 +78,7 @@ class LegalMatterService:
         legal_research_provider: LegalResearchProvider | None = None,
         readiness_service: LegalReadinessService | None = None,
         sync_service: LegalMatterSyncService | None = None,
+        resource_counter_service: Any | None = None,
     ):
         self.repository = repository
         self.import_repository = import_repository
@@ -91,6 +91,7 @@ class LegalMatterService:
         self.settings = settings
         self.court_data_provider = court_data_provider
         self.legal_research_provider = legal_research_provider
+        self.resource_counter_service = resource_counter_service
         self.readiness_service = readiness_service or LegalReadinessService(
             repository,
             import_repository,
@@ -133,7 +134,14 @@ class LegalMatterService:
             linked_project_id=payload.linked_project_id,
             linked_document_ids=payload.linked_document_ids,
         )
-        return self.repository.create(business_id, payload)
+        matter = self.repository.create(business_id, payload)
+        self._record_active_matter_delta(
+            business_id=business_id,
+            matter_id=matter["matter_id"],
+            delta=1,
+            source="vertical_legal_matter_create",
+        )
+        return matter
 
     def get_matter(self, business_id: str, matter_id: str) -> dict[str, Any] | None:
         matter = self.repository.find_by_id(business_id, matter_id)
@@ -167,6 +175,12 @@ class LegalMatterService:
         self.change_signal_repository.soft_delete_by_matter(business_id, matter_id)
         self.import_repository.soft_delete_by_matter(business_id, matter_id)
         self.readiness_repository.soft_delete_by_matter(business_id, matter_id)
+        self._record_active_matter_delta(
+            business_id=business_id,
+            matter_id=matter_id,
+            delta=-1,
+            source="vertical_legal_matter_archive",
+        )
         return True
 
     def link_documents(
@@ -297,6 +311,12 @@ class LegalMatterService:
             provider=snapshot["provider"],
         )
         matter_id = matter["matter_id"]
+        self._record_active_matter_delta(
+            business_id=business_id,
+            matter_id=matter_id,
+            delta=1,
+            source="vertical_legal_matter_import",
+        )
         self.import_repository.mark_confirmed(business_id, payload.snapshot_id, matter_id)
         timeline = self.timeline_repository.create_many(
             business_id=business_id,
@@ -706,25 +726,6 @@ class LegalMatterService:
         )
         return self._proof_response(LegalProviderSource.ecourts_india, result)
 
-    async def proof_ecourts_order_text(
-        self,
-        business_id: str,
-        payload: EcourtsOrderTextProofRequest,
-        *,
-        include_raw: bool,
-    ) -> ProviderProofResponse:
-        # Cost guard: eCourts order text uses the provider's Order + AI endpoint.
-        # Keep this out of normal import/sync/readiness paths; use uploaded PDFs and File Processing there.
-        self._ensure_proof_enabled()
-        provider = self._court_provider()
-        result = await provider.fetch_order_text(
-            payload.cnr_number,
-            payload.order_identifier,
-            request_id=self._request_id(business_id),
-            include_raw=self._allow_raw(include_raw),
-        )
-        return self._proof_response(LegalProviderSource.ecourts_india, result)
-
     async def proof_indian_kanoon_search(
         self,
         business_id: str,
@@ -923,6 +924,18 @@ class LegalMatterService:
 
     def _request_id(self, business_id: str, operation: str = "proof") -> str:
         return f"legal-{operation}-{business_id}-{uuid4()}"
+
+    def _record_active_matter_delta(self, *, business_id: str, matter_id: str, delta: int, source: str) -> None:
+        if not self.resource_counter_service:
+            return
+        self.resource_counter_service.record_delta(
+            business_id=business_id,
+            resource="active_matters",
+            delta=delta,
+            source=source,
+            idempotency_key=f"{source}:{matter_id}",
+            metadata={"matter_id": matter_id},
+        )
 
     def _with_change_signal_counts(
         self,

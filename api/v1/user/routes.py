@@ -45,7 +45,7 @@ def _ensure_custom_tool_authoring_enabled(operation: str, current_user: dict) ->
 	"""Reject beta custom-tool mutations unless the deployment explicitly enables them."""
 	if get_settings().is_custom_tool_authoring_enabled:
 		return
-	
+
 	logger.info("Custom tool mutation rejected because authoring is disabled", component="UserRoutes",
 				operation=operation, user_id=current_user.get("sub"), business_id=current_user.get("business_id"))
 	raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"code": "CUSTOM_TOOL_AUTHORING_DISABLED",
@@ -71,7 +71,7 @@ async def register_business(request: RegisterBusinessRequest, current_user: dict
 							service: RegistrationService = Depends(get_registration_service), ):
 	"""
 	Register a new business for the current user.
-	
+
 	SIMPLIFIED FLOW (Jan 2026):
 	- Business is set to ACTIVE immediately after registration
 	- No enrichment/crawling step - users get immediate access to tools
@@ -80,14 +80,14 @@ async def register_business(request: RegisterBusinessRequest, current_user: dict
 	logger.info("Registration request received", component="UserRoutes", operation="register_business",
 				user_id=current_user.get("sub"), has_business_id=bool(current_user.get("business_id")),
 				domain=request.domain, subdomain=request.subdomain)
-	
+
 	# Check if user already has a business
 	if current_user.get("business_id"):
 		logger.warning("User already has a business", component="UserRoutes", operation="register_business_rejected",
 					   user_id=current_user.get("sub"), existing_business_id=current_user.get("business_id"))
 		raise HTTPException(status_code=400,
 							detail={"code": "BUSINESS_EXISTS", "message": "You already have a registered business"})
-	
+
 	try:
 		response=await service.register(request)
 		
@@ -881,7 +881,7 @@ from services.document_processing_trigger import trigger_document_processing
 
 
 @router.post("/me/documents", status_code=status.HTTP_201_CREATED, summary="Upload document",
-			 description="Upload a document for RAG processing. Supported: PDF, DOC, DOCX, TXT (max 10MB).", )
+			 description="Upload a document for RAG processing. Supported: PDF, DOC, DOCX, TXT.", )
 @api_handler()
 async def upload_document(file: UploadFile = File(...), project_id: Optional[str] = Form(None),
 						  current_user: dict = Depends(get_current_user),
@@ -924,11 +924,12 @@ async def upload_document(file: UploadFile = File(...), project_id: Optional[str
 	# Read file content
 	content=await file.read()
 	
-	# Validate file size (10MB max)
-	max_size=10 * 1024 * 1024  # 10MB
+	# Validate file size using Business Service config.
+	max_size_mb=get_settings().max_file_size_mb
+	max_size=max_size_mb * 1024 * 1024
 	if len(content) > max_size:
 		raise HTTPException(status_code=400,
-							detail={"code": "FILE_TOO_LARGE", "message": "File size exceeds 10MB limit"})
+							detail={"code": "FILE_TOO_LARGE", "message": f"File size exceeds {max_size_mb}MB limit"})
 	business_mode_scope=BusinessModeScope.from_user(current_user, business_id=business_id)
 	check_entitlement(
 		action_key=ActionKey.UPLOAD_DOCUMENT.value,
@@ -939,27 +940,43 @@ async def upload_document(file: UploadFile = File(...), project_id: Optional[str
 	try:
 		result=service.upload_document(business_id=business_id, filename=filename, content=content,
 									   mime_type=file.content_type or "application/octet-stream", project_id=project_id)
-		
-		logger.info("Document uploaded", user_id=current_user.get("sub"), business_id=business_id,
-					document_id=result["document_id"], filename=filename)
-		
-		# Trigger document processing (local: direct call, prod: SQS)
+	except Exception as e:
+		logger.error("Document storage/metadata creation failed", user_id=current_user.get("sub"),
+					 business_id=business_id, filename=filename, error=str(e))
+		raise HTTPException(status_code=500, detail={"code": "UPLOAD_FAILED", "message": "Failed to upload document"})
+
+	logger.info("Document uploaded", user_id=current_user.get("sub"), business_id=business_id,
+				document_id=result["document_id"], filename=filename)
+
+	# Trigger document processing (local: direct call, prod: SQS)
+	try:
 		trigger_document_processing(
 			{"document_id": result["document_id"], "user_id": current_user.get("sub"), "business_id": business_id,
 			 "filename": filename, "mime_type": file.content_type or "application/octet-stream",
 			 "storage_key": f"documents/{business_id}/{result['document_id']}.{filename.rsplit('.', 1)[-1] if '.' in filename else 'bin'}",
 			 "file_size": len(content), "vertical": current_user.get("vertical", "all"), })
+	except Exception as e:
+		logger.error("Document processing trigger failed", user_id=current_user.get("sub"), business_id=business_id,
+					 document_id=result["document_id"], filename=filename, error=str(e))
+		try:
+			service.delete_document(result["document_id"], business_id)
+		except Exception as cleanup_error:
+			logger.error("Document cleanup after trigger failure failed", user_id=current_user.get("sub"),
+						 business_id=business_id, document_id=result["document_id"], error=str(cleanup_error))
+		raise HTTPException(status_code=500, detail={"code": "PROCESSING_TRIGGER_FAILED",
+													 "message": "Document uploaded but processing could not be started"})
+
+	try:
 		record_entitled_usage(
 			action_key=ActionKey.UPLOAD_DOCUMENT.value,
 			scope=business_mode_scope,
 			metadata={"upload_size_bytes": len(content), "document_id": result["document_id"]},
 		)
-		
-		return {"success": True, "message": "Document uploaded successfully. Processing started.", "data": result}
-	
 	except Exception as e:
-		logger.error("Document upload failed", user_id=current_user.get("sub"), business_id=business_id, error=str(e))
-		raise HTTPException(status_code=500, detail={"code": "UPLOAD_FAILED", "message": "Failed to upload document"})
+		logger.error("Document upload usage recording failed", user_id=current_user.get("sub"),
+					 business_id=business_id, document_id=result["document_id"], error=str(e))
+
+	return {"success": True, "message": "Document uploaded successfully. Processing started.", "data": result}
 
 
 @router.get("/me/documents", summary="List documents", description="List all documents for the current business.", )

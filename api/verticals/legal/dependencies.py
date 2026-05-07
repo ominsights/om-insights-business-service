@@ -12,6 +12,7 @@ from config.settings import get_settings
 from container import get_container
 
 from .adapters import EcourtsIndiaCourtDataAdapter, IndianKanoonLegalResearchAdapter
+from .extraction_repository import LegalAIExtractionRunRepository
 from .repository import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
@@ -64,6 +65,10 @@ class LegalVerticalContainer:
         return LegalReadinessPacketRepository(self._core.mongodb)
 
     @cached_property
+    def extraction_run_repository(self) -> LegalAIExtractionRunRepository:
+        return LegalAIExtractionRunRepository(self._core.mongodb)
+
+    @cached_property
     def court_data_provider(self) -> EcourtsIndiaCourtDataAdapter:
         return EcourtsIndiaCourtDataAdapter(self._settings)
 
@@ -111,6 +116,7 @@ class LegalVerticalContainer:
             self.readiness_service,
             self.sync_service,
             get_business_mode_bundle().resource_counter_service,
+            self.extraction_run_repository,
         )
 
 

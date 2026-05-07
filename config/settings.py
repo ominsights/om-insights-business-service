@@ -89,7 +89,10 @@ class Settings(BaseSettings):
     # Frontend / public ingress configuration
     frontend_url: Optional[str] = None
 
-    # Razorpay / billing configuration
+    # Razorpay / billing configuration.
+    # Live-money switch after KYC is configuration-only: set live key id,
+    # live key/webhook secrets through Secrets Manager or env, and
+    # RAZORPAY_TEST_MODE=false. Do not reintroduce fake runtime adapters.
     razorpay_key_id: Optional[str] = None
     razorpay_key_secret: Optional[str] = None
     razorpay_key_secret_name: Optional[str] = None

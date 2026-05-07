@@ -18,6 +18,9 @@ async def razorpay_webhook(
     x_razorpay_event_id: str | None = Header(default=None, alias="X-Razorpay-Event-Id"),
     payment_service: PaymentService = Depends(get_payment_service),
 ):
+    # After Razorpay KYC, configure the live Dashboard webhook to this route
+    # and the live webhook secret in settings. This route intentionally has no
+    # JWT dependency; Razorpay signature verification is the authentication.
     raw_body = await request.body()
     if len(raw_body) > MAX_WEBHOOK_BODY_BYTES:
         raise HTTPException(

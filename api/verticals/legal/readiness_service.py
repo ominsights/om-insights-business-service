@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from time import perf_counter
-from typing import Any
+from typing import Any, Callable, TypeVar
 from uuid import uuid4
 
+from models.provenance import ContentProvenance
 from repositories.document_repository import DocumentRepository
 
 from .adapters.exceptions import LegalProviderError
@@ -21,6 +22,7 @@ from .repository import (
 from .readiness_repository import LegalReadinessPacketRepository
 
 READINESS_SOURCE_TYPES = {source_type.value for source_type in LegalSourceType}
+T = TypeVar("T")
 
 
 class LegalReadinessService:
@@ -50,53 +52,116 @@ class LegalReadinessService:
         matter_id: str,
         *,
         generated_by: str,
+        degradation_level: str = "none",
+        degraded_sections: list[str] | None = None,
+        degraded_reason: str | None = None,
+        ai_sections_included: bool = False,
     ) -> dict[str, Any]:
         started_at = perf_counter()
-        matter = self._get_matter_or_raise(business_id, matter_id)
+        step_trace: list[dict[str, Any]] = []
+        matter = self._trace_step(
+            step_trace,
+            "matter_load",
+            lambda: self._get_matter_or_raise(business_id, matter_id),
+        )
 
-        timeline = self.timeline_repository.list_by_matter(business_id=business_id, matter_id=matter_id)
-        obligations = self.action_repository.list_by_matter(business_id=business_id, matter_id=matter_id)
-        change_signals = self.change_signal_repository.list_by_matter(
-            business_id=business_id,
-            matter_id=matter_id,
+        timeline = self._trace_step(
+            step_trace,
+            "timeline_assembly",
+            lambda: self.timeline_repository.list_by_matter(
+                business_id=business_id,
+                matter_id=matter_id,
+            ),
         )
-        documents, document_warnings = self._document_readiness_items(business_id, matter)
-        source_snapshot = self._source_snapshot_for_packet(business_id, matter)
-        source_list = self._readiness_source_list(
-            matter,
-            timeline,
-            obligations,
-            change_signals,
-            documents,
-            source_snapshot,
+        obligations = self._trace_step(
+            step_trace,
+            "obligation_assembly",
+            lambda: self.action_repository.list_by_matter(
+                business_id=business_id,
+                matter_id=matter_id,
+            ),
         )
-        warnings = self._readiness_warnings(matter, timeline, obligations, documents, source_snapshot)
+        change_signals = self._trace_step(
+            step_trace,
+            "change_signal_assembly",
+            lambda: self.change_signal_repository.list_by_matter(
+                business_id=business_id,
+                matter_id=matter_id,
+            ),
+        )
+        documents, document_warnings = self._trace_step(
+            step_trace,
+            "document_readiness_assembly",
+            lambda: self._document_readiness_items(business_id, matter),
+        )
+        source_snapshot = self._trace_step(
+            step_trace,
+            "source_snapshot_lookup",
+            lambda: self._source_snapshot_for_packet(business_id, matter),
+        )
+        source_list = self._trace_step(
+            step_trace,
+            "source_map_assembly",
+            lambda: self._readiness_source_list(
+                matter,
+                timeline,
+                obligations,
+                change_signals,
+                documents,
+                source_snapshot,
+            ),
+        )
+        warnings = self._trace_step(
+            step_trace,
+            "warning_assembly",
+            lambda: self._readiness_warnings(matter, timeline, obligations, documents, source_snapshot),
+        )
         warnings.extend(document_warnings)
 
-        sections = [
-            self._matter_facts_section(matter, source_list),
-            self._court_sync_section(matter, change_signals),
-            self._next_hearing_section(matter),
-            self._recent_timeline_section(timeline),
-            self._hearing_notes_section(timeline),
-            self._open_obligations_section(obligations),
-            self._document_readiness_section(documents),
-            self._document_roles_section(documents),
-            self._proof_link_status_section(obligations, documents),
-            self._missing_proof_section(matter, obligations, documents),
-            self._cannot_determine_section(matter, obligations, source_snapshot),
-            self._source_list_section(source_list),
-        ]
+        sections = self._trace_step(
+            step_trace,
+            "section_assembly",
+            lambda: [
+                self._with_section_provenance(self._matter_facts_section(matter, source_list), source_list),
+                self._with_section_provenance(self._court_sync_section(matter, change_signals), source_list),
+                self._with_section_provenance(self._next_hearing_section(matter), source_list),
+                self._with_section_provenance(self._recent_timeline_section(timeline), source_list),
+                self._with_section_provenance(self._hearing_notes_section(timeline), source_list),
+                self._with_section_provenance(self._open_obligations_section(obligations), source_list),
+                self._with_section_provenance(self._document_readiness_section(documents), source_list),
+                self._with_section_provenance(self._document_roles_section(documents), source_list),
+                self._with_section_provenance(self._proof_link_status_section(obligations, documents), source_list),
+                self._with_section_provenance(self._missing_proof_section(matter, obligations, documents), source_list),
+                self._with_section_provenance(self._cannot_determine_section(matter, obligations, source_snapshot), source_list),
+                self._with_section_provenance(self._source_list_section(source_list), source_list),
+            ],
+        )
 
         now = datetime.now(timezone.utc)
         latency_ms = int((perf_counter() - started_at) * 1000)
+        step_trace.append({
+            "step": "deterministic_packet_complete",
+            "duration_ms": latency_ms,
+            "status": "ok",
+        })
+        degraded_sections = list(degraded_sections or [])
+        if degradation_level not in {"none", "partial", "full"}:
+            raise ValueError("Unsupported legal readiness degradation level")
+        if degradation_level == "none":
+            degraded_sections = []
+            degraded_reason = None
+        elif not degraded_sections:
+            degraded_sections = ["ai_enhancement"]
+        if degraded_reason and degraded_reason not in warnings:
+            warnings.append(degraded_reason)
+
         packet = {
             "packet_id": str(uuid4()),
             "business_id": business_id,
             "matter_id": matter_id,
             "generated_at": now,
             "generated_by": generated_by,
-            "status": "completed",
+            "status": "partial" if degradation_level == "full" else "completed",
             "sections": [section.model_dump(mode="json") for section in sections],
             "source_list": source_list,
             "source_map": source_list,
@@ -106,16 +171,50 @@ class LegalReadinessService:
             "timeline_event_ids": [event["event_id"] for event in timeline if event.get("event_id")],
             "obligation_ids": [item["action_id"] for item in obligations if item.get("action_id")],
             "change_signal_ids": [item["change_id"] for item in change_signals if item.get("change_id")],
-            "ai_sections": "pending_phase_3",
+            "ai_sections": "included" if ai_sections_included else "pending_phase_3",
+            "step_trace": step_trace,
+            "degradation_level": degradation_level,
+            "degraded_sections": degraded_sections,
+            "degraded_reason": degraded_reason,
+            "ai_sections_included": ai_sections_included,
             "model_metadata": {
                 "ce_invoked": False,
                 "mcp_invoked": False,
                 "mode": "bs_deterministic_pre_phase_3",
+                "ai_sections_included": ai_sections_included,
+                "degradation_level": degradation_level,
+                "degraded_reason": degraded_reason,
             },
             "latency_ms": latency_ms,
             "created_at": now,
         }
         return self.readiness_repository.create(packet)
+
+    def prepare_readiness_packet_with_ai(
+        self,
+        business_id: str,
+        matter_id: str,
+        *,
+        generated_by: str,
+        ce_available: bool = True,
+    ) -> dict[str, Any]:
+        """Generate a packet while keeping deterministic fallback as the baseline."""
+
+        if not ce_available:
+            return self.prepare_packet(
+                business_id,
+                matter_id,
+                generated_by=generated_by,
+                degradation_level="full",
+                degraded_sections=["ai_enhancement"],
+                degraded_reason="AI enhancement unavailable",
+                ai_sections_included=False,
+            )
+        return self.prepare_packet(
+            business_id,
+            matter_id,
+            generated_by=generated_by,
+        )
 
     def get_latest_packet(self, business_id: str, matter_id: str) -> dict[str, Any] | None:
         self._ensure_matter_exists(business_id, matter_id)
@@ -147,6 +246,73 @@ class LegalReadinessService:
         if expires_at.tzinfo is None:
             expires_at = expires_at.replace(tzinfo=timezone.utc)
         return expires_at <= datetime.now(timezone.utc)
+
+    def _trace_step(
+        self,
+        step_trace: list[dict[str, Any]],
+        step: str,
+        operation: Callable[[], T],
+    ) -> T:
+        started_at = perf_counter()
+        status = "ok"
+        try:
+            return operation()
+        except Exception:
+            status = "failed"
+            raise
+        finally:
+            step_trace.append({
+                "step": step,
+                "duration_ms": int((perf_counter() - started_at) * 1000),
+                "status": status,
+            })
+
+    def _with_section_provenance(
+        self,
+        section: LegalReadinessSection,
+        source_list: list[dict[str, Any]],
+    ) -> LegalReadinessSection:
+        sources_by_ref = {
+            source.get("source_ref"): source
+            for source in source_list
+            if source.get("source_ref")
+        }
+        section_sources = [
+            sources_by_ref[source_ref]
+            for source_ref in section.source_refs
+            if source_ref in sources_by_ref
+        ]
+        source_type = (
+            "provider_import"
+            if any(source.get("provider") in {"ecourts_india", "indian_kanoon"} for source in section_sources)
+            else "user_manual"
+        )
+        confidence = "cannot_determine" if section.trust_state == "cannot_determine" else None
+        snapshot_ids = [
+            source.get("snapshot_id")
+            for source in section_sources
+            if source.get("snapshot_id")
+        ]
+        document_ids = [
+            source.get("document_id")
+            for source in section_sources
+            if source.get("document_id")
+        ]
+        return section.model_copy(update={
+            "provenance": ContentProvenance(
+                source_type=source_type,
+                confidence=confidence,
+                source_snapshot_id=snapshot_ids[0] if snapshot_ids else None,
+                source_document_ids=list(dict.fromkeys(document_ids)) or None,
+                source_refs=list(dict.fromkeys(section.source_refs)) or None,
+                extraction_run_id=None,
+                tool_slug=None,
+                source_model=None,
+                prompt_version=None,
+                extracted_at=None,
+                metadata={"section_key": section.section_key},
+            ),
+        })
 
     def _get_matter_or_raise(self, business_id: str, matter_id: str) -> dict[str, Any]:
         matter = self.matter_repository.find_by_id(business_id, matter_id)

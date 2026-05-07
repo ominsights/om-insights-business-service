@@ -18,11 +18,44 @@ from .models import (
     LegalMatterDocumentRole,
     LegalMatterResponse,
     LegalTimelineEventResponse,
+    ReviewState,
     UpdateLegalMatterRequest,
 )
 from .readiness_repository import LegalReadinessPacketRepository
 
 MISSING_NEXT_DATE_SORT = "9999-12-31"
+
+
+def _default_provenance(
+    *,
+    source_type: str,
+    snapshot_id: str | None = None,
+    source_document_ids: list[str] | None = None,
+    source_refs: list[str] | None = None,
+    confidence: str | None = None,
+    extraction_run_id: str | None = None,
+    tool_slug: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "source_type": source_type,
+        "confidence": confidence,
+        "source_snapshot_id": snapshot_id,
+        "source_document_ids": source_document_ids or None,
+        "source_refs": source_refs or None,
+        "extraction_run_id": extraction_run_id,
+        "tool_slug": tool_slug,
+        "source_model": None,
+        "prompt_version": None,
+        "extracted_at": None,
+        "metadata": {},
+    }
+
+
+def _review_state_from_provenance(provenance: dict[str, Any] | None) -> str:
+    source_type = (provenance or {}).get("source_type")
+    if source_type in {"ai_extracted", "ai_enhanced"}:
+        return ReviewState.AI_SUGGESTED.value
+    return ReviewState.CONFIRMED.value
 
 
 class LegalMatterRepository:
@@ -603,13 +636,26 @@ class LegalTimelineRepository:
         docs = []
         for event in events:
             event_id = str(uuid4())
+            event_doc = dict(event)
+            source_type = (
+                "user_manual"
+                if event_doc.get("created_by") or event_doc.get("source_type") in {"lawyer_note", "post_hearing_note"}
+                else "provider_import" if snapshot_id else "user_manual"
+            )
+            provenance = event_doc.get("provenance") or _default_provenance(
+                source_type=source_type,
+                snapshot_id=snapshot_id,
+                source_refs=[event_doc["source_ref"]] if event_doc.get("source_ref") else None,
+            )
+            event_doc["provenance"] = provenance
+            event_doc.setdefault("review_state", _review_state_from_provenance(provenance))
             docs.append(
                 {
                     "_id": event_id,
                     "event_id": event_id,
                     "business_id": business_id,
                     "matter_id": matter_id,
-                    **event,
+                    **event_doc,
                     "source_snapshot_id": snapshot_id,
                     "is_active": True,
                     "created_at": now,
@@ -657,6 +703,15 @@ class LegalTimelineRepository:
     def _to_response_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
         response = dict(doc)
         response.pop("_id", None)
+        response.setdefault(
+            "provenance",
+            _default_provenance(
+                source_type="provider_import" if response.get("source_snapshot_id") else "user_manual",
+                snapshot_id=response.get("source_snapshot_id"),
+                source_refs=[response["source_ref"]] if response.get("source_ref") else None,
+            ),
+        )
+        response.setdefault("review_state", _review_state_from_provenance(response.get("provenance")))
         return LegalTimelineEventResponse.model_validate(response).model_dump(mode="json")
 
 
@@ -702,13 +757,47 @@ class LegalActionLedgerRepository:
         docs = []
         for action in actions:
             action_id = str(uuid4())
+            action_doc = dict(action)
+            existing_provenance = action_doc.get("provenance")
+            source_document_ids = [
+                document_id
+                for document_id in [action_doc.get("source_document_id")]
+                if document_id
+            ]
+            source_refs = [
+                source_ref
+                for source_ref in [action_doc.get("source_ref")]
+                if source_ref
+            ]
+            source_type = (
+                (existing_provenance or {}).get("source_type")
+                if isinstance(existing_provenance, dict)
+                else None
+            )
+            if not source_type:
+                source_type = "provider_import" if snapshot_id else "user_manual"
+            provenance = existing_provenance or _default_provenance(
+                source_type=source_type,
+                snapshot_id=snapshot_id,
+                source_document_ids=source_document_ids,
+                source_refs=source_refs,
+                confidence=(
+                    "cannot_determine"
+                    if action_doc.get("trust_state") == "cannot_determine"
+                    else None
+                ),
+                extraction_run_id=action_doc.get("extraction_run_id"),
+                tool_slug=action_doc.get("tool_slug"),
+            )
+            action_doc["provenance"] = provenance
+            action_doc.setdefault("review_state", _review_state_from_provenance(provenance))
             docs.append(
                 {
                     "_id": action_id,
                     "action_id": action_id,
                     "business_id": business_id,
                     "matter_id": matter_id,
-                    **action,
+                    **action_doc,
                     "source_snapshot_id": snapshot_id,
                     "is_active": True,
                     "created_at": now,
@@ -756,6 +845,7 @@ class LegalActionLedgerRepository:
             updates = {
                 "status": "accepted",
                 "review_status": "verified",
+                "review_state": ReviewState.CONFIRMED.value,
                 "trust_state": "user_verified",
                 "reviewed_at": now,
                 "reviewed_by": reviewed_by,
@@ -765,6 +855,7 @@ class LegalActionLedgerRepository:
             updates = {
                 "status": "dismissed",
                 "review_status": "dismissed",
+                "review_state": ReviewState.DISMISSED.value,
                 "trust_state": "user_verified",
                 "reviewed_at": now,
                 "reviewed_by": reviewed_by,
@@ -773,11 +864,17 @@ class LegalActionLedgerRepository:
         elif review_status == "edited":
             review_metadata = dict(current.get("review_metadata") or {})
             review_metadata.setdefault("original_description", current.get("description"))
+            provenance = dict(current.get("provenance") or {})
+            metadata = dict(provenance.get("metadata") or {})
+            metadata.setdefault("original_description", current.get("description"))
+            provenance["metadata"] = metadata
             updates = {
                 "description": description,
                 "status": "accepted",
                 "review_status": "edited",
+                "review_state": ReviewState.USER_MODIFIED.value,
                 "trust_state": "user_verified",
+                "provenance": provenance,
                 "review_metadata": {
                     **review_metadata,
                     "edited_at": now,
@@ -792,6 +889,7 @@ class LegalActionLedgerRepository:
             updates = {
                 "status": "needs_review",
                 "review_status": "cannot_determine",
+                "review_state": ReviewState.CONFIRMED.value,
                 "trust_state": "cannot_determine",
                 "reviewed_at": now,
                 "reviewed_by": reviewed_by,
@@ -812,6 +910,34 @@ class LegalActionLedgerRepository:
         if not result:
             return None
         return self._to_response_doc(result)
+
+    def supersede_ai_suggested_by_run(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        extraction_run_id: str,
+    ) -> int:
+        self._ensure_indexes()
+        now = datetime.now(timezone.utc)
+        result = self.collection.update_many(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "is_active": True,
+                "review_state": ReviewState.AI_SUGGESTED.value,
+                "provenance.extraction_run_id": extraction_run_id,
+            },
+            {
+                "$set": {
+                    "is_active": False,
+                    "status": "superseded",
+                    "updated_at": now,
+                    "superseded_at": now,
+                }
+            },
+        )
+        return result.modified_count
 
     def update_proof_documents(
         self,
@@ -859,6 +985,21 @@ class LegalActionLedgerRepository:
     def _to_response_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
         response = dict(doc)
         response.pop("_id", None)
+        response.setdefault(
+            "provenance",
+            _default_provenance(
+                source_type="provider_import" if response.get("source_snapshot_id") else "user_manual",
+                snapshot_id=response.get("source_snapshot_id"),
+                source_document_ids=[
+                    document_id
+                    for document_id in [response.get("source_document_id")]
+                    if document_id
+                ],
+                source_refs=[response["source_ref"]] if response.get("source_ref") else None,
+                confidence="cannot_determine" if response.get("trust_state") == "cannot_determine" else None,
+            ),
+        )
+        response.setdefault("review_state", _review_state_from_provenance(response.get("provenance")))
         return LegalActionLedgerItemResponse.model_validate(response).model_dump(mode="json")
 
 

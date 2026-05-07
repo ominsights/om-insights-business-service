@@ -266,6 +266,18 @@ async def setup_indexes():
 	await legal_readiness.create_index("packet_id", unique=True)
 	await legal_readiness.create_index([("business_id", 1), ("matter_id", 1), ("generated_at", -1)])
 	await legal_readiness.create_index([("business_id", 1), ("matter_id", 1), ("status", 1)])
+
+	legal_ai_extraction_runs=db["vertical_legal_ai_extraction_runs"]
+	await legal_ai_extraction_runs.create_index("idempotency_key", unique=True)
+	await legal_ai_extraction_runs.create_index([("business_id", 1), ("matter_id", 1), ("status", 1)])
+	await legal_ai_extraction_runs.create_index([("business_id", 1), ("created_at", -1)])
+	await legal_ai_extraction_runs.create_index([
+		("business_id", 1),
+		("matter_id", 1),
+		("tool_slug", 1),
+		("document_scope_key", 1),
+		("started_at", -1),
+	])
 	print("   ✅ legal vertical indexes created")
 
 	# =========================================================================
@@ -338,6 +350,18 @@ async def setup_indexes():
 	await webhook_events.create_index([("provider_order_id", 1), ("is_test", 1)])
 	await webhook_events.create_index([("provider_payment_id", 1), ("is_test", 1)])
 	await webhook_events.create_index([("provider_subscription_id", 1), ("is_test", 1)])
+
+	plan_change_requests=db["plan_change_requests"]
+	await plan_change_requests.create_index([("plan_change_request_id", 1)], unique=True)
+	await plan_change_requests.create_index([("business_id", 1), ("status", 1), ("requested_at", -1)])
+	await plan_change_requests.create_index([("business_id", 1), ("request_type", 1), ("status", 1)])
+	await plan_change_requests.create_index([("effective_at", 1)])
+
+	enterprise_inquiries=db["enterprise_inquiries"]
+	await enterprise_inquiries.create_index([("enterprise_inquiry_id", 1)], unique=True)
+	await enterprise_inquiries.create_index([("business_id", 1), ("created_at", -1)])
+	await enterprise_inquiries.create_index([("status", 1), ("created_at", -1)])
+	await enterprise_inquiries.create_index([("work_email", 1), ("created_at", -1)])
 	print("   ✅ business mode indexes created")
 	
 	# =========================================================================

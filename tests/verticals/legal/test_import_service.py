@@ -5,6 +5,11 @@ from uuid import uuid4
 
 import pytest
 
+from api.v1.business_mode.enums import PlanCode
+from api.verticals.legal.extraction_validator import (
+    LegalAIExtractionValidator,
+    ValidationOutcome,
+)
 from api.verticals.legal.models import (
     ConfirmLegalMatterImportRequest,
     CreateLegalMatterRequest,
@@ -19,6 +24,7 @@ from api.verticals.legal.models import (
     LinkLegalObligationProofDocumentsRequest,
     LinkLegalMatterDocumentsRequest,
     LogLegalHearingOutcomeRequest,
+    ReviewState,
     ReviewLegalChangeSignalRequest,
     ReviewLegalObligationRequest,
 )
@@ -387,11 +393,34 @@ class FakeWorkflowRepository:
         created = []
         for row in source:
             item_id = str(uuid4())
+            source_type = (row.get("provenance") or {}).get("source_type")
+            if not source_type:
+                source_type = "provider_import" if snapshot_id else "user_manual"
+            provenance = row.get("provenance") or {
+                "source_type": source_type,
+                "confidence": "cannot_determine" if row.get("trust_state") == "cannot_determine" else None,
+                "source_snapshot_id": snapshot_id,
+                "source_document_ids": [row["source_document_id"]] if row.get("source_document_id") else None,
+                "source_refs": [row["source_ref"]] if row.get("source_ref") else None,
+                "extraction_run_id": row.get("extraction_run_id"),
+                "tool_slug": row.get("tool_slug"),
+                "source_model": None,
+                "prompt_version": None,
+                "extracted_at": None,
+                "metadata": {},
+            }
             item = {
                 self.id_key: item_id,
                 "business_id": business_id,
                 "matter_id": matter_id,
                 **row,
+                "provenance": provenance,
+                "review_state": row.get("review_state")
+                or (
+                    ReviewState.AI_SUGGESTED.value
+                    if source_type in {"ai_extracted", "ai_enhanced"}
+                    else ReviewState.CONFIRMED.value
+                ),
                 "source_snapshot_id": snapshot_id,
                 "is_active": True,
                 "created_at": now,
@@ -437,26 +466,49 @@ class FakeWorkflowRepository:
                 if review_status == "verified":
                     row["status"] = "accepted"
                     row["review_status"] = "verified"
+                    row["review_state"] = ReviewState.CONFIRMED.value
                     row["trust_state"] = "user_verified"
                 elif review_status == "dismissed":
                     row["status"] = "dismissed"
                     row["review_status"] = "dismissed"
+                    row["review_state"] = ReviewState.DISMISSED.value
                     row["trust_state"] = "user_verified"
                 elif review_status == "edited":
                     row["status"] = "accepted"
                     row["review_status"] = "edited"
+                    row["review_state"] = ReviewState.USER_MODIFIED.value
                     row["trust_state"] = "user_verified"
                     row["review_metadata"] = {"original_description": row["description"]}
+                    row["provenance"]["metadata"] = {
+                        **(row.get("provenance", {}).get("metadata") or {}),
+                        "original_description": row["description"],
+                    }
                     row["description"] = description
                 else:
                     row["status"] = "needs_review"
                     row["review_status"] = "cannot_determine"
+                    row["review_state"] = ReviewState.CONFIRMED.value
                     row["trust_state"] = "cannot_determine"
                 row["reviewed_at"] = datetime.now(timezone.utc)
                 row["reviewed_by"] = reviewed_by
                 row["review_note"] = review_note
                 return row
         return None
+
+    def supersede_ai_suggested_by_run(self, *, business_id: str, matter_id: str, extraction_run_id: str):
+        count = 0
+        for row in self.rows:
+            if (
+                row["business_id"] == business_id
+                and row["matter_id"] == matter_id
+                and row.get("is_active")
+                and row.get("review_state") == ReviewState.AI_SUGGESTED.value
+                and (row.get("provenance") or {}).get("extraction_run_id") == extraction_run_id
+            ):
+                row["is_active"] = False
+                row["status"] = "superseded"
+                count += 1
+        return count
 
     def update_proof_documents(
         self,
@@ -561,6 +613,102 @@ class FakeReadinessRepository:
 
     def soft_delete_by_matter(self, business_id: str, matter_id: str):
         return 0
+
+
+class FakeExtractionRunRepository:
+    def __init__(self):
+        self.runs = []
+
+    def create_or_get(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        tool_slug: str,
+        document_ids: list[str],
+        idempotency_key: str,
+        token_budget: int,
+    ):
+        existing = next(
+            (
+                run for run in self.runs
+                if run["business_id"] == business_id
+                and run["idempotency_key"] == idempotency_key
+            ),
+            None,
+        )
+        if existing:
+            return dict(existing), False
+
+        normalized_docs = sorted({document_id for document_id in document_ids if document_id})
+        previous = next(
+            (
+                run for run in reversed(self.runs)
+                if run["business_id"] == business_id
+                and run["matter_id"] == matter_id
+                and run["tool_slug"] == tool_slug
+                and run["document_ids"] == normalized_docs
+                and run["status"] != "superseded"
+            ),
+            None,
+        )
+        if previous:
+            previous["status"] = "superseded"
+            previous["completed_at"] = datetime.now(timezone.utc)
+
+        now = datetime.now(timezone.utc)
+        run = {
+            "run_id": str(uuid4()),
+            "business_id": business_id,
+            "matter_id": matter_id,
+            "tool_slug": tool_slug,
+            "document_ids": normalized_docs,
+            "idempotency_key": idempotency_key,
+            "token_budget": token_budget,
+            "actual_tokens": None,
+            "cost_units": None,
+            "status": "pending",
+            "supersedes_run_id": previous["run_id"] if previous else None,
+            "candidates_produced": 0,
+            "candidates_accepted": 0,
+            "candidates_dismissed": 0,
+            "degradation_level": "none",
+            "degraded_reason": None,
+            "started_at": now,
+            "completed_at": None,
+        }
+        self.runs.append(run)
+        return dict(run), True
+
+    def mark_completed(
+        self,
+        *,
+        business_id: str,
+        run_id: str,
+        status: str,
+        actual_tokens: int | None,
+        cost_units: int | None,
+        candidates_produced: int,
+        candidates_accepted: int,
+        candidates_dismissed: int,
+        degradation_level: str = "none",
+        degraded_reason: str | None = None,
+    ):
+        for run in self.runs:
+            if run["business_id"] == business_id and run["run_id"] == run_id:
+                run.update({
+                    "status": status,
+                    "actual_tokens": actual_tokens,
+                    "cost_units": cost_units,
+                    "candidates_produced": candidates_produced,
+                    "candidates_accepted": candidates_accepted,
+                    "candidates_dismissed": candidates_dismissed,
+                    "degradation_level": degradation_level,
+                    "degraded_reason": degraded_reason,
+                    "completed_at": datetime.now(timezone.utc),
+                })
+                return dict(run)
+        return None
 
 
 def build_service():
@@ -745,10 +893,22 @@ async def test_prepare_readiness_packet_returns_phase_3_ready_contract():
     assert packet["obligation_ids"]
     assert packet["change_signal_ids"]
     assert packet["ai_sections"] == "pending_phase_3"
-    assert packet["model_metadata"] == {
-        "ce_invoked": False,
-        "mcp_invoked": False,
-        "mode": "bs_deterministic_pre_phase_3",
+    assert packet["model_metadata"]["ce_invoked"] is False
+    assert packet["model_metadata"]["mcp_invoked"] is False
+    assert packet["model_metadata"]["mode"] == "bs_deterministic_pre_phase_3"
+    assert packet["model_metadata"]["ai_sections_included"] is False
+    assert packet["model_metadata"]["degradation_level"] == "none"
+    assert packet["degradation_level"] == "none"
+    assert packet["degraded_sections"] == []
+    assert packet["degraded_reason"] is None
+    assert packet["ai_sections_included"] is False
+    assert packet["step_trace"]
+    assert {step["step"] for step in packet["step_trace"]} >= {
+        "matter_load",
+        "timeline_assembly",
+        "obligation_assembly",
+        "section_assembly",
+        "deterministic_packet_complete",
     }
     assert packet["staleness_warnings"] == []
     assert isinstance(packet["latency_ms"], int)
@@ -757,6 +917,7 @@ async def test_prepare_readiness_packet_returns_phase_3_ready_contract():
         for section in packet["sections"]
         if section["items"]
     )
+    assert all(section["provenance"] for section in packet["sections"])
     assert readiness_repository.find_latest(
         "business-1",
         confirmed.matter_id,
@@ -1019,3 +1180,400 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert not timeline_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
     assert not action_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
     assert not change_signal_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
+
+
+@pytest.mark.asyncio
+async def test_pre_ce_provenance_defaults_and_review_lifecycle():
+    (
+        service,
+        _import_repository,
+        timeline_repository,
+        action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+    confirmed = service.confirm_import_from_snapshot(
+        "business-1",
+        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id),
+    )
+
+    provider_event = timeline_repository.rows[0]
+    provider_obligation = action_repository.rows[0]
+    assert provider_event["provenance"]["source_type"] == "provider_import"
+    assert provider_event["provenance"]["source_snapshot_id"] == preview.snapshot_id
+    assert provider_event["review_state"] == ReviewState.CONFIRMED.value
+    assert provider_obligation["provenance"]["source_type"] == "provider_import"
+    assert provider_obligation["review_state"] == ReviewState.CONFIRMED.value
+
+    user_obligation = action_repository.create_many(
+        business_id="business-1",
+        matter_id=confirmed.matter_id,
+        snapshot_id=None,
+        actions=[{
+            "action_type": "manual_note",
+            "description": "Call client before hearing",
+            "priority": "normal",
+            "status": "needs_review",
+            "source_ref": "manual:client-call",
+            "review_status": "unreviewed",
+            "trust_state": "user_verified",
+        }],
+    )[0]
+    assert user_obligation["provenance"]["source_type"] == "user_manual"
+    assert user_obligation["review_state"] == ReviewState.CONFIRMED.value
+
+    ai_obligation = action_repository.create_many(
+        business_id="business-1",
+        matter_id=confirmed.matter_id,
+        snapshot_id=None,
+        actions=[{
+            "action_type": "ai_direction",
+            "description": "AI candidate obligation",
+            "priority": "normal",
+            "status": "needs_review",
+            "source_ref": "doc-1:p3",
+            "review_status": "unreviewed",
+            "trust_state": "ai_extracted_needs_review",
+            "provenance": {
+                "source_type": "ai_extracted",
+                "confidence": "medium",
+                "source_snapshot_id": None,
+                "source_document_ids": ["doc-1"],
+                "source_refs": ["doc-1:p3"],
+                "extraction_run_id": "run-ai-1",
+                "tool_slug": "obligation_extraction",
+                "source_model": "test-model",
+                "prompt_version": "v1",
+                "extracted_at": datetime.now(timezone.utc).isoformat(),
+                "metadata": {},
+            },
+        }],
+    )[0]
+    assert ai_obligation["review_state"] == ReviewState.AI_SUGGESTED.value
+
+    edited = service.review_obligation(
+        "business-1",
+        confirmed.matter_id,
+        ai_obligation["action_id"],
+        ReviewLegalObligationRequest(
+            review_status="edited",
+            description="Lawyer verified edited obligation",
+        ),
+        reviewed_by="user-1",
+    )
+    assert edited["review_state"] == ReviewState.USER_MODIFIED.value
+    assert edited["provenance"]["metadata"]["original_description"] == "AI candidate obligation"
+
+    dismissed = action_repository.create_many(
+        business_id="business-1",
+        matter_id=confirmed.matter_id,
+        snapshot_id=None,
+        actions=[{
+            "action_type": "ai_direction",
+            "description": "Dismiss this AI suggestion",
+            "priority": "normal",
+            "status": "needs_review",
+            "source_ref": "doc-1:p4",
+            "review_status": "unreviewed",
+            "trust_state": "ai_extracted_needs_review",
+            "provenance": {
+                "source_type": "ai_extracted",
+                "confidence": "medium",
+                "source_document_ids": ["doc-1"],
+                "source_refs": ["doc-1:p4"],
+                "extraction_run_id": "run-ai-2",
+                "tool_slug": "obligation_extraction",
+                "metadata": {},
+            },
+        }],
+    )[0]
+    reviewed = service.review_obligation(
+        "business-1",
+        confirmed.matter_id,
+        dismissed["action_id"],
+        ReviewLegalObligationRequest(review_status="dismissed"),
+        reviewed_by="user-1",
+    )
+    assert reviewed["review_state"] == ReviewState.DISMISSED.value
+
+
+def test_legal_ai_extraction_validator_accepts_downgrades_and_rejects_candidates():
+    validator = LegalAIExtractionValidator()
+
+    accepted = validator.validate_obligation(
+        {
+            "description": "File reply by 2026-06-15",
+            "due_date": "2026-06-15",
+            "source_document_ids": ["doc-1"],
+            "source_refs": ["doc-1:p3"],
+        },
+        matter_linked_doc_ids=["doc-1"],
+    )
+    assert accepted.outcome == ValidationOutcome.ACCEPTED
+    assert accepted.confidence == "high"
+
+    rejected_doc = validator.validate_obligation(
+        {
+            "description": "File reply",
+            "due_date": "2026-06-15",
+            "source_document_ids": ["doc-9"],
+            "source_refs": ["doc-9:p1"],
+        },
+        matter_linked_doc_ids=["doc-1"],
+    )
+    assert rejected_doc.outcome == ValidationOutcome.REJECTED
+    assert "not linked" in rejected_doc.reason
+
+    rejected_date = validator.validate_obligation(
+        {
+            "description": "File reply",
+            "due_date": "15th of next monsoon",
+            "source_document_ids": ["doc-1"],
+            "source_refs": ["doc-1:p4"],
+        },
+        matter_linked_doc_ids=["doc-1"],
+    )
+    assert rejected_date.outcome == ValidationOutcome.REJECTED
+    assert "parseable" in rejected_date.reason
+
+    downgraded_date = validator.validate_obligation(
+        {
+            "description": "Possibly file reply",
+            "due_date": "uncertain in June",
+            "source_document_ids": ["doc-1"],
+            "source_refs": ["doc-1:p4"],
+        },
+        matter_linked_doc_ids=["doc-1"],
+    )
+    assert downgraded_date.outcome == ValidationOutcome.DOWNGRADED
+    assert downgraded_date.confidence == "cannot_determine"
+
+    downgraded_source = validator.validate_packet_section(
+        {
+            "title": "Facts",
+            "content": "Court may have directed a reply.",
+            "source_document_ids": ["doc-1"],
+        },
+        matter_linked_doc_ids=["doc-1"],
+    )
+    assert downgraded_source.outcome == ValidationOutcome.DOWNGRADED
+
+    empty = validator.validate_timeline_event(
+        {"event_date": "2026-06-15", "source_refs": ["doc-1:p1"]},
+        matter_linked_doc_ids=["doc-1"],
+    )
+    assert empty.outcome == ValidationOutcome.REJECTED
+    assert "empty" in empty.reason
+
+
+def test_matter_document_scope_and_token_budget_are_plan_aware():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    matter_a = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Matter A",
+            court_name="District Court",
+            client_name="Alpha",
+            linked_document_ids=["doc-1", "doc-2"],
+        ),
+    )
+    matter_b = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Matter B",
+            court_name="District Court",
+            client_name="Beta",
+            linked_document_ids=["doc-2"],
+        ),
+    )
+
+    assert service.get_matter_document_scope("business-1", matter_a["matter_id"]) == ["doc-1", "doc-2"]
+    assert service.get_matter_document_scope("business-1", matter_b["matter_id"]) == ["doc-2"]
+    assert "doc-1" not in service.get_matter_document_scope("business-1", matter_b["matter_id"])
+
+    assert service.derive_token_budget(PlanCode.FREE, "readiness_augmentation") == 4000
+    assert service.derive_token_budget(PlanCode.PROFESSIONAL, "readiness_augmentation") == 16000
+    assert service.derive_token_budget(PlanCode.ENTERPRISE, "obligation_extraction") == -1
+    assert service.derive_token_budget("unknown", "new_ai_action") == 4000
+
+
+def test_readiness_packet_degrades_to_deterministic_when_ce_unavailable():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Manual matter",
+            court_name="District Court",
+            client_name="Alpha",
+        ),
+    )
+
+    deterministic = service.prepare_readiness_packet_with_ai(
+        "business-1",
+        matter["matter_id"],
+        generated_by="user-1",
+        ce_available=True,
+    )
+    assert deterministic["degradation_level"] == "none"
+    assert deterministic["ai_sections_included"] is False
+
+    degraded = service.prepare_readiness_packet_with_ai(
+        "business-1",
+        matter["matter_id"],
+        generated_by="user-1",
+        ce_available=False,
+    )
+    assert degraded["degradation_level"] == "full"
+    assert degraded["degraded_sections"] == ["ai_enhancement"]
+    assert degraded["degraded_reason"] == "AI enhancement unavailable"
+    assert degraded["model_metadata"]["ce_invoked"] is False
+    assert degraded["model_metadata"]["mcp_invoked"] is False
+
+
+def test_ai_extraction_run_idempotency_supersedes_only_unreviewed_ai_candidates():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    service.extraction_run_repository = FakeExtractionRunRepository()
+
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Manual matter",
+            court_name="District Court",
+            client_name="Alpha",
+            linked_document_ids=["doc-1"],
+        ),
+    )
+    matter_id = matter["matter_id"]
+
+    run_1 = service.create_ai_extraction_run(
+        business_id="business-1",
+        matter_id=matter_id,
+        tool_slug="obligation_extraction",
+        document_ids=["doc-1"],
+        idempotency_key=f"extract:{matter_id}:doc-1:v1",
+        token_budget=4000,
+    )
+    replay = service.create_ai_extraction_run(
+        business_id="business-1",
+        matter_id=matter_id,
+        tool_slug="obligation_extraction",
+        document_ids=["doc-1"],
+        idempotency_key=f"extract:{matter_id}:doc-1:v1",
+        token_budget=4000,
+    )
+    assert replay["run_id"] == run_1["run_id"]
+    assert len(service.extraction_run_repository.runs) == 1
+
+    ai_candidate = action_repository.create_many(
+        business_id="business-1",
+        matter_id=matter_id,
+        snapshot_id=None,
+        actions=[{
+            "action_type": "ai_direction",
+            "description": "Replace this unreviewed AI suggestion",
+            "priority": "normal",
+            "status": "needs_review",
+            "source_ref": "doc-1:p1",
+            "review_status": "unreviewed",
+            "trust_state": "ai_extracted_needs_review",
+            "provenance": {
+                "source_type": "ai_extracted",
+                "confidence": "medium",
+                "source_document_ids": ["doc-1"],
+                "source_refs": ["doc-1:p1"],
+                "extraction_run_id": run_1["run_id"],
+                "tool_slug": "obligation_extraction",
+                "metadata": {},
+            },
+        }],
+    )[0]
+    confirmed_candidate = action_repository.create_many(
+        business_id="business-1",
+        matter_id=matter_id,
+        snapshot_id=None,
+        actions=[{
+            "action_type": "ai_direction",
+            "description": "Confirmed AI suggestion must survive re-extraction",
+            "priority": "normal",
+            "status": "accepted",
+            "source_ref": "doc-1:p2",
+            "review_status": "verified",
+            "review_state": ReviewState.CONFIRMED.value,
+            "trust_state": "user_verified",
+            "provenance": {
+                "source_type": "ai_extracted",
+                "confidence": "high",
+                "source_document_ids": ["doc-1"],
+                "source_refs": ["doc-1:p2"],
+                "extraction_run_id": run_1["run_id"],
+                "tool_slug": "obligation_extraction",
+                "metadata": {},
+            },
+        }],
+    )[0]
+
+    run_2 = service.create_ai_extraction_run(
+        business_id="business-1",
+        matter_id=matter_id,
+        tool_slug="obligation_extraction",
+        document_ids=["doc-1"],
+        idempotency_key=f"extract:{matter_id}:doc-1:v2",
+        token_budget=4000,
+    )
+
+    assert run_2["supersedes_run_id"] == run_1["run_id"]
+    assert service.extraction_run_repository.runs[0]["status"] == "superseded"
+    assert next(row for row in action_repository.rows if row["action_id"] == ai_candidate["action_id"])["is_active"] is False
+    assert next(row for row in action_repository.rows if row["action_id"] == confirmed_candidate["action_id"])["is_active"] is True
+
+    service.complete_ai_extraction_run(
+        business_id="business-1",
+        run_id=run_2["run_id"],
+        status="completed",
+        actual_tokens=1200,
+        cost_units=3,
+        candidates_produced=2,
+        candidates_accepted=1,
+        candidates_dismissed=1,
+        duration_ms=42,
+    )
+    assert service.extraction_run_repository.runs[-1]["status"] == "completed"
+
+    with pytest.raises(Exception) as error:
+        service.create_ai_extraction_run(
+            business_id="business-1",
+            matter_id=matter_id,
+            tool_slug="obligation_extraction",
+            document_ids=["doc-2"],
+            idempotency_key=f"extract:{matter_id}:doc-2:v1",
+            token_budget=4000,
+        )
+    assert "AI extraction can only use documents linked to this matter" in str(error.value)

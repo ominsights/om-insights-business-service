@@ -10,7 +10,7 @@ from pymongo.collection import Collection
 from pymongo.errors import DuplicateKeyError, OperationFailure
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 
-from .billing_models import WebhookEventStatus
+from .billing_models import PlanChangeRequestStatus, WebhookEventStatus
 
 
 def _now() -> datetime:
@@ -297,3 +297,76 @@ class WebhookEventRepository:
             },
             return_document=ReturnDocument.AFTER,
         )
+
+
+class PlanChangeRequestRepository:
+    COLLECTION = "plan_change_requests"
+
+    def __init__(self, mongodb: MongoDBAdapter):
+        self._mongodb = mongodb
+        self._collection: Collection = mongodb.db[self.COLLECTION]
+        self._ensure_indexes()
+
+    def _ensure_indexes(self) -> None:
+        if not getattr(self._mongodb, "auto_create_indexes", True):
+            return
+        _safe_create_index(self._collection, [("plan_change_request_id", 1)], unique=True)
+        _safe_create_index(self._collection, [("business_id", 1), ("status", 1), ("requested_at", -1)])
+        _safe_create_index(self._collection, [("business_id", 1), ("request_type", 1), ("status", 1)])
+        _safe_create_index(self._collection, [("effective_at", 1)])
+
+    def find_pending_downgrade(self, business_id: str) -> dict[str, Any] | None:
+        return self._collection.find_one(
+            {
+                "business_id": business_id,
+                "request_type": "downgrade",
+                "status": PlanChangeRequestStatus.PENDING.value,
+            },
+            sort=[("requested_at", -1)],
+        )
+
+    def create(self, request: dict[str, Any]) -> dict[str, Any]:
+        payload = _mongo_payload(request)
+        self._collection.insert_one(payload)
+        return request
+
+    def supersede_pending_downgrades(self, business_id: str, *, superseded_by: str | None = None) -> int:
+        now = _now()
+        result = self._collection.update_many(
+            {
+                "business_id": business_id,
+                "request_type": "downgrade",
+                "status": PlanChangeRequestStatus.PENDING.value,
+            },
+            {
+                "$set": {
+                    "status": PlanChangeRequestStatus.SUPERSEDED.value,
+                    "handled_at": now,
+                    "updated_at": now,
+                    "note": f"Superseded by {superseded_by}" if superseded_by else "Superseded by newer request",
+                }
+            },
+        )
+        return int(result.modified_count)
+
+
+class EnterpriseInquiryRepository:
+    COLLECTION = "enterprise_inquiries"
+
+    def __init__(self, mongodb: MongoDBAdapter):
+        self._mongodb = mongodb
+        self._collection: Collection = mongodb.db[self.COLLECTION]
+        self._ensure_indexes()
+
+    def _ensure_indexes(self) -> None:
+        if not getattr(self._mongodb, "auto_create_indexes", True):
+            return
+        _safe_create_index(self._collection, [("enterprise_inquiry_id", 1)], unique=True)
+        _safe_create_index(self._collection, [("business_id", 1), ("created_at", -1)])
+        _safe_create_index(self._collection, [("status", 1), ("created_at", -1)])
+        _safe_create_index(self._collection, [("work_email", 1), ("created_at", -1)])
+
+    def create(self, inquiry: dict[str, Any]) -> dict[str, Any]:
+        payload = _mongo_payload(inquiry)
+        self._collection.insert_one(payload)
+        return inquiry

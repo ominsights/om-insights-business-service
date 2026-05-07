@@ -249,7 +249,8 @@ class Container:
 	def project_service(self):
 		if self._project_service is None:
 			from services.project_service import ProjectService
-			self._project_service=ProjectService(project_repo=self.project_repo, document_repo=self.document_repo, )
+			self._project_service=ProjectService(project_repo=self.project_repo, document_repo=self.document_repo,
+				document_service=self.document_service, )
 		return self._project_service
 	
 	@property

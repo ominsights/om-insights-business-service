@@ -7,9 +7,11 @@ from datetime import date, datetime, timezone
 from typing import Any
 from uuid import uuid4
 
+from api.v1.business_mode.enums import PlanCode
 from config.settings import Settings
 from repositories.document_repository import DocumentRepository
 from repositories.project_repository import ProjectRepository
+from shared_layer.logging import StructuredLogger
 
 from .adapters.contracts import LegalCourtDataProvider, LegalResearchProvider
 from .adapters.exceptions import LegalProviderError
@@ -59,6 +61,16 @@ SNAPSHOT_SECRET_KEY_PARTS = (
     "credential",
 )
 
+LEGAL_AI_TOKEN_BUDGETS: dict[str, dict[str, int]] = {
+    "free": {"readiness_augmentation": 4000, "obligation_extraction": 2000},
+    "starter": {"readiness_augmentation": 8000, "obligation_extraction": 4000},
+    "professional": {"readiness_augmentation": 16000, "obligation_extraction": 8000},
+    "chambers": {"readiness_augmentation": 32000, "obligation_extraction": 16000},
+    "enterprise": {"readiness_augmentation": -1, "obligation_extraction": -1},
+}
+
+logger = StructuredLogger.get_logger("business-service")
+
 
 class LegalMatterService:
     """Service layer for matter lifecycle operations."""
@@ -79,6 +91,7 @@ class LegalMatterService:
         readiness_service: LegalReadinessService | None = None,
         sync_service: LegalMatterSyncService | None = None,
         resource_counter_service: Any | None = None,
+        extraction_run_repository: Any | None = None,
     ):
         self.repository = repository
         self.import_repository = import_repository
@@ -92,6 +105,7 @@ class LegalMatterService:
         self.court_data_provider = court_data_provider
         self.legal_research_provider = legal_research_provider
         self.resource_counter_service = resource_counter_service
+        self.extraction_run_repository = extraction_run_repository
         self.readiness_service = readiness_service or LegalReadinessService(
             repository,
             import_repository,
@@ -379,6 +393,18 @@ class LegalMatterService:
                 provider="legal",
                 status_code=404,
             )
+        provenance = action.get("provenance") or {}
+        logger.info(
+            "Legal AI candidate reviewed",
+            component="LegalMatterService",
+            operation="candidate_reviewed",
+            business_id=business_id,
+            matter_id=matter_id,
+            run_id=provenance.get("extraction_run_id"),
+            candidate_id=action_id,
+            review_state=action.get("review_state"),
+            user_id=reviewed_by,
+        )
         return action
 
     def link_obligation_proof_documents(
@@ -576,6 +602,166 @@ class LegalMatterService:
             business_id,
             matter_id,
             generated_by=generated_by,
+        )
+
+    def prepare_readiness_packet_with_ai(
+        self,
+        business_id: str,
+        matter_id: str,
+        *,
+        generated_by: str,
+        ce_available: bool = True,
+    ) -> dict[str, Any]:
+        self._ensure_matter_editable(business_id, matter_id)
+        return self.readiness_service.prepare_readiness_packet_with_ai(
+            business_id,
+            matter_id,
+            generated_by=generated_by,
+            ce_available=ce_available,
+        )
+
+    def get_matter_document_scope(self, business_id: str, matter_id: str) -> list[str]:
+        """Return exact document IDs CE/MCP may use for this matter-scoped operation."""
+
+        matter = self._get_matter_or_raise(business_id, matter_id)
+        return list(matter.get("linked_document_ids") or [])
+
+    def derive_token_budget(self, plan_code: PlanCode | str, action: str) -> int:
+        plan_value = plan_code.value if isinstance(plan_code, PlanCode) else str(plan_code or "").lower()
+        return LEGAL_AI_TOKEN_BUDGETS.get(
+            plan_value,
+            LEGAL_AI_TOKEN_BUDGETS[PlanCode.FREE.value],
+        ).get(action, 4000)
+
+    def create_ai_extraction_run(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        tool_slug: str,
+        document_ids: list[str],
+        idempotency_key: str,
+        token_budget: int,
+    ) -> dict[str, Any]:
+        if not self.extraction_run_repository:
+            raise LegalProviderError(
+                code="LEGAL_AI_EXTRACTION_REPOSITORY_NOT_CONFIGURED",
+                message="Legal AI extraction is not configured",
+                provider="legal",
+                status_code=503,
+            )
+        matter_scope = set(self.get_matter_document_scope(business_id, matter_id))
+        out_of_scope = [document_id for document_id in document_ids if document_id not in matter_scope]
+        if out_of_scope:
+            raise LegalProviderError(
+                code="LEGAL_AI_DOCUMENT_SCOPE_VIOLATION",
+                message="AI extraction can only use documents linked to this matter",
+                provider="legal",
+                status_code=400,
+            )
+        logger.info(
+            "Legal AI extraction attempted",
+            component="LegalMatterService",
+            operation="extraction_attempted",
+            business_id=business_id,
+            matter_id=matter_id,
+            tool_slug=tool_slug,
+            document_count=len(document_ids),
+            token_budget=token_budget,
+        )
+        run, created = self.extraction_run_repository.create_or_get(
+            business_id=business_id,
+            matter_id=matter_id,
+            tool_slug=tool_slug,
+            document_ids=document_ids,
+            idempotency_key=idempotency_key,
+            token_budget=token_budget,
+        )
+        if created:
+            self._supersede_ai_suggested_candidates_from_prior_run(
+                business_id=business_id,
+                matter_id=matter_id,
+                superseded_run_id=run.get("supersedes_run_id"),
+            )
+        return run
+
+    def complete_ai_extraction_run(
+        self,
+        *,
+        business_id: str,
+        run_id: str,
+        status: str,
+        actual_tokens: int | None,
+        cost_units: int | None,
+        candidates_produced: int,
+        candidates_accepted: int,
+        candidates_dismissed: int,
+        degradation_level: str = "none",
+        degraded_reason: str | None = None,
+        duration_ms: int | None = None,
+    ) -> dict[str, Any] | None:
+        if not self.extraction_run_repository:
+            return None
+        run = self.extraction_run_repository.mark_completed(
+            business_id=business_id,
+            run_id=run_id,
+            status=status,
+            actual_tokens=actual_tokens,
+            cost_units=cost_units,
+            candidates_produced=candidates_produced,
+            candidates_accepted=candidates_accepted,
+            candidates_dismissed=candidates_dismissed,
+            degradation_level=degradation_level,
+            degraded_reason=degraded_reason,
+        )
+        logger.info(
+            "Legal AI extraction completed",
+            component="LegalMatterService",
+            operation="extraction_completed",
+            business_id=business_id,
+            run_id=run_id,
+            candidates_produced=candidates_produced,
+            actual_tokens=actual_tokens,
+            duration_ms=duration_ms,
+        )
+        return run
+
+    def log_extraction_validated(
+        self,
+        *,
+        business_id: str,
+        run_id: str,
+        accepted: int,
+        downgraded: int,
+        rejected: int,
+    ) -> None:
+        logger.info(
+            "Legal AI extraction validated",
+            component="LegalMatterService",
+            operation="extraction_validated",
+            business_id=business_id,
+            run_id=run_id,
+            accepted=accepted,
+            downgraded=downgraded,
+            rejected=rejected,
+        )
+
+    def log_extraction_failed(
+        self,
+        *,
+        business_id: str,
+        run_id: str,
+        error: str,
+        degradation_level: str,
+    ) -> None:
+        logger.warning(
+            "Legal AI extraction failed",
+            component="LegalMatterService",
+            operation="extraction_failed",
+            business_id=business_id,
+            run_id=run_id,
+            error=error,
+            degradation_level=degradation_level,
         )
 
     def get_latest_readiness_packet(self, business_id: str, matter_id: str) -> dict[str, Any] | None:
@@ -935,6 +1121,32 @@ class LegalMatterService:
             source=source,
             idempotency_key=f"{source}:{matter_id}",
             metadata={"matter_id": matter_id},
+        )
+
+    def _supersede_ai_suggested_candidates_from_prior_run(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        superseded_run_id: str | None,
+    ) -> None:
+        if not superseded_run_id:
+            return
+        if not hasattr(self.action_repository, "supersede_ai_suggested_by_run"):
+            return
+        count = self.action_repository.supersede_ai_suggested_by_run(
+            business_id=business_id,
+            matter_id=matter_id,
+            extraction_run_id=superseded_run_id,
+        )
+        logger.info(
+            "Legal AI prior candidates superseded",
+            component="LegalMatterService",
+            operation="extraction_superseded_candidates",
+            business_id=business_id,
+            matter_id=matter_id,
+            run_id=superseded_run_id,
+            candidates_superseded=count,
         )
 
     def _with_change_signal_counts(

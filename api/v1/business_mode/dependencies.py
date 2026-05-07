@@ -10,16 +10,16 @@ from fastapi import Depends, HTTPException, status
 
 from api.v1.auth.dependencies import get_current_user
 from container import get_container
-
 from .billing_repositories import (
     BillingProfileRepository,
     CheckoutIntentRepository,
+    EnterpriseInquiryRepository,
     InvoiceRecordRepository,
     PaymentRecordRepository,
+    PlanChangeRequestRepository,
     WebhookEventRepository,
 )
 from .entitlement_service import EntitlementService
-from .payment_adapters import FakeRazorpayAdapter
 from .payment_service import PaymentService
 from .plan_service import PlanService
 from .rate_limit_service import RateLimitService
@@ -104,8 +104,10 @@ def get_business_mode_bundle() -> BusinessModeBundle:
     checkout_repo = CheckoutIntentRepository(container.mongodb)
     payment_repo = PaymentRecordRepository(container.mongodb)
     billing_profile_repo = BillingProfileRepository(container.mongodb)
+    enterprise_inquiry_repo = EnterpriseInquiryRepository(container.mongodb)
     invoice_repo = InvoiceRecordRepository(container.mongodb)
     webhook_repo = WebhookEventRepository(container.mongodb)
+    plan_change_request_repo = PlanChangeRequestRepository(container.mongodb)
     plan_service = get_plan_service()
     usage_service = UsageService(usage_repo, plan_service)
     rate_limit_service = RateLimitService(repo=rate_limit_repo, plan_service=plan_service)
@@ -124,8 +126,10 @@ def get_business_mode_bundle() -> BusinessModeBundle:
         usage_repo=usage_repo,
         plan_service=plan_service,
     )
-    adapter_cls = FakeRazorpayAdapter if container.settings.razorpay_test_mode else RazorpayAdapter
-    provider_adapter = adapter_cls(
+    # Keep real Razorpay wired in every runtime. Tests may inject fakes, but
+    # production/test-mode behavior should differ only by credentials and the
+    # razorpay_test_mode flag.
+    provider_adapter = RazorpayAdapter(
         key_id=container.settings.razorpay_key_id,
         key_secret=container.settings.razorpay_key_secret,
         webhook_secret=container.settings.razorpay_webhook_secret,
@@ -138,8 +142,10 @@ def get_business_mode_bundle() -> BusinessModeBundle:
         checkout_repo=checkout_repo,
         payment_repo=payment_repo,
         billing_profile_repo=billing_profile_repo,
+        enterprise_inquiry_repo=enterprise_inquiry_repo,
         invoice_repo=invoice_repo,
         webhook_repo=webhook_repo,
+        plan_change_request_repo=plan_change_request_repo,
         provider_adapter=provider_adapter,
         settings=container.settings,
     )

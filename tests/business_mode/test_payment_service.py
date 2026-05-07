@@ -1,16 +1,29 @@
+import hashlib
+import hmac
 import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from api.v1.business_mode.billing_models import CheckoutIntentStatus
-from api.v1.business_mode.payment_adapters import FakeRazorpayAdapter
+from api.v1.business_mode.payment_adapters import ProviderCheckout
 from api.v1.business_mode.payment_service import PaymentService
 from api.v1.business_mode.plan_service import PlanService
 from api.v1.business_mode.subscription_service import SubscriptionService
 from config.settings import Settings
 
-from .fakes import FakeGrantRepo, FakeSubscriptionRepo, FakeUsageRepo
+from .fakes import FakeGrantRepo, FakeSubscriptionRepo, FakeUsageRepo, UnitRazorpayAdapter
+
+
+WEBHOOK_SECRET = "unit_test_webhook_secret"
+
+
+def webhook_signature(body: bytes) -> str:
+    return hmac.new(WEBHOOK_SECRET.encode("utf-8"), body, hashlib.sha256).hexdigest()
+
+
+def checkout_signature(order_id: str, payment_id: str, secret: str = "unit_key_secret") -> str:
+    return hmac.new(secret.encode("utf-8"), f"{order_id}|{payment_id}".encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 class FakeCheckoutRepo:
@@ -102,6 +115,15 @@ class FakeBillingProfileRepo:
         return dict(self.profile)
 
 
+class FakeEnterpriseInquiryRepo:
+    def __init__(self):
+        self.inquiries = []
+
+    def create(self, inquiry):
+        self.inquiries.append(dict(inquiry))
+        return inquiry
+
+
 class FakeInvoiceRepo:
     def __init__(self):
         self.invoices = []
@@ -141,7 +163,68 @@ class FakeWebhookRepo:
         return dict(event)
 
 
-def make_service():
+class FakePlanChangeRequestRepo:
+    def __init__(self):
+        self.requests = []
+
+    def find_pending_downgrade(self, business_id):
+        for request in reversed(self.requests):
+            if request["business_id"] == business_id and request["request_type"] == "downgrade" and request["status"] == "pending":
+                return dict(request)
+        return None
+
+    def create(self, request):
+        self.requests.append(dict(request))
+        return request
+
+    def supersede_pending_downgrades(self, business_id, *, superseded_by=None):
+        count = 0
+        for request in self.requests:
+            if request["business_id"] == business_id and request["request_type"] == "downgrade" and request["status"] == "pending":
+                request["status"] = "superseded"
+                request["note"] = f"Superseded by {superseded_by}" if superseded_by else "Superseded by newer request"
+                count += 1
+        return count
+
+
+class StaticProviderAdapter(UnitRazorpayAdapter):
+    def __init__(self):
+        super().__init__(
+            key_id="rzp_test_real",
+            key_secret="unit_key_secret",
+            webhook_secret=WEBHOOK_SECRET,
+            is_test_mode=True,
+        )
+        self.created = 0
+
+    def create_annual_order(self, request):
+        self.created += 1
+        self.orders[f"order_real_{self.created}"] = {
+            "amount_inr": request.amount_inr,
+            "amount_paid_inr": 0,
+            "currency": request.currency,
+            "expires_at": request.expires_at,
+            "status": "created",
+        }
+        return ProviderCheckout(
+            provider="razorpay",
+            provider_order_id=f"order_real_{self.created}",
+            provider_subscription_id=None,
+            provider_checkout_reference=f"order_real_{self.created}",
+            amount_inr=request.amount_inr,
+            currency=request.currency,
+            expires_at=request.expires_at,
+            checkout_options={
+                "key": "rzp_test_real",
+                "amount": request.amount_inr * 100,
+                "currency": request.currency,
+                "order_id": f"order_real_{self.created}",
+                "test_mode": True,
+            },
+        )
+
+
+def make_service(*, settings=None, provider_adapter=None):
     plan_service = PlanService()
     subscription_repo = FakeSubscriptionRepo()
     usage_repo = FakeUsageRepo()
@@ -151,8 +234,10 @@ def make_service():
         usage_repo=usage_repo,
         plan_service=plan_service,
     )
-    settings = Settings(
+    settings = settings or Settings(
         razorpay_test_mode=True,
+        razorpay_key_id="rzp_test_unit",
+        razorpay_key_secret="unit_key_secret",
         payment_checkout_idempotency_minutes=30,
         payment_order_expiry_minutes=30,
     )
@@ -160,22 +245,30 @@ def make_service():
     payment_repo = FakePaymentRepo()
     invoice_repo = FakeInvoiceRepo()
     webhook_repo = FakeWebhookRepo()
+    plan_change_request_repo = FakePlanChangeRequestRepo()
     service = PaymentService(
         plan_service=plan_service,
         subscription_service=subscription_service,
         checkout_repo=checkout_repo,
         payment_repo=payment_repo,
         billing_profile_repo=FakeBillingProfileRepo(),
+        enterprise_inquiry_repo=FakeEnterpriseInquiryRepo(),
         invoice_repo=invoice_repo,
         webhook_repo=webhook_repo,
-        provider_adapter=FakeRazorpayAdapter(is_test_mode=True),
+        plan_change_request_repo=plan_change_request_repo,
+        provider_adapter=provider_adapter or UnitRazorpayAdapter(
+            key_id=settings.razorpay_key_id,
+            key_secret=settings.razorpay_key_secret,
+            is_test_mode=True,
+            webhook_secret=WEBHOOK_SECRET,
+        ),
         settings=settings,
     )
-    return service, subscription_repo, checkout_repo, payment_repo, invoice_repo, webhook_repo
+    return service, subscription_repo, checkout_repo, payment_repo, invoice_repo, webhook_repo, plan_change_request_repo
 
 
 def test_create_annual_checkout_is_idempotent_within_window():
-    service, _, checkout_repo, _, _, _ = make_service()
+    service, _, checkout_repo, _, _, _, _ = make_service()
 
     first = service.create_checkout(
         business_id="biz_1",
@@ -195,7 +288,7 @@ def test_create_annual_checkout_is_idempotent_within_window():
 
 
 def test_expired_checkout_key_creates_fresh_order_without_duplicate_key():
-    service, _, checkout_repo, _, _, _ = make_service()
+    service, _, checkout_repo, _, _, _, _ = make_service()
     first = service.create_checkout(
         business_id="biz_1",
         user_id="user_1",
@@ -217,8 +310,269 @@ def test_expired_checkout_key_creates_fresh_order_without_duplicate_key():
     assert len(checkout_repo.intents) == 2
 
 
+def test_paid_provider_order_is_not_reused_for_retry_checkout():
+    adapter = UnitRazorpayAdapter(
+        key_id="rzp_test_unit",
+        key_secret="unit_key_secret",
+        webhook_secret=WEBHOOK_SECRET,
+        is_test_mode=True,
+    )
+    service, _, checkout_repo, _, _, _, _ = make_service(provider_adapter=adapter)
+    first = service.create_checkout(
+        business_id="biz_1",
+        user_id="user_1",
+        plan_code="chambers",
+        billing_cycle="annual",
+        current_plan_code="professional",
+    )
+    adapter.record_payment(
+        provider_payment_id="pay_pre_confirm_success",
+        provider_order_id=first.provider_order_id,
+        amount_inr=first.amount_inr,
+    )
+
+    second = service.create_checkout(
+        business_id="biz_1",
+        user_id="user_1",
+        plan_code="chambers",
+        billing_cycle="annual",
+        current_plan_code="professional",
+    )
+
+    assert second.checkout_intent_id != first.checkout_intent_id
+    assert second.provider_order_id != first.provider_order_id
+    assert checkout_repo.intents[0]["status"] == CheckoutIntentStatus.EXPIRED.value
+    assert checkout_repo.intents[0]["expired_reason"] == "provider_order_not_reusable"
+
+
+def test_open_unit_test_checkout_intent_is_not_reused_when_real_provider_key_is_configured():
+    settings = Settings(
+        razorpay_test_mode=True,
+        razorpay_key_id="rzp_test_real",
+        razorpay_key_secret="secret",
+        payment_checkout_idempotency_minutes=30,
+        payment_order_expiry_minutes=30,
+    )
+    service, _, checkout_repo, _, _, _, _ = make_service(settings=settings, provider_adapter=StaticProviderAdapter())
+    checkout_repo.intents.append({
+        "checkout_intent_id": "checkout_old_unit",
+        "business_id": "biz_1",
+        "user_id": "user_1",
+        "plan_code": "starter",
+        "billing_cycle": "annual",
+        "idempotency_key": "old",
+        "provider": "razorpay",
+        "provider_order_id": "order_fake_old",
+        "provider_subscription_id": None,
+        "provider_checkout_reference": "order_fake_old",
+        "amount_inr": 3999,
+        "currency": "INR",
+        "status": "created",
+        "is_test": True,
+        "checkout_options": {"key": "rzp_test_ominsights", "order_id": "order_fake_old"},
+        "expires_at": datetime.now(timezone.utc) + timedelta(minutes=30),
+        "created_at": datetime.now(timezone.utc),
+        "updated_at": datetime.now(timezone.utc),
+    })
+
+    checkout = service.create_checkout(
+        business_id="biz_1",
+        user_id="user_1",
+        plan_code="starter",
+        billing_cycle="annual",
+    )
+
+    assert checkout.provider_order_id == "order_real_1"
+    assert checkout_repo.intents[0]["status"] == CheckoutIntentStatus.EXPIRED.value
+    assert checkout_repo.intents[0]["expired_reason"] == "provider_order_not_reusable"
+    assert len(checkout_repo.intents) == 2
+
+
+def test_request_downgrade_records_future_plan_change_without_mutating_subscription():
+    service, subscription_repo, _, _, _, _, plan_change_repo = make_service()
+    period_end = datetime.now(timezone.utc) + timedelta(days=45)
+    subscription_repo.doc = {
+        "business_id": "biz_1",
+        "plan_code": "professional",
+        "status": "active",
+        "period_start": datetime.now(timezone.utc) - timedelta(days=300),
+        "period_end": period_end,
+        "created_at": datetime.now(timezone.utc) - timedelta(days=300),
+        "updated_at": datetime.now(timezone.utc),
+    }
+
+    request = service.request_downgrade(
+        business_id="biz_1",
+        user_id="user_1",
+        current_plan_code="professional",
+        target_plan_code="starter",
+    )
+    duplicate = service.request_downgrade(
+        business_id="biz_1",
+        user_id="user_1",
+        current_plan_code="professional",
+        target_plan_code="starter",
+    )
+
+    assert request.status.value == "pending"
+    assert request.target_plan_code.value == "starter"
+    assert request.effective_at == period_end
+    assert duplicate.plan_change_request_id == request.plan_change_request_id
+    assert len(plan_change_repo.requests) == 1
+    assert subscription_repo.doc["plan_code"] == "professional"
+    assert subscription_repo.doc["status"] == "active"
+
+
+def test_cancel_paid_renewal_to_free_records_plan_change_without_mutating_subscription():
+    service, subscription_repo, _, _, _, _, plan_change_repo = make_service()
+    period_end = datetime.now(timezone.utc) + timedelta(days=12)
+    subscription_repo.doc = {
+        "business_id": "biz_1",
+        "plan_code": "professional",
+        "status": "active",
+        "period_start": datetime.now(timezone.utc) - timedelta(days=300),
+        "period_end": period_end,
+        "created_at": datetime.now(timezone.utc) - timedelta(days=300),
+        "updated_at": datetime.now(timezone.utc),
+    }
+
+    request = service.request_downgrade(
+        business_id="biz_1",
+        user_id="user_1",
+        current_plan_code="professional",
+        target_plan_code="free",
+    )
+
+    assert request.status.value == "pending"
+    assert request.target_plan_code.value == "free"
+    assert request.effective_at == period_end
+    assert len(plan_change_repo.requests) == 1
+    assert subscription_repo.doc["plan_code"] == "professional"
+    assert subscription_repo.doc["status"] == "active"
+
+
+def test_checkout_signature_confirmation_fetches_provider_payment_and_activates_subscription():
+    adapter = UnitRazorpayAdapter(
+        key_id="rzp_test_unit",
+        key_secret="unit_key_secret",
+        webhook_secret=WEBHOOK_SECRET,
+        is_test_mode=True,
+    )
+    service, subscription_repo, checkout_repo, payment_repo, invoice_repo, _, _ = make_service(provider_adapter=adapter)
+    checkout = service.create_checkout(
+        business_id="biz_1",
+        user_id="user_1",
+        plan_code="chambers",
+        billing_cycle="annual",
+        current_plan_code="professional",
+    )
+    adapter.record_payment(
+        provider_payment_id="pay_confirm_1",
+        provider_order_id=checkout.provider_order_id,
+        amount_inr=checkout.amount_inr,
+    )
+
+    result = service.confirm_checkout_payment(
+        business_id="biz_1",
+        user_id="user_1",
+        provider_order_id=checkout.provider_order_id,
+        provider_payment_id="pay_confirm_1",
+        provider_signature=checkout_signature(checkout.provider_order_id, "pay_confirm_1"),
+    )
+
+    assert result["status"] == "confirmed"
+    assert result["handled"] is True
+    assert subscription_repo.doc["plan_code"] == "chambers"
+    assert subscription_repo.doc["status"] == "active"
+    assert subscription_repo.doc["provider_payment_id"] == "pay_confirm_1"
+    assert checkout_repo.intents[0]["status"] == CheckoutIntentStatus.CAPTURED.value
+    assert payment_repo.records["pay_confirm_1"]["metadata"]["confirmation_source"] == "checkout_signature_and_provider_fetch"
+    assert len(invoice_repo.invoices) == 1
+
+
+def test_checkout_confirmation_rejects_bad_signature_without_activation():
+    adapter = UnitRazorpayAdapter(key_secret="unit_key_secret", webhook_secret=WEBHOOK_SECRET, is_test_mode=True)
+    service, subscription_repo, checkout_repo, payment_repo, invoice_repo, _, _ = make_service(provider_adapter=adapter)
+    checkout = service.create_checkout(
+        business_id="biz_1",
+        user_id="user_1",
+        plan_code="starter",
+        billing_cycle="annual",
+    )
+    adapter.record_payment(
+        provider_payment_id="pay_confirm_bad_sig",
+        provider_order_id=checkout.provider_order_id,
+        amount_inr=checkout.amount_inr,
+    )
+
+    with pytest.raises(ValueError, match="Invalid Razorpay checkout signature"):
+        service.confirm_checkout_payment(
+            business_id="biz_1",
+            user_id="user_1",
+            provider_order_id=checkout.provider_order_id,
+            provider_payment_id="pay_confirm_bad_sig",
+            provider_signature="not-valid",
+        )
+
+    assert subscription_repo.doc is None
+    assert checkout_repo.intents[0]["status"] == CheckoutIntentStatus.CREATED.value
+    assert payment_repo.records == {}
+    assert invoice_repo.invoices == []
+
+
+def test_checkout_confirmation_rejects_provider_amount_mismatch_without_activation():
+    adapter = UnitRazorpayAdapter(key_secret="unit_key_secret", webhook_secret=WEBHOOK_SECRET, is_test_mode=True)
+    service, subscription_repo, checkout_repo, payment_repo, invoice_repo, _, _ = make_service(provider_adapter=adapter)
+    checkout = service.create_checkout(
+        business_id="biz_1",
+        user_id="user_1",
+        plan_code="professional",
+        billing_cycle="annual",
+    )
+    adapter.record_payment(
+        provider_payment_id="pay_confirm_mismatch",
+        provider_order_id=checkout.provider_order_id,
+        amount_inr=checkout.amount_inr - 1,
+    )
+
+    with pytest.raises(ValueError, match="amount does not match"):
+        service.confirm_checkout_payment(
+            business_id="biz_1",
+            user_id="user_1",
+            provider_order_id=checkout.provider_order_id,
+            provider_payment_id="pay_confirm_mismatch",
+            provider_signature=checkout_signature(checkout.provider_order_id, "pay_confirm_mismatch"),
+        )
+
+    assert subscription_repo.doc is None
+    assert checkout_repo.intents[0]["status"] == CheckoutIntentStatus.CREATED.value
+    assert payment_repo.records == {}
+    assert invoice_repo.invoices == []
+
+
+def test_new_downgrade_request_supersedes_previous_pending_target():
+    service, _, _, _, _, _, plan_change_repo = make_service()
+
+    first = service.request_downgrade(
+        business_id="biz_1",
+        user_id="user_1",
+        current_plan_code="chambers",
+        target_plan_code="professional",
+    )
+    second = service.request_downgrade(
+        business_id="biz_1",
+        user_id="user_1",
+        current_plan_code="chambers",
+        target_plan_code="starter",
+    )
+
+    assert first.plan_change_request_id != second.plan_change_request_id
+    assert plan_change_repo.requests[0]["status"] == "superseded"
+    assert plan_change_repo.requests[1]["status"] == "pending"
+
+
 def test_failed_first_checkout_does_not_mutate_subscription():
-    service, subscription_repo, checkout_repo, payment_repo, _, webhook_repo = make_service()
+    service, subscription_repo, checkout_repo, payment_repo, _, webhook_repo, _ = make_service()
     checkout = service.create_checkout(
         business_id="biz_1",
         user_id="user_1",
@@ -232,7 +586,7 @@ def test_failed_first_checkout_does_not_mutate_subscription():
         payment_id="pay_failed_1",
     )
 
-    result = service.process_webhook(raw_body=body, signature="fake")
+    result = service.process_webhook(raw_body=body, signature=webhook_signature(body))
 
     assert result["status"] == "processed"
     assert subscription_repo.doc is None
@@ -242,7 +596,7 @@ def test_failed_first_checkout_does_not_mutate_subscription():
 
 
 def test_payment_captured_activates_subscription_and_invoice():
-    service, subscription_repo, checkout_repo, payment_repo, invoice_repo, webhook_repo = make_service()
+    service, subscription_repo, checkout_repo, payment_repo, invoice_repo, webhook_repo, _ = make_service()
     checkout = service.create_checkout(
         business_id="biz_1",
         user_id="user_1",
@@ -257,17 +611,18 @@ def test_payment_captured_activates_subscription_and_invoice():
         amount=checkout.amount_inr * 100,
     )
 
-    result = service.process_webhook(raw_body=body, signature="fake")
-    duplicate = service.process_webhook(raw_body=body, signature="fake")
+    result = service.process_webhook(raw_body=body, signature=webhook_signature(body))
+    duplicate = service.process_webhook(raw_body=body, signature=webhook_signature(body))
+    replay_body = webhook_payload(
+        event_id="evt_capture_2",
+        event="subscription.charged",
+        order_id=checkout.provider_order_id,
+        payment_id="pay_capture_1",
+        amount=checkout.amount_inr * 100,
+    )
     replay_with_new_event = service.process_webhook(
-        raw_body=webhook_payload(
-            event_id="evt_capture_2",
-            event="subscription.charged",
-            order_id=checkout.provider_order_id,
-            payment_id="pay_capture_1",
-            amount=checkout.amount_inr * 100,
-        ),
-        signature="fake",
+        raw_body=replay_body,
+        signature=webhook_signature(replay_body),
     )
 
     assert result["handled"] is True
@@ -284,8 +639,45 @@ def test_payment_captured_activates_subscription_and_invoice():
     assert webhook_repo.events[("evt_capture_1", True)]["duration_ms"] >= 0
 
 
+def test_late_failed_webhook_does_not_overwrite_captured_checkout():
+    service, subscription_repo, checkout_repo, payment_repo, invoice_repo, _, _ = make_service()
+    checkout = service.create_checkout(
+        business_id="biz_1",
+        user_id="user_1",
+        plan_code="professional",
+        billing_cycle="annual",
+    )
+    capture_body = webhook_payload(
+        event_id="evt_capture_then_failed",
+        event="payment.captured",
+        order_id=checkout.provider_order_id,
+        payment_id="pay_capture_then_failed",
+        amount=checkout.amount_inr * 100,
+    )
+    failed_body = webhook_payload(
+        event_id="evt_failed_after_capture",
+        event="payment.failed",
+        order_id=checkout.provider_order_id,
+        payment_id="pay_failed_after_capture",
+        amount=checkout.amount_inr * 100,
+    )
+
+    captured = service.process_webhook(raw_body=capture_body, signature=webhook_signature(capture_body))
+    failed = service.process_webhook(raw_body=failed_body, signature=webhook_signature(failed_body))
+
+    assert captured["handled"] is True
+    assert failed["handled"] is True
+    assert failed["reason"] == "checkout_already_captured"
+    assert subscription_repo.doc["status"] == "active"
+    assert subscription_repo.doc["provider_payment_id"] == "pay_capture_then_failed"
+    assert checkout_repo.intents[0]["status"] == CheckoutIntentStatus.CAPTURED.value
+    assert payment_repo.records["pay_capture_then_failed"]["status"] == "captured"
+    assert payment_repo.records["pay_failed_after_capture"]["status"] == "failed"
+    assert len(invoice_repo.invoices) == 1
+
+
 def test_webhook_event_id_header_drives_idempotency_when_payload_has_no_id():
-    service, _, checkout_repo, _, invoice_repo, webhook_repo = make_service()
+    service, _, checkout_repo, _, invoice_repo, webhook_repo, _ = make_service()
     checkout = service.create_checkout(
         business_id="biz_1",
         user_id="user_1",
@@ -303,12 +695,12 @@ def test_webhook_event_id_header_drives_idempotency_when_payload_has_no_id():
 
     first = service.process_webhook(
         raw_body=body_without_payload_id,
-        signature="fake",
+        signature=webhook_signature(body_without_payload_id),
         provider_event_id="evt_header_1",
     )
     duplicate = service.process_webhook(
         raw_body=body_without_payload_id,
-        signature="fake",
+        signature=webhook_signature(body_without_payload_id),
         provider_event_id="evt_header_1",
     )
 
@@ -319,7 +711,7 @@ def test_webhook_event_id_header_drives_idempotency_when_payload_has_no_id():
 
 
 def test_captured_payment_amount_mismatch_does_not_activate_subscription():
-    service, subscription_repo, checkout_repo, payment_repo, invoice_repo, webhook_repo = make_service()
+    service, subscription_repo, checkout_repo, payment_repo, invoice_repo, webhook_repo, _ = make_service()
     checkout = service.create_checkout(
         business_id="biz_1",
         user_id="user_1",
@@ -335,7 +727,7 @@ def test_captured_payment_amount_mismatch_does_not_activate_subscription():
     )
 
     with pytest.raises(ValueError, match="amount does not match"):
-        service.process_webhook(raw_body=body, signature="fake")
+        service.process_webhook(raw_body=body, signature=webhook_signature(body))
 
     assert subscription_repo.doc is None
     assert checkout_repo.intents[0]["status"] == CheckoutIntentStatus.CREATED.value

@@ -7,7 +7,6 @@ Local: BS → POST http://localhost:8002/process → FP's FastAPI
 
 BS only knows the URL. Zero knowledge of FP internals.
 """
-import hashlib
 import json
 import threading
 from typing import Dict, Any
@@ -33,10 +32,14 @@ def _get_sqs_client():
 	return _sqs_client
 
 
-def _generate_idempotency_key(business_id: str, filename: str, file_size: int) -> str:
-	"""Generate idempotency key for SQS deduplication and DLQ replay safety."""
-	raw = f"{business_id}:{filename}:{file_size}"
-	return hashlib.sha256(raw.encode()).hexdigest()
+def _generate_idempotency_key(document_id: str, action: str) -> str:
+	"""Generate SQS FIFO dedup identity for this document-processing action.
+
+	Document identity, not filename/size, is the contract. Users may upload the
+	same filename and byte size twice; each Mongo document still needs its own
+	worker message.
+	"""
+	return f"{document_id}:{action}"
 
 
 def trigger_document_processing(document_meta: Dict[str, Any]) -> None:
@@ -47,11 +50,10 @@ def trigger_document_processing(document_meta: Dict[str, Any]) -> None:
 		queue_url=settings.document_processing_input_queue_url
 		if not queue_url:
 			raise RuntimeError("DOCUMENT_PROCESSING_INPUT_QUEUE_URL is required in production")
-		idempotency_key = _generate_idempotency_key(
-			document_meta["business_id"], document_meta["filename"], document_meta["file_size"]
-		)
+		action=document_meta.get("action", "parse")
+		idempotency_key = _generate_idempotency_key(document_meta["document_id"], action)
 		payload={"schema_version": "1.0.0",
-				 "action": document_meta.get("action", "parse"), "document_id": document_meta["document_id"],
+				 "action": action, "document_id": document_meta["document_id"],
 				 "user_id": document_meta["user_id"], "business_id": document_meta["business_id"],
 				 "filename": document_meta["filename"], "mime_type": document_meta["mime_type"],
 				 "s3_bucket": document_meta.get("s3_bucket", settings.s3_bucket_name),

@@ -138,6 +138,29 @@ class DocumentRepository:
         )
         return result.deleted_count > 0
 
+    def delete_chunks(self, document_id: str, business_id: str) -> int:
+        """Delete retrievable chunks for a document with tenant scoping.
+
+        Supports both the current flat FP schema and older metadata-nested
+        chunk shapes. Deletion cleanup is part of the document trust contract:
+        once BS says a document is deleted, MCP must not retrieve its chunks.
+        """
+        result = self._mongodb.db["document_chunks"].delete_many({
+            "$or": [
+                {"document_id": document_id, "business_id": business_id},
+                {"metadata.document_id": document_id, "metadata.business_id": business_id},
+            ]
+        })
+        return result.deleted_count
+
+    def find_by_project(self, project_id: str, business_id: str) -> List[Dict[str, Any]]:
+        """Return project documents before project-level cascade cleanup."""
+        cursor = self._mongodb.db[self._collection].find(
+            {"project_id": project_id, "business_id": business_id},
+            {"document_id": 1, "_id": 1},
+        )
+        return list(cursor)
+
     def delete_by_project(self, project_id: str, business_id: str) -> int:
         """Delete all documents in a project. Returns count deleted."""
         result = self._mongodb.db[self._collection].delete_many(

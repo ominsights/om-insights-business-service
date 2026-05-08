@@ -191,9 +191,9 @@ class UsageRepository:
 
     def count_active_matters(self, business_id: str) -> int:
         count = self.get_resource_count(business_id, "active_matters")
-        if count is not None:
-            return count
         repaired = self._direct_matter_usage(business_id)["active_matters"]
+        if count == repaired:
+            return count
         self.set_resource_count(
             business_id=business_id,
             resource="active_matters",
@@ -226,7 +226,7 @@ class UsageRepository:
                 "$match": {
                     "business_id": business_id,
                     "is_active": True,
-                    "status": {"$ne": "inactive_over_limit"},
+                    "status": {"$in": ["active", "stayed"]},
                 }
             },
             {

@@ -69,6 +69,8 @@ LEGAL_AI_TOKEN_BUDGETS: dict[str, dict[str, int]] = {
     "enterprise": {"readiness_augmentation": -1, "obligation_extraction": -1},
 }
 
+ACTIVE_MATTER_LIMIT_STATUSES = {"active", "stayed"}
+
 logger = StructuredLogger.get_logger("business-service")
 
 
@@ -149,12 +151,13 @@ class LegalMatterService:
             linked_document_ids=payload.linked_document_ids,
         )
         matter = self.repository.create(business_id, payload)
-        self._record_active_matter_delta(
-            business_id=business_id,
-            matter_id=matter["matter_id"],
-            delta=1,
-            source="vertical_legal_matter_create",
-        )
+        if self._counts_against_active_matter_limit(matter.get("status")):
+            self._record_active_matter_delta(
+                business_id=business_id,
+                matter_id=matter["matter_id"],
+                delta=1,
+                source="vertical_legal_matter_create",
+            )
         return matter
 
     def get_matter(self, business_id: str, matter_id: str) -> dict[str, Any] | None:
@@ -170,16 +173,26 @@ class LegalMatterService:
         payload: UpdateLegalMatterRequest,
     ) -> dict[str, Any] | None:
         self._ensure_matter_editable(business_id, matter_id)
+        current_matter = self.repository.find_by_id(business_id, matter_id)
         values = payload.model_dump(exclude_unset=True)
         self._validate_links(
             business_id,
             linked_project_id=values.get("linked_project_id"),
             linked_document_ids=values.get("linked_document_ids"),
         )
-        return self.repository.update(business_id, matter_id, payload)
+        updated_matter = self.repository.update(business_id, matter_id, payload)
+        self._record_active_matter_transition(
+            business_id=business_id,
+            matter_id=matter_id,
+            before=current_matter,
+            after=updated_matter,
+            source="vertical_legal_matter_status_update",
+        )
+        return updated_matter
 
     def archive_matter(self, business_id: str, matter_id: str) -> bool:
         self._ensure_matter_editable(business_id, matter_id)
+        current_matter = self.repository.find_by_id(business_id, matter_id)
         deleted = self.repository.soft_delete(business_id, matter_id)
         if not deleted:
             return False
@@ -189,12 +202,13 @@ class LegalMatterService:
         self.change_signal_repository.soft_delete_by_matter(business_id, matter_id)
         self.import_repository.soft_delete_by_matter(business_id, matter_id)
         self.readiness_repository.soft_delete_by_matter(business_id, matter_id)
-        self._record_active_matter_delta(
-            business_id=business_id,
-            matter_id=matter_id,
-            delta=-1,
-            source="vertical_legal_matter_archive",
-        )
+        if self._counts_against_active_matter_limit((current_matter or {}).get("status")):
+            self._record_active_matter_delta(
+                business_id=business_id,
+                matter_id=matter_id,
+                delta=-1,
+                source="vertical_legal_matter_archive",
+            )
         return True
 
     def link_documents(
@@ -325,12 +339,13 @@ class LegalMatterService:
             provider=snapshot["provider"],
         )
         matter_id = matter["matter_id"]
-        self._record_active_matter_delta(
-            business_id=business_id,
-            matter_id=matter_id,
-            delta=1,
-            source="vertical_legal_matter_import",
-        )
+        if self._counts_against_active_matter_limit(matter.get("status")):
+            self._record_active_matter_delta(
+                business_id=business_id,
+                matter_id=matter_id,
+                delta=1,
+                source="vertical_legal_matter_import",
+            )
         self.import_repository.mark_confirmed(business_id, payload.snapshot_id, matter_id)
         timeline = self.timeline_repository.create_many(
             business_id=business_id,
@@ -1111,7 +1126,15 @@ class LegalMatterService:
     def _request_id(self, business_id: str, operation: str = "proof") -> str:
         return f"legal-{operation}-{business_id}-{uuid4()}"
 
-    def _record_active_matter_delta(self, *, business_id: str, matter_id: str, delta: int, source: str) -> None:
+    def _record_active_matter_delta(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        delta: int,
+        source: str,
+        idempotency_key: str | None = None,
+    ) -> None:
         if not self.resource_counter_service:
             return
         self.resource_counter_service.record_delta(
@@ -1119,9 +1142,40 @@ class LegalMatterService:
             resource="active_matters",
             delta=delta,
             source=source,
-            idempotency_key=f"{source}:{matter_id}",
+            idempotency_key=idempotency_key or f"{source}:{matter_id}",
             metadata={"matter_id": matter_id},
         )
+
+    def _record_active_matter_transition(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        before: dict[str, Any] | None,
+        after: dict[str, Any] | None,
+        source: str,
+    ) -> None:
+        if not before or not after:
+            return
+        before_counts = self._counts_against_active_matter_limit(before.get("status"))
+        after_counts = self._counts_against_active_matter_limit(after.get("status"))
+        if before_counts == after_counts:
+            return
+        transition_key = (
+            f"{before.get('status')}->{after.get('status')}:"
+            f"{after.get('updated_at') or uuid4()}"
+        )
+        self._record_active_matter_delta(
+            business_id=business_id,
+            matter_id=matter_id,
+            delta=1 if after_counts else -1,
+            source=source,
+            idempotency_key=f"{source}:{matter_id}:{transition_key}",
+        )
+
+    @staticmethod
+    def _counts_against_active_matter_limit(status: str | None) -> bool:
+        return str(status or "").strip().lower() in ACTIVE_MATTER_LIMIT_STATUSES
 
     def _supersede_ai_suggested_candidates_from_prior_run(
         self,

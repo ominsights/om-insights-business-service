@@ -363,6 +363,7 @@ class FakeMatterRepository:
         matter = self.find_by_id(business_id, matter_id)
         if not matter:
             return False
+        matter["status"] = "archived"
         matter["is_active"] = False
         matter["deleted_at"] = datetime.now(timezone.utc)
         return True
@@ -615,6 +616,15 @@ class FakeReadinessRepository:
         return 0
 
 
+class FakeResourceCounter:
+    def __init__(self):
+        self.deltas = []
+
+    def record_delta(self, **kwargs):
+        self.deltas.append(kwargs)
+        return len(self.deltas)
+
+
 class FakeExtractionRunRepository:
     def __init__(self):
         self.runs = []
@@ -711,7 +721,7 @@ class FakeExtractionRunRepository:
         return None
 
 
-def build_service():
+def build_service(resource_counter_service=None):
     matter_repository = FakeMatterRepository()
     import_repository = FakeImportRepository()
     timeline_repository = FakeWorkflowRepository("event_id")
@@ -731,6 +741,7 @@ def build_service():
         settings=Settings(legal_provider_proof_enabled=True),
         court_data_provider=court_provider,
         legal_research_provider=None,
+        resource_counter_service=resource_counter_service,
     )
     return (
         service,
@@ -740,6 +751,54 @@ def build_service():
         change_signal_repository,
         readiness_repository,
     )
+
+
+def test_archived_and_disposed_matter_create_do_not_consume_active_counter():
+    counter = FakeResourceCounter()
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service(resource_counter_service=counter)
+
+    service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Archived matter",
+            status="archived",
+            court_name="District Court",
+            client_name="Alpha",
+        ),
+    )
+    service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Disposed matter",
+            status="disposed",
+            court_name="District Court",
+            client_name="Alpha",
+        ),
+    )
+
+    assert counter.deltas == []
+
+    active_matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Active matter",
+            status="active",
+            court_name="District Court",
+            client_name="Alpha",
+        ),
+    )
+
+    assert len(counter.deltas) == 1
+    assert counter.deltas[0]["resource"] == "active_matters"
+    assert counter.deltas[0]["delta"] == 1
+    assert counter.deltas[0]["metadata"] == {"matter_id": active_matter["matter_id"]}
 
 
 @pytest.mark.asyncio

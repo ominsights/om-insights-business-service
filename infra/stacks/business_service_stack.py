@@ -19,6 +19,18 @@ from constructs import Construct
 
 HTTP_API_INTEGRATION_TIMEOUT_MS = 30_000
 PROD_CONTEXT_ENGINE_QUERY_TIMEOUT_SECONDS = 25
+PROD_MONGODB_SECRET_NAME = "ominsights/prod/mongodb-uri"
+PROD_JWT_SECRET_NAME = "ominsights/prod/jwt-secret"
+PROD_CONTEXT_ENGINE_API_KEY_SECRET_NAME = "ominsights/prod/ce-api-key"
+PROD_INTERNAL_SERVICE_API_KEY_SECRET_NAME = "ominsights/prod/internal-service-api-key"
+PROD_LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME = "ominsights/prod/legal/ecourts-india-api-token"
+PROD_SECRET_NAMES = [
+    PROD_MONGODB_SECRET_NAME,
+    PROD_JWT_SECRET_NAME,
+    PROD_CONTEXT_ENGINE_API_KEY_SECRET_NAME,
+    PROD_INTERNAL_SERVICE_API_KEY_SECRET_NAME,
+    PROD_LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME,
+]
 
 
 class BusinessServiceStack(Stack):
@@ -72,10 +84,12 @@ class BusinessServiceStack(Stack):
             environment={
                 "ENVIRONMENT": "prod",
                 "MONGODB_DATABASE": "business-service",
-                "MONGODB_SECRET_NAME": "ominsights/prod/mongodb-uri",
-                "JWT_SECRET_NAME": "ominsights/prod/jwt-secret",
-                "CONTEXT_ENGINE_API_KEY_SECRET_NAME": "ominsights/prod/ce-api-key",
-                "INTERNAL_SERVICE_API_KEY_SECRET_NAME": "ominsights/prod/internal-service-api-key",
+                "MONGODB_SECRET_NAME": PROD_MONGODB_SECRET_NAME,
+                "JWT_SECRET_NAME": PROD_JWT_SECRET_NAME,
+                "CONTEXT_ENGINE_API_KEY_SECRET_NAME": PROD_CONTEXT_ENGINE_API_KEY_SECRET_NAME,
+                "INTERNAL_SERVICE_API_KEY_SECRET_NAME": PROD_INTERNAL_SERVICE_API_KEY_SECRET_NAME,
+                "LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME": PROD_LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME,
+                "LEGAL_ECOURTS_INDIA_AUTH_MODE": "bearer",
                 # The shared public API is HTTP API v2, whose Lambda integration
                 # cannot outwait 30s. Keep BS below that edge deadline so users
                 # get the sanitized CE_TIMEOUT path instead of an API Gateway 503.
@@ -94,7 +108,15 @@ class BusinessServiceStack(Stack):
         self.bs_lambda.add_to_role_policy(
             iam.PolicyStatement(
                 actions=["secretsmanager:GetSecretValue"],
-                resources=["*"],
+                resources=[
+                    self.format_arn(
+                        service="secretsmanager",
+                        resource="secret",
+                        arn_format=ArnFormat.COLON_RESOURCE_NAME,
+                        resource_name=f"{secret_name}-*",
+                    )
+                    for secret_name in PROD_SECRET_NAMES
+                ],
             )
         )
         self.bs_lambda.add_to_role_policy(

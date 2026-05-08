@@ -102,18 +102,20 @@ class LegalMatterRepository:
 
         now = datetime.now(timezone.utc)
         matter_id = str(uuid4())
+        serialized_payload = self._serialize_payload(payload.model_dump(mode="json"))
+        is_archived = serialized_payload.get("status") == "archived"
         matter = {
             "_id": matter_id,
             "matter_id": matter_id,
             "business_id": business_id,
-            **self._serialize_payload(payload.model_dump(mode="json")),
+            **serialized_payload,
             "linked_document_links": self._default_document_links(payload.linked_document_ids),
             "next_date_source": "manual",
             "last_verified_at": None,
-            "is_active": True,
+            "is_active": not is_archived,
             "created_at": now,
             "updated_at": now,
-            "deleted_at": None,
+            "deleted_at": now if is_archived else None,
         }
         matter["next_date_sort"] = self._next_date_sort_value(matter.get("next_date"))
 
@@ -132,11 +134,13 @@ class LegalMatterRepository:
 
         now = datetime.now(timezone.utc)
         matter_id = str(uuid4())
+        serialized_payload = self._serialize_payload(payload.model_dump(mode="json"))
+        is_archived = serialized_payload.get("status") == "archived"
         matter = {
             "_id": matter_id,
             "matter_id": matter_id,
             "business_id": business_id,
-            **self._serialize_payload(payload.model_dump(mode="json")),
+            **serialized_payload,
             "linked_document_links": self._default_document_links(payload.linked_document_ids),
             "next_date_source": provider,
             "last_verified_at": None,
@@ -146,10 +150,10 @@ class LegalMatterRepository:
             "last_synced_at": now,
             "sync_status": "imported",
             "trust_state": "ai_extracted_needs_review",
-            "is_active": True,
+            "is_active": not is_archived,
             "created_at": now,
             "updated_at": now,
-            "deleted_at": None,
+            "deleted_at": now if is_archived else None,
         }
         matter["next_date_sort"] = self._next_date_sort_value(matter.get("next_date"))
 
@@ -167,9 +171,14 @@ class LegalMatterRepository:
     ) -> tuple[list[dict[str, Any]], int]:
         self._ensure_indexes()
 
-        query: dict[str, Any] = {"business_id": business_id, "is_active": True}
-        if status:
+        query: dict[str, Any] = {"business_id": business_id}
+        if status == "archived":
+            query["is_active"] = False
             query["status"] = status
+        else:
+            query["is_active"] = True
+            if status:
+                query["status"] = status
         if query_text:
             query["$or"] = self._search_clauses(query_text)
 
@@ -231,9 +240,13 @@ class LegalMatterRepository:
                 current or {},
                 updates.get("linked_document_ids") or [],
             )
-        updates["updated_at"] = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc)
+        updates["updated_at"] = now
         if "next_date" in updates:
             updates["next_date_sort"] = self._next_date_sort_value(updates.get("next_date"))
+        if updates.get("status") == "archived":
+            updates["is_active"] = False
+            updates["deleted_at"] = now
 
         result = self.collection.find_one_and_update(
             {"business_id": business_id, "matter_id": matter_id, "is_active": True},
@@ -329,7 +342,14 @@ class LegalMatterRepository:
         now = datetime.now(timezone.utc)
         result = self.collection.update_one(
             {"business_id": business_id, "matter_id": matter_id, "is_active": True},
-            {"$set": {"is_active": False, "updated_at": now, "deleted_at": now}},
+            {
+                "$set": {
+                    "status": "archived",
+                    "is_active": False,
+                    "updated_at": now,
+                    "deleted_at": now,
+                }
+            },
         )
         return result.modified_count == 1
 

@@ -147,6 +147,77 @@ class ChatSessionRepository:
             upsert=True,
         )
 
+    def append_messages_once(
+        self,
+        *,
+        session_id: str,
+        business_id: str,
+        user_id: str,
+        messages: List[Dict[str, Any]],
+        dedupe_key: str,
+        title_on_insert: str,
+        created_at: datetime,
+        updated_at: datetime,
+        last_message_preview: Optional[str],
+        document_id: Optional[str] = None,
+    ) -> None:
+        """Append a query turn without duplicating the same idempotent request."""
+        if not messages:
+            return
+
+        col = self._mongodb.db[self._collection_name]
+        existing_messages_expr = {"$ifNull": ["$messages", []]}
+        duplicate_expr = {"$in": [dedupe_key, {"$ifNull": ["$messages.dedupe_key", []]}]}
+        base_count_expr = {"$size": existing_messages_expr}
+
+        set_stage: Dict[str, Any] = {
+            "session_id": {"$ifNull": ["$session_id", session_id]},
+            "business_id": {"$ifNull": ["$business_id", business_id]},
+            "user_id": {"$ifNull": ["$user_id", user_id]},
+            "title": {"$ifNull": ["$title", title_on_insert]},
+            "created_at": {"$ifNull": ["$created_at", created_at]},
+            "messages": {
+                "$cond": [
+                    "$_query_turn_already_recorded",
+                    existing_messages_expr,
+                    {"$concatArrays": [existing_messages_expr, messages]},
+                ]
+            },
+            "message_count": {
+                "$cond": [
+                    "$_query_turn_already_recorded",
+                    base_count_expr,
+                    {"$add": [base_count_expr, len(messages)]},
+                ]
+            },
+            "last_message_preview": {
+                "$cond": [
+                    "$_query_turn_already_recorded",
+                    {"$ifNull": ["$last_message_preview", last_message_preview]},
+                    last_message_preview,
+                ]
+            },
+            "updated_at": {
+                "$cond": [
+                    "$_query_turn_already_recorded",
+                    {"$ifNull": ["$updated_at", updated_at]},
+                    updated_at,
+                ]
+            },
+        }
+        if document_id:
+            set_stage["document_id"] = {"$ifNull": ["$document_id", document_id]}
+
+        col.update_one(
+            {"session_id": session_id, "business_id": business_id, "user_id": user_id},
+            [
+                {"$set": {"_query_turn_already_recorded": duplicate_expr}},
+                {"$set": set_stage},
+                {"$unset": "_query_turn_already_recorded"},
+            ],
+            upsert=True,
+        )
+
     def delete(self, session_id: str, business_id: str, user_id: str) -> bool:
         """Delete a session. Returns True if a document was removed."""
         col = self._mongodb.db[self._collection_name]

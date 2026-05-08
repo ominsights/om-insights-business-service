@@ -60,12 +60,11 @@ async def sanitized_request_validation_handler(request: Request, exc: RequestVal
 	return response_from_request_validation_error(exc, request)
 
 # ── Middleware (order matters: first added = last executed) ───────────
-# CORS origins: restrict when FRONTEND_URL is set, otherwise allow all.
-# API Gateway + WAF provides the actual access control layer in production.
+# CORS origins: restrict when FRONTEND_URL is set. Wildcard CORS is local-only.
 def _frontend_cors_origins() -> list[str]:
 	"""Return explicit frontend CORS origins with local loopback aliases."""
 	if not settings.frontend_url:
-		return ["*"]
+		return ["*"] if settings.is_local_development else []
 
 	origins=[settings.frontend_url]
 	if not settings.is_production:
@@ -85,7 +84,7 @@ app.add_middleware(CORSMiddleware, allow_origins=_cors_origins, allow_credential
 
 app.add_middleware(LoggingMiddleware, service="business-service")
 
-if not settings.is_production:
+if settings.is_local_development:
 	app.add_middleware(DevLoggingMiddleware, service_name="business-service")
 
 # ── Routes ────────────────────────────────────────────────────────────

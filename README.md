@@ -4,6 +4,8 @@
 > Local port: 8005  
 > Purpose: authenticated backend core for the OmInsights professional AI workbench
 
+For first-run setup, CodeArtifact access, local commands, and shared-layer override instructions, see `CONTRIBUTING.md`.
+
 This README is an onboarding map. Architecture law lives in the playbooks:
 
 | File | Use |
@@ -109,9 +111,16 @@ FRONTEND_URL=http://localhost:4200
 CONTEXT_ENGINE_URL=http://localhost:8000
 MCP_SERVER_URL=http://localhost:8001
 S3_BUCKET_NAME=...
+LEGAL_ECOURTS_INDIA_API_TOKEN=...
+LEGAL_ECOURTS_INDIA_AUTH_MODE=bearer
 ```
 
-Production secrets and URLs are resolved through settings/CDK. If adding a new outbound dependency, follow `bs-playbook.md` Section 10: add settings, create an adapter, wire it through the container or vertical-local DI, and use Secrets Manager/IAM where needed.
+Production secrets and URLs are resolved through settings/CDK. The legal court-data provider reads
+`LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME`, which the production stack points at
+`ominsights/prod/legal/ecourts-india-api-token`; store the real token in Secrets Manager, not in source,
+shell history, or tracked `.env` examples. If adding a new outbound dependency, follow `bs-playbook.md`
+Section 10: add settings, create an adapter, wire it through the container or vertical-local DI, and use
+Secrets Manager/IAM where needed.
 
 ## API Contract Summary
 

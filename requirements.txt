@@ -2,9 +2,9 @@
 # Python 3.11+
 
 # Shared Layer (OmInsights common utilities)
-# Local dev: pip install -e ../ominsights-shared
-# Lambda deploy: pip install ../ominsights-shared -t layer/python/
--e ../ominsights-shared
+# Install from AWS CodeArtifact. For local shared-layer development, install
+# `-e ../ominsights-shared` after this file in the active virtualenv.
+ominsights-shared==0.6.2
 
 # Web Framework
 fastapi==0.136.1

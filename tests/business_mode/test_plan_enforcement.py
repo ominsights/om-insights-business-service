@@ -199,6 +199,12 @@ class FakePaymentRepo:
         self.records[provider_payment_id] = record
         return dict(record)
 
+    def find_by_provider_payment(self, provider_payment_id, *, is_test):
+        record = self.records.get(provider_payment_id)
+        if record and record["is_test"] == is_test:
+            return dict(record)
+        return None
+
     def list_by_business(self, business_id, *, limit=50):
         return [record for record in self.records.values() if record["business_id"] == business_id][:limit]
 

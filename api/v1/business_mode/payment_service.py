@@ -540,6 +540,31 @@ class PaymentService:
     ) -> dict[str, Any]:
         # The only place annual paid access is activated. Keep this path
         # idempotent and provider-truth based when switching to live keys.
+        existing_payment_doc = self._payment_repo.find_by_provider_payment(
+            provider_payment_id,
+            is_test=is_test,
+        )
+        if existing_payment_doc and existing_payment_doc.get("status") == PaymentStatus.CAPTURED.value:
+            payment = PaymentRecord.model_validate(_strip_id(existing_payment_doc))
+            self._checkout_repo.mark_status(intent.checkout_intent_id, CheckoutIntentStatus.CAPTURED.value)
+            self._create_invoice(intent, payment)
+            logger.info(
+                "Captured payment replay ignored",
+                component="PaymentService",
+                operation="activate_captured_intent",
+                business_id=intent.business_id,
+                checkout_intent_id=intent.checkout_intent_id,
+                provider_order_id=intent.provider_order_id,
+                provider_payment_id=provider_payment_id,
+                plan_code=intent.plan_code.value,
+                is_test=is_test,
+            )
+            return {
+                "handled": True,
+                "business_id": intent.business_id,
+                "plan_code": intent.plan_code.value,
+                "idempotent": True,
+            }
         payment = PaymentRecord(
             business_id=intent.business_id,
             checkout_intent_id=intent.checkout_intent_id,

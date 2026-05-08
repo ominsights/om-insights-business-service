@@ -11,6 +11,7 @@ from typing import Optional, List
 from pydantic import BaseModel, Field, field_validator, ConfigDict
 
 from models.knowledge_base import KBEntryType, KBScope
+from shared_layer.model.kb_contracts import StyleExtractionRequest
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -213,14 +214,3 @@ class KBStatsResponse(BaseModel):
 	by_scope: dict=Field(default_factory=dict)
 	total_usage_count: int=0
 
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# STYLE EXTRACTION
-# ═══════════════════════════════════════════════════════════════════════════════
-
-class StyleExtractionRequest(BaseModel):
-	"""Request to extract style rules from a document."""
-	document_text: str=Field(..., min_length=100, max_length=50000,
-		description="Document text to analyze for style extraction")
-	document_title: str=Field(default="Uploaded Document", max_length=200,
-		description="Title of the source document")

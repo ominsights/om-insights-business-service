@@ -160,6 +160,9 @@ class PaymentRecordRepository:
             return_document=ReturnDocument.AFTER,
         )
 
+    def find_by_provider_payment(self, provider_payment_id: str, *, is_test: bool) -> dict[str, Any] | None:
+        return self._collection.find_one({"provider_payment_id": provider_payment_id, "is_test": is_test})
+
     def list_by_business(self, business_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
         return list(self._collection.find({"business_id": business_id}).sort("created_at", -1).limit(limit))
 

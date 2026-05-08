@@ -189,7 +189,12 @@ class _RazorpayWebhookMixin:
         ) or payload.get("subscription_id")
         amount = entity.get("amount")
         amount_inr = int(amount / 100) if isinstance(amount, int) else None
-        captured_at = _now() if event_type in {"payment.captured", "subscription.charged"} else None
+        created_at = entity.get("created_at")
+        captured_at = (
+            datetime.fromtimestamp(created_at, tz=timezone.utc)
+            if event_type in {"payment.captured", "subscription.charged"} and isinstance(created_at, int)
+            else _now() if event_type in {"payment.captured", "subscription.charged"} else None
+        )
         return ProviderWebhookEvent(
             provider_event_id=str(payload.get("id") or f"evt_generated_{uuid4().hex}"),
             event_type=event_type,

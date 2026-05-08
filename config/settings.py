@@ -229,6 +229,8 @@ def get_settings() -> Settings:
     Uses lru_cache to ensure settings are only loaded once.
     """
     settings = Settings()
+    if settings.is_local_development and settings.file_storage_type == "s3" and not os.getenv("FILE_STORAGE_TYPE"):
+        settings.file_storage_type = "local"
     settings.mongodb_uri = settings.mongodb_uri or _resolve_secret_env_value(settings.mongodb_secret_name)
     settings.jwt_secret_key = settings.jwt_secret_key or _resolve_secret_env_value(settings.jwt_secret_name)
     settings.context_engine_api_key = (

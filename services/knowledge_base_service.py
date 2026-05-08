@@ -32,7 +32,7 @@ from adapters.context_engine_adapter import (
 )
 from repositories.knowledge_base_repository import KnowledgeBaseRepository
 from shared_layer.logging import StructuredLogger
-from utils.tokens import estimate_tokens
+from shared_layer.utils import estimate_text_tokens
 
 logger=StructuredLogger.get_logger("business-service")
 
@@ -96,7 +96,7 @@ class KnowledgeBaseService:
 							 f"'{existing.get('title', 'Untitled')}' (ID: {existing.get('entry_id')})")
 		
 		# Compute token count
-		token_count=estimate_tokens(content)
+		token_count=estimate_text_tokens(content, use_tiktoken=True)
 		if token_count > _MAX_TOKENS_PER_ENTRY:
 			raise ValueError(f"Knowledge Base entry too large ({token_count} tokens). "
 							 f"Limit is {_MAX_TOKENS_PER_ENTRY} tokens per entry to ensure AI stability.")
@@ -213,7 +213,7 @@ class KnowledgeBaseService:
 		if "content" in data and data["content"] is not None:
 			new_content=data["content"]
 			
-			token_count=estimate_tokens(new_content)
+			token_count=estimate_text_tokens(new_content, use_tiktoken=True)
 			if token_count > _MAX_TOKENS_PER_ENTRY:
 				raise ValueError(f"Knowledge Base entry too large ({token_count} tokens). "
 								 f"Limit is {_MAX_TOKENS_PER_ENTRY} tokens per entry to ensure AI stability.")

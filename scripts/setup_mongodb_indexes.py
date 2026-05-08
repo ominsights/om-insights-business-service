@@ -10,7 +10,6 @@ Run: python -m scripts.setup_mongodb_indexes
 
 import asyncio
 import os
-from urllib.parse import urlsplit
 
 try:
 	from motor.motor_asyncio import AsyncIOMotorClient
@@ -72,17 +71,7 @@ except ModuleNotFoundError:
 		def close(self):
 			self._client.close()
 
-
-def _safe_mongodb_target(uri: str) -> str:
-	"""Return a log-safe Mongo target without credentials or query params."""
-	try:
-		parsed=urlsplit(uri)
-		host=parsed.netloc.rsplit("@", 1)[-1]
-		if parsed.path and parsed.path != "/":
-			host=f"{host}{parsed.path}"
-		return f"{parsed.scheme or 'mongodb'}://{host or '<unknown-host>'}"
-	except Exception:
-		return "<redacted-mongodb-target>"
+from shared_layer.utils import safe_mongodb_target
 
 
 def _default_index_name(keys):
@@ -129,7 +118,7 @@ async def setup_indexes():
 	mongodb_uri=os.getenv("MONGODB_URI", "mongodb://localhost:27017")
 	database_name=os.getenv("MONGODB_DATABASE", "business-service")
 	
-	print(f"Connecting to MongoDB: {_safe_mongodb_target(mongodb_uri)}")
+	print(f"Connecting to MongoDB: {safe_mongodb_target(mongodb_uri)}")
 	print(f"Database: {database_name}")
 	client=AsyncIOMotorClient(mongodb_uri, tlsCAFile=certifi.where())
 	db=client[database_name]

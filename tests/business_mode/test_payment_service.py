@@ -99,6 +99,12 @@ class FakePaymentRepo:
         self.records[provider_payment_id] = record
         return dict(record)
 
+    def find_by_provider_payment(self, provider_payment_id, *, is_test):
+        record = self.records.get(provider_payment_id)
+        if record and record["is_test"] == is_test:
+            return dict(record)
+        return None
+
     def list_by_business(self, business_id, *, limit=50):
         return [record for record in self.records.values() if record["business_id"] == business_id][:limit]
 
@@ -479,12 +485,23 @@ def test_checkout_signature_confirmation_fetches_provider_payment_and_activates_
         provider_payment_id="pay_confirm_1",
         provider_signature=checkout_signature(checkout.provider_order_id, "pay_confirm_1"),
     )
+    period_end = subscription_repo.doc["period_end"]
+    webhook_body = webhook_payload(
+        event_id="evt_confirm_replay_1",
+        event="payment.captured",
+        order_id=checkout.provider_order_id,
+        payment_id="pay_confirm_1",
+        amount=checkout.amount_inr * 100,
+    )
+    replay = service.process_webhook(raw_body=webhook_body, signature=webhook_signature(webhook_body))
 
     assert result["status"] == "confirmed"
     assert result["handled"] is True
+    assert replay["idempotent"] is True
     assert subscription_repo.doc["plan_code"] == "chambers"
     assert subscription_repo.doc["status"] == "active"
     assert subscription_repo.doc["provider_payment_id"] == "pay_confirm_1"
+    assert subscription_repo.doc["period_end"] == period_end
     assert checkout_repo.intents[0]["status"] == CheckoutIntentStatus.CAPTURED.value
     assert payment_repo.records["pay_confirm_1"]["metadata"]["confirmation_source"] == "checkout_signature_and_provider_fetch"
     assert len(invoice_repo.invoices) == 1
@@ -613,6 +630,7 @@ def test_payment_captured_activates_subscription_and_invoice():
 
     result = service.process_webhook(raw_body=body, signature=webhook_signature(body))
     duplicate = service.process_webhook(raw_body=body, signature=webhook_signature(body))
+    period_end = subscription_repo.doc["period_end"]
     replay_body = webhook_payload(
         event_id="evt_capture_2",
         event="subscription.charged",
@@ -628,9 +646,11 @@ def test_payment_captured_activates_subscription_and_invoice():
     assert result["handled"] is True
     assert duplicate["status"] == "duplicate"
     assert replay_with_new_event["handled"] is True
+    assert replay_with_new_event["idempotent"] is True
     assert subscription_repo.doc["plan_code"] == "professional"
     assert subscription_repo.doc["status"] == "active"
     assert subscription_repo.doc["provider_payment_id"] == "pay_capture_1"
+    assert subscription_repo.doc["period_end"] == period_end
     assert checkout_repo.intents[0]["status"] == CheckoutIntentStatus.CAPTURED.value
     assert payment_repo.records["pay_capture_1"]["status"] == "captured"
     assert len(invoice_repo.invoices) == 1

@@ -42,7 +42,7 @@ pymupdf==1.27.2.3
 pillow==12.2.0
 
 # File Upload
-python-multipart==0.0.26
+python-multipart==0.0.27
 
 # AWS
 boto3==1.42.96

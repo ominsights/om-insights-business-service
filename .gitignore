@@ -40,3 +40,13 @@ Thumbs.db
 
 # Uploads (local dev only)
 uploads/
+
+# Hypothesis testing artifacts
+.hypothesis/
+
+# Mypy cache
+.mypy_cache/
+
+# Logs
+*.log
+logs/

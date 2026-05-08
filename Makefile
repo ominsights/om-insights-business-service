@@ -30,6 +30,10 @@ PYTEST := $(PYTHON) -m pytest
 UVICORN ?= $(if $(wildcard $(VENV_DIR)/bin/uvicorn),$(VENV_DIR)/bin/uvicorn,$(PYTHON) -m uvicorn)
 ENVIRONMENT ?= dev
 SYNTH_FRONTEND_URL ?= http://localhost:4200
+AWS_REGION ?= ap-south-1
+CODEARTIFACT_DOMAIN ?= ominsights
+CODEARTIFACT_REPOSITORY ?= ominsights-python
+CODEARTIFACT_DOMAIN_OWNER ?= 119623945317
 
 # Colors
 BLUE := \033[96m
@@ -49,11 +53,17 @@ bootstrap: ## Create repo-local Python 3.11+ virtualenv and install dependencies
 	@echo "$(BLUE)[*] Bootstrapping $(SERVICE_NAME) virtualenv$(RESET)"
 	@./scripts/bootstrap_env.sh
 
-install: ## Install dependencies (editable shared layer + requirements)
-	@echo "$(BLUE)[*] Installing shared layer (editable)$(RESET)"
-	@$(PIP) install -e ../ominsights-shared
+setup-codeartifact: ## Configure pip to install private packages from CodeArtifact
+	@echo "$(BLUE)[*] Configuring pip for CodeArtifact$(RESET)"
+	@aws codeartifact login --tool pip --domain $(CODEARTIFACT_DOMAIN) --domain-owner $(CODEARTIFACT_DOMAIN_OWNER) --repository $(CODEARTIFACT_REPOSITORY) --region $(AWS_REGION)
+
+install: ## Install dependencies from pinned requirements
 	@echo "$(BLUE)[*] Installing service dependencies$(RESET)"
 	@$(PIP) install -r requirements.txt
+
+install-local-shared: ## Override packaged shared layer with sibling editable checkout
+	@echo "$(BLUE)[*] Installing local editable ominsights-shared override$(RESET)"
+	@$(PIP) install -e ../ominsights-shared
 
 # ── Development ───────────────────────────────────────────────────────
 run: ## Run locally with uvicorn (port $(PORT))
@@ -113,4 +123,4 @@ clean: ## Remove build artifacts and caches
 	@find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 	@find . -type f -name "*.pyc" -delete 2>/dev/null || true
 
-.PHONY: help install run test test-unit test-integ lint check verify build cdk-synth cdk-deploy cdk-diff clean
+.PHONY: help bootstrap setup-codeartifact install install-local-shared run test test-unit test-integ lint check verify build cdk-synth cdk-deploy cdk-diff clean

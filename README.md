@@ -4,6 +4,8 @@
 > Local port: 8005  
 > Purpose: authenticated backend core for the OmInsights professional AI workbench
 
+For first-run setup, CodeArtifact access, local commands, and shared-layer override instructions, see `CONTRIBUTING.md`.
+
 This README is an onboarding map. Architecture law lives in the playbooks:
 
 | File | Use |

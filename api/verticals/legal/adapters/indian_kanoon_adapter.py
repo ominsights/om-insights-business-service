@@ -180,7 +180,7 @@ class IndianKanoonLegalResearchAdapter:
         if not token:
             raise LegalProviderError(
                 code="LEGAL_PROVIDER_NOT_CONFIGURED",
-                message="Indian Kanoon credentials are not configured",
+                message="Legal research provider is not configured for this environment.",
                 provider=self.PROVIDER.value,
                 status_code=503,
             )

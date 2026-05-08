@@ -14,11 +14,13 @@ from .dependencies import (
     BusinessModeScope,
     get_business_mode_scope,
     get_entitlement_service,
+    get_payment_service,
     get_plan_service,
     get_subscription_service,
 )
 from .entitlement_service import EntitlementService
 from .enums import GrantType, PlanCode
+from .payment_service import PaymentService
 from .plan_service import PlanService
 from .subscription_service import SubscriptionService
 
@@ -47,6 +49,7 @@ def get_plans(plan_service: PlanService = Depends(get_plan_service)):
 def get_subscription(
     scope: BusinessModeScope = Depends(get_business_mode_scope),
     entitlement_service: EntitlementService = Depends(get_entitlement_service),
+    payment_service: PaymentService = Depends(get_payment_service),
 ):
     started = perf_counter()
     snapshot = entitlement_service.get_snapshot(
@@ -54,6 +57,7 @@ def get_subscription(
         user_id=scope.user_id,
         user_role=scope.user_role,
     )
+    pending_plan_change = payment_service.get_pending_downgrade(scope.business_id)
     subscription = snapshot.subscription
     renews_at = subscription.period_end if subscription else None
     response = {
@@ -68,6 +72,7 @@ def get_subscription(
             "limits": snapshot.limits,
             "active_grant": snapshot.active_grant.model_dump(mode="json") if snapshot.active_grant else None,
             "subscription": subscription.model_dump(mode="json") if subscription else None,
+            "pending_plan_change": pending_plan_change.model_dump(mode="json") if pending_plan_change else None,
             "recommended_upgrade": None,
         },
     }

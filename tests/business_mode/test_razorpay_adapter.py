@@ -126,3 +126,48 @@ def test_razorpay_adapter_disables_partial_payments_explicitly(monkeypatch):
     )
 
     assert captured_payload["partial_payment"] is False
+
+
+def test_razorpay_adapter_fetch_payment_returns_typed_payment_details(monkeypatch):
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def get(self, url):
+            request = httpx.Request("GET", url)
+            return httpx.Response(
+                200,
+                request=request,
+                json={
+                    "id": "pay_test_123",
+                    "order_id": "order_test_123",
+                    "amount": 2499900,
+                    "currency": "INR",
+                    "status": "captured",
+                    "method": "netbanking",
+                    "created_at": 1778178885,
+                },
+            )
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+    adapter = RazorpayAdapter(
+        key_id="rzp_test_key",
+        key_secret="secret",
+        webhook_secret="webhook",
+        is_test_mode=True,
+    )
+
+    payment = adapter.fetch_payment("pay_test_123")
+
+    assert payment.provider_payment_id == "pay_test_123"
+    assert payment.provider_order_id == "order_test_123"
+    assert payment.amount_inr == 24999
+    assert payment.currency == "INR"
+    assert payment.status == "captured"
+    assert payment.method == "netbanking"

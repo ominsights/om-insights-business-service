@@ -51,6 +51,23 @@ class WebhookEventStatus(str, Enum):
     DUPLICATE = "duplicate"
 
 
+class PlanChangeRequestType(str, Enum):
+    DOWNGRADE = "downgrade"
+
+
+class PlanChangeRequestStatus(str, Enum):
+    PENDING = "pending"
+    APPLIED = "applied"
+    CANCELLED = "cancelled"
+    SUPERSEDED = "superseded"
+
+
+class EnterpriseInquiryStatus(str, Enum):
+    RECEIVED = "received"
+    CONTACTED = "contacted"
+    CLOSED = "closed"
+
+
 class TaxTreatment(str, Enum):
     B2B_GST = "b2b_gst"
     B2C = "b2c"
@@ -198,9 +215,86 @@ class WebhookEventRecord(BaseModel):
     updated_at: datetime = Field(default_factory=utc_now)
 
 
+class PlanChangeRequest(BaseModel):
+    plan_change_request_id: str = Field(default_factory=lambda: f"planreq_{uuid4().hex}")
+    business_id: str
+    user_id: str | None = None
+    request_type: PlanChangeRequestType = PlanChangeRequestType.DOWNGRADE
+    current_plan_code: PlanCode
+    target_plan_code: PlanCode
+    status: PlanChangeRequestStatus = PlanChangeRequestStatus.PENDING
+    effective_at: datetime | None = None
+    requested_at: datetime = Field(default_factory=utc_now)
+    handled_at: datetime | None = None
+    note: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class EnterpriseInquiryRecord(BaseModel):
+    enterprise_inquiry_id: str = Field(default_factory=lambda: f"enterprise_{uuid4().hex}")
+    business_id: str
+    user_id: str | None = None
+    current_plan_code: PlanCode | None = None
+    contact_name: str
+    work_email: str
+    phone: str | None = None
+    firm_name: str | None = None
+    expected_seats: int | None = Field(default=None, ge=1, le=10000)
+    message: str | None = None
+    status: EnterpriseInquiryStatus = EnterpriseInquiryStatus.RECEIVED
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
 class CreateCheckoutRequest(BaseModel):
     plan_code: PlanCode
     billing_cycle: BillingCycle = BillingCycle.ANNUAL
+
+
+class ConfirmCheckoutRequest(BaseModel):
+    razorpay_order_id: str
+    razorpay_payment_id: str
+    razorpay_signature: str
+
+
+class CreateDowngradeRequest(BaseModel):
+    target_plan_code: PlanCode
+
+
+class EnterpriseInquiryRequest(BaseModel):
+    contact_name: str = Field(min_length=2, max_length=120)
+    work_email: str = Field(min_length=5, max_length=160)
+    phone: str | None = Field(default=None, max_length=32)
+    firm_name: str | None = Field(default=None, max_length=160)
+    expected_seats: int | None = Field(default=None, ge=1, le=10000)
+    message: str | None = Field(default=None, max_length=1200)
+
+    @field_validator("contact_name", "work_email", "phone", "firm_name", "message", mode="before")
+    @classmethod
+    def strip_optional_text(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
+
+    @field_validator("work_email")
+    @classmethod
+    def validate_work_email(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", normalized):
+            raise ValueError("Enter a valid work email")
+        return normalized
+
+    @field_validator("phone")
+    @classmethod
+    def validate_phone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = re.sub(r"[\s\-()]", "", value)
+        if not re.match(r"^\+?[0-9]{8,15}$", normalized):
+            raise ValueError("Enter a valid phone number")
+        return normalized
 
 
 class BillingProfileRequest(BaseModel):

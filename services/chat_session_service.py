@@ -68,6 +68,29 @@ def _preview_from_messages(messages: List[Dict[str, Any]]) -> Optional[str]:
     return None
 
 
+def _title_from_query(query: str) -> str:
+    """Generate a compact fallback title for server-created sessions."""
+    words = str(query or "New Chat").strip().split()[:5]
+    title = " ".join(words) or "New Chat"
+    return (title[:30] + "...") if len(title) > 30 else title
+
+
+def _normalize_tool_names(tools: Any) -> List[str]:
+    """Return stable tool names from CE response shapes without trusting display text."""
+    names: List[str] = []
+    for tool in tools or []:
+        if isinstance(tool, dict):
+            value = tool.get("tool_slug") or tool.get("slug") or tool.get("tool_name") or tool.get("name")
+        else:
+            value = tool
+        if value is None:
+            continue
+        text = str(value).strip()
+        if text:
+            names.append(text)
+    return names
+
+
 class ChatSessionService:
     """
     Stateless service for chat session operations.
@@ -249,6 +272,103 @@ class ChatSessionService:
             "created_at": created_at,
             "updated_at": now,
         }
+
+    def record_query_turn(
+        self,
+        *,
+        session_id: Optional[str],
+        business_id: str,
+        user_id: str,
+        query: str,
+        response_payload: Dict[str, Any],
+        request_id: Optional[str],
+        trace_id: Optional[str],
+        idempotency_key: Optional[str],
+        selected_tools: Optional[List[str]] = None,
+        document_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Persist a successful `/v1/query` turn from the server boundary.
+
+        The UI still saves full sessions for normal live updates, but this
+        server-side append prevents long-running answers from being lost when
+        the browser navigates, refreshes, or cancels before the response handler
+        commits the turn.
+        """
+        if not session_id:
+            return {"persisted": False, "reason": "missing_session_id"}
+
+        data = response_payload.get("data") if isinstance(response_payload.get("data"), dict) else {}
+        response_text = str(data.get("response") or data.get("answer") or "").strip()
+        if not response_text:
+            return {"persisted": False, "reason": "missing_response_text"}
+
+        now = datetime.now(timezone.utc)
+        safe_request_id = str(request_id or f"query_{int(now.timestamp() * 1000)}")
+        dedupe_key = str(idempotency_key or safe_request_id)
+        tools_used = _normalize_tool_names(data.get("tools_used"))
+        selected = [str(tool).strip() for tool in (selected_tools or []) if str(tool).strip()]
+        cache = data.get("cache")
+        if cache is None and ("cache_hit" in data or "cache_tier" in data):
+            cache = {"hit": bool(data.get("cache_hit")), "tier": data.get("cache_tier")}
+
+        user_message = {
+            "id": f"{safe_request_id}_user",
+            "role": "user",
+            "content": query,
+            "timestamp": now,
+            "selected_tools": selected,
+            "idempotency_key": idempotency_key,
+            "dedupe_key": dedupe_key,
+            "request_id": safe_request_id,
+            "trace_id": trace_id,
+        }
+        assistant_message = {
+            "id": f"{safe_request_id}_assistant",
+            "role": "assistant",
+            "content": response_text,
+            "timestamp": now,
+            "tool_used": tools_used[0] if tools_used else None,
+            "tools_used": tools_used,
+            "selected_tools": selected,
+            "sources": data.get("sources") or [],
+            "token_usage": data.get("token_usage"),
+            "response_mode": data.get("response_mode"),
+            "structured_data": data.get("structured_data"),
+            "context_strategy": data.get("context_strategy"),
+            "cache": cache,
+            "execution_warnings": data.get("execution_warnings") or [],
+            "request_id": data.get("request_id") or safe_request_id,
+            "trace_id": data.get("trace_id") or trace_id,
+            "idempotency_key": idempotency_key,
+            "dedupe_key": dedupe_key,
+        }
+
+        doc_chat_document_id = document_id if str(session_id).startswith("doc_chat_") else None
+        self._repo.append_messages_once(
+            session_id=session_id,
+            business_id=business_id,
+            user_id=user_id,
+            messages=[user_message, assistant_message],
+            dedupe_key=dedupe_key,
+            title_on_insert=_title_from_query(query),
+            created_at=now,
+            updated_at=now,
+            last_message_preview=_preview_from_messages([assistant_message]),
+            document_id=doc_chat_document_id,
+        )
+
+        logger.info(
+            "Query turn persisted to chat session",
+            business_id=business_id,
+            user_id=user_id,
+            session_id=session_id,
+            request_id=safe_request_id,
+            source_count=len(assistant_message["sources"]),
+            tool_count=len(tools_used),
+            document_scoped=bool(document_id),
+        )
+        return {"persisted": True, "reason": "recorded"}
 
     # ── Delete ────────────────────────────────────────────────────────
 

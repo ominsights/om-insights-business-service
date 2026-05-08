@@ -2,8 +2,9 @@
 
 from datetime import date, datetime
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
+from models.provenance import ContentProvenance
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
@@ -72,6 +73,36 @@ class LegalReadinessStatus(str, Enum):
     completed = "completed"
     partial = "partial"
     failed = "failed"
+
+
+class ReviewState(str, Enum):
+    AI_SUGGESTED = "ai_suggested"
+    CONFIRMED = "confirmed"
+    USER_MODIFIED = "user_modified"
+    DISMISSED = "dismissed"
+
+
+class AIExtractionRun(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    run_id: str
+    matter_id: str
+    business_id: str
+    tool_slug: str
+    document_ids: list[str] = Field(default_factory=list)
+    idempotency_key: str
+    token_budget: int
+    actual_tokens: int | None = None
+    cost_units: int | None = None
+    status: Literal["pending", "completed", "partial", "failed", "superseded"]
+    supersedes_run_id: str | None = None
+    candidates_produced: int = 0
+    candidates_accepted: int = 0
+    candidates_dismissed: int = 0
+    degradation_level: Literal["none", "partial", "full"] = "none"
+    degraded_reason: str | None = None
+    started_at: datetime
+    completed_at: datetime | None = None
 
 
 class LegalMatterDocumentRole(str, Enum):
@@ -740,7 +771,9 @@ class LegalTimelineEventResponse(BaseModel):
     source_snapshot_id: str | None = None
     confidence: float | None = None
     review_status: str
+    review_state: ReviewState = ReviewState.CONFIRMED
     trust_state: str
+    provenance: ContentProvenance | None = None
     is_active: bool
     created_at: datetime
     updated_at: datetime
@@ -768,7 +801,9 @@ class LegalActionLedgerItemResponse(BaseModel):
     proof_document_ids: list[str] = Field(default_factory=list)
     confidence: float | None = None
     review_status: str
+    review_state: ReviewState = ReviewState.CONFIRMED
     trust_state: str
+    provenance: ContentProvenance | None = None
     client_safe_summary: str | None = None
     review_metadata: dict[str, Any] = Field(default_factory=dict)
     reviewed_at: datetime | None = None
@@ -811,6 +846,8 @@ class LegalReadinessSection(BaseModel):
     items: list[dict[str, Any]] = Field(default_factory=list)
     source_refs: list[str] = Field(default_factory=list)
     trust_state: str = "unreviewed"
+    review_state: ReviewState = ReviewState.CONFIRMED
+    provenance: ContentProvenance | None = None
     warnings: list[str] = Field(default_factory=list)
 
 
@@ -833,6 +870,11 @@ class LegalReadinessPacketResponse(BaseModel):
     obligation_ids: list[str] = Field(default_factory=list)
     change_signal_ids: list[str] = Field(default_factory=list)
     ai_sections: str = "pending_phase_3"
+    step_trace: list[dict[str, Any]] = Field(default_factory=list)
+    degradation_level: Literal["none", "partial", "full"] = "none"
+    degraded_sections: list[str] = Field(default_factory=list)
+    degraded_reason: str | None = None
+    ai_sections_included: bool = False
     model_metadata: dict[str, Any] = Field(default_factory=dict)
     latency_ms: int
     created_at: datetime

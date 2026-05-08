@@ -12,6 +12,7 @@ Responsibilities:
 """
 
 import os
+import shutil
 import uuid
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any
@@ -146,7 +147,9 @@ class DocumentService:
 		
 		return {"document_id": doc.get("document_id"), "filename": doc.get("filename"),
 				"mime_type": doc.get("mime_type"), "size_bytes": doc.get("size_bytes"), "url": doc.get("url"),
-				"status": doc.get("status"), "created_at": doc.get("created_at"), }
+				"status": doc.get("status"), "created_at": doc.get("created_at"),
+				"updated_at": doc.get("updated_at"), "processed_at": doc.get("processed_at"),
+				"chunks_count": doc.get("chunks_count"), "processing_error": doc.get("processing_error"), }
 	
 	def get_parsed_content(self, document_id: str, business_id: str) -> Optional[str]:
 		"""
@@ -203,9 +206,27 @@ class DocumentService:
 		storage_key=doc.get("storage_key")
 		if storage_key:
 			self._delete_from_storage(storage_key)
+		self._delete_processed_artifacts(business_id, document_id)
+		try:
+			deleted_chunks=self._repo.delete_chunks(document_id, business_id)
+			logger.info("Document chunks deleted", component="DocumentService", operation="delete_document",
+						business_id=business_id, document_id=document_id, deleted_chunks=deleted_chunks)
+		except Exception as e:
+			# Deletion cleanup is best-effort today: do not strand the user on
+			# a failed delete, but log loudly so orphan chunks can be audited.
+			logger.error("Document chunk cleanup failed", component="DocumentService", operation="delete_document",
+						 business_id=business_id, document_id=document_id, error=str(e))
 		
 		# Delete from MongoDB
 		self._repo.delete(document_id, business_id)
+		project_id=doc.get("project_id")
+		if project_id:
+			try:
+				self._repo.update_project_timestamp(project_id, business_id)
+			except Exception as e:
+				logger.warning("Project timestamp update after document delete failed",
+							   component="DocumentService", operation="delete_document",
+							   business_id=business_id, project_id=project_id, error=str(e))
 		
 		logger.info("Document deleted", component="DocumentService", operation="delete_document",
 					business_id=business_id, document_id=document_id)
@@ -328,6 +349,35 @@ class DocumentService:
 		file_path=os.path.join(self._settings.local_upload_dir, key)
 		if os.path.exists(file_path):
 			os.remove(file_path)
+
+	def _delete_processed_artifacts(self, business_id: str, document_id: str) -> None:
+		"""Best-effort cleanup for processed extracted.md and metadata.json."""
+		prefix=f"processed/{business_id}/{document_id}/"
+		if self._settings.file_storage_type=="s3":
+			self._delete_s3_prefix(prefix)
+		else:
+			self._delete_local_prefix(prefix)
+
+	def _delete_s3_prefix(self, prefix: str) -> None:
+		"""Delete all S3 objects under a prefix, logging but not blocking delete."""
+		try:
+			paginator=self._s3_client.get_paginator("list_objects_v2")
+			for page in paginator.paginate(Bucket=self._settings.s3_bucket_name, Prefix=prefix):
+				objects=[{"Key": item["Key"]} for item in page.get("Contents", [])]
+				if objects:
+					self._s3_client.delete_objects(Bucket=self._settings.s3_bucket_name,
+												   Delete={"Objects": objects})
+		except Exception as e:
+			logger.warning("S3 processed artifact cleanup failed", component="DocumentService",
+						   operation="delete_processed_artifacts", prefix=prefix, error=str(e))
+
+	def _delete_local_prefix(self, prefix: str) -> None:
+		"""Delete local processed artifacts under a prefix."""
+		path=os.path.join(self._settings.local_upload_dir, prefix)
+		if os.path.isdir(path):
+			shutil.rmtree(path, ignore_errors=True)
+		elif os.path.exists(path):
+			os.remove(path)
 	
 	def _invalidate_context_cache(self, business_id: str) -> None:
 		"""

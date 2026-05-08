@@ -48,8 +48,8 @@ class AuthService:
 		
 		# JWT settings
 		self._jwt_provider=JWTProvider(settings)
-		self._access_token_expire=timedelta(hours=24)
-		self._refresh_token_expire=timedelta(days=7)
+		self._access_token_expire=timedelta(minutes=max(int(settings.access_token_expire_minutes), 1))
+		self._refresh_token_expire=timedelta(days=max(int(settings.refresh_token_expire_days), 1))
 	
 	# ═══════════════════════════════════════════════════════════════════════════
 	# REGISTRATION

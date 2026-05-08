@@ -20,16 +20,18 @@ class ProjectService:
 	Service for project management.
 	"""
 
-	def __init__(self, project_repo, document_repo=None):
+	def __init__(self, project_repo, document_repo=None, document_service=None):
 		"""
 		Initialize project service.
 
 		Args:
 			project_repo: ProjectRepository instance
 			document_repo: DocumentRepository instance (for cascade deletes)
+			document_service: Canonical document cleanup service when available
 		"""
 		self._repo = project_repo
 		self._document_repo = document_repo
+		self._document_service = document_service
 
 	def create_project(self, business_id: str, name: str, description: str = "", tags: List[str] = None,
 					   is_default: bool = False) -> Dict[str, Any]:
@@ -89,8 +91,20 @@ class ProjectService:
 		if project.get("is_default"):
 			raise ValueError("The default General project cannot be deleted.")
 
-		# Cascade: delete all documents belonging to this project
-		if self._document_repo:
+		# Cascade through DocumentService when available so project deletes
+		# remove raw files, processed artifacts, and retrievable chunks too.
+		if self._document_service and self._document_repo:
+			for document in self._document_repo.find_by_project(project_id, business_id):
+				document_id = document.get("document_id") or document.get("_id")
+				if not document_id:
+					continue
+				try:
+					self._document_service.delete_document(str(document_id), business_id)
+				except Exception as e:
+					logger.error("Project document cleanup failed", component="ProjectService",
+								 operation="delete_project", business_id=business_id,
+								 project_id=project_id, document_id=str(document_id), error=str(e))
+		elif self._document_repo:
 			self._document_repo.delete_by_project(project_id, business_id)
 
 		self._repo.delete(project_id, business_id)

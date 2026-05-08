@@ -32,6 +32,7 @@ from .models import (
     ReviewLegalObligationRequest,
     UpdateLegalMatterRequest,
 )
+from .service import ACTIVE_MATTER_LIMIT_STATUSES
 
 router = APIRouter()
 
@@ -45,6 +46,11 @@ DocumentId = Annotated[str, Path(pattern=OPAQUE_ID_PATH_PATTERN)]
 
 def _business_mode_scope(scope: LegalScope) -> BusinessModeScope:
     return BusinessModeScope.from_user(scope.user, business_id=scope.business_id, user_id=scope.user_id)
+
+
+def _counts_against_active_matter_limit(status_value: MatterStatus | str | None) -> bool:
+    value = status_value.value if isinstance(status_value, MatterStatus) else status_value
+    return str(value or "").strip().lower() in ACTIVE_MATTER_LIMIT_STATUSES
 
 
 @router.get("/matters")
@@ -83,12 +89,15 @@ def create_matter(
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     business_mode_scope = _business_mode_scope(scope)
-    check_entitlement(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=business_mode_scope)
+    should_count_active_matter = _counts_against_active_matter_limit(request.status)
+    if should_count_active_matter:
+        check_entitlement(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=business_mode_scope)
     try:
         matter = container.service.create_matter(scope.business_id, request)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    record_entitled_usage(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=business_mode_scope)
+    if should_count_active_matter:
+        record_entitled_usage(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=business_mode_scope)
     return {"success": True, "data": {"matter": matter}}
 
 
@@ -191,12 +200,15 @@ def confirm_import_from_cnr(
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     business_mode_scope = _business_mode_scope(scope)
-    check_entitlement(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=business_mode_scope)
+    should_count_active_matter = request.matter is None or _counts_against_active_matter_limit(request.matter.status)
+    if should_count_active_matter:
+        check_entitlement(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=business_mode_scope)
     try:
         result = container.service.confirm_import_from_snapshot(scope.business_id, request)
     except LegalProviderError as exc:
         raise _provider_http_exception(exc) from exc
-    record_entitled_usage(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=business_mode_scope)
+    if _counts_against_active_matter_limit(result.matter.status):
+        record_entitled_usage(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=business_mode_scope)
     return {"success": True, "data": result.model_dump(mode="json")}
 
 
@@ -396,8 +408,6 @@ def get_latest_matter_readiness_packet(
         packet = container.service.get_latest_readiness_packet(scope.business_id, matter_id)
     except LegalProviderError as exc:
         raise _provider_http_exception(exc) from exc
-    if not packet:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Readiness packet not found")
     return {"success": True, "data": {"packet": packet}}
 
 

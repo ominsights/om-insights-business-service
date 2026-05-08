@@ -1,7 +1,21 @@
 from __future__ import annotations
 
+from datetime import timedelta
 from datetime import datetime, timezone
 from typing import Any
+from uuid import uuid4
+
+from api.v1.business_mode.payment_adapters import (
+    AnnualOrderRequest,
+    MonthlySubscriptionRequest,
+    ProviderCapabilities,
+    ProviderCheckout,
+    ProviderOrderDetails,
+    ProviderPaymentDetails,
+    ProviderRefund,
+    RefundRequest,
+    _RazorpayWebhookMixin,
+)
 
 
 class FakePlanRepo:
@@ -157,3 +171,119 @@ class FakeRateLimitRepo:
     def increment_window(self, *, window_key, business_id, user_id, scope, window_start, expires_at):
         self.windows[window_key] = self.windows.get(window_key, 0) + 1
         return self.windows[window_key]
+
+
+class UnitRazorpayAdapter(_RazorpayWebhookMixin):
+    """Deterministic Razorpay test double kept outside production packages."""
+
+    def __init__(
+        self,
+        *,
+        key_id: str | None = None,
+        key_secret: str | None = None,
+        webhook_secret: str | None = "unit_test_webhook_secret",
+        is_test_mode: bool = True,
+        checkout_expiry_minutes: int = 30,
+        ):
+        super().__init__(
+            key_id=key_id or "rzp_test_unit",
+            key_secret=key_secret,
+            webhook_secret=webhook_secret,
+            is_test_mode=is_test_mode,
+            checkout_expiry_minutes=checkout_expiry_minutes,
+        )
+        self.orders: dict[str, dict[str, Any]] = {}
+        self.payments: dict[str, ProviderPaymentDetails] = {}
+
+    def create_annual_order(self, request: AnnualOrderRequest) -> ProviderCheckout:
+        current = datetime.now(timezone.utc)
+        expires_at = min(request.expires_at, current + timedelta(minutes=self.checkout_expiry_minutes))
+        provider_order_id = f"order_unit_{uuid4().hex}"
+        self.orders[provider_order_id] = {
+            "amount_inr": request.amount_inr,
+            "amount_paid_inr": 0,
+            "currency": request.currency,
+            "expires_at": expires_at,
+            "status": "created",
+        }
+        return ProviderCheckout(
+            provider="razorpay",
+            provider_order_id=provider_order_id,
+            provider_subscription_id=None,
+            provider_checkout_reference=provider_order_id,
+            amount_inr=request.amount_inr,
+            currency=request.currency,
+            expires_at=expires_at,
+            checkout_options={
+                "key": self.key_id,
+                "amount": request.amount_inr * 100,
+                "currency": request.currency,
+                "order_id": provider_order_id,
+                "name": "OmInsights",
+                "description": f"{request.plan_code.title()} annual plan",
+                "prefill": {},
+                "theme": {"color": "#1f6f8b"},
+                "test_mode": self.is_test_mode,
+            },
+        )
+
+    def record_payment(
+        self,
+        *,
+        provider_payment_id: str,
+        provider_order_id: str,
+        amount_inr: int | None = None,
+        currency: str = "INR",
+        status: str = "captured",
+    ) -> ProviderPaymentDetails:
+        order = self.orders.get(provider_order_id, {})
+        details = ProviderPaymentDetails(
+            provider_payment_id=provider_payment_id,
+            provider_order_id=provider_order_id,
+            amount_inr=amount_inr if amount_inr is not None else order.get("amount_inr"),
+            currency=currency,
+            status=status,
+            is_test=self.is_test_mode,
+            captured_at=datetime.now(timezone.utc) if status == "captured" else None,
+            method="unit",
+            payload_metadata={"provider": "razorpay", "status": status},
+        )
+        self.payments[provider_payment_id] = details
+        if provider_order_id in self.orders and status == "captured":
+            self.orders[provider_order_id]["status"] = "paid"
+            self.orders[provider_order_id]["amount_paid_inr"] = details.amount_inr
+        return details
+
+    def fetch_order(self, provider_order_id: str) -> ProviderOrderDetails:
+        if provider_order_id not in self.orders:
+            raise ValueError("Payment provider error: order not found")
+        order = self.orders[provider_order_id]
+        return ProviderOrderDetails(
+            provider_order_id=provider_order_id,
+            amount_inr=order.get("amount_inr"),
+            amount_paid_inr=order.get("amount_paid_inr", 0),
+            currency=order.get("currency", "INR"),
+            status=order.get("status", "created"),
+            is_test=self.is_test_mode,
+            payload_metadata={"provider": "razorpay", "status": order.get("status", "created")},
+        )
+
+    def fetch_payment(self, provider_payment_id: str) -> ProviderPaymentDetails:
+        if provider_payment_id not in self.payments:
+            raise ValueError("Payment provider error: payment not found")
+        return self.payments[provider_payment_id]
+
+    def create_monthly_subscription(self, request: MonthlySubscriptionRequest) -> ProviderCheckout:
+        raise NotImplementedError("Monthly subscriptions are not enabled in the MVP adapter")
+
+    def refund_payment(self, request: RefundRequest) -> ProviderRefund:
+        return ProviderRefund(
+            provider_refund_id=f"rfnd_unit_{uuid4().hex}",
+            provider_payment_id=request.provider_payment_id,
+            amount_inr=request.amount_inr,
+            status="processed",
+        )
+
+    def capabilities(self, provider_subscription_id: str | None = None) -> ProviderCapabilities:
+        del provider_subscription_id
+        return ProviderCapabilities(annual_orders=True, monthly_subscriptions=False, refunds=False)

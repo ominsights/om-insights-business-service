@@ -1,4 +1,4 @@
-"""Payment provider adapter contracts and test Razorpay implementation."""
+"""Payment provider adapter contracts and Razorpay webhook parsing."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import hashlib
 import hmac
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Protocol
 from uuid import uuid4
 
@@ -66,6 +66,30 @@ class ProviderWebhookEvent:
 
 
 @dataclass(frozen=True)
+class ProviderPaymentDetails:
+    provider_payment_id: str
+    provider_order_id: str | None
+    amount_inr: int | None
+    currency: str
+    status: str
+    is_test: bool
+    captured_at: datetime | None = None
+    method: str | None = None
+    payload_metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ProviderOrderDetails:
+    provider_order_id: str
+    amount_inr: int | None
+    amount_paid_inr: int | None
+    currency: str
+    status: str
+    is_test: bool
+    payload_metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class ProviderCapabilities:
     annual_orders: bool = True
     monthly_subscriptions: bool = False
@@ -98,17 +122,25 @@ class PaymentProviderAdapter(Protocol):
 
     def parse_webhook(self, raw_body: bytes) -> ProviderWebhookEvent: ...
 
+    def verify_checkout_signature(
+        self,
+        *,
+        provider_order_id: str,
+        provider_payment_id: str,
+        signature: str | None,
+    ) -> bool: ...
+
+    def fetch_order(self, provider_order_id: str) -> ProviderOrderDetails: ...
+
+    def fetch_payment(self, provider_payment_id: str) -> ProviderPaymentDetails: ...
+
     def refund_payment(self, request: RefundRequest) -> ProviderRefund: ...
 
     def capabilities(self, provider_subscription_id: str | None = None) -> ProviderCapabilities: ...
 
 
-class FakeRazorpayAdapter:
-    """A deterministic Razorpay-like adapter for local/test mode.
-
-    It intentionally does not call Razorpay. Live Razorpay can be added behind
-    the same protocol without changing PaymentService tests or route contracts.
-    """
+class _RazorpayWebhookMixin:
+    """Shared Razorpay webhook parsing and HMAC verification."""
 
     def __init__(
         self,
@@ -119,46 +151,29 @@ class FakeRazorpayAdapter:
         is_test_mode: bool = True,
         checkout_expiry_minutes: int = 30,
     ):
-        self.key_id = key_id or "rzp_test_ominsights"
+        self.key_id = key_id or ""
         self._key_secret = key_secret
-        self._webhook_secret = webhook_secret or "fake_webhook_secret"
+        self._webhook_secret = webhook_secret
         self.is_test_mode = is_test_mode
         self.checkout_expiry_minutes = checkout_expiry_minutes
 
-    def create_annual_order(self, request: AnnualOrderRequest) -> ProviderCheckout:
-        expires_at = min(request.expires_at, _now() + timedelta(minutes=self.checkout_expiry_minutes))
-        provider_order_id = f"order_fake_{uuid4().hex}"
-        return ProviderCheckout(
-            provider="razorpay",
-            provider_order_id=provider_order_id,
-            provider_subscription_id=None,
-            provider_checkout_reference=provider_order_id,
-            amount_inr=request.amount_inr,
-            currency=request.currency,
-            expires_at=expires_at,
-            checkout_options={
-                "key": self.key_id,
-                "amount": request.amount_inr * 100,
-                "currency": request.currency,
-                "order_id": provider_order_id,
-                "name": "OmInsights",
-                "description": f"{request.plan_code.title()} annual plan",
-                "notes": request.notes,
-                "prefill": {},
-                "theme": {"color": "#1f6f8b"},
-                "test_mode": self.is_test_mode,
-            },
-        )
-
-    def create_monthly_subscription(self, request: MonthlySubscriptionRequest) -> ProviderCheckout:
-        raise NotImplementedError("Monthly subscriptions are not enabled in the MVP adapter")
-
     def verify_webhook_signature(self, raw_body: bytes, signature: str | None) -> bool:
-        if self.is_test_mode and signature in {"fake", "test_signature"}:
-            return True
-        if not signature:
+        if not signature or not self._webhook_secret:
             return False
         expected = hmac.new(self._webhook_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+        return hmac.compare_digest(expected, signature)
+
+    def verify_checkout_signature(
+        self,
+        *,
+        provider_order_id: str,
+        provider_payment_id: str,
+        signature: str | None,
+    ) -> bool:
+        if not provider_order_id or not provider_payment_id or not signature or not self._key_secret:
+            return False
+        message = f"{provider_order_id}|{provider_payment_id}".encode("utf-8")
+        expected = hmac.new(self._key_secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
         return hmac.compare_digest(expected, signature)
 
     def parse_webhook(self, raw_body: bytes) -> ProviderWebhookEvent:
@@ -174,9 +189,14 @@ class FakeRazorpayAdapter:
         ) or payload.get("subscription_id")
         amount = entity.get("amount")
         amount_inr = int(amount / 100) if isinstance(amount, int) else None
-        captured_at = _now() if event_type in {"payment.captured", "subscription.charged"} else None
+        created_at = entity.get("created_at")
+        captured_at = (
+            datetime.fromtimestamp(created_at, tz=timezone.utc)
+            if event_type in {"payment.captured", "subscription.charged"} and isinstance(created_at, int)
+            else _now() if event_type in {"payment.captured", "subscription.charged"} else None
+        )
         return ProviderWebhookEvent(
-            provider_event_id=str(payload.get("id") or f"evt_fake_{uuid4().hex}"),
+            provider_event_id=str(payload.get("id") or f"evt_generated_{uuid4().hex}"),
             event_type=event_type,
             is_test=bool(payload.get("test_mode", self.is_test_mode)),
             provider_payment_id=payment_id,
@@ -194,18 +214,6 @@ class FakeRazorpayAdapter:
                 "contains_subscription": bool(subscription_id),
             },
         )
-
-    def refund_payment(self, request: RefundRequest) -> ProviderRefund:
-        return ProviderRefund(
-            provider_refund_id=f"rfnd_fake_{uuid4().hex}",
-            provider_payment_id=request.provider_payment_id,
-            amount_inr=request.amount_inr,
-            status="processed",
-        )
-
-    def capabilities(self, provider_subscription_id: str | None = None) -> ProviderCapabilities:
-        del provider_subscription_id
-        return ProviderCapabilities(annual_orders=True, monthly_subscriptions=False, refunds=False)
 
     def _entity(self, payload: dict[str, Any]) -> dict[str, Any]:
         root = payload.get("payload") or {}

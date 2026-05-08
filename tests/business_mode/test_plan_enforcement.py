@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -9,7 +11,6 @@ from api.v1.business_mode.billing_models import BillingCycle
 from api.v1.business_mode.config import PLAN_CATALOG, RATE_LIMITS
 from api.v1.business_mode.entitlement_service import EntitlementService
 from api.v1.business_mode.enums import ActionKey, GrantType, PlanCode, SubscriptionStatus
-from api.v1.business_mode.payment_adapters import FakeRazorpayAdapter
 from api.v1.business_mode.payment_service import PaymentService
 from api.v1.business_mode.plan_service import PlanService
 from api.v1.business_mode.rate_limit_service import RateLimitService
@@ -18,11 +19,16 @@ from api.v1.business_mode.subscription_service import SubscriptionService
 from api.v1.business_mode.usage_service import UsageService
 from config.settings import Settings
 
-from .fakes import FakeGrantRepo, FakeRateLimitRepo, FakeSubscriptionRepo, FakeUsageRepo
+from .fakes import FakeGrantRepo, FakeRateLimitRepo, FakeSubscriptionRepo, FakeUsageRepo, UnitRazorpayAdapter
 
 BIZ = "biz_plan_matrix"
 USER = "user_plan_matrix"
 NOW = datetime(2026, 5, 5, 12, 0, tzinfo=timezone.utc)
+WEBHOOK_SECRET = "unit_test_webhook_secret"
+
+
+def webhook_signature(body: bytes) -> str:
+    return hmac.new(WEBHOOK_SECRET.encode("utf-8"), body, hashlib.sha256).hexdigest()
 
 EXPECTED_LIMITS = {
     PlanCode.FREE: {
@@ -193,6 +199,12 @@ class FakePaymentRepo:
         self.records[provider_payment_id] = record
         return dict(record)
 
+    def find_by_provider_payment(self, provider_payment_id, *, is_test):
+        record = self.records.get(provider_payment_id)
+        if record and record["is_test"] == is_test:
+            return dict(record)
+        return None
+
     def list_by_business(self, business_id, *, limit=50):
         return [record for record in self.records.values() if record["business_id"] == business_id][:limit]
 
@@ -207,6 +219,15 @@ class FakeBillingProfileRepo:
     def upsert(self, business_id, fields):
         self.profile = {**fields, "business_id": business_id}
         return dict(self.profile)
+
+
+class FakeEnterpriseInquiryRepo:
+    def __init__(self):
+        self.inquiries = []
+
+    def create(self, inquiry):
+        self.inquiries.append(dict(inquiry))
+        return inquiry
 
 
 class FakeInvoiceRepo:
@@ -246,6 +267,29 @@ class FakeWebhookRepo:
         event["error_details"] = error
         event["duration_ms"] = duration_ms
         return dict(event)
+
+
+class FakePlanChangeRequestRepo:
+    def __init__(self):
+        self.requests: list[dict[str, Any]] = []
+
+    def find_pending_downgrade(self, business_id):
+        for request in reversed(self.requests):
+            if request["business_id"] == business_id and request["request_type"] == "downgrade" and request["status"] == "pending":
+                return dict(request)
+        return None
+
+    def create(self, request):
+        self.requests.append(dict(request))
+        return request
+
+    def supersede_pending_downgrades(self, business_id, *, superseded_by=None):
+        count = 0
+        for request in self.requests:
+            if request["business_id"] == business_id and request["request_type"] == "downgrade" and request["status"] == "pending":
+                request["status"] = "superseded"
+                count += 1
+        return count
 
 
 @dataclass
@@ -331,9 +375,11 @@ def make_payment_stack(plan_code: PlanCode = PlanCode.FREE) -> PaymentStack:
         checkout_repo=FakeCheckoutRepo(),
         payment_repo=FakePaymentRepo(),
         billing_profile_repo=FakeBillingProfileRepo(),
+        enterprise_inquiry_repo=FakeEnterpriseInquiryRepo(),
         invoice_repo=FakeInvoiceRepo(),
         webhook_repo=FakeWebhookRepo(),
-        provider_adapter=FakeRazorpayAdapter(is_test_mode=True),
+        plan_change_request_repo=FakePlanChangeRequestRepo(),
+        provider_adapter=UnitRazorpayAdapter(is_test_mode=True, webhook_secret=WEBHOOK_SECRET),
         settings=Settings(
             razorpay_test_mode=True,
             payment_checkout_idempotency_minutes=30,
@@ -410,15 +456,16 @@ def activate_plan_via_checkout(stack: PaymentStack, *, current_plan: PlanCode, t
         billing_cycle=BillingCycle.ANNUAL,
         current_plan_code=current_plan,
     )
+    body = webhook_payload(
+        event_id=f"evt_{current_plan.value}_{target_plan.value}",
+        event="payment.captured",
+        order_id=checkout.provider_order_id,
+        payment_id=f"pay_{current_plan.value}_{target_plan.value}",
+        amount=checkout.amount_inr * 100,
+    )
     stack.payment_service.process_webhook(
-        raw_body=webhook_payload(
-            event_id=f"evt_{current_plan.value}_{target_plan.value}",
-            event="payment.captured",
-            order_id=checkout.provider_order_id,
-            payment_id=f"pay_{current_plan.value}_{target_plan.value}",
-            amount=checkout.amount_inr * 100,
-        ),
-        signature="fake",
+        raw_body=body,
+        signature=webhook_signature(body),
         provider_event_id=f"evt_header_{current_plan.value}_{target_plan.value}",
     )
     return checkout

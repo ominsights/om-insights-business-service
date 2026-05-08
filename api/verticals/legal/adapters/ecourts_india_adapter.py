@@ -197,7 +197,7 @@ class EcourtsIndiaCourtDataAdapter:
         if auth_required and not token:
             raise LegalProviderError(
                 code="LEGAL_PROVIDER_NOT_CONFIGURED",
-                message="eCourtsIndia credentials are not configured",
+                message="Court data provider is not configured for this environment.",
                 provider=self.PROVIDER.value,
                 status_code=503,
             )

@@ -5,7 +5,13 @@ from typing import Annotated
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from shared_layer.exceptions import api_handler
 
-from .billing_models import BillingProfileRequest, CreateCheckoutRequest
+from .billing_models import (
+    BillingProfileRequest,
+    ConfirmCheckoutRequest,
+    CreateCheckoutRequest,
+    CreateDowngradeRequest,
+    EnterpriseInquiryRequest,
+)
 from .dependencies import BusinessModeScope, get_business_mode_bundle, get_business_mode_scope, get_payment_service
 from .guards import rate_limit_http_exception
 from .payment_service import PaymentService
@@ -51,6 +57,110 @@ def create_subscription_checkout(
             detail={"code": "CHECKOUT_NOT_AVAILABLE", "message": str(exc)},
         ) from exc
     return {"success": True, "data": {"checkout": intent.model_dump(mode="json")}}
+
+
+@router.post(
+    "/me/subscription/checkout/confirm",
+    summary="Confirm Razorpay checkout payment",
+)
+@api_handler()
+def confirm_subscription_checkout(
+    request: Annotated[ConfirmCheckoutRequest, Body()],
+    scope: BusinessModeScope = Depends(get_business_mode_scope),
+    payment_service: PaymentService = Depends(get_payment_service),
+):
+    try:
+        result = payment_service.confirm_checkout_payment(
+            business_id=scope.business_id,
+            user_id=scope.user_id,
+            provider_order_id=request.razorpay_order_id,
+            provider_payment_id=request.razorpay_payment_id,
+            provider_signature=request.razorpay_signature,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "CHECKOUT_CONFIRMATION_FAILED", "message": str(exc)},
+        ) from exc
+    return {"success": True, "data": result}
+
+
+@router.post(
+    "/me/subscription/downgrade-request",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Request subscription downgrade at renewal",
+)
+@api_handler()
+def request_subscription_downgrade(
+    request: Annotated[CreateDowngradeRequest, Body()],
+    scope: BusinessModeScope = Depends(get_business_mode_scope),
+    payment_service: PaymentService = Depends(get_payment_service),
+):
+    try:
+        bundle = get_business_mode_bundle()
+        plan_code, _, _, _ = bundle.entitlement_service.resolve_effective_plan(
+            scope.business_id,
+            user_id=scope.user_id,
+        )
+        rate_decision = bundle.rate_limit_service.check_and_increment(
+            business_id=scope.business_id,
+            user_id=scope.user_id,
+            action_key="create_checkout",
+            plan_code=plan_code,
+        )
+        if not rate_decision.allowed:
+            raise rate_limit_http_exception(rate_decision)
+        plan_change_request = payment_service.request_downgrade(
+            business_id=scope.business_id,
+            user_id=scope.user_id,
+            target_plan_code=request.target_plan_code,
+            current_plan_code=plan_code,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "DOWNGRADE_REQUEST_NOT_AVAILABLE", "message": str(exc)},
+        ) from exc
+    return {"success": True, "data": {"plan_change_request": plan_change_request.model_dump(mode="json")}}
+
+
+@router.post(
+    "/me/subscription/enterprise-inquiry",
+    status_code=status.HTTP_201_CREATED,
+    summary="Create Enterprise plan inquiry",
+)
+@api_handler()
+def create_enterprise_inquiry(
+    request: Annotated[EnterpriseInquiryRequest, Body()],
+    scope: BusinessModeScope = Depends(get_business_mode_scope),
+    payment_service: PaymentService = Depends(get_payment_service),
+):
+    try:
+        bundle = get_business_mode_bundle()
+        plan_code, _, _, _ = bundle.entitlement_service.resolve_effective_plan(
+            scope.business_id,
+            user_id=scope.user_id,
+        )
+        rate_decision = bundle.rate_limit_service.check_and_increment(
+            business_id=scope.business_id,
+            user_id=scope.user_id,
+            action_key="enterprise_inquiry",
+            plan_code=plan_code,
+        )
+        if not rate_decision.allowed:
+            raise rate_limit_http_exception(rate_decision)
+        inquiry = payment_service.create_enterprise_inquiry(
+            business_id=scope.business_id,
+            user_id=scope.user_id,
+            current_plan_code=plan_code,
+            request=request,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "ENTERPRISE_INQUIRY_INVALID", "message": str(exc)},
+        ) from exc
+    return {"success": True, "data": {"enterprise_inquiry": inquiry.model_dump(mode="json")}}
 
 
 @router.get("/me/billing-profile", summary="Get billing profile")

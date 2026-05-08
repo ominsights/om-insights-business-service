@@ -1,6 +1,9 @@
-# Environment variables (contains secrets — NEVER commit)
+# Environment variables (contains secrets; examples are allowed)
 .env
-.env.*
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
 
 # Python
 __pycache__/
@@ -37,3 +40,13 @@ Thumbs.db
 
 # Uploads (local dev only)
 uploads/
+
+# Hypothesis testing artifacts
+.hypothesis/
+
+# Mypy cache
+.mypy_cache/
+
+# Logs
+*.log
+logs/

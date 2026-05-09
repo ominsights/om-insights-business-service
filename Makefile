@@ -34,6 +34,7 @@ AWS_REGION ?= ap-south-1
 CODEARTIFACT_DOMAIN ?= ominsights
 CODEARTIFACT_REPOSITORY ?= ominsights-python
 CODEARTIFACT_DOMAIN_OWNER ?= 119623945317
+LOAD_ENV := if [ -f .env ]; then set -a; source .env; set +a; fi
 
 # Colors
 BLUE := \033[96m
@@ -68,20 +69,20 @@ install-local-shared: ## Override packaged shared layer with sibling editable ch
 # ── Development ───────────────────────────────────────────────────────
 run: ## Run locally with uvicorn (port $(PORT))
 	@echo "$(BLUE)[*] Starting $(SERVICE_NAME) on port $(PORT)$(RESET)"
-	@$(UVICORN) app:app --host 0.0.0.0 --port $(PORT) --reload
+	@bash -lc '$(LOAD_ENV); $(UVICORN) app:app --host 0.0.0.0 --port $(PORT) --reload'
 
 # ── Testing ───────────────────────────────────────────────────────────
 test: ## Run all tests
 	@echo "$(BLUE)[*] Running all tests$(RESET)"
-	@$(PYTEST) tests/ -v
+	@bash -lc 'export JWT_SECRET_KEY="$${JWT_SECRET_KEY:-replace-with-local-jwt-secret}"; export JWT_ALGORITHM="$${JWT_ALGORITHM:-HS256}"; $(PYTEST) tests/ -v'
 
 test-unit: ## Run unit tests only (skip integration)
 	@echo "$(BLUE)[*] Running unit tests$(RESET)"
-	@$(PYTEST) tests/ -v -m "not integration"
+	@bash -lc 'export JWT_SECRET_KEY="$${JWT_SECRET_KEY:-replace-with-local-jwt-secret}"; export JWT_ALGORITHM="$${JWT_ALGORITHM:-HS256}"; $(PYTEST) tests/ -v -m "not integration"'
 
 test-integ: ## Run integration tests only
 	@echo "$(BLUE)[*] Running integration tests$(RESET)"
-	@$(PYTEST) tests/ -v -m "integration"
+	@bash -lc 'export JWT_SECRET_KEY="$${JWT_SECRET_KEY:-replace-with-local-jwt-secret}"; export JWT_ALGORITHM="$${JWT_ALGORITHM:-HS256}"; $(PYTEST) tests/ -v -m "integration"'
 
 # ── Code Quality ──────────────────────────────────────────────────────
 lint: ## Run ruff linter
@@ -95,7 +96,7 @@ check: lint test-unit ## Lint + unit tests (CI gate)
 # ── Verification ──────────────────────────────────────────────────────
 verify: ## Verify app loads and count routes
 	@echo "$(BLUE)[*] Verifying app loads$(RESET)"
-	@$(PYTHON) -c "from app import app; print(f'$(GREEN)[✓] App loaded — {len(app.routes)} routes$(RESET)')"
+	@bash -lc '$(LOAD_ENV); $(PYTHON) -c "from app import app; print(f'\''$(GREEN)[✓] App loaded — {len(app.routes)} routes$(RESET)'\'')"'
 
 # ── Build ─────────────────────────────────────────────────────────────
 build: clean ## Package the Mangum Lambda artifact for production deploys

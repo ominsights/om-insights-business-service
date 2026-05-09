@@ -1669,6 +1669,16 @@ Core backbone (done):
 - [x] Confirm idempotency enforced
 - [x] Document linking via matter update flow
 
+Layer 1 hardening (done):
+- [x] One Matter = One Project auto-creation on import confirm
+- [x] Async PDF download pipeline (daemon threads local, SQS contract for prod)
+- [x] Order PDF lifecycle tracking (pending/downloading/downloaded/unavailable/failed)
+- [x] Timeline row ↔ document linking (auto for downloads, manual endpoint for lawyer)
+- [x] Refresh detects newly available PDFs and dispatches download
+- [x] Atomic claim prevents race condition on double-confirm PDF downloads
+- [x] Production pending orders allow retry on next refresh (no permanent stuck state)
+- [x] Timeline document link supports configurable role (not hardcoded to order)
+
 Cold-start zero-effort value (Section 18.1 Risk A):
 - [ ] Import preview surfaces actionable intelligence from provider metadata alone (e.g., "next date in 3 days", "3 unreviewed order candidates")
 - [ ] Deterministic readiness produces useful output before any document linking or obligation review

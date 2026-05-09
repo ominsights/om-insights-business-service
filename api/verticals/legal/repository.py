@@ -24,6 +24,7 @@ from .models import (
 from .readiness_repository import LegalReadinessPacketRepository
 
 MISSING_NEXT_DATE_SORT = "9999-12-31"
+BASELINE_PROVIDER_OBSERVATION_SIGNAL_KINDS = {"next_date_seen", "orders_seen"}
 
 
 def _default_provenance(
@@ -282,6 +283,31 @@ class LegalMatterRepository:
             return None
         return self._to_response_doc(result)
 
+    def append_document_link(
+        self,
+        business_id: str,
+        matter_id: str,
+        link: LegalMatterDocumentLink,
+    ) -> dict[str, Any] | None:
+        """Add one matter document link idempotently while preserving existing roles."""
+        self._ensure_indexes()
+
+        current = self.collection.find_one(
+            {"business_id": business_id, "matter_id": matter_id, "is_active": True}
+        )
+        if not current:
+            return None
+
+        links = self._document_links_for_response(current)
+        if not any(item.get("document_id") == link.document_id for item in links):
+            role = link.role.value if isinstance(link.role, LegalMatterDocumentRole) else str(link.role)
+            links.append({"document_id": link.document_id, "role": role or LegalMatterDocumentRole.other.value})
+        return self.link_documents(
+            business_id,
+            matter_id,
+            [LegalMatterDocumentLink(**item) for item in links],
+        )
+
     def mark_checked(
         self,
         business_id: str,
@@ -289,6 +315,7 @@ class LegalMatterRepository:
         *,
         sync_status: str,
         snapshot_id: str | None = None,
+        provider_state: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         self._ensure_indexes()
 
@@ -300,6 +327,14 @@ class LegalMatterRepository:
         }
         if snapshot_id:
             updates["last_refresh_snapshot_id"] = snapshot_id
+        if provider_state:
+            if "status" in provider_state:
+                updates["status"] = provider_state["status"]
+            if "next_date" in provider_state:
+                updates["next_date"] = provider_state["next_date"]
+                updates["next_date_sort"] = self._next_date_sort_value(provider_state.get("next_date"))
+            if "next_date_source" in provider_state:
+                updates["next_date_source"] = provider_state["next_date_source"]
 
         result = self.collection.find_one_and_update(
             {"business_id": business_id, "matter_id": matter_id, "is_active": True},
@@ -711,6 +746,77 @@ class LegalTimelineRepository:
         )
         return [self._to_response_doc(doc) for doc in cursor]
 
+    def link_document_by_event_id(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        event_id: str,
+        document_id: str,
+    ) -> dict[str, Any] | None:
+        self._ensure_indexes()
+
+        result = self.collection.find_one_and_update(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "event_id": event_id,
+                "is_active": True,
+            },
+            {"$set": {"linked_document_id": document_id, "updated_at": datetime.now(timezone.utc)}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if not result:
+            return None
+        return self._to_response_doc(result)
+
+    def link_document_to_order(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        document_id: str,
+        order_id: str | None,
+        order_date: str | None,
+    ) -> dict[str, Any] | None:
+        """Link a downloaded court order PDF to the closest timeline row."""
+        self._ensure_indexes()
+
+        now = datetime.now(timezone.utc)
+        query: dict[str, Any] = {
+            "business_id": business_id,
+            "matter_id": matter_id,
+            "is_active": True,
+        }
+        if order_id:
+            by_order_id = self.collection.find_one_and_update(
+                {**query, "source_order_id": order_id},
+                {"$set": {"linked_document_id": document_id, "updated_at": now}},
+                return_document=ReturnDocument.AFTER,
+            )
+            if by_order_id:
+                return self._to_response_doc(by_order_id)
+
+        if not order_date:
+            return None
+        by_date = self.collection.find_one_and_update(
+            {
+                **query,
+                "event_date": order_date,
+                "$or": [
+                    {"linked_document_id": {"$exists": False}},
+                    {"linked_document_id": None},
+                    {"linked_document_id": ""},
+                ],
+            },
+            {"$set": {"linked_document_id": document_id, "source_order_id": order_id, "updated_at": now}},
+            sort=[("created_at", 1)],
+            return_document=ReturnDocument.AFTER,
+        )
+        if not by_date:
+            return None
+        return self._to_response_doc(by_date)
+
     def soft_delete_by_matter(self, business_id: str, matter_id: str) -> int:
         self._ensure_indexes()
 
@@ -835,6 +941,18 @@ class LegalActionLedgerRepository:
             .sort([("due_date", 1), ("created_at", 1)])
             .limit(500)
         )
+        return [self._to_response_doc(doc) for doc in cursor]
+
+    def list_order_actions_by_matter(self, *, business_id: str, matter_id: str) -> list[dict[str, Any]]:
+        self._ensure_indexes()
+        cursor = self.collection.find(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "is_active": True,
+                "source_order_id": {"$exists": True, "$nin": [None, ""]},
+            }
+        ).sort([("created_at", 1)])
         return [self._to_response_doc(doc) for doc in cursor]
 
     def review_action(
@@ -993,6 +1111,78 @@ class LegalActionLedgerRepository:
             return None
         return self._to_response_doc(result)
 
+    def set_order_pdf_status(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        source_order_id: str,
+        pdf_status: str,
+        document_id: str | None = None,
+        download_error: str | None = None,
+        attempted_at: datetime | None = None,
+        set_attempted: bool = True,
+    ) -> int:
+        self._ensure_indexes()
+
+        updates: dict[str, Any] = {
+            "source_order_pdf_status": pdf_status,
+            "source_order_download_error": download_error,
+            "updated_at": datetime.now(timezone.utc),
+        }
+        if set_attempted:
+            updates["source_order_download_attempted_at"] = attempted_at or datetime.now(timezone.utc)
+        if document_id:
+            updates["source_order_document_id"] = document_id
+            updates["source_document_id"] = document_id
+        result = self.collection.update_many(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "source_order_id": source_order_id,
+                "is_active": True,
+            },
+            {"$set": updates},
+        )
+        return result.modified_count
+
+    def claim_order_pdf_download(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        source_order_id: str,
+        attempted_at: datetime,
+    ) -> bool:
+        self._ensure_indexes()
+
+        result = self.collection.find_one_and_update(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "source_order_id": source_order_id,
+                "is_active": True,
+                "$or": [
+                    {"source_order_document_id": {"$exists": False}},
+                    {"source_order_document_id": None},
+                    {"source_order_document_id": ""},
+                ],
+                "source_order_pdf_status": {
+                    "$nin": ["downloading", "downloaded"],
+                },
+            },
+            {
+                "$set": {
+                    "source_order_pdf_status": "downloading",
+                    "source_order_download_attempted_at": attempted_at,
+                    "source_order_download_error": None,
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        return result is not None
+
     def soft_delete_by_matter(self, business_id: str, matter_id: str) -> int:
         self._ensure_indexes()
 
@@ -1085,7 +1275,12 @@ class LegalChangeSignalRepository:
     def list_by_matter(self, *, business_id: str, matter_id: str) -> list[dict[str, Any]]:
         self._ensure_indexes()
         cursor = (
-            self.collection.find({"business_id": business_id, "matter_id": matter_id, "is_active": True})
+            self.collection.find({
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "is_active": True,
+                "change_kind": {"$nin": list(BASELINE_PROVIDER_OBSERVATION_SIGNAL_KINDS)},
+            })
             .sort("detected_at", -1)
             .limit(200)
         )
@@ -1162,6 +1357,7 @@ class LegalChangeSignalRepository:
                     "matter_id": {"$in": matter_ids},
                     "is_active": True,
                     "is_new_since_last_review": True,
+                    "change_kind": {"$nin": list(BASELINE_PROVIDER_OBSERVATION_SIGNAL_KINDS)},
                 }
             },
             {

@@ -35,6 +35,52 @@ def test_ecourts_case_detail_normalizes_sparse_payload_without_crashing():
     assert result["warnings"]
 
 
+def test_ecourts_initial_import_does_not_emit_baseline_change_signals():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "DLHC010001232024",
+            "courtName": "Delhi High Court",
+            "caseType": "Writ Petition",
+            "caseStatus": "PENDING",
+            "nextHearingDate": "2026-04-01",
+            "petitioners": ["A"],
+            "respondents": ["B"],
+            "judgmentOrders": [{"filename": "order.pdf", "orderDate": "2026-04-01"}],
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+
+    assert result["matter"].next_date == "2026-04-01"
+    assert result["orders"]
+    assert result["change_signals"] == []
+
+
+def test_ecourts_disposed_case_does_not_surface_stale_next_date():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "APHC010571632023",
+            "courtName": "APHC",
+            "caseType": "WP_C",
+            "caseStatus": "DISPOSED",
+            "nextHearingDate": "2023-05-04",
+            "petitioners": ["A"],
+            "respondents": ["B"],
+            "judgmentOrders": [{"filename": "final-order.pdf", "orderDate": "2023-05-04"}],
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+
+    assert result["matter"].status == "DISPOSED"
+    assert result["matter"].next_date is None
+    assert result["orders"]
+    assert result["change_signals"] == []
+    assert all(warning.field != "next_date" for warning in result["warnings"])
+
+
 def test_ecourts_rate_limit_maps_to_safe_provider_error():
     adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
     response = httpx.Response(429, headers={"Retry-After": "12"}, json={"error": "slow down"})

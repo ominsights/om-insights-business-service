@@ -13,10 +13,12 @@ from .models import (
     LegalMatterCheckUpdatesResponse,
     LegalMatterImportDraft,
     LegalObligationCandidateDraft,
+    LegalOrderPdfStatus,
     LegalProviderSource,
     LegalProviderTrustState,
     LegalProviderWarning,
     LegalTimelineEventDraft,
+    normalize_court_status,
 )
 from .repository import (
     LegalActionLedgerRepository,
@@ -166,6 +168,7 @@ class LegalMatterSyncService:
             business_id=business_id,
             matter_id=matter_id,
         )
+        new_pdf_available_count = self._new_pdf_available_count(existing_obligations, orders)
 
         new_timeline_docs = self._new_timeline_docs(existing_timeline, timeline_events)
         created_timeline = self.timeline_repository.create_many(
@@ -191,6 +194,7 @@ class LegalMatterSyncService:
             warnings=warnings,
             snapshot_id=snapshot_id,
             existing_signals=existing_signals,
+            new_pdf_available_count=new_pdf_available_count,
         )
         created_signals = self.change_signal_repository.create_many(
             business_id=business_id,
@@ -199,12 +203,15 @@ class LegalMatterSyncService:
             changes=change_docs,
         )
 
-        changed = bool(created_timeline or created_obligations or created_signals)
+        provider_state = self._provider_state_update(fresh_matter)
+        matter_state_changed = self._matter_state_changed(matter, provider_state)
+        changed = bool(created_timeline or created_obligations or created_signals or matter_state_changed)
         updated_matter = self.matter_repository.mark_checked(
             business_id,
             matter_id,
             sync_status="changes_found" if changed else "no_changes",
             snapshot_id=snapshot_id,
+            provider_state=provider_state,
         )
         checked_at = datetime.now(timezone.utc)
 
@@ -338,10 +345,12 @@ class LegalMatterSyncService:
         warnings: list[LegalProviderWarning],
         snapshot_id: str,
         existing_signals: list[dict[str, Any]],
+        new_pdf_available_count: int = 0,
     ) -> list[dict[str, Any]]:
         detected_at = datetime.now(timezone.utc)
         candidates: list[LegalChangeSignalDraft] = []
-        provider_next_date = self._safe_date(fresh_matter.next_date)
+        fresh_status = self._matter_status_from_import(fresh_matter.status)
+        provider_next_date = None if fresh_status == "disposed" else self._safe_date(fresh_matter.next_date)
         self._append_field_change(
             candidates,
             change_kind="next_date_changed",
@@ -358,7 +367,7 @@ class LegalMatterSyncService:
             title="Case status changed",
             field_label="case status",
             previous_value=matter.get("status"),
-            new_value=self._matter_status_from_import(fresh_matter.status),
+            new_value=fresh_status,
             detected_at=detected_at,
             source_ref=f"refresh:{snapshot_id}:status",
         )
@@ -402,6 +411,22 @@ class LegalMatterSyncService:
                 new_value=len(warnings),
                 trust_state=LegalProviderTrustState.cannot_determine,
             ))
+        if new_pdf_available_count:
+            candidates.append(LegalChangeSignalDraft(
+                provider=LegalProviderSource.ecourts_india,
+                change_kind="new_order_pdf_available",
+                title="New order PDF available",
+                description=(
+                    f"{new_pdf_available_count} existing order PDF link(s) are now "
+                    "available from court data."
+                ),
+                detected_at=detected_at,
+                source_type="provider",
+                source_ref=f"refresh:{snapshot_id}:order-pdfs",
+                previous_value=0,
+                new_value=new_pdf_available_count,
+                trust_state=LegalProviderTrustState.provider_verified,
+            ))
 
         existing_keys = {
             self._signal_duplicate_key(signal.get("change_kind"), signal.get("new_value"))
@@ -416,6 +441,23 @@ class LegalMatterSyncService:
             existing_keys.add(key)
             docs.append(self._change_doc(signal))
         return docs
+
+    def _provider_state_update(self, fresh_matter: LegalMatterImportDraft) -> dict[str, Any]:
+        status = self._matter_status_from_import(fresh_matter.status)
+        updates: dict[str, Any] = {}
+        if status:
+            updates["status"] = status
+        provider_next_date = None if status == "disposed" else self._safe_date(fresh_matter.next_date)
+        if status == "disposed" or provider_next_date:
+            updates["next_date"] = provider_next_date
+            updates["next_date_source"] = LegalProviderSource.ecourts_india.value
+        return updates
+
+    def _matter_state_changed(self, matter: dict[str, Any], provider_state: dict[str, Any]) -> bool:
+        for field in ("status", "next_date"):
+            if field in provider_state and str(matter.get(field) or "") != str(provider_state.get(field) or ""):
+                return True
+        return False
 
     def _append_field_change(
         self,
@@ -454,7 +496,13 @@ class LegalMatterSyncService:
             candidates.append(LegalObligationCandidateDraft(
                 provider=LegalProviderSource.ecourts_india,
                 description=f"Review refreshed order record from {label} for possible court directions",
-                source_order_id=order.order_id,
+                source_order_id=order.order_id or order.source_ref,
+                source_order_url=order.order_url,
+                source_order_filename=order.filename,
+                source_order_pdf_status=order.pdf_status,
+                source_order_document_id=order.document_id,
+                source_order_download_attempted_at=order.download_attempted_at,
+                source_order_download_error=order.download_error,
                 source_ref=order.source_ref or order.order_id,
                 proof_required=None,
                 confidence=0.2,
@@ -480,7 +528,11 @@ class LegalMatterSyncService:
             "status": "needs_review",
             "source_event_id": None,
             "source_order_id": obligation.source_order_id,
-            "source_document_id": None,
+            "source_document_id": obligation.source_order_document_id,
+            "source_order_pdf_status": obligation.source_order_pdf_status,
+            "source_order_document_id": obligation.source_order_document_id,
+            "source_order_download_attempted_at": obligation.source_order_download_attempted_at,
+            "source_order_download_error": obligation.source_order_download_error,
             "source_ref": obligation.source_ref,
             "proof_required": obligation.proof_required,
             "proof_document_ids": [],
@@ -517,6 +569,34 @@ class LegalMatterSyncService:
     def _signal_duplicate_key(self, change_kind: Any, new_value: Any) -> str:
         return f"{change_kind}:{new_value!r}"
 
+    def _new_pdf_available_count(
+        self,
+        existing_obligations: list[dict[str, Any]],
+        orders: list[LegalCourtOrderDraft],
+    ) -> int:
+        existing_by_order_id = {
+            str(obligation.get("source_order_id")): obligation
+            for obligation in existing_obligations
+            if obligation.get("source_order_id")
+        }
+        count = 0
+        for order in orders:
+            order_id = order.order_id or order.source_ref
+            if not order_id or not order.order_url:
+                continue
+            existing = existing_by_order_id.get(str(order_id))
+            if not existing or existing.get("source_order_document_id"):
+                continue
+            status = existing.get("source_order_pdf_status")
+            if status in {
+                None,
+                "",
+                LegalOrderPdfStatus.unavailable.value,
+                LegalOrderPdfStatus.failed.value,
+            }:
+                count += 1
+        return count
+
     def _safe_date(self, value: str | None) -> str | None:
         if not value:
             return None
@@ -536,9 +616,4 @@ class LegalMatterSyncService:
     def _matter_status_from_import(self, status: str | None) -> str | None:
         if not status:
             return None
-        normalized = status.strip().lower()
-        if "disposed" in normalized or "closed" in normalized or "decided" in normalized:
-            return "disposed"
-        if "stay" in normalized:
-            return "stayed"
-        return "active"
+        return normalize_court_status(status)

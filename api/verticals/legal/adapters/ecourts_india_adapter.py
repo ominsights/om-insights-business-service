@@ -19,6 +19,7 @@ from api.verticals.legal.models import (
     LegalProviderTrustState,
     LegalProviderWarning,
     LegalTimelineEventDraft,
+    is_disposed_court_status,
 )
 from config.settings import Settings
 
@@ -380,6 +381,8 @@ class EcourtsIndiaCourtDataAdapter:
                 provider=self.PROVIDER.value,
                 status_code=404,
             )
+        status_text = self._string(self._first_present(data, ["status", "caseStatus"]))
+        is_disposed = is_disposed_court_status(status_text)
         warnings = self._warnings_for_missing_aliases(
             data,
             [
@@ -392,6 +395,8 @@ class EcourtsIndiaCourtDataAdapter:
                 (["caseType", "type", "caseTypeRaw"], "Case type was not present", "case_type"),
             ],
         )
+        if is_disposed:
+            warnings = [warning for warning in warnings if warning.field != "next_date"]
         matter = LegalMatterImportDraft(
             provider=self.PROVIDER,
             provider_request_id=self._provider_request_id(raw),
@@ -402,7 +407,7 @@ class EcourtsIndiaCourtDataAdapter:
             case_number=self._string(self._first_present(data, ["caseNumber", "caseNo", "registrationNumber"])),
             filing_number=self._string(self._first_present(data, ["filingNumber", "filingNo"])),
             registration_number=self._string(self._first_present(data, ["registrationNumber", "regNo"])),
-            status=self._string(self._first_present(data, ["status", "caseStatus"])),
+            status=status_text,
             stage=self._string(
                 self._first_present(data, ["stage", "caseStage", "stageOfCase", "stageOfCaseRaw", "purpose"])
             ),
@@ -418,7 +423,7 @@ class EcourtsIndiaCourtDataAdapter:
             acts_sections=self._string_list(
                 self._first_present(data, ["acts", "actsSections", "actsAndSections", "sections"])
             ),
-            next_date=self._string(
+            next_date=None if is_disposed else self._string(
                 self._first_present(data, ["nextDate", "next_date", "dateNextList", "nextHearingDate"])
             ),
             filing_date=self._string(self._first_present(data, ["filingDate", "filing_date"])),
@@ -538,33 +543,10 @@ class EcourtsIndiaCourtDataAdapter:
         matter: LegalMatterImportDraft,
         orders: list[LegalCourtOrderDraft],
     ) -> list[LegalChangeSignalDraft]:
-        now = datetime.now(timezone.utc)
-        signals: list[LegalChangeSignalDraft] = []
-        if matter.next_date:
-            signals.append(
-                LegalChangeSignalDraft(
-                    provider=self.PROVIDER,
-                    change_kind="next_date_seen",
-                    title="Next hearing date available",
-                    description=f"Provider returned next date {matter.next_date}",
-                    detected_at=now,
-                    source_ref="matter.next_date",
-                    new_value=matter.next_date,
-                )
-            )
-        if orders:
-            signals.append(
-                LegalChangeSignalDraft(
-                    provider=self.PROVIDER,
-                    change_kind="orders_seen",
-                    title="Court orders available",
-                    description=f"Provider returned {len(orders)} order record(s)",
-                    detected_at=now,
-                    source_ref="orders",
-                    new_value=len(orders),
-                )
-            )
-        return signals
+        # Baseline import facts belong in matter/timeline/order state, not in
+        # change signals. "Signal" means changed/new information requiring
+        # review after a prior known state exists.
+        return []
 
     def _snapshot(
         self,
@@ -659,6 +641,8 @@ class EcourtsIndiaCourtDataAdapter:
             if self._first_present(data, aliases) in (None, "", []):
                 warnings.append(self._warning("FIELD_MISSING", message, field))
         return warnings
+
+    # Disposed status detection is now in models.is_disposed_court_status
 
     def _warning(self, code: str, message: str, field: str | None = None) -> LegalProviderWarning:
         return LegalProviderWarning(

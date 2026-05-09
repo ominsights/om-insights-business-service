@@ -7,6 +7,31 @@ from typing import Any, Literal
 from models.provenance import ContentProvenance
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+# ── Canonical court status classification ──────────────────────────
+# One source of truth for determining whether a court case status
+# indicates the case is closed (disposed/decided/closed).  Any code
+# that needs this check MUST use this helper instead of inlining
+# keyword matching, so future keyword additions are always consistent.
+
+_DISPOSED_KEYWORDS = ("disposed", "closed", "decided")
+_STAYED_KEYWORDS = ("stay",)
+
+
+def is_disposed_court_status(status: str | None) -> bool:
+    """Return True if *status* indicates the case is no longer active (disposed/closed/decided)."""
+    normalized = str(status or "").strip().lower()
+    return any(keyword in normalized for keyword in _DISPOSED_KEYWORDS)
+
+
+def normalize_court_status(status: str | None) -> str:
+    """Map a raw court status string to a canonical MatterStatus value."""
+    normalized = str(status or "").strip().lower()
+    if any(keyword in normalized for keyword in _DISPOSED_KEYWORDS):
+        return "disposed"
+    if any(keyword in normalized for keyword in _STAYED_KEYWORDS):
+        return "stayed"
+    return "active"
+
 
 class MatterType(str, Enum):
     litigation = "litigation"
@@ -72,6 +97,14 @@ class LegalSourceType(str, Enum):
 class LegalReadinessStatus(str, Enum):
     completed = "completed"
     partial = "partial"
+    failed = "failed"
+
+
+class LegalOrderPdfStatus(str, Enum):
+    pending = "pending"
+    downloading = "downloading"
+    downloaded = "downloaded"
+    unavailable = "unavailable"
     failed = "failed"
 
 
@@ -423,6 +456,8 @@ class LegalTimelineEventDraft(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
     source_type: str = Field(default="court_data", max_length=80)
     source_ref: str | None = Field(default=None, max_length=240)
+    source_order_id: str | None = Field(default=None, max_length=160)
+    linked_document_id: str | None = Field(default=None, max_length=120)
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     review_status: str = Field(default="unreviewed", max_length=80)
     trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
@@ -438,12 +473,25 @@ class LegalCourtOrderDraft(BaseModel):
     title: str | None = Field(default=None, max_length=240)
     filename: str | None = Field(default=None, max_length=240)
     order_url: str | None = Field(default=None, max_length=2000)
+    pdf_status: LegalOrderPdfStatus = LegalOrderPdfStatus.pending
+    document_id: str | None = Field(default=None, max_length=120)
+    download_attempted_at: datetime | None = None
+    download_error: str | None = Field(default=None, max_length=300)
     text_available: bool = False
     text_excerpt: str | None = Field(default=None, max_length=2000)
     markdown_available: bool = False
     source_ref: str | None = Field(default=None, max_length=240)
     trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
     source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _default_pdf_status(self):
+        if not self.order_url and self.pdf_status in {
+            LegalOrderPdfStatus.pending,
+            LegalOrderPdfStatus.downloading,
+        }:
+            self.pdf_status = LegalOrderPdfStatus.unavailable
+        return self
 
 
 class LegalObligationCandidateDraft(BaseModel):
@@ -454,6 +502,12 @@ class LegalObligationCandidateDraft(BaseModel):
     responsible_party: str | None = Field(default=None, max_length=160)
     due_date: str | None = Field(default=None, max_length=40)
     source_order_id: str | None = Field(default=None, max_length=160)
+    source_order_url: str | None = Field(default=None, max_length=2000)
+    source_order_filename: str | None = Field(default=None, max_length=240)
+    source_order_pdf_status: LegalOrderPdfStatus = LegalOrderPdfStatus.unavailable
+    source_order_document_id: str | None = Field(default=None, max_length=120)
+    source_order_download_attempted_at: datetime | None = None
+    source_order_download_error: str | None = Field(default=None, max_length=300)
     source_ref: str | None = Field(default=None, max_length=240)
     proof_required: str | None = Field(default=None, max_length=500)
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -674,6 +728,13 @@ class LinkLegalObligationProofDocumentsRequest(BaseModel):
     _trim_unique_document_ids = field_validator("proof_document_ids")(_trim_unique_document_ids)
 
 
+class LinkLegalTimelineDocumentRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    document_id: str = Field(min_length=1, max_length=120)
+    role: LegalMatterDocumentRole = LegalMatterDocumentRole.order
+
+
 class LogLegalHearingOutcomeRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
@@ -784,6 +845,8 @@ class LegalTimelineEventResponse(BaseModel):
     description: str | None = None
     source_type: str
     source_ref: str | None = None
+    source_order_id: str | None = None
+    linked_document_id: str | None = None
     source_snapshot_id: str | None = None
     confidence: float | None = None
     review_status: str
@@ -811,6 +874,10 @@ class LegalActionLedgerItemResponse(BaseModel):
     source_event_id: str | None = None
     source_order_id: str | None = None
     source_document_id: str | None = None
+    source_order_pdf_status: str | None = None
+    source_order_document_id: str | None = None
+    source_order_download_attempted_at: datetime | None = None
+    source_order_download_error: str | None = None
     source_snapshot_id: str | None = None
     source_ref: str | None = None
     proof_required: str | None = None

@@ -25,6 +25,8 @@ from .models import (
     IndianKanoonSearchProofRequest,
     LegalHearingOutcomeResponse,
     LegalCourtOrderDraft,
+    LegalMatterDocumentLink,
+    LegalMatterDocumentRole,
     LegalMatterImportConfirmResponse,
     LegalMatterImportDraft,
     LegalMatterImportPreviewResponse,
@@ -36,11 +38,14 @@ from .models import (
     LegalProviderTrustState,
     LinkLegalObligationProofDocumentsRequest,
     LinkLegalMatterDocumentsRequest,
+    LinkLegalTimelineDocumentRequest,
     LogLegalHearingOutcomeRequest,
     ProviderProofResponse,
     ReviewLegalChangeSignalRequest,
     ReviewLegalObligationRequest,
     UpdateLegalMatterRequest,
+    is_disposed_court_status,
+    normalize_court_status,
 )
 from .repository import (
     LegalActionLedgerRepository,
@@ -98,6 +103,9 @@ class LegalMatterService:
         sync_service: LegalMatterSyncService | None = None,
         resource_counter_service: Any | None = None,
         extraction_run_repository: Any | None = None,
+        project_service: Any | None = None,
+        document_service: Any | None = None,
+        order_pdf_service: Any | None = None,
     ):
         self.repository = repository
         self.import_repository = import_repository
@@ -112,6 +120,9 @@ class LegalMatterService:
         self.legal_research_provider = legal_research_provider
         self.resource_counter_service = resource_counter_service
         self.extraction_run_repository = extraction_run_repository
+        self.project_service = project_service
+        self.document_service = document_service
+        self.order_pdf_service = order_pdf_service
         self.readiness_service = readiness_service or LegalReadinessService(
             repository,
             import_repository,
@@ -246,11 +257,25 @@ class LegalMatterService:
         business_id: str,
         matter_id: str,
     ):
-        return await self.sync_service.check_for_updates(
+        result = await self.sync_service.check_for_updates(
             business_id=business_id,
             matter_id=matter_id,
             request_id=self._request_id(business_id, "check-updates"),
         )
+        snapshot_id = getattr(result, "snapshot_id", None)
+        if snapshot_id:
+            matter = result.matter.model_dump(mode="json") if hasattr(result.matter, "model_dump") else result.matter
+            project_id = self._ensure_matter_project(
+                business_id=business_id,
+                matter=matter,
+            )
+            self._dispatch_order_pdf_downloads_from_snapshot(
+                business_id=business_id,
+                matter_id=matter_id,
+                snapshot_id=snapshot_id,
+                project_id=project_id,
+            )
+        return result
 
     async def preview_import_from_cnr(
         self,
@@ -380,6 +405,18 @@ class LegalMatterService:
     ) -> LegalMatterImportConfirmResponse:
         existing = self.repository.find_by_import_snapshot(business_id, payload.snapshot_id)
         if existing:
+            project_id = self._ensure_matter_project(
+                business_id=business_id,
+                matter=existing,
+            )
+            if project_id and existing.get("linked_project_id") != project_id:
+                existing = self.repository.find_by_id(business_id, existing["matter_id"]) or existing
+            self._dispatch_order_pdf_downloads_from_snapshot(
+                business_id=business_id,
+                matter_id=existing["matter_id"],
+                snapshot_id=payload.snapshot_id,
+                project_id=project_id or existing.get("linked_project_id"),
+            )
             return LegalMatterImportConfirmResponse(
                 matter_id=existing["matter_id"],
                 snapshot_id=payload.snapshot_id,
@@ -427,6 +464,12 @@ class LegalMatterService:
             provider=snapshot["provider"],
         )
         matter_id = matter["matter_id"]
+        project_id = self._ensure_matter_project(
+            business_id=business_id,
+            matter=matter,
+        )
+        if project_id:
+            matter = self.repository.find_by_id(business_id, matter_id) or matter
         if self._counts_against_active_matter_limit(matter.get("status")):
             self._record_active_matter_delta(
                 business_id=business_id,
@@ -453,6 +496,12 @@ class LegalMatterService:
             snapshot_id=payload.snapshot_id,
             changes=normalized.get("change_signals") or [],
         )
+        self._dispatch_order_pdf_downloads(
+            business_id=business_id,
+            matter_id=matter_id,
+            project_id=matter.get("linked_project_id") or project_id,
+            orders=normalized.get("orders") or [],
+        )
         return LegalMatterImportConfirmResponse(
             matter_id=matter_id,
             snapshot_id=payload.snapshot_id,
@@ -465,6 +514,38 @@ class LegalMatterService:
     def list_timeline(self, business_id: str, matter_id: str) -> list[dict[str, Any]]:
         self._ensure_matter_exists(business_id, matter_id)
         return self.timeline_repository.list_by_matter(business_id=business_id, matter_id=matter_id)
+
+    def link_timeline_document(
+        self,
+        business_id: str,
+        matter_id: str,
+        event_id: str,
+        payload: LinkLegalTimelineDocumentRequest,
+    ) -> dict[str, Any]:
+        self._ensure_matter_editable(business_id, matter_id)
+        self._validate_documents_for_matter_link(business_id, [payload.document_id])
+        self.repository.append_document_link(
+            business_id,
+            matter_id,
+            LegalMatterDocumentLink(
+                document_id=payload.document_id,
+                role=payload.role or LegalMatterDocumentRole.order,
+            ),
+        )
+        event = self.timeline_repository.link_document_by_event_id(
+            business_id=business_id,
+            matter_id=matter_id,
+            event_id=event_id,
+            document_id=payload.document_id,
+        )
+        if not event:
+            raise LegalProviderError(
+                code="LEGAL_TIMELINE_EVENT_NOT_FOUND",
+                message="Legal timeline event was not found",
+                provider="legal",
+                status_code=404,
+            )
+        return event
 
     def list_obligations(self, business_id: str, matter_id: str) -> list[dict[str, Any]]:
         self._ensure_matter_exists(business_id, matter_id)
@@ -1229,6 +1310,96 @@ class LegalMatterService:
     def _request_id(self, business_id: str, operation: str = "proof") -> str:
         return f"legal-{operation}-{business_id}-{uuid4()}"
 
+    def _ensure_matter_project(
+        self,
+        *,
+        business_id: str,
+        matter: dict[str, Any],
+    ) -> str | None:
+        project_id = matter.get("linked_project_id")
+        if project_id:
+            return str(project_id)
+        if not self.project_service:
+            logger.warning(
+                "Legal matter project service is unavailable",
+                component="LegalMatterService",
+                operation="ensure_matter_project",
+                business_id=business_id,
+                matter_id=matter.get("matter_id"),
+            )
+            return None
+
+        project = self.project_service.create_project(
+            business_id=business_id,
+            name=self._matter_project_name(matter),
+            description="Document home for this legal matter.",
+            tags=["legal", "matter", "court-data"],
+            is_default=False,
+        )
+        project_id = str(project["project_id"])
+        updated = self.repository.update(
+            business_id,
+            matter["matter_id"],
+            UpdateLegalMatterRequest(linked_project_id=project_id),
+        )
+        if updated:
+            matter.update(updated)
+        logger.info(
+            "Created legal matter project",
+            component="LegalMatterService",
+            operation="ensure_matter_project",
+            business_id=business_id,
+            matter_id=matter.get("matter_id"),
+            project_id=project_id,
+        )
+        return project_id
+
+    def _matter_project_name(self, matter: dict[str, Any]) -> str:
+        title = str(matter.get("title") or "Legal matter").strip()
+        cnr_number = str(matter.get("cnr_number") or "").strip()
+        name = f"{title} — {cnr_number}" if cnr_number else title
+        return self._clip(name, 120)
+
+    def _dispatch_order_pdf_downloads_from_snapshot(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        snapshot_id: str,
+        project_id: str | None,
+    ) -> None:
+        if not project_id:
+            return
+        snapshot = self.import_repository.find_by_id(
+            business_id,
+            snapshot_id,
+            include_expired=True,
+        )
+        normalized = (snapshot or {}).get("normalized_payload") or {}
+        self._dispatch_order_pdf_downloads(
+            business_id=business_id,
+            matter_id=matter_id,
+            project_id=project_id,
+            orders=normalized.get("orders") or [],
+        )
+
+    def _dispatch_order_pdf_downloads(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        project_id: str | None,
+        orders: list[dict[str, Any]],
+    ) -> None:
+        if not self.order_pdf_service or not project_id or not orders:
+            return
+        self.order_pdf_service.dispatch_order_pdf_downloads(
+            business_id=business_id,
+            matter_id=matter_id,
+            project_id=project_id,
+            orders=orders,
+        )
+
     def _record_active_matter_delta(
         self,
         *,
@@ -1364,7 +1535,13 @@ class LegalMatterService:
                 LegalObligationCandidateDraft(
                     provider=LegalProviderSource.ecourts_india,
                     description=f"Review imported order record from {label} for possible court directions",
-                    source_order_id=order.order_id,
+                    source_order_id=order.order_id or order.source_ref,
+                    source_order_url=order.order_url,
+                    source_order_filename=order.filename,
+                    source_order_pdf_status=order.pdf_status,
+                    source_order_document_id=order.document_id,
+                    source_order_download_attempted_at=order.download_attempted_at,
+                    source_order_download_error=order.download_error,
                     source_ref=order.source_ref or order.order_id,
                     proof_required=None,
                     confidence=0.2,
@@ -1385,7 +1562,11 @@ class LegalMatterService:
             "status": "needs_review",
             "source_event_id": None,
             "source_order_id": obligation.source_order_id,
-            "source_document_id": None,
+            "source_document_id": obligation.source_order_document_id,
+            "source_order_pdf_status": obligation.source_order_pdf_status,
+            "source_order_document_id": obligation.source_order_document_id,
+            "source_order_download_attempted_at": obligation.source_order_download_attempted_at,
+            "source_order_download_error": obligation.source_order_download_error,
             "source_ref": obligation.source_ref,
             "proof_required": obligation.proof_required,
             "proof_document_ids": [],
@@ -1406,10 +1587,11 @@ class LegalMatterService:
     def _matter_payload_from_import(self, draft: LegalMatterImportDraft) -> CreateLegalMatterRequest:
         petitioner = draft.petitioners[0] if draft.petitioners else "Client"
         respondent = draft.respondents[0] if draft.respondents else None
+        status = self._matter_status_from_import(draft.status)
         return CreateLegalMatterRequest(
             title=self._clip(draft.title or self._fallback_title(draft), 240),
             matter_type="litigation",
-            status=self._matter_status_from_import(draft.status),
+            status=status,
             court_type=draft.court_type,
             court_name=self._clip(draft.court_name or "Court not available", 240),
             case_type=draft.case_type,
@@ -1421,7 +1603,7 @@ class LegalMatterService:
             opponent_name=self._clip(respondent, 200) if respondent else None,
             petitioners=draft.petitioners,
             respondents=draft.respondents,
-            next_date=self._safe_date(draft.next_date),
+            next_date=None if status == "disposed" else self._safe_date(draft.next_date),
             filing_date=self._safe_date(draft.filing_date),
             limitation_date=None,
             linked_project_id=None,
@@ -1432,12 +1614,7 @@ class LegalMatterService:
         )
 
     def _matter_status_from_import(self, status: str | None) -> str:
-        normalized = (status or "").strip().lower()
-        if "disposed" in normalized or "closed" in normalized or "decided" in normalized:
-            return "disposed"
-        if "stay" in normalized:
-            return "stayed"
-        return "active"
+        return normalize_court_status(status)
 
     def _fallback_title(self, draft: LegalMatterImportDraft) -> str:
         if draft.petitioners and draft.respondents:

@@ -26,6 +26,7 @@ from .models import (
     IndianKanoonSearchProofRequest,
     LinkLegalObligationProofDocumentsRequest,
     LinkLegalMatterDocumentsRequest,
+    LinkLegalTimelineDocumentRequest,
     LogLegalHearingOutcomeRequest,
     MatterStatus,
     ReviewLegalChangeSignalRequest,
@@ -42,6 +43,7 @@ ActionId = Annotated[str, Path(pattern=OPAQUE_ID_PATH_PATTERN)]
 ChangeId = Annotated[str, Path(pattern=OPAQUE_ID_PATH_PATTERN)]
 PacketId = Annotated[str, Path(pattern=OPAQUE_ID_PATH_PATTERN)]
 DocumentId = Annotated[str, Path(pattern=OPAQUE_ID_PATH_PATTERN)]
+TimelineEventId = Annotated[str, Path(pattern=OPAQUE_ID_PATH_PATTERN)]
 
 
 def _business_mode_scope(scope: LegalScope) -> BusinessModeScope:
@@ -241,6 +243,25 @@ def list_matter_timeline(
     except LegalProviderError as exc:
         raise _provider_http_exception(exc) from exc
     return {"success": True, "data": {"timeline_events": timeline}}
+
+
+@router.post("/matters/{matter_id}/timeline/{event_id}/document")
+@api_handler()
+def link_timeline_document(
+    matter_id: MatterId,
+    event_id: TimelineEventId,
+    request: LinkLegalTimelineDocumentRequest,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    business_mode_scope = _business_mode_scope(scope)
+    check_entitlement(action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=business_mode_scope)
+    try:
+        event = container.service.link_timeline_document(scope.business_id, matter_id, event_id, request)
+    except LegalProviderError as exc:
+        raise _provider_http_exception(exc) from exc
+    record_entitled_usage(action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=business_mode_scope)
+    return {"success": True, "data": {"timeline_event": event}}
 
 
 @router.get("/matters/{matter_id}/obligations")

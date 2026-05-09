@@ -13,6 +13,7 @@ from container import get_container
 
 from .adapters import EcourtsIndiaCourtDataAdapter, IndianKanoonLegalResearchAdapter
 from .extraction_repository import LegalAIExtractionRunRepository
+from .order_pdf_service import LegalOrderPdfDownloadService
 from .repository import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
@@ -100,6 +101,16 @@ class LegalVerticalContainer:
         )
 
     @cached_property
+    def order_pdf_service(self) -> LegalOrderPdfDownloadService:
+        return LegalOrderPdfDownloadService(
+            settings=self._settings,
+            document_service=self._core.document_service,
+            matter_repository=self.repository,
+            timeline_repository=self.timeline_repository,
+            action_repository=self.action_repository,
+        )
+
+    @cached_property
     def service(self) -> LegalMatterService:
         return LegalMatterService(
             self.repository,
@@ -117,6 +128,9 @@ class LegalVerticalContainer:
             self.sync_service,
             get_business_mode_bundle().resource_counter_service,
             self.extraction_run_repository,
+            self._core.project_service,
+            self._core.document_service,
+            self.order_pdf_service,
         )
 
 

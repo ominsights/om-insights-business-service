@@ -4,7 +4,9 @@
 > Local port: 8005  
 > Purpose: authenticated backend core for the OmInsights professional AI workbench
 
-For first-run setup, CodeArtifact access, local commands, and shared-layer override instructions, see `CONTRIBUTING.md`.
+For first-run setup, use the workspace-root `../.env.local` with `../start_all.sh`.
+For standalone runs, use this repo's `.env.example` as a reference template and export
+values in your shell.
 
 This README is an onboarding map. Architecture law lives in the playbooks:
 
@@ -99,7 +101,8 @@ http://localhost:8005/docs
 
 ## Environment
 
-Local secrets belong in `.env`; never commit real secrets.
+Local multi-service secrets belong in workspace-root `../.env.local`; never commit real
+secrets. This repo keeps `.env.example` as a standalone/CI reference only.
 
 Common local variables:
 

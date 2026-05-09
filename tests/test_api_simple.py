@@ -19,6 +19,8 @@ import os
 import pytest
 from unittest.mock import patch, MagicMock
 
+pytestmark = pytest.mark.integration
+
 # Set test environment before imports
 os.environ.setdefault('MONGODB_URI', 'mongodb://localhost:27017')
 os.environ.setdefault('MONGODB_DATABASE', 'test_db')

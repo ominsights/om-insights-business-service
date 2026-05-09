@@ -21,6 +21,8 @@ from unittest.mock import patch, MagicMock
 
 from fastapi.testclient import TestClient
 
+pytestmark = pytest.mark.integration
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # TEST DATA - Drunken Monkey Cafe
 # ═══════════════════════════════════════════════════════════════════════════════

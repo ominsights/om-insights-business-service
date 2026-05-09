@@ -23,6 +23,8 @@ sys.path.insert(0, '..')
 import os
 import pytest
 
+pytestmark = pytest.mark.integration
+
 # Configure test environment
 os.environ['MONGODB_URI']=os.environ.get('MONGODB_URI', 'mongodb://localhost:27017')
 os.environ['MONGODB_DATABASE']='test_business_service'

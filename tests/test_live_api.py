@@ -23,6 +23,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import requests
 import time
+import pytest
+
+pytestmark = pytest.mark.integration
 
 # Configuration
 BASE_URL=os.environ.get("API_BASE_URL", "http://localhost:8005")

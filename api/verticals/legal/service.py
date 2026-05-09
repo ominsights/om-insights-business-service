@@ -28,8 +28,10 @@ from .models import (
     LegalMatterImportConfirmResponse,
     LegalMatterImportDraft,
     LegalMatterImportPreviewResponse,
+    LegalMatterImportRefreshResponse,
     LegalMatterSourceSnapshotResponse,
     LegalObligationCandidateDraft,
+    LegalProviderWarning,
     LegalProviderSource,
     LegalProviderTrustState,
     LinkLegalObligationProofDocumentsRequest,
@@ -70,6 +72,8 @@ LEGAL_AI_TOKEN_BUDGETS: dict[str, dict[str, int]] = {
 }
 
 ACTIVE_MATTER_LIMIT_STATUSES = {"active", "stayed"}
+CNR_IMPORT_REFRESH_RETRY_AFTER_SECONDS = 10
+CNR_IMPORT_REFRESH_MAX_WAIT_SECONDS = 30
 
 logger = StructuredLogger.get_logger("business-service")
 
@@ -252,13 +256,30 @@ class LegalMatterService:
         self,
         business_id: str,
         payload: ImportLegalMatterPreviewRequest,
-    ) -> LegalMatterImportPreviewResponse:
+    ) -> LegalMatterImportPreviewResponse | LegalMatterImportRefreshResponse:
         provider = self._court_provider()
-        result = await provider.fetch_case_by_cnr(
-            payload.cnr_number,
-            request_id=self._request_id(business_id, "import-preview"),
-            include_raw=True,
-        )
+        cnr_number = payload.cnr_number.strip().upper()
+        try:
+            result = await provider.fetch_case_by_cnr(
+                cnr_number,
+                request_id=self._request_id(business_id, "import-preview"),
+                include_raw=True,
+            )
+        except LegalProviderError as exc:
+            if exc.code != "LEGAL_PROVIDER_NOT_FOUND":
+                raise
+            if payload.refresh_if_missing:
+                return await self._request_cnr_import_refresh(
+                    business_id=business_id,
+                    cnr_number=cnr_number,
+                    provider=provider,
+                )
+            return self._cnr_import_refresh_pending(
+                cnr_number=cnr_number,
+                message="Court record is still being refreshed. We will check again shortly.",
+                warning_code=exc.code,
+                warning_message=exc.message,
+            )
         obligations = self._candidate_obligations_for_orders(result.get("orders") or [])
         normalized_payload = self._normalized_import_payload(result, obligations)
         snapshot_model = result["snapshot"]
@@ -283,6 +304,73 @@ class LegalMatterService:
             obligation_candidates=obligations,
             change_signals=result.get("change_signals") or [],
             warnings=result.get("warnings") or [],
+        )
+
+    async def _request_cnr_import_refresh(
+        self,
+        *,
+        business_id: str,
+        cnr_number: str,
+        provider: LegalCourtDataProvider,
+    ) -> LegalMatterImportRefreshResponse:
+        refresh_result = await provider.request_case_refresh(
+            cnr_number,
+            request_id=self._request_id(business_id, "import-refresh"),
+            include_raw=True,
+        )
+        snapshot_model = refresh_result.get("snapshot")
+        normalized_payload = {
+            "status": "refresh_requested",
+            "cnr_number": cnr_number,
+            "retry_after_seconds": self._bounded_retry_after(refresh_result.get("retry_after_seconds")),
+        }
+        snapshot = self.import_repository.create_snapshot(
+            business_id=business_id,
+            provider=LegalProviderSource.ecourts_india.value,
+            request_kind="import_cnr_refresh",
+            provider_request_id=self._snapshot_value(snapshot_model, "provider_request_id"),
+            request_hash=self._snapshot_value(snapshot_model, "request_hash"),
+            raw_payload=self._snapshot_value(snapshot_model, "raw_payload"),
+            normalized_payload=normalized_payload,
+            warnings=[self._dump_model(warning) for warning in refresh_result.get("warnings") or []],
+            status="refresh_requested",
+        )
+        return LegalMatterImportRefreshResponse(
+            status="refresh_requested",
+            cnr_number=cnr_number,
+            provider=LegalProviderSource.ecourts_india,
+            message="Court record is being refreshed. This usually takes 10-30 seconds.",
+            checked_at=datetime.now(timezone.utc),
+            retry_after_seconds=normalized_payload["retry_after_seconds"],
+            max_wait_seconds=CNR_IMPORT_REFRESH_MAX_WAIT_SECONDS,
+            snapshot_id=snapshot["snapshot_id"],
+            warnings=refresh_result.get("warnings") or [],
+        )
+
+    def _cnr_import_refresh_pending(
+        self,
+        *,
+        cnr_number: str,
+        message: str,
+        warning_code: str,
+        warning_message: str,
+    ) -> LegalMatterImportRefreshResponse:
+        return LegalMatterImportRefreshResponse(
+            status="refresh_pending",
+            cnr_number=cnr_number,
+            provider=LegalProviderSource.ecourts_india,
+            message=message,
+            checked_at=datetime.now(timezone.utc),
+            retry_after_seconds=CNR_IMPORT_REFRESH_RETRY_AFTER_SECONDS,
+            max_wait_seconds=CNR_IMPORT_REFRESH_MAX_WAIT_SECONDS,
+            warnings=[
+                LegalProviderWarning(
+                    code=warning_code,
+                    message=warning_message,
+                    field="cnr_number",
+                    trust_state=LegalProviderTrustState.cannot_determine,
+                )
+            ],
         )
 
     def confirm_import_from_snapshot(
@@ -1108,6 +1196,21 @@ class LegalMatterService:
         if isinstance(value, dict):
             return {key: self._dump_value(item) for key, item in value.items()}
         return value
+
+    def _dump_model(self, value: Any) -> Any:
+        return self._dump_value(value)
+
+    def _snapshot_value(self, snapshot: Any, field: str) -> Any:
+        if isinstance(snapshot, dict):
+            return snapshot.get(field)
+        return getattr(snapshot, field, None)
+
+    def _bounded_retry_after(self, value: Any) -> int:
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError):
+            return CNR_IMPORT_REFRESH_RETRY_AFTER_SECONDS
+        return min(max(parsed, 1), 60)
 
     def _redact_snapshot_value(self, value: Any) -> Any:
         if isinstance(value, dict):

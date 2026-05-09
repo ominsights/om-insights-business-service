@@ -592,6 +592,7 @@ class ImportLegalMatterPreviewRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     cnr_number: str = Field(min_length=8, max_length=32)
+    refresh_if_missing: bool = True
 
 
 class ConfirmLegalMatterImportRequest(BaseModel):
@@ -711,6 +712,7 @@ class LegalHearingOutcomeResponse(BaseModel):
 class LegalMatterImportPreviewResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
+    status: Literal["ready"] = "ready"
     snapshot_id: str
     snapshot_expires_at: datetime
     provider: LegalProviderSource
@@ -719,6 +721,20 @@ class LegalMatterImportPreviewResponse(BaseModel):
     orders: list[LegalCourtOrderDraft] = Field(default_factory=list)
     obligation_candidates: list[LegalObligationCandidateDraft] = Field(default_factory=list)
     change_signals: list[LegalChangeSignalDraft] = Field(default_factory=list)
+    warnings: list[LegalProviderWarning] = Field(default_factory=list)
+
+
+class LegalMatterImportRefreshResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    status: Literal["refresh_requested", "refresh_pending", "not_found_after_refresh"]
+    cnr_number: str
+    provider: LegalProviderSource
+    message: str = Field(min_length=1, max_length=300)
+    checked_at: datetime
+    retry_after_seconds: int = Field(default=10, ge=1, le=60)
+    max_wait_seconds: int = Field(default=30, ge=10, le=120)
+    snapshot_id: str | None = None
     warnings: list[LegalProviderWarning] = Field(default_factory=list)
 
 

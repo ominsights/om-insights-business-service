@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from shared_layer.exceptions import api_handler
 
 from api.v1.business_mode.dependencies import BusinessModeScope
@@ -182,6 +182,7 @@ async def check_matter_updates(
 @api_handler()
 async def preview_import_from_cnr(
     request: ImportLegalMatterPreviewRequest,
+    response: Response,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
@@ -189,6 +190,8 @@ async def preview_import_from_cnr(
         result = await container.service.preview_import_from_cnr(scope.business_id, request)
     except LegalProviderError as exc:
         raise _provider_http_exception(exc) from exc
+    if getattr(result, "status", None) in {"refresh_requested", "refresh_pending"}:
+        response.status_code = status.HTTP_202_ACCEPTED
     return {"success": True, "data": result.model_dump(mode="json")}
 
 

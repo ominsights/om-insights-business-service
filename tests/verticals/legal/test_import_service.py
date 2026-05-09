@@ -10,6 +10,7 @@ from api.verticals.legal.extraction_validator import (
     LegalAIExtractionValidator,
     ValidationOutcome,
 )
+from api.verticals.legal.adapters.exceptions import LegalProviderError
 from api.verticals.legal.models import (
     ConfirmLegalMatterImportRequest,
     CreateLegalMatterRequest,
@@ -168,9 +169,40 @@ class FakeCourtProvider:
             ),
         }
 
+    async def request_case_refresh(self, cnr_number: str, **kwargs):
+        now = datetime.now(timezone.utc)
+        self.refreshed = True
+        return {
+            "status": "refresh_requested",
+            "cnr_number": cnr_number,
+            "retry_after_seconds": 10,
+            "warnings": [],
+            "snapshot": LegalCourtImportSnapshot(
+                provider=LegalProviderSource.ecourts_india,
+                provider_request_id="provider-refresh-request-1",
+                request_kind="case_refresh_request",
+                request_hash="hash-refresh-request-1",
+                normalized_payload={"status": "refresh_requested", "cnr_number": cnr_number},
+                raw_payload={"refresh": {"cnr": cnr_number}},
+                warnings=[],
+                created_at=now,
+                stored=False,
+            ),
+        }
+
     async def fetch_order_text(self, *args, **kwargs):
         self.order_text_fetch_count += 1
         raise AssertionError("Default legal matter flows must not call provider Order + AI")
+
+
+class MissingCourtProvider(FakeCourtProvider):
+    async def fetch_case_by_cnr(self, cnr_number: str, **kwargs):
+        raise LegalProviderError(
+            code="LEGAL_PROVIDER_NOT_FOUND",
+            message="The court record was not found",
+            provider=LegalProviderSource.ecourts_india.value,
+            status_code=404,
+        )
 
 
 class FakeImportRepository:
@@ -1038,6 +1070,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
         "obligation",
         "authority",
     }
+
     assert {source["source_type"] for source in source_snapshot.source_refs} <= allowed_source_types
 
     replay = service.confirm_import_from_snapshot(
@@ -1239,6 +1272,56 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert not timeline_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
     assert not action_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
     assert not change_signal_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
+
+
+@pytest.mark.asyncio
+async def test_import_preview_requests_provider_refresh_when_valid_cnr_is_missing():
+    (
+        service,
+        import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    service.court_data_provider = MissingCourtProvider()
+
+    result = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="apgu000054682016"),
+    )
+
+    assert result.status == "refresh_requested"
+    assert result.cnr_number == "APGU000054682016"
+    assert result.retry_after_seconds == 10
+    assert result.snapshot_id
+    snapshot = import_repository.snapshots[result.snapshot_id]
+    assert snapshot["status"] == "refresh_requested"
+    assert snapshot["request_kind"] == "import_cnr_refresh"
+    assert snapshot["normalized_payload"]["cnr_number"] == "APGU000054682016"
+
+
+@pytest.mark.asyncio
+async def test_import_preview_poll_returns_pending_without_retriggering_refresh():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    provider = MissingCourtProvider()
+    service.court_data_provider = provider
+
+    result = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="APGU000054682016", refresh_if_missing=False),
+    )
+
+    assert result.status == "refresh_pending"
+    assert result.cnr_number == "APGU000054682016"
+    assert provider.refreshed is False
 
 
 @pytest.mark.asyncio

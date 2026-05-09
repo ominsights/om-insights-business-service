@@ -85,14 +85,14 @@ Not yet live-certified:
 
 Internal sources already reviewed:
 
-- `Om_docs/LEGAL_VERTICAL_MATTER_READINESS_STRATEGY.md`
-- `Om_docs/platform/features/BUSINESS_MODE_READINESS_PLAN.md`
-- `Om_docs/platform/features/PAYMENT_ARCHITECTURE_GATE_REQUIREMENTS.md`
-- `Om_docs/platform/features/PAYMENT_ARCHITECTURE_GATE_DESIGN.md`
-- `Om_docs/QA/QA_WORK_10_PAYMENT_GATE_E2E_2026-05-05.md`
-- `Om_docs/QA/QA_WORK_11_PLAN_ENFORCEMENT_MATRIX_2026-05-05.md`
-- `Om_docs/platform/qa/QA_WORK_15_BROWSER_CE_PHASE2_GATE_2026-05-06.md`
-- `Om_docs/platform/OMINSIGHTS_PLATFORM_ARCHITECTURE.md`
+- `ominsights-docs/LEGAL_VERTICAL_MATTER_READINESS_STRATEGY.md`
+- `ominsights-docs/platform/features/BUSINESS_MODE_READINESS_PLAN.md`
+- `ominsights-docs/platform/features/PAYMENT_ARCHITECTURE_GATE_REQUIREMENTS.md`
+- `ominsights-docs/platform/features/PAYMENT_ARCHITECTURE_GATE_DESIGN.md`
+- `ominsights-docs/QA/QA_WORK_10_PAYMENT_GATE_E2E_2026-05-05.md`
+- `ominsights-docs/QA/QA_WORK_11_PLAN_ENFORCEMENT_MATRIX_2026-05-05.md`
+- `ominsights-docs/platform/qa/QA_WORK_15_BROWSER_CE_PHASE2_GATE_2026-05-06.md`
+- `ominsights-docs/platform/OMINSIGHTS_PLATFORM_ARCHITECTURE.md`
 - `.ai-playbooks/bs-playbook.md`
 - `.ai-playbooks/bs-vertical-depth-lld.md`
 - `.ai-playbooks/ui-playbook.md`
@@ -631,7 +631,7 @@ Make OmInsights safe to monetize, meter, and later share across a chamber before
 Reference plan:
 
 ```text
-Om_docs/platform/features/BUSINESS_MODE_READINESS_PLAN.md
+ominsights-docs/platform/features/BUSINESS_MODE_READINESS_PLAN.md
 ```
 
 ### Why This Must Happen Before Phase 3
@@ -1496,6 +1496,63 @@ Build these before treating beta as the product gate:
 
 Do not try to create moat through UI polish, generic AI branding, or a larger provider list. The moat is reviewed matter memory plus source-grounded workflow.
 
+### 18.1 Three Structural Risks That Can Kill The Moat
+
+These are not feature gaps. They are survival conditions for the moat thesis to compound.
+
+#### Risk A: Cold Start Friction — Zero-Effort Value On Import
+
+The moat requires lawyers to review obligations, link documents, and tag proof. But if the first experience feels like data entry before payoff, the compounding cycle never starts.
+
+**Design constraint:** The CNR import itself must surface at least one surprising insight *before* the lawyer does any manual work.
+
+Examples of zero-effort value derivable from eCourts metadata alone:
+- "Court directed reply filing on 12-Mar. No order PDF linked yet."
+- "Next date is in 3 days. Last checked 45 days ago."
+- "Status changed from 'pending' to 'disposed' since your last visit."
+- "3 unreviewed order-review candidates from import."
+
+**Rule:** The first readiness signal must cost the lawyer zero labor. Obligation review and document linking should feel like *upgrading* an already-useful system, not *bootstrapping* a blank one.
+
+**Implementation implication:** The import preview and confirm screens must show actionable matter intelligence immediately. The deterministic readiness packet must produce useful output from provider metadata alone, before any document linking or obligation review.
+
+#### Risk B: Junior vs. Senior Disconnect — Role-Aware UX
+
+In Indian litigation, the senior counsel decides what tools to adopt and pays. The junior/clerk does the daily file maintenance. If the daily obligation-tagging labor falls to juniors who see no personal time-savings, adoption stalls internally.
+
+**Design constraint:** The product must serve two personas with one matter:
+- **Senior's surface:** Readiness packet, risk signals, "what needs my attention before hearing"
+- **Junior's surface:** Task list derived from court directions, document upload queue, proof-linking checklist
+
+**Rule:** Price to the senior (they hold budget and decision authority). Design the daily UX so the junior's experience feels like their existing work made visible and trackable, not extra data entry for an AI system.
+
+**Implementation implication:**
+- Obligation review should be framed as a task list ("pending items for this matter") not an AI review queue.
+- Future team/seat model should distinguish the "preparer" role from the "reviewer" role.
+- Usage meters and upgrade prompts target the business owner, not the daily operator.
+- The readiness packet is the senior's consumption surface; the obligation/document/proof workflow is the junior's production surface.
+
+#### Risk C: False Negatives — Coverage Confidence Alongside Extraction Confidence
+
+The plan correctly solves hallucinated confidence (cannot-determine, source-linking, trust badges). But the biggest hidden liability is a false negative: the AI silently fails to extract a critical deadline from a blurry PDF, and the lawyer trusts a "clean" readiness packet.
+
+One incident like this destroys trust permanently. In the legal community, word travels fast.
+
+**Design constraint:** The product must never imply completeness. It must report what it *could not read* alongside what it found.
+
+**Rules:**
+- The readiness packet must never say "all obligations extracted." It must say "N obligations found. Source coverage: X%. Review the original order for completeness."
+- If OCR/extraction confidence on any order page drops below threshold, the packet must flag: "This order may contain directions we could not extract. Manual review recommended."
+- Document processing must expose page-level extraction confidence, not just document-level success/failure.
+- The product's trust promise is "we'll show you what we found and tell you what we couldn't read" — never "here's everything."
+
+**Implementation implication:**
+- File Processing must return page-level confidence metadata alongside chunks.
+- CE extraction output must include a `coverage_estimate` field indicating what percentage of source material was analyzable.
+- The readiness packet must include an "unanalyzed sources" warning section when coverage is incomplete.
+- BS must persist and surface extraction coverage metadata per linked document per matter.
+- UI must show "X of Y pages analyzed with high confidence" on document cards within the matter.
+
 ## 19. Validation Metrics
 
 Track these as first-order product signals:
@@ -1612,6 +1669,11 @@ Core backbone (done):
 - [x] Confirm idempotency enforced
 - [x] Document linking via matter update flow
 
+Cold-start zero-effort value (Section 18.1 Risk A):
+- [ ] Import preview surfaces actionable intelligence from provider metadata alone (e.g., "next date in 3 days", "3 unreviewed order candidates")
+- [ ] Deterministic readiness produces useful output before any document linking or obligation review
+- [ ] Obligation list framed as task list for junior/clerk persona, not AI review queue (Section 18.1 Risk B)
+
 Foundation trust surface (done):
 - [x] Source snapshot read endpoint (GET /matters/{id}/source-snapshot)
 - [x] Source inspection drawer in UI (from Import Audit card)
@@ -1635,9 +1697,9 @@ Foundation trust surface (done):
 
 Reference signoffs:
 
-- `Om_docs/QA/QA_WORK_10_BUSINESS_MODE_REVIEW_2026-05-05.md`
-- `Om_docs/QA/QA_WORK_10_PAYMENT_GATE_E2E_2026-05-05.md`
-- `Om_docs/QA/QA_WORK_11_PLAN_ENFORCEMENT_MATRIX_2026-05-05.md`
+- `ominsights-docs/QA/QA_WORK_10_BUSINESS_MODE_REVIEW_2026-05-05.md`
+- `ominsights-docs/QA/QA_WORK_10_PAYMENT_GATE_E2E_2026-05-05.md`
+- `ominsights-docs/QA/QA_WORK_11_PLAN_ENFORCEMENT_MATRIX_2026-05-05.md`
 
 Completed core:
 
@@ -1689,6 +1751,9 @@ Deferred intentionally:
 - [ ] Obligation edit with audit trail (original preserved)
 - [ ] Acceptance rate tracking per lawyer/source
 - [ ] cannot_determine review state in UI
+- [ ] Coverage confidence per document: page-level extraction confidence from FP (Section 18.1 Risk C)
+- [ ] CE extraction output includes `coverage_estimate` field for source material analyzability
+- [ ] Extraction never claims completeness; output says "N found, coverage X%"
 
 ### Phase 3: Prepare for Next Hearing — DETERMINISTIC VERSION EXISTS, CE AUGMENTATION NEXT
 
@@ -1702,6 +1767,9 @@ Deferred intentionally:
 - [ ] Source map per packet section
 - [ ] Copy/export readiness packet
 - [ ] Generation time budget enforcement (<15s target)
+- [ ] "Unanalyzed sources" warning section when document coverage is incomplete (Section 18.1 Risk C)
+- [ ] Packet never says "all obligations extracted"; always shows "N found, coverage X%, review original for completeness"
+- [ ] Senior-facing packet summary vs junior-facing task/action list distinction (Section 18.1 Risk B)
 
 ### Phase 4: Matter-Scoped Ask AI — NOT STARTED
 

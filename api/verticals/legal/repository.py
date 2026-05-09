@@ -500,6 +500,7 @@ class LegalCourtImportRepository:
         raw_payload: dict[str, Any] | list[Any] | None,
         normalized_payload: dict[str, Any],
         warnings: list[dict[str, Any]],
+        status: str = "previewed",
     ) -> dict[str, Any]:
         self._ensure_indexes()
 
@@ -517,7 +518,7 @@ class LegalCourtImportRepository:
             "raw_payload": raw_payload,
             "normalized_payload": normalized_payload,
             "warnings": warnings,
-            "status": "previewed",
+            "status": status,
             "redacted": True,
             "stored": True,
             "is_active": True,

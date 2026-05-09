@@ -99,6 +99,15 @@ class LegalMatterSyncService:
                 include_raw=True,
             )
         except LegalProviderError as exc:
+            if exc.code == "LEGAL_PROVIDER_NOT_FOUND":
+                return await self._request_missing_case_refresh(
+                    business_id=business_id,
+                    matter_id=matter_id,
+                    matter=matter,
+                    cnr_number=str(cnr_number),
+                    request_id=request_id,
+                    warning=exc,
+                )
             updated_matter = self.matter_repository.mark_checked(
                 business_id,
                 matter_id,
@@ -210,6 +219,55 @@ class LegalMatterSyncService:
             created_change_signal_count=len(created_signals),
             changed=changed,
             warnings=warnings,
+        )
+
+    async def _request_missing_case_refresh(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        matter: dict[str, Any],
+        cnr_number: str,
+        request_id: str,
+        warning: LegalProviderError,
+    ) -> LegalMatterCheckUpdatesResponse:
+        refresh_result = await self.court_data_provider.request_case_refresh(
+            cnr_number,
+            request_id=f"{request_id}-missing-refresh",
+            include_raw=True,
+        )
+        snapshot_model = refresh_result.get("snapshot")
+        snapshot = self.import_repository.create_snapshot(
+            business_id=business_id,
+            provider=LegalProviderSource.ecourts_india.value,
+            request_kind="case_refresh_request",
+            provider_request_id=self._snapshot_value(snapshot_model, "provider_request_id"),
+            request_hash=self._snapshot_value(snapshot_model, "request_hash"),
+            raw_payload=self._snapshot_value(snapshot_model, "raw_payload"),
+            normalized_payload={
+                "status": "refresh_requested",
+                "cnr_number": cnr_number.strip().upper(),
+                "retry_after_seconds": refresh_result.get("retry_after_seconds") or 10,
+            },
+            warnings=[self._dump_model(item) for item in refresh_result.get("warnings") or []],
+            status="refresh_requested",
+        )
+        updated_matter = self.matter_repository.mark_checked(
+            business_id,
+            matter_id,
+            sync_status="refresh_requested",
+            snapshot_id=snapshot["snapshot_id"],
+        )
+        return self._empty_response(
+            status="refresh_requested",
+            message="Court record is being refreshed. Try checking again in 10-30 seconds.",
+            matter=updated_matter or matter,
+            warning=LegalProviderWarning(
+                code=warning.code,
+                message=warning.message,
+                field="provider",
+                trust_state=LegalProviderTrustState.cannot_determine,
+            ),
         )
 
     def _empty_response(

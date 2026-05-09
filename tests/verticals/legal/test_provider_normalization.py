@@ -68,6 +68,35 @@ def test_ecourts_case_detail_uses_live_next_hearing_alias_without_false_warning(
     assert all(warning.field != "next_date" for warning in result["warnings"])
 
 
+def test_ecourts_empty_case_detail_maps_to_not_found():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+
+    with pytest.raises(LegalProviderError) as exc_info:
+        adapter._normalize_case_detail(
+            {"data": {"message": "No record found"}},
+            request_kind="case_by_cnr",
+            include_raw=False,
+        )
+
+    assert exc_info.value.code == "LEGAL_PROVIDER_NOT_FOUND"
+
+
+def test_ecourts_refresh_request_snapshot_preserves_ack_payload():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {"data": {"message": "refresh queued", "retryAfterSeconds": 12}, "meta": {"requestId": "req_refresh"}}
+
+    snapshot = adapter._snapshot(
+        raw=raw,
+        normalized={"status": "refresh_requested", "cnr_number": "APGU000054682016"},
+        request_kind="case_refresh_request",
+        include_raw=True,
+        warnings=[],
+    )
+
+    assert snapshot.provider_request_id == "req_refresh"
+    assert snapshot.raw_payload == raw
+
+
 def test_ecourts_json_accepts_array_payloads_for_court_structure():
     adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
     response = httpx.Response(200, json=[{"state": "Andhra Pradesh"}])

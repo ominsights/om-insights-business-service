@@ -101,6 +101,40 @@ class EcourtsIndiaCourtDataAdapter:
         )
         return self._normalize_case_detail(raw, request_kind="case_refresh", include_raw=include_raw)
 
+    async def request_case_refresh(
+        self,
+        cnr_number: str,
+        *,
+        request_id: str,
+        include_raw: bool = False,
+    ) -> dict[str, Any]:
+        raw = await self._request(
+            "POST",
+            f"/api/partner/case/{cnr_number.strip()}/refresh",
+            request_id=request_id,
+        )
+        data = self._response_data(raw)
+        retry_after_seconds = self._positive_int(
+            self._first_present(data, ["retryAfterSeconds", "retry_after_seconds", "retryAfter"])
+        ) or 10
+        normalized = {
+            "status": "refresh_requested",
+            "cnr_number": cnr_number.strip().upper(),
+            "retry_after_seconds": retry_after_seconds,
+        }
+        return {
+            **normalized,
+            "accepted": True,
+            "warnings": [],
+            "snapshot": self._snapshot(
+                raw=raw,
+                normalized=normalized,
+                request_kind="case_refresh_request",
+                include_raw=include_raw,
+                warnings=[],
+            ),
+        }
+
     async def fetch_orders(
         self,
         cnr_number: str,
@@ -339,6 +373,13 @@ class EcourtsIndiaCourtDataAdapter:
         include_raw: bool,
     ) -> dict[str, Any]:
         data = self._response_data(raw)
+        if self._looks_not_found(data):
+            raise LegalProviderError(
+                code="LEGAL_PROVIDER_NOT_FOUND",
+                message="The court record was not found",
+                provider=self.PROVIDER.value,
+                status_code=404,
+            )
         warnings = self._warnings_for_missing_aliases(
             data,
             [
@@ -528,7 +569,7 @@ class EcourtsIndiaCourtDataAdapter:
     def _snapshot(
         self,
         *,
-        raw: dict[str, Any],
+        raw: Any,
         normalized: dict[str, Any],
         request_kind: str,
         include_raw: bool,
@@ -558,6 +599,40 @@ class EcourtsIndiaCourtDataAdapter:
                     merged[key] = data[key]
             return merged
         return data if isinstance(data, dict) else {"items": data}
+
+    def _looks_not_found(self, data: dict[str, Any]) -> bool:
+        if not data:
+            return True
+        status_text = str(self._first_present(data, ["status", "caseStatus", "message", "error"]) or "").lower()
+        if any(marker in status_text for marker in ("not found", "no record", "no case", "not available")):
+            return True
+        meaningful = self._first_present(
+            data,
+            [
+                "cnr",
+                "cnrNumber",
+                "cino",
+                "caseNumber",
+                "caseNo",
+                "registrationNumber",
+                "filingNumber",
+                "caseType",
+                "courtName",
+                "petitioners",
+                "petitioner",
+                "respondents",
+                "respondent",
+                "hearingHistory",
+                "historyOfCaseHearings",
+                "judgmentOrders",
+                "orders",
+            ],
+        )
+        if meaningful in (None, "", []):
+            items = data.get("items")
+            results = data.get("results") or data.get("cases")
+            return items == [] or results == [] or not data.keys() - {"items", "results", "cases", "message", "error"}
+        return False
 
     def _provider_request_id(self, raw: Any) -> str | None:
         if not isinstance(raw, dict):
@@ -656,6 +731,15 @@ class EcourtsIndiaCourtDataAdapter:
             return None
         text = str(value).strip()
         return text or None
+
+    def _positive_int(self, value: Any) -> int | None:
+        if value is None:
+            return None
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError):
+            return None
+        return parsed if parsed > 0 else None
 
     def _excerpt(self, value: Any, limit: int = 1800) -> str | None:
         text = self._string(value)

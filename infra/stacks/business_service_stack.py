@@ -12,6 +12,8 @@ from aws_cdk import (
     aws_events_targets as targets,
     aws_iam as iam,
     aws_lambda as _lambda,
+    aws_lambda_event_sources as lambda_event_sources,
+    aws_sqs as sqs,
     aws_ssm as ssm,
 )
 from constructs import Construct
@@ -69,6 +71,52 @@ class BusinessServiceStack(Stack):
         )
         lambda_sg = ec2.SecurityGroup.from_security_group_id(self, "LambdaSecurityGroup", lambda_sg_id)
 
+        legal_order_pdf_dlq = sqs.Queue(
+            self,
+            "LegalOrderPdfDownloadDlq",
+            queue_name="ominsights-prod-legal-order-pdf-download-dlq.fifo",
+            fifo=True,
+            content_based_deduplication=True,
+            retention_period=Duration.days(14),
+        )
+        legal_order_pdf_queue = sqs.Queue(
+            self,
+            "LegalOrderPdfDownloadQueue",
+            queue_name="ominsights-prod-legal-order-pdf-download.fifo",
+            fifo=True,
+            content_based_deduplication=True,
+            retention_period=Duration.days(1),
+            visibility_timeout=Duration.seconds(360),
+            dead_letter_queue=sqs.DeadLetterQueue(
+                max_receive_count=2,
+                queue=legal_order_pdf_dlq,
+            ),
+        )
+
+        lambda_environment = {
+            "ENVIRONMENT": "prod",
+            "MONGODB_DATABASE": "business-service",
+            "MONGODB_SECRET_NAME": PROD_MONGODB_SECRET_NAME,
+            "JWT_SECRET_NAME": PROD_JWT_SECRET_NAME,
+            "CONTEXT_ENGINE_API_KEY_SECRET_NAME": PROD_CONTEXT_ENGINE_API_KEY_SECRET_NAME,
+            "INTERNAL_SERVICE_API_KEY_SECRET_NAME": PROD_INTERNAL_SERVICE_API_KEY_SECRET_NAME,
+            "LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME": PROD_LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME,
+            "LEGAL_ECOURTS_INDIA_AUTH_MODE": "bearer",
+            # The shared public API is HTTP API v2, whose Lambda integration
+            # cannot outwait 30s. Keep BS below that edge deadline so users
+            # get the sanitized CE_TIMEOUT path instead of an API Gateway 503.
+            "CONTEXT_ENGINE_QUERY_TIMEOUT_SECONDS": str(PROD_CONTEXT_ENGINE_QUERY_TIMEOUT_SECONDS),
+            "CUSTOM_TOOL_AUTHORING_ENABLED": "false",
+            "JWT_ISSUER": api_url,
+            "FRONTEND_URL": frontend_url,
+            "FILE_STORAGE_TYPE": "s3",
+            "S3_BUCKET_NAME": documents_bucket,
+            "DOCUMENT_PROCESSING_INPUT_QUEUE_URL": input_queue_url,
+            "LEGAL_ORDER_PDF_DOWNLOAD_QUEUE_URL": legal_order_pdf_queue.queue_url,
+            "CONTEXT_ENGINE_URL": f"http://{alb_dns}",
+            "MCP_SERVER_URL": f"http://{alb_dns}",
+        }
+
         self.bs_lambda = _lambda.Function(
             self,
             "BusinessServiceFunction",
@@ -81,56 +129,60 @@ class BusinessServiceStack(Stack):
             vpc=vpc,
             vpc_subnets=ec2.SubnetSelection(subnets=vpc.private_subnets),
             security_groups=[lambda_sg],
-            environment={
-                "ENVIRONMENT": "prod",
-                "MONGODB_DATABASE": "business-service",
-                "MONGODB_SECRET_NAME": PROD_MONGODB_SECRET_NAME,
-                "JWT_SECRET_NAME": PROD_JWT_SECRET_NAME,
-                "CONTEXT_ENGINE_API_KEY_SECRET_NAME": PROD_CONTEXT_ENGINE_API_KEY_SECRET_NAME,
-                "INTERNAL_SERVICE_API_KEY_SECRET_NAME": PROD_INTERNAL_SERVICE_API_KEY_SECRET_NAME,
-                "LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME": PROD_LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME,
-                "LEGAL_ECOURTS_INDIA_AUTH_MODE": "bearer",
-                # The shared public API is HTTP API v2, whose Lambda integration
-                # cannot outwait 30s. Keep BS below that edge deadline so users
-                # get the sanitized CE_TIMEOUT path instead of an API Gateway 503.
-                "CONTEXT_ENGINE_QUERY_TIMEOUT_SECONDS": str(PROD_CONTEXT_ENGINE_QUERY_TIMEOUT_SECONDS),
-                "CUSTOM_TOOL_AUTHORING_ENABLED": "false",
-                "JWT_ISSUER": api_url,
-                "FRONTEND_URL": frontend_url,
-                "FILE_STORAGE_TYPE": "s3",
-                "S3_BUCKET_NAME": documents_bucket,
-                "DOCUMENT_PROCESSING_INPUT_QUEUE_URL": input_queue_url,
-                "CONTEXT_ENGINE_URL": f"http://{alb_dns}",
-                "MCP_SERVER_URL": f"http://{alb_dns}",
-            },
+            environment=lambda_environment,
         )
 
-        self.bs_lambda.add_to_role_policy(
-            iam.PolicyStatement(
-                actions=["secretsmanager:GetSecretValue"],
-                resources=[
-                    self.format_arn(
-                        service="secretsmanager",
-                        resource="secret",
-                        arn_format=ArnFormat.COLON_RESOURCE_NAME,
-                        resource_name=f"{secret_name}-*",
-                    )
-                    for secret_name in PROD_SECRET_NAMES
-                ],
+        self.legal_order_pdf_worker_lambda = _lambda.Function(
+            self,
+            "LegalOrderPdfDownloadWorkerFunction",
+            runtime=_lambda.Runtime.PYTHON_3_11,
+            architecture=_lambda.Architecture.ARM_64,
+            handler="handler.handler",
+            code=_lambda.Code.from_asset(str(artifact_path)),
+            memory_size=512,
+            timeout=Duration.seconds(300),
+            vpc=vpc,
+            vpc_subnets=ec2.SubnetSelection(subnets=vpc.private_subnets),
+            security_groups=[lambda_sg],
+            environment=lambda_environment,
+        )
+        self.legal_order_pdf_worker_lambda.add_event_source(
+            lambda_event_sources.SqsEventSource(
+                legal_order_pdf_queue,
+                batch_size=1,
+                report_batch_item_failures=True,
             )
         )
-        self.bs_lambda.add_to_role_policy(
-            iam.PolicyStatement(
-                actions=["sqs:SendMessage"],
-                resources=["*"],
+
+        for function in [self.bs_lambda, self.legal_order_pdf_worker_lambda]:
+            function.add_to_role_policy(
+                iam.PolicyStatement(
+                    actions=["secretsmanager:GetSecretValue"],
+                    resources=[
+                        self.format_arn(
+                            service="secretsmanager",
+                            resource="secret",
+                            arn_format=ArnFormat.COLON_RESOURCE_NAME,
+                            resource_name=f"{secret_name}-*",
+                        )
+                        for secret_name in PROD_SECRET_NAMES
+                    ],
+                )
             )
-        )
-        self.bs_lambda.add_to_role_policy(
-            iam.PolicyStatement(
-                actions=["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
-                resources=["*"],
+            function.add_to_role_policy(
+                iam.PolicyStatement(
+                    actions=["sqs:SendMessage"],
+                    resources=["*"],
+                )
             )
-        )
+            function.add_to_role_policy(
+                iam.PolicyStatement(
+                    actions=["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+                    resources=["*"],
+                )
+            )
+        legal_order_pdf_queue.grant_send_messages(self.bs_lambda)
+        legal_order_pdf_queue.grant_consume_messages(self.legal_order_pdf_worker_lambda)
 
         lambda_integration_uri = (
             f"arn:aws:apigateway:{self.region}:lambda:path/2015-03-31/functions/"

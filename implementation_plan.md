@@ -1750,7 +1750,7 @@ Core backbone (done):
 
 Layer 1 hardening (done):
 - [x] One Matter = One Project auto-creation on import confirm
-- [x] Async PDF download pipeline (daemon threads local, SQS contract for prod)
+- [x] Async PDF download pipeline (daemon threads local, FIFO SQS + dedicated worker Lambda in prod)
 - [x] Order PDF lifecycle tracking (pending/downloading/downloaded/unavailable/failed)
 - [x] Timeline row ↔ document linking (auto for downloads, manual endpoint for lawyer)
 - [x] Refresh detects newly available PDFs and dispatches download

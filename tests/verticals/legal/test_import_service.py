@@ -1872,6 +1872,61 @@ def test_order_pdf_production_gap_keeps_order_retryable_without_attempt_timestam
     assert "source_order_download_attempted_at" not in action_repository.rows[0]
 
 
+def test_order_pdf_production_dispatch_queues_sqs_message(monkeypatch):
+    action_repository = FakeWorkflowRepository("action_id")
+    action_repository.create_many(
+        business_id="business-1",
+        matter_id="matter-1",
+        snapshot_id="snapshot-1",
+        actions=[{
+            "action_type": "imported_order_review",
+            "description": "Review order",
+            "source_order_id": "order-1.pdf",
+            "source_order_pdf_status": "unavailable",
+            "review_status": "unreviewed",
+            "trust_state": "cannot_determine",
+        }],
+    )
+    sent_messages = []
+
+    class FakeSqsClient:
+        def send_message(self, **kwargs):
+            sent_messages.append(kwargs)
+            return {"MessageId": "msg-1"}
+
+    monkeypatch.setattr("api.verticals.legal.order_pdf_service._get_sqs_client", lambda _region: FakeSqsClient())
+    service = LegalOrderPdfDownloadService(
+        settings=Settings(
+            environment="prod",
+            legal_order_pdf_download_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-order-pdf.fifo",
+        ),
+        document_service=object(),
+        matter_repository=FakeMatterRepository(),
+        timeline_repository=FakeWorkflowRepository("event_id"),
+        action_repository=action_repository,
+    )
+
+    service.dispatch_order_pdf_downloads(
+        business_id="business-1",
+        matter_id="matter-1",
+        project_id="proj-1",
+        orders=[{
+            "order_id": "order-1.pdf",
+            "order_date": "2026-04-01",
+            "order_url": "https://provider.example/order-1.pdf",
+        }],
+        user_id="user-1",
+    )
+
+    assert len(sent_messages) == 1
+    assert sent_messages[0]["QueueUrl"].endswith("legal-order-pdf.fifo")
+    assert sent_messages[0]["MessageGroupId"] == "legal-order-pdf:business-1:matter-1"
+    assert sent_messages[0]["MessageDeduplicationId"] == "legal-order-pdf:business-1:proj-1:order-1.pdf"
+    assert '"action": "download_legal_order_pdf"' in sent_messages[0]["MessageBody"]
+    assert action_repository.rows[0]["source_order_pdf_status"] == "downloading"
+    assert action_repository.rows[0]["source_order_download_attempted_at"]
+
+
 def test_order_pdf_download_rejects_non_pdf_provider_content(monkeypatch):
     service = LegalOrderPdfDownloadService(
         settings=Settings(environment="dev", legal_ecourts_india_base_url="https://provider.example"),

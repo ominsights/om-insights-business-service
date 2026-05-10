@@ -82,6 +82,7 @@ class Settings(BaseSettings):
     # AWS Configuration (for Lambda)
     aws_region: str = "ap-south-1"
     document_processing_input_queue_url: Optional[str] = None
+    legal_order_pdf_download_queue_url: Optional[str] = None
 
     # OpenAI Configuration (for AI enrichment)
     openai_api_key: Optional[str] = None

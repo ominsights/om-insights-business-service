@@ -850,6 +850,33 @@ class FakeOrderPdfService:
         self.dispatches.append(kwargs)
 
 
+class FakeOrderDocumentService:
+    def __init__(self, documents=None):
+        self.documents = list(documents or [])
+        self.uploads = []
+
+    def list_project_documents(self, *, business_id: str, project_id: str):
+        return [
+            document
+            for document in self.documents
+            if document.get("business_id") == business_id and document.get("project_id") == project_id
+        ]
+
+    def upload_document(self, **kwargs):
+        self.uploads.append(kwargs)
+        document_id = f"doc-order-{len(self.documents) + 1}"
+        document = {
+            "document_id": document_id,
+            "business_id": kwargs["business_id"],
+            "project_id": kwargs.get("project_id"),
+            "filename": kwargs["filename"],
+            "mime_type": kwargs["mime_type"],
+            "metadata": kwargs.get("metadata") or {},
+        }
+        self.documents.append(document)
+        return {"document_id": document_id}
+
+
 class FakeExtractionRunRepository:
     def __init__(self):
         self.runs = []
@@ -1712,6 +1739,113 @@ def test_order_pdf_download_uses_order_markdown_endpoint_for_provider_filename(m
     )
     assert calls[0]["headers"]["Authorization"] == "Bearer token"
     assert calls[0]["timeout"] == service.settings.enrichment_timeout_seconds
+
+
+def test_order_pdf_dispatch_reuses_existing_project_document_after_archive_reimport(monkeypatch):
+    action_repository = FakeWorkflowRepository("action_id")
+    action_repository.create_many(
+        business_id="business-1",
+        matter_id="matter-new",
+        snapshot_id="snapshot-new",
+        actions=[{
+            "action_type": "imported_order_review",
+            "description": "Review order",
+            "source_order_id": "order-1",
+            "source_order_pdf_status": "pending",
+            "review_status": "unreviewed",
+            "trust_state": "cannot_determine",
+        }],
+    )
+    matter_repository = FakeMatterRepository()
+    matter_repository.matters["matter-new"] = {
+        "matter_id": "matter-new",
+        "business_id": "business-1",
+        "title": "Alpha vs Beta",
+        "cnr_number": "APGU000054682016",
+        "linked_document_links": [],
+        "linked_document_ids": [],
+        "is_active": True,
+    }
+    document_service = FakeOrderDocumentService([
+        {
+            "document_id": "doc-existing",
+            "business_id": "business-1",
+            "project_id": "proj-1",
+            "filename": "2023-05-04_order-1.pdf",
+            "mime_type": "application/pdf",
+        }
+    ])
+    service = LegalOrderPdfDownloadService(
+        settings=Settings(environment="dev", legal_ecourts_india_base_url="https://webapi.ecourtsindia.com"),
+        document_service=document_service,
+        matter_repository=matter_repository,
+        timeline_repository=FakeWorkflowRepository("event_id"),
+        action_repository=action_repository,
+    )
+
+    def fail_if_download_starts(*args, **kwargs):
+        raise AssertionError("existing project order document should be linked, not downloaded again")
+
+    monkeypatch.setattr("api.verticals.legal.order_pdf_service.threading.Thread", fail_if_download_starts)
+
+    service.dispatch_order_pdf_downloads(
+        business_id="business-1",
+        matter_id="matter-new",
+        project_id="proj-1",
+        orders=[{
+            "order_id": "order-1",
+            "filename": "order-1.pdf",
+            "order_date": "2023-05-04",
+        }],
+    )
+
+    assert document_service.uploads == []
+    assert matter_repository.matters["matter-new"]["linked_document_ids"] == ["doc-existing"]
+    assert action_repository.rows[0]["source_order_pdf_status"] == "downloaded"
+    assert action_repository.rows[0]["source_order_document_id"] == "doc-existing"
+
+
+def test_order_pdf_download_stores_source_metadata_for_future_project_dedup(monkeypatch):
+    action_repository = FakeWorkflowRepository("action_id")
+    matter_repository = FakeMatterRepository()
+    matter_repository.matters["matter-1"] = {
+        "matter_id": "matter-1",
+        "business_id": "business-1",
+        "title": "Alpha vs Beta",
+        "cnr_number": "APGU000054682016",
+        "case_number": "AS 335/2016",
+        "court_name": "District Court",
+        "linked_document_links": [],
+        "linked_document_ids": [],
+        "is_active": True,
+    }
+    document_service = FakeOrderDocumentService()
+    service = LegalOrderPdfDownloadService(
+        settings=Settings(environment="dev", legal_ecourts_india_base_url="https://webapi.ecourtsindia.com"),
+        document_service=document_service,
+        matter_repository=matter_repository,
+        timeline_repository=FakeWorkflowRepository("event_id"),
+        action_repository=action_repository,
+    )
+    monkeypatch.setattr(service, "_download_order_pdf", lambda order, matter: b"%PDF-1.4\norder")
+    monkeypatch.setattr("api.verticals.legal.order_pdf_service.trigger_document_processing", lambda _payload: None)
+
+    service._download_and_store_order_pdf(
+        business_id="business-1",
+        matter_id="matter-1",
+        project_id="proj-1",
+        order={"order_id": "order-1", "filename": "order-1.pdf", "order_date": "2023-05-04"},
+        order_id="order-1",
+        user_id="user-1",
+        attempted_at=datetime.now(timezone.utc),
+    )
+
+    metadata = document_service.uploads[0]["metadata"]
+    assert metadata["source_provider"] == "ecourts_india"
+    assert metadata["source_cnr_number"] == "APGU000054682016"
+    assert metadata["source_order_id"] == "order-1"
+    assert metadata["source_order_filename"] == "order-1.pdf"
+    assert metadata["source_order_key"] == "ecourts_india:APGU000054682016:order-1.pdf"
 
 
 @pytest.mark.asyncio

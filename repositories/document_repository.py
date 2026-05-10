@@ -157,7 +157,15 @@ class DocumentRepository:
         """Return project documents before project-level cascade cleanup."""
         cursor = self._mongodb.db[self._collection].find(
             {"project_id": project_id, "business_id": business_id},
-            {"document_id": 1, "_id": 1},
+            {
+                "document_id": 1,
+                "_id": 1,
+                "filename": 1,
+                "metadata": 1,
+                "mime_type": 1,
+                "status": 1,
+                "project_id": 1,
+            },
         )
         return list(cursor)
 

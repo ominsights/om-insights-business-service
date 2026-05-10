@@ -47,7 +47,7 @@ ORDER_PDF_SQS_TODO_MESSAGE_SHAPE: dict[str, Any] = {
         "project_id": "<project_id>",
         "source": "provider_auto_download",
     },
-    "idempotency_key": "legal-order-pdf:<business_id>:<matter_id>:<order_id>",
+    "idempotency_key": "legal-order-pdf:<business_id>:<project_id>:<order_id>",
 }
 
 
@@ -98,6 +98,7 @@ class LegalOrderPdfDownloadService:
             business_id=business_id,
             project_id=project_id,
         )
+        matter = self.matter_repository.find_by_id(business_id, matter_id) or {}
 
         for order in orders:
             order_id = self._order_identity(order)
@@ -119,8 +120,12 @@ class LegalOrderPdfDownloadService:
                 continue
 
             # Check if project already has this order's document (from a prior archived matter)
-            generated_filename = self._order_filename(order, order_id).lower()
-            existing_doc_id = existing_project_docs.get(generated_filename)
+            existing_doc_id = self._find_existing_order_document_id(
+                existing_project_docs,
+                order=order,
+                order_id=order_id,
+                matter=matter,
+            )
             if existing_doc_id:
                 # Document already exists in project — just link it to this matter without re-downloading
                 self._link_existing_order_document(
@@ -132,7 +137,6 @@ class LegalOrderPdfDownloadService:
                 )
                 continue
 
-            matter = self.matter_repository.find_by_id(business_id, matter_id) or {}
             if not self._has_download_source(order, matter=matter):
                 self.action_repository.set_order_pdf_status(
                     business_id=business_id,
@@ -190,6 +194,21 @@ class LegalOrderPdfDownloadService:
     ) -> None:
         try:
             matter = self.matter_repository.find_by_id(business_id, matter_id) or {}
+            existing_doc_id = self._find_existing_order_document_id(
+                self._existing_project_order_docs(business_id=business_id, project_id=project_id),
+                order=order,
+                order_id=order_id,
+                matter=matter,
+            )
+            if existing_doc_id:
+                self._link_existing_order_document(
+                    business_id=business_id,
+                    matter_id=matter_id,
+                    order_id=order_id,
+                    order=order,
+                    document_id=existing_doc_id,
+                )
+                return
             content = self._download_order_pdf(order, matter=matter)
             filename = self._order_filename(order, order_id)
             result = self.document_service.upload_document(
@@ -198,6 +217,13 @@ class LegalOrderPdfDownloadService:
                 content=content,
                 mime_type="application/pdf",
                 project_id=project_id,
+                metadata=self._order_document_metadata(
+                    matter=matter,
+                    matter_id=matter_id,
+                    project_id=project_id,
+                    order=order,
+                    order_id=order_id,
+                ),
             )
             document_id = result["document_id"]
             self.matter_repository.append_document_link(
@@ -470,20 +496,13 @@ class LegalOrderPdfDownloadService:
                 "storage_key": f"documents/{business_id}/{document_id}.{file_ext}",
                 "file_size": file_size,
                 "vertical": "legal",
-                "metadata": {
-                    "document_type": "court_order",
-                    "matter_id": matter_id,
-                    "matter_title": matter.get("title"),
-                    "matter_cnr_number": matter.get("cnr_number"),
-                    "matter_case_number": matter.get("case_number"),
-                    "matter_court_name": matter.get("court_name"),
-                    "project_id": project_id,
-                    "source": "provider_auto_download",
-                    "source_order_id": order_id,
-                    "order_date": order.get("order_date"),
-                    "order_number": order.get("order_number"),
-                    "source_ref": order.get("source_ref"),
-                },
+                "metadata": self._order_document_metadata(
+                    matter=matter,
+                    matter_id=matter_id,
+                    project_id=project_id,
+                    order=order,
+                    order_id=order_id,
+                ),
             }
         )
 
@@ -514,7 +533,7 @@ class LegalOrderPdfDownloadService:
             "filename": self._order_filename(order, order_id),
             "order_url": "<redacted-provider-presigned-url-or-null>",
             "order_md_endpoint": "/api/partner/case/<cnr>/order-md/<filename>",
-            "idempotency_key": f"legal-order-pdf:{business_id}:{matter_id}:{order_id}",
+            "idempotency_key": f"legal-order-pdf:{business_id}:{project_id}:{order_id}",
         }
         logger.warning(
             "Production legal order PDF download worker is not wired yet",
@@ -556,28 +575,129 @@ class LegalOrderPdfDownloadService:
     ) -> dict[str, str]:
         """Check if the project already has order documents (from a prior archived matter).
 
-        Returns a dict of provider_filename -> document_id for PDF documents
-        in this project whose filename matches a provider order pattern.
-        We match by the provider filename portion (e.g. "order-1.pdf") since
-        that's the stable identifier across archive/re-import cycles.
+        Returns a dict of stable order-document dedup keys -> document_id.
+        Metadata keys are preferred for new documents; filename keys preserve
+        compatibility with older provider order PDFs already in the project.
         """
-        if not hasattr(self.document_service, "_repo"):
-            return {}
         try:
-            repo = self.document_service._repo
-            docs = repo.find_by_project(project_id, business_id) if hasattr(repo, "find_by_project") else []
+            if hasattr(self.document_service, "list_project_documents"):
+                docs = self.document_service.list_project_documents(business_id=business_id, project_id=project_id)
+            else:
+                return {}
             result: dict[str, str] = {}
             for doc in docs:
-                filename = str(doc.get("filename") or "").strip().lower()
                 doc_id = doc.get("document_id") or doc.get("_id")
-                if not filename or not doc_id or not filename.endswith(".pdf"):
+                if not doc_id:
                     continue
-                # Store by the bare filename (the provider filename portion)
-                # e.g. "2023-05-04_order-1.pdf" → key is the full filename for exact match
-                result[filename] = str(doc_id)
+                for key in self._document_dedup_keys(doc):
+                    result[key] = str(doc_id)
             return result
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - dedup is best-effort; download path still validates.
+            logger.warning(
+                "Could not inspect existing project order documents for dedup",
+                component="LegalOrderPdfDownloadService",
+                operation="existing_project_order_docs",
+                business_id=business_id,
+                project_id=project_id,
+                error=str(exc),
+            )
             return {}
+
+    def _find_existing_order_document_id(
+        self,
+        existing_docs: dict[str, str],
+        *,
+        order: dict[str, Any],
+        order_id: str,
+        matter: dict[str, Any],
+    ) -> str | None:
+        for key in self._order_dedup_keys(order=order, order_id=order_id, matter=matter):
+            document_id = existing_docs.get(key)
+            if document_id:
+                return document_id
+        return None
+
+    def _order_document_metadata(
+        self,
+        *,
+        matter: dict[str, Any],
+        matter_id: str,
+        project_id: str,
+        order: dict[str, Any],
+        order_id: str,
+    ) -> dict[str, Any]:
+        provider_filename = self._provider_order_filename(order)
+        return {
+            "document_type": "court_order",
+            "matter_id": matter_id,
+            "matter_title": matter.get("title"),
+            "matter_cnr_number": matter.get("cnr_number"),
+            "matter_case_number": matter.get("case_number"),
+            "matter_court_name": matter.get("court_name"),
+            "project_id": project_id,
+            "source": "provider_auto_download",
+            "source_provider": "ecourts_india",
+            "source_cnr_number": matter.get("cnr_number"),
+            "source_order_id": order_id,
+            "source_order_filename": provider_filename,
+            "source_order_key": self._source_order_key(matter=matter, provider_filename=provider_filename),
+            "order_date": order.get("order_date"),
+            "order_number": order.get("order_number"),
+            "source_ref": order.get("source_ref"),
+        }
+
+    def _order_dedup_keys(
+        self,
+        *,
+        order: dict[str, Any],
+        order_id: str,
+        matter: dict[str, Any],
+    ) -> set[str]:
+        keys: set[str] = set()
+        provider_filename = self._provider_order_filename(order)
+        source_key = self._source_order_key(matter=matter, provider_filename=provider_filename)
+        if source_key:
+            keys.add(f"source_order_key:{source_key}")
+        if order_id:
+            keys.add(f"source_order_id:{order_id.strip().lower()}")
+        if provider_filename:
+            keys.add(f"source_order_filename:{provider_filename.lower()}")
+            keys.add(f"filename:{provider_filename.lower()}")
+        keys.update(self._filename_dedup_keys(self._order_filename(order, order_id)))
+        return keys
+
+    def _document_dedup_keys(self, doc: dict[str, Any]) -> set[str]:
+        keys: set[str] = set()
+        metadata = doc.get("metadata") if isinstance(doc.get("metadata"), dict) else {}
+        for metadata_key, prefix in [
+            ("source_order_key", "source_order_key"),
+            ("source_order_id", "source_order_id"),
+            ("source_order_filename", "source_order_filename"),
+        ]:
+            value = str(metadata.get(metadata_key) or "").strip().lower()
+            if value:
+                keys.add(f"{prefix}:{value}")
+        keys.update(self._filename_dedup_keys(str(doc.get("filename") or "")))
+        return keys
+
+    def _filename_dedup_keys(self, filename: str) -> set[str]:
+        normalized = str(filename or "").strip().lower()
+        if not normalized or not normalized.endswith(".pdf"):
+            return set()
+        keys = {f"filename:{normalized}"}
+        if "_" in normalized:
+            suffix = normalized.rsplit("_", 1)[-1]
+            if suffix.endswith(".pdf"):
+                keys.add(f"filename:{suffix}")
+                keys.add(f"source_order_filename:{suffix}")
+        return keys
+
+    def _source_order_key(self, *, matter: dict[str, Any], provider_filename: str | None) -> str | None:
+        cnr_number = str(matter.get("cnr_number") or "").strip().upper()
+        filename = str(provider_filename or "").strip().lower()
+        if not cnr_number or not filename:
+            return None
+        return f"ecourts_india:{cnr_number}:{filename}"
 
     def _link_existing_order_document(
         self,
@@ -641,8 +761,8 @@ class LegalOrderPdfDownloadService:
     def _provider_order_filename(self, order: dict[str, Any]) -> str | None:
         """Extract the bare PDF filename for the order-md endpoint.
 
-        The order-md endpoint expects the bare filename (e.g. 'order-1.pdf'),
-        NOT the CNR-prefixed version (e.g. 'APGU000054682016-order-1.pdf').
+        The order-md endpoint expects the bare filename (e.g. 'order-1.pdf').
+        The adapter stores the bare filename on the order record.
         """
         for value in [
             order.get("filename"),
@@ -655,10 +775,7 @@ class LegalOrderPdfDownloadService:
             path = urlparse(raw_value).path if urlparse(raw_value).scheme else raw_value.split("?", 1)[0]
             filename = path.rsplit("/", 1)[-1].strip()
             if filename.lower().endswith(".pdf"):
-                # Strip CNR prefix if present (16 alphanumeric chars + dash)
-                # e.g. "APGU000054682016-order-1.pdf" → "order-1.pdf"
-                bare = re.sub(r"^[A-Z0-9]{16}-", "", filename)
-                return bare if bare else filename
+                return filename
         return None
 
     def _validate_provider_filename(self, filename: str) -> str:

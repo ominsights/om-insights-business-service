@@ -1,8 +1,8 @@
 # India Legal Vertical Matter Readiness Implementation Plan
 
-Version: 2.4
-Last updated: 2026-05-06
-Status: Pre-CE-Phase-2 / pre-Phase-3 execution plan. Phase 0, Phase 1, and Pre-Phase-3 readiness inputs are built; Phase 2.5 Business Mode and the local/test-mode Payment Architecture Gate foundation are implemented; browser gates for Legal Matter workflows have passed. Live eCourts credential certification, real Razorpay test-mode E2E, CE/MCP augmentation, copy/export, full team RBAC, target Atlas index/grant seeding, and beta operations remain before paid beta.
+Version: 2.5
+Last updated: 2026-05-10
+Status: Pre-CE-Phase-2 / pre-Phase-3 execution plan. Phase 0, Phase 1, Layer 1 Court Truth hardening, and Pre-Phase-3 readiness inputs are built; Layer 2 product contracts are locked for CE obligation extraction; Phase 2.5 Business Mode and the local/test-mode Payment Architecture Gate foundation are implemented; browser gates for Legal Matter workflows have passed. Live eCourts credential certification, real Razorpay test-mode E2E, CE/MCP augmentation, copy/export, full team RBAC, target Atlas index/grant seeding, and beta operations remain before paid beta.
 Audience: OmInsights product, engineering, and beta execution
 Primary repo anchor: `om-insights-business-service`
 Cross-service scope: UI, Business Service, Context Engine, MCP Server, File Processing
@@ -85,7 +85,7 @@ Not yet live-certified:
 
 Internal sources already reviewed:
 
-- `ominsights-docs/LEGAL_VERTICAL_MATTER_READINESS_STRATEGY.md`
+- `ominsights-docs/verticals/legal/LEGAL_VERTICAL_MATTER_READINESS_STRATEGY.md`
 - `ominsights-docs/platform/features/BUSINESS_MODE_READINESS_PLAN.md`
 - `ominsights-docs/platform/features/PAYMENT_ARCHITECTURE_GATE_REQUIREMENTS.md`
 - `ominsights-docs/platform/features/PAYMENT_ARCHITECTURE_GATE_DESIGN.md`
@@ -1553,6 +1553,85 @@ One incident like this destroys trust permanently. In the legal community, word 
 - BS must persist and surface extraction coverage metadata per linked document per matter.
 - UI must show "X of Y pages analyzed with high confidence" on document cards within the matter.
 
+### 18.2 Locked Layer 2 Product Contracts
+
+These contracts govern the first CE obligation-extraction slice. Future agents must not expand Layer 2 into a broad workflow engine before these contracts are implemented and beta-tested.
+
+Source coverage:
+
+- Timeline source states are internal flags, not one mutually exclusive status: `has_order`, `has_note`, and `has_linked_docs` may all be true for the same hearing.
+- The UI should show one primary compact indicator per timeline row, favoring order first, note second, and neutral/blank for metadata-only rows. Detailed provenance belongs in the drawer/detail view.
+- Readiness packets must include one concise coverage line: `Based on {orders_analyzed} orders analyzed out of {hearing_count} hearings. {missing_order_count} orders have no PDF.`
+- Provider purpose strings such as `Filing Reply` are display hints only. They must not create obligation candidates. If no order PDF exists, show a warning/prompt to add a hearing note.
+- Lawyer hearing notes are `source_type=user_manual` and `trust_state=user_verified` as the lawyer's record, not as official court truth. UI copy should say `Your note says...` when it conflicts with provider data.
+- When provider data conflicts with a lawyer note, show both and prefer the lawyer note for readiness until provider data catches up or the lawyer edits the note.
+
+Human workflow:
+
+- For beta, any authenticated business member may verify/edit/dismiss obligations. Do not add senior/junior gates until team seats and role workflows ship.
+- The junior/senior distinction is UX framing in beta: obligation lists are task lists, readiness packets are senior-facing summaries.
+- Hearing note capture must remain mobile-first and fast: date prefilled, outcome free text required, next date optional. Do not require categories or structured dropdowns in beta.
+- Do not measure success by notes after every hearing. Measure notes on material hearings, stale-provider hearings, and hearings without orders.
+
+Extraction trust:
+
+- Layer 2 V1 extracts from linked order PDFs only. Hearing notes are context, not extraction targets, until Phase 2.5/post-beta.
+- CE candidate confidence is config-driven and mapped to labels, not shown as raw numbers:
+  - `>=0.75`: show as candidate;
+  - `0.60-0.75`: show as `needs careful review`;
+  - `<0.60`: return/persist as `cannot_determine` instead of a normal candidate.
+- Candidate output must preserve source refs, confidence label, coverage, extraction run ID, model name, prompt/tool version, and token/cost metadata where safe.
+- Editing an AI candidate makes the edited obligation canonical while preserving the original AI text in review metadata.
+- `cannot_determine` exists at both levels:
+  - source-level when OCR/language/page coverage is weak;
+  - candidate-level when legal language is ambiguous.
+- Dismissed candidates are hidden from active lists but retained and restorable through a tucked-away dismissed-items view/audit history.
+
+Obligation state model:
+
+Keep these dimensions orthogonal. Do not collapse them into one status field.
+
+```text
+review_status:    unreviewed | verified | edited | dismissed | cannot_determine
+lifecycle_status: open | in_progress | completed | superseded
+proof_status:     no_proof | proof_linked | proof_linked_unprocessed
+relevance:        our_side | opponent_side | both | unknown
+```
+
+Responsibility and relevance:
+
+- Import confirm / matter setup must capture who the lawyer represents: petitioner, respondent, appellant, accused, complainant, or other.
+- CE extracts `responsible_party` as text. BS maps it against matter `client_role` into `relevance`.
+- UI groups extracted obligations as `Your side`, `Opposite side`, and `Both/unclear`. Opponent obligations should not pollute the main task list.
+
+Proof linking:
+
+- Proof is any document the lawyer links as evidence of action: filed pleading, e-filing receipt, affidavit of service, payment receipt, court acknowledgment, screenshot, or similar.
+- The product must say `proof linked`, not `complied`, unless the lawyer explicitly sets lifecycle status to completed.
+- One proof document can satisfy multiple obligations and one obligation can have multiple proof documents.
+- Proof linking does not require File Processing completion. Document metadata is enough for the link; processing only affects later CE searchability.
+
+Legal edge-case handling:
+
+- Oral directions without an order are captured through hearing notes. They are not Layer 2 V1 extraction targets.
+- `Last opportunity`, extension, and superseding orders create new candidates. The lawyer manually marks prior obligations as `superseded`; no dependency graph in beta.
+- Conditional directions stay as one obligation description, including the condition. Do not split `stay granted subject to deposit` into separate tasks.
+- CE must ignore directions to court registry/staff unless they also create a party/counsel obligation.
+- Each CNR remains a separate matter in beta. Connected matters, transfers, appeals, revisions, and IAs are manual notes/post-beta linking.
+- If an order covers multiple matters, extract in the current matter scope and let the lawyer dismiss directions that do not apply.
+- CE extraction should focus on the operative portion (final paragraphs) of orders where directions typically appear, not on the recital of facts/arguments.
+- Direction language markers: "It is directed that", "Ordered that", "shall file/produce/deposit", "is directed to", "subject to". Non-direction markers to ignore: "Liberty to apply", "List on [date]", "Heard counsel", "Registry to list/number".
+- "Peremptory", "last opportunity", "positively" signal urgency and should be reflected in candidate priority.
+- Relative dates ("within 2 weeks", "on the next date") must be resolved against the order date to produce absolute due dates where possible, or `null` with a note when ambiguous.
+
+Packet language:
+
+- Before CE extraction, use `order review items`, not `directions found`.
+- After CE extraction, use `No directions found in this order` for zero candidates from analyzed sources.
+- A packet cannot show green/ready if the latest material hearing has no order and no lawyer note.
+- If File Processing is pending, packet copy is `Proof linked. Document not yet analyzed.`
+- Every packet should include a lightweight `Did we miss anything important?` feedback prompt during beta.
+
 ## 19. Validation Metrics
 
 Track these as first-order product signals:
@@ -1633,7 +1712,7 @@ Run only the commands relevant to the service changed, except the UI production 
 
 ## 21. Implementation Status Tracker
 
-Last updated: 2026-05-06
+Last updated: 2026-05-10
 
 ### Phase 0: Provider Proof — COMPLETE
 
@@ -1758,8 +1837,20 @@ Deferred intentionally:
 - [ ] CE structured obligation extraction workflow (legal_order_obligation_extraction)
 - [ ] MCP read-only matter/document tools
 - [ ] Obligation extraction from linked uploaded order PDFs via CE/MCP document retrieval
+- [ ] Matter client_role required before extraction relevance mapping (petitioner/respondent/appellant/accused/complainant/other)
+- [ ] Timeline source coverage flags: has_order, has_note, has_linked_docs
+- [ ] Provider purpose strings shown as hints only; no obligation candidates from purpose strings
+- [ ] Hearing notes included as context only; no hearing-note extraction in Layer 2 V1
 - [ ] Obligation edit with audit trail (original preserved)
-- [ ] Acceptance rate tracking per lawyer/source
+- [ ] Orthogonal obligation dimensions: review_status, lifecycle_status, proof_status, relevance
+- [ ] Relevance grouping: Your side / Opposite side / Both or unclear
+- [ ] Config-driven confidence bands: candidate, needs careful review, cannot_determine
+- [ ] Candidate-level and source-level cannot_determine support
+- [ ] Dismissed candidates hidden from main view but restorable through dismissed-items/audit view
+- [ ] Proof linking supports many-to-many document references without requiring FP completion
+- [ ] Packet/candidate copy says proof linked, not complied, unless lawyer marks completed
+- [ ] Acceptance/edit/dismiss/cannot_determine tracking per lawyer/source/run
+- [ ] Beta false-negative feedback prompt: Did we miss anything important?
 - [ ] cannot_determine review state in UI
 - [ ] Coverage confidence per document: page-level extraction confidence from FP (Section 18.1 Risk C)
 - [ ] CE extraction output includes `coverage_estimate` field for source material analyzability
@@ -1777,8 +1868,11 @@ Deferred intentionally:
 - [ ] Source map per packet section
 - [ ] Copy/export readiness packet
 - [ ] Generation time budget enforcement (<15s target)
+- [ ] Top packet coverage line: "Based on X orders analyzed out of Y hearings. Z orders have no PDF."
+- [ ] Latest material hearing without order/note warning prevents green/ready state
 - [ ] "Unanalyzed sources" warning section when document coverage is incomplete (Section 18.1 Risk C)
 - [ ] Packet never says "all obligations extracted"; always shows "N found, coverage X%, review original for completeness"
+- [ ] FP-pending proof copy: "Proof linked. Document not yet analyzed."
 - [ ] Senior-facing packet summary vs junior-facing task/action list distinction (Section 18.1 Risk B)
 
 ### Phase 4: Matter-Scoped Ask AI — NOT STARTED

@@ -58,7 +58,7 @@ class DocumentService:
 			os.makedirs(settings.local_upload_dir, exist_ok=True)
 	
 	def upload_document(self, business_id: str, filename: str, content: bytes, mime_type: str,
-						project_id: Optional[str] = None) -> Dict[str, Any]:
+						project_id: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
 		"""
 		Upload a document.
 		
@@ -85,6 +85,8 @@ class DocumentService:
 		document={"_id": document_id, "document_id": document_id, "business_id": business_id, "filename": filename,
 				  "storage_key": storage_key, "mime_type": mime_type, "size_bytes": len(content), "url": url,
 				  "status": "uploaded", "created_at": now, "updated_at": now}
+		if metadata:
+			document["metadata"] = dict(metadata)
 		
 		# Only include project_id if provided (no null pollution)
 		if project_id:
@@ -104,6 +106,10 @@ class DocumentService:
 		self._invalidate_context_cache(business_id)
 		
 		return {"document_id": document_id, "filename": filename, "url": url, "size_bytes": len(content), }
+
+	def list_project_documents(self, business_id: str, project_id: str) -> list[Dict[str, Any]]:
+		"""List documents attached to a project for service-level orchestration."""
+		return self._repo.find_by_project(project_id, business_id)
 	
 	def list_documents(self, business_id: str, page: int = 1, page_size: int = 20, ) -> Dict[str, Any]:
 		"""

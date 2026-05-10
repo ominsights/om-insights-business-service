@@ -571,11 +571,8 @@ class EcourtsIndiaCourtDataAdapter:
                 # Merge markdown content from the enriched version
                 if not item.get("markdownContent") and enriched.get("markdownContent"):
                     item = {**item, "markdownContent": enriched["markdownContent"]}
-                # Use the CNR-prefixed filename as the canonical provider filename
-                # (this is what the order-md endpoint expects)
-                cnr_filename = self._string(enriched.get("pdfFile"))
-                if cnr_filename:
-                    filename = cnr_filename
+                # Keep the bare filename (e.g. "order-1.pdf") — that's what the
+                # order-md endpoint expects. Do NOT use the CNR-prefixed version.
 
             # Extract a stable order_id — prefer explicit ID fields
             order_id = self._string(self._first_present(

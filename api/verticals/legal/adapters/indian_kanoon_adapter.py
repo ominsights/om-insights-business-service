@@ -377,6 +377,10 @@ class IndianKanoonLegalResearchAdapter:
         value = response.headers.get("Retry-After")
         if not value:
             return None
+        try:
+            return int(value)
+        except ValueError:
+            return None
 
     def _first_list(self, data: dict[str, Any], keys: list[str]) -> list[Any]:
         for key in keys:
@@ -384,10 +388,6 @@ class IndianKanoonLegalResearchAdapter:
             if isinstance(value, list):
                 return value
         return []
-        try:
-            return int(value)
-        except ValueError:
-            return None
 
     def _string_list(self, value: Any) -> list[str]:
         if value is None:

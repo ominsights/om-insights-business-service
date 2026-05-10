@@ -57,6 +57,70 @@ def test_ecourts_initial_import_does_not_emit_baseline_change_signals():
     assert result["change_signals"] == []
 
 
+def test_ecourts_case_title_prefers_parties_over_generic_provider_title():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "DLHC010001232024",
+            "courtName": "Delhi High Court",
+            "caseType": "Writ Petition",
+            "title": "Prepare hearing",
+            "petitioners": ["Alpha"],
+            "respondents": ["Beta"],
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+
+    assert result["matter"].title == "Alpha vs Beta"
+
+
+def test_ecourts_order_url_normalization_drops_unsupported_provider_urls():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "DLHC010001232024",
+            "courtName": "Delhi High Court",
+            "caseType": "Writ Petition",
+            "petitioners": ["Alpha"],
+            "respondents": ["Beta"],
+            "judgmentOrders": [
+                {"orderId": "safe", "orderUrl": "/orders/safe.pdf"},
+                {"orderId": "bad", "orderUrl": "javascript:alert(1)"},
+                {"orderId": "evil", "orderUrl": "https://evil.example/orders/source.pdf"},
+            ],
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+
+    assert result["orders"][0].order_url == f"{adapter._base_url}/orders/safe.pdf"
+    assert result["orders"][1].order_url is None
+    assert result["orders"][2].order_url is None
+
+
+def test_ecourts_bare_order_url_is_filename_not_openable_pdf_url():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "APGU000054682016",
+            "courtName": "District Court",
+            "caseType": "Civil Suit",
+            "petitioners": ["Alpha"],
+            "respondents": ["Beta"],
+            "judgmentOrders": [
+                {"orderId": "order-1", "orderUrl": "order-1.pdf", "orderDate": "2023-05-04"},
+            ],
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+
+    assert result["orders"][0].filename == "order-1.pdf"
+    assert result["orders"][0].order_url is None
+    assert result["orders"][0].pdf_status == "pending"
+
+
 def test_ecourts_disposed_case_does_not_surface_stale_next_date():
     adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
     raw = {
@@ -87,6 +151,18 @@ def test_ecourts_rate_limit_maps_to_safe_provider_error():
 
     with pytest.raises(LegalProviderError) as exc_info:
         adapter._json_or_error(response, request_id="test-request", method="GET")
+
+    assert exc_info.value.code == "LEGAL_PROVIDER_RATE_LIMITED"
+    assert exc_info.value.retry_after_seconds == 12
+    assert "slow down" not in exc_info.value.message
+
+
+def test_indian_kanoon_rate_limit_preserves_retry_after_without_leaking_body():
+    adapter = IndianKanoonLegalResearchAdapter(Settings(legal_indian_kanoon_api_token="token"))
+    response = httpx.Response(429, headers={"Retry-After": "12"}, json={"error": "slow down"})
+
+    with pytest.raises(LegalProviderError) as exc_info:
+        adapter._json_or_error(response)
 
     assert exc_info.value.code == "LEGAL_PROVIDER_RATE_LIMITED"
     assert exc_info.value.retry_after_seconds == 12

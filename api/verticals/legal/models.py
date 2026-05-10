@@ -33,6 +33,12 @@ def normalize_court_status(status: str | None) -> str:
     return "active"
 
 
+def normalize_cnr_number(value: str | None) -> str | None:
+    """Normalize CNR values for duplicate detection and project idempotency."""
+    normalized = "".join(str(value or "").split()).upper()
+    return normalized or None
+
+
 class MatterType(str, Enum):
     litigation = "litigation"
     advisory = "advisory"
@@ -273,7 +279,6 @@ class LegalMatterBase(BaseModel):
     _empty_string_to_none = field_validator(
         "case_type",
         "case_number",
-        "cnr_number",
         "filing_number",
         "opponent_name",
         "linked_project_id",
@@ -281,6 +286,7 @@ class LegalMatterBase(BaseModel):
         "notes",
         mode="before",
     )(_empty_string_to_none)
+    _normalize_cnr_number = field_validator("cnr_number", mode="before")(normalize_cnr_number)
     _normalize_document_ids = field_validator("linked_document_ids", mode="before")(
         _normalize_document_ids
     )
@@ -331,7 +337,6 @@ class UpdateLegalMatterRequest(BaseModel):
     _empty_string_to_none = field_validator(
         "case_type",
         "case_number",
-        "cnr_number",
         "filing_number",
         "opponent_name",
         "linked_project_id",
@@ -339,6 +344,7 @@ class UpdateLegalMatterRequest(BaseModel):
         "notes",
         mode="before",
     )(_empty_string_to_none)
+    _normalize_cnr_number = field_validator("cnr_number", mode="before")(normalize_cnr_number)
     _normalize_document_ids = field_validator("linked_document_ids", mode="before")(
         _normalize_document_ids
     )
@@ -486,7 +492,7 @@ class LegalCourtOrderDraft(BaseModel):
 
     @model_validator(mode="after")
     def _default_pdf_status(self):
-        if not self.order_url and self.pdf_status in {
+        if not self.order_url and not self.filename and self.pdf_status in {
             LegalOrderPdfStatus.pending,
             LegalOrderPdfStatus.downloading,
         }:
@@ -612,6 +618,8 @@ class EcourtsCnrProofRequest(BaseModel):
 
     cnr_number: str = Field(min_length=8, max_length=32)
 
+    _normalize_cnr_number = field_validator("cnr_number", mode="before")(normalize_cnr_number)
+
 
 class EcourtsSearchProofRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -647,6 +655,8 @@ class ImportLegalMatterPreviewRequest(BaseModel):
 
     cnr_number: str = Field(min_length=8, max_length=32)
     refresh_if_missing: bool = True
+
+    _normalize_cnr_number = field_validator("cnr_number", mode="before")(normalize_cnr_number)
 
 
 class ConfirmLegalMatterImportRequest(BaseModel):

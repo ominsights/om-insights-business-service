@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import re
 import threading
+from base64 import b64decode
+from binascii import Error as Base64DecodeError
+from ipaddress import ip_address
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import parse_qs, quote, urljoin, urlparse
 
 import httpx
 
@@ -35,7 +39,14 @@ ORDER_PDF_SQS_TODO_MESSAGE_SHAPE: dict[str, Any] = {
     "order_id": "<provider_order_id>",
     "order_date": "<YYYY-MM-DD>",
     "filename": "<provider_order_filename.pdf>",
-    "order_url": "<provider_presigned_pdf_url>",
+    "order_url": "<provider_presigned_pdf_url_or_null>",
+    "order_md_endpoint": "/api/partner/case/<cnr>/order-md/<filename>",
+    "metadata": {
+        "document_type": "court_order",
+        "matter_id": "<matter_id>",
+        "project_id": "<project_id>",
+        "source": "provider_auto_download",
+    },
     "idempotency_key": "legal-order-pdf:<business_id>:<matter_id>:<order_id>",
 }
 
@@ -80,6 +91,14 @@ class LegalOrderPdfDownloadService:
             business_id=business_id,
             matter_id=matter_id,
         )
+
+        # Also check if the project already has documents for these orders
+        # (handles archive + re-import scenario where project is reused but action ledger is fresh)
+        existing_project_docs = self._existing_project_order_docs(
+            business_id=business_id,
+            project_id=project_id,
+        )
+
         for order in orders:
             order_id = self._order_identity(order)
             if not order_id:
@@ -99,24 +118,33 @@ class LegalOrderPdfDownloadService:
             }:
                 continue
 
-            order_url = str(order.get("order_url") or "").strip()
-            if not order_url:
+            # Check if project already has this order's document (from a prior archived matter)
+            generated_filename = self._order_filename(order, order_id).lower()
+            existing_doc_id = existing_project_docs.get(generated_filename)
+            if existing_doc_id:
+                # Document already exists in project — just link it to this matter without re-downloading
+                self._link_existing_order_document(
+                    business_id=business_id,
+                    matter_id=matter_id,
+                    order_id=order_id,
+                    order=order,
+                    document_id=existing_doc_id,
+                )
+                continue
+
+            matter = self.matter_repository.find_by_id(business_id, matter_id) or {}
+            if not self._has_download_source(order, matter=matter):
                 self.action_repository.set_order_pdf_status(
                     business_id=business_id,
                     matter_id=matter_id,
                     source_order_id=order_id,
                     pdf_status=LegalOrderPdfStatus.unavailable.value,
-                    download_error="Provider did not return a PDF URL",
+                    download_error="Provider did not return a downloadable PDF source",
                 )
                 continue
 
             attempted_at = datetime.now(timezone.utc)
             if self.settings.is_production:
-                # TODO(prod): publish ORDER_PDF_SQS_TODO_MESSAGE_SHAPE to a
-                # dedicated legal-order-PDF queue. The worker must download the
-                # provider URL immediately, upload the PDF into project_id,
-                # link it to matter_id/order_id, and then call
-                # trigger_document_processing for the stored document.
                 self._record_production_queue_gap(
                     business_id=business_id,
                     matter_id=matter_id,
@@ -161,7 +189,8 @@ class LegalOrderPdfDownloadService:
         attempted_at: datetime,
     ) -> None:
         try:
-            content = self._download_pdf(order["order_url"])
+            matter = self.matter_repository.find_by_id(business_id, matter_id) or {}
+            content = self._download_order_pdf(order, matter=matter)
             filename = self._order_filename(order, order_id)
             result = self.document_service.upload_document(
                 business_id=business_id,
@@ -197,6 +226,7 @@ class LegalOrderPdfDownloadService:
             self._trigger_processing(
                 business_id=business_id,
                 matter_id=matter_id,
+                matter=matter,
                 project_id=project_id,
                 document_id=document_id,
                 filename=filename,
@@ -234,13 +264,39 @@ class LegalOrderPdfDownloadService:
                 error=str(exc),
             )
 
+    def _download_order_pdf(self, order: dict[str, Any], *, matter: dict[str, Any]) -> bytes:
+        """Download order PDF using the provider's documented order-md endpoint.
+
+        Primary path: order-md endpoint (₹1.25/call, reliable, returns pdfBase64).
+        Fallback: direct order_url download (only if order-md is unavailable).
+
+        The order_url field from case detail responses is NOT confirmed to be a
+        free downloadable link from eCourtsIndia. The documented and predictable
+        way to get order PDFs is through the order-md endpoint.
+        """
+        cnr_number = str(matter.get("cnr_number") or "").strip()
+        filename = self._provider_order_filename(order)
+
+        # Primary: use the documented order-md endpoint (predictable, paid)
+        if cnr_number and filename:
+            return self._download_order_markdown_pdf(cnr_number=cnr_number, filename=filename)
+
+        # Fallback: attempt direct URL only if order-md is not possible
+        order_url = str(order.get("order_url") or "").strip()
+        if order_url:
+            return self._download_pdf(order_url)
+
+        raise ValueError("Provider did not return a downloadable PDF source (no filename for order-md and no order_url)")
+
     def _download_pdf(self, order_url: str) -> bytes:
+        download_url = self._absolute_order_url(order_url)
         try:
-            response = httpx.get(
-                order_url,
-                follow_redirects=True,
-                timeout=self.settings.legal_ecourts_india_timeout_seconds,
-            )
+            response = self._get_pdf_url(download_url, include_provider_auth=False)
+            if (
+                response.status_code in {401, 403, 404}
+                and self._can_retry_with_provider_auth(download_url)
+            ):
+                response = self._get_pdf_url(download_url, include_provider_auth=True)
         except httpx.TimeoutException as exc:
             raise ValueError("Provider PDF URL timed out before download completed") from exc
         except httpx.RequestError as exc:
@@ -262,11 +318,139 @@ class LegalOrderPdfDownloadService:
             raise ValueError("Provider returned non-PDF content; URL may have expired")
         return content
 
+    def _download_order_markdown_pdf(self, *, cnr_number: str, filename: str) -> bytes:
+        safe_cnr = quote(cnr_number.strip().upper(), safe="")
+        safe_filename = quote(self._validate_provider_filename(filename), safe="")
+        url = urljoin(
+            f"{self.settings.legal_ecourts_india_base_url.rstrip('/')}/",
+            f"api/partner/case/{safe_cnr}/order-md/{safe_filename}",
+        )
+        try:
+            response = self._get_pdf_url(
+                url,
+                include_provider_auth=True,
+                timeout=self.settings.enrichment_timeout_seconds,
+            )
+        except httpx.TimeoutException as exc:
+            raise ValueError("Provider order markdown PDF conversion timed out") from exc
+        except httpx.RequestError as exc:
+            raise ValueError("Provider order markdown PDF could not be downloaded") from exc
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise ValueError(f"Provider order markdown PDF returned HTTP {response.status_code}") from exc
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise ValueError("Provider order markdown PDF response was unreadable") from exc
+        data = payload.get("data") if isinstance(payload, dict) else None
+        pdf_base64 = data.get("pdfBase64") if isinstance(data, dict) else None
+        if not isinstance(pdf_base64, str) or not pdf_base64.strip():
+            raise ValueError("Provider order markdown PDF response did not include pdfBase64")
+        try:
+            content = b64decode(pdf_base64, validate=True)
+        except (Base64DecodeError, ValueError) as exc:
+            raise ValueError("Provider order markdown PDF response contained invalid pdfBase64") from exc
+        max_bytes = self.settings.max_file_size_mb * 1024 * 1024
+        if len(content) > max_bytes:
+            raise ValueError(f"Provider order markdown PDF exceeds {self.settings.max_file_size_mb}MB limit")
+        if b"%PDF" not in content[:1024]:
+            raise ValueError("Provider order markdown PDF response did not decode to a PDF")
+        return content
+
+    def _absolute_order_url(self, order_url: str) -> str:
+        raw_url = str(order_url or "").strip()
+        if not raw_url:
+            raise ValueError("Provider did not return a PDF URL")
+        parsed = urlparse(raw_url)
+        if parsed.scheme and parsed.netloc:
+            resolved_url = raw_url
+        else:
+            base_url = self.settings.legal_ecourts_india_base_url.rstrip("/")
+            resolved_url = urljoin(f"{base_url}/", raw_url.lstrip("/"))
+        self._validate_download_url(resolved_url)
+        return resolved_url
+
+    def _validate_download_url(self, order_url: str) -> None:
+        parsed = urlparse(order_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("Provider PDF URL uses an unsupported scheme")
+        if parsed.username or parsed.password:
+            raise ValueError("Provider PDF URL must not include credentials")
+        host = (parsed.hostname or "").lower()
+        if not host:
+            raise ValueError("Provider PDF URL is missing a host")
+        if host == "localhost" or host.endswith(".local"):
+            raise ValueError("Provider PDF URL points to an untrusted host")
+        try:
+            parsed_ip = ip_address(host)
+        except ValueError:
+            parsed_ip = None
+        if parsed_ip and (
+            parsed_ip.is_private
+            or parsed_ip.is_loopback
+            or parsed_ip.is_link_local
+            or parsed_ip.is_multicast
+            or parsed_ip.is_unspecified
+        ):
+            raise ValueError("Provider PDF URL points to an untrusted host")
+
+        provider_host = (urlparse(self.settings.legal_ecourts_india_base_url).hostname or "").lower()
+        if provider_host and host == provider_host:
+            return
+        if self._is_presigned_url(order_url):
+            return
+        raise ValueError("Provider PDF URL host is not trusted")
+
+    def _get_pdf_url(
+        self,
+        order_url: str,
+        *,
+        include_provider_auth: bool,
+        timeout: float | None = None,
+    ) -> httpx.Response:
+        headers = {
+            "Accept": "application/pdf,application/octet-stream,*/*",
+            "User-Agent": "OmInsights/1.0 legal-order-pdf-downloader",
+        }
+        params: dict[str, Any] = {}
+        if include_provider_auth:
+            token = self.settings.legal_ecourts_india_api_token
+            auth_mode = self.settings.legal_ecourts_india_auth_mode.strip().lower()
+            if token and auth_mode == "bearer":
+                headers["Authorization"] = f"Bearer {token}"
+            elif token and auth_mode == "header":
+                headers["X-API-Key"] = str(token)
+            elif token and auth_mode == "query_param":
+                params[self.settings.legal_ecourts_india_api_key_query_param] = token
+        return httpx.get(
+            order_url,
+            headers=headers,
+            params=params,
+            follow_redirects=True,
+            timeout=timeout or self.settings.legal_ecourts_india_timeout_seconds,
+        )
+
+    def _can_retry_with_provider_auth(self, order_url: str) -> bool:
+        if self._is_presigned_url(order_url):
+            return False
+        provider_host = urlparse(self.settings.legal_ecourts_india_base_url).netloc
+        order_host = urlparse(order_url).netloc
+        return bool(provider_host and order_host and provider_host == order_host)
+
+    def _is_presigned_url(self, order_url: str) -> bool:
+        parsed = urlparse(order_url)
+        query = {key.lower() for key in parse_qs(parsed.query)}
+        if {"x-amz-signature", "x-amz-credential"} & query:
+            return True
+        return "amazonaws.com" in parsed.netloc.lower() and bool(parsed.query)
+
     def _trigger_processing(
         self,
         *,
         business_id: str,
         matter_id: str,
+        matter: dict[str, Any],
         project_id: str,
         document_id: str,
         filename: str,
@@ -287,7 +471,12 @@ class LegalOrderPdfDownloadService:
                 "file_size": file_size,
                 "vertical": "legal",
                 "metadata": {
+                    "document_type": "court_order",
                     "matter_id": matter_id,
+                    "matter_title": matter.get("title"),
+                    "matter_cnr_number": matter.get("cnr_number"),
+                    "matter_case_number": matter.get("case_number"),
+                    "matter_court_name": matter.get("court_name"),
                     "project_id": project_id,
                     "source": "provider_auto_download",
                     "source_order_id": order_id,
@@ -323,7 +512,8 @@ class LegalOrderPdfDownloadService:
             "order_id": order_id,
             "order_date": order.get("order_date"),
             "filename": self._order_filename(order, order_id),
-            "order_url": "<redacted-provider-presigned-url>",
+            "order_url": "<redacted-provider-presigned-url-or-null>",
+            "order_md_endpoint": "/api/partner/case/<cnr>/order-md/<filename>",
             "idempotency_key": f"legal-order-pdf:{business_id}:{matter_id}:{order_id}",
         }
         logger.warning(
@@ -358,19 +548,164 @@ class LegalOrderPdfDownloadService:
             if action.get("source_order_id")
         }
 
+    def _existing_project_order_docs(
+        self,
+        *,
+        business_id: str,
+        project_id: str,
+    ) -> dict[str, str]:
+        """Check if the project already has order documents (from a prior archived matter).
+
+        Returns a dict of provider_filename -> document_id for PDF documents
+        in this project whose filename matches a provider order pattern.
+        We match by the provider filename portion (e.g. "order-1.pdf") since
+        that's the stable identifier across archive/re-import cycles.
+        """
+        if not hasattr(self.document_service, "_repo"):
+            return {}
+        try:
+            repo = self.document_service._repo
+            docs = repo.find_by_project(project_id, business_id) if hasattr(repo, "find_by_project") else []
+            result: dict[str, str] = {}
+            for doc in docs:
+                filename = str(doc.get("filename") or "").strip().lower()
+                doc_id = doc.get("document_id") or doc.get("_id")
+                if not filename or not doc_id or not filename.endswith(".pdf"):
+                    continue
+                # Store by the bare filename (the provider filename portion)
+                # e.g. "2023-05-04_order-1.pdf" → key is the full filename for exact match
+                result[filename] = str(doc_id)
+            return result
+        except Exception:
+            return {}
+
+    def _link_existing_order_document(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        order_id: str,
+        order: dict[str, Any],
+        document_id: str,
+    ) -> None:
+        """Link an already-existing project document to the new matter without re-downloading."""
+        self.matter_repository.append_document_link(
+            business_id,
+            matter_id,
+            LegalMatterDocumentLink(
+                document_id=document_id,
+                role=LegalMatterDocumentRole.order,
+            ),
+        )
+        self.timeline_repository.link_document_to_order(
+            business_id=business_id,
+            matter_id=matter_id,
+            document_id=document_id,
+            order_id=order_id,
+            order_date=order.get("order_date"),
+        )
+        self.action_repository.set_order_pdf_status(
+            business_id=business_id,
+            matter_id=matter_id,
+            source_order_id=order_id,
+            pdf_status=LegalOrderPdfStatus.downloaded.value,
+            document_id=document_id,
+        )
+        logger.info(
+            "Linked existing project document to re-imported matter",
+            component="LegalOrderPdfDownloadService",
+            operation="link_existing_order_document",
+            business_id=business_id,
+            matter_id=matter_id,
+            order_id=order_id,
+            document_id=document_id,
+        )
+
     def _order_identity(self, order: dict[str, Any]) -> str | None:
         return (
             str(order.get("order_id") or order.get("source_ref") or "").strip()
             or None
         )
 
+    def _has_download_source(self, order: dict[str, Any], *, matter: dict[str, Any]) -> bool:
+        """Check if we have a viable path to download this order's PDF.
+
+        Primary: CNR + filename → order-md endpoint (documented, ₹1.25/call).
+        Fallback: direct order_url (unconfirmed reliability from eCourtsIndia).
+        """
+        cnr_number = str(matter.get("cnr_number") or "").strip()
+        if cnr_number and self._provider_order_filename(order):
+            return True
+        return bool(str(order.get("order_url") or "").strip())
+
+    def _provider_order_filename(self, order: dict[str, Any]) -> str | None:
+        """Extract the bare PDF filename for the order-md endpoint.
+
+        The order-md endpoint expects the bare filename (e.g. 'order-1.pdf'),
+        NOT the CNR-prefixed version (e.g. 'APGU000054682016-order-1.pdf').
+        """
+        for value in [
+            order.get("filename"),
+            order.get("order_filename"),
+            order.get("order_id"),
+        ]:
+            raw_value = str(value or "").strip()
+            if not raw_value:
+                continue
+            path = urlparse(raw_value).path if urlparse(raw_value).scheme else raw_value.split("?", 1)[0]
+            filename = path.rsplit("/", 1)[-1].strip()
+            if filename.lower().endswith(".pdf"):
+                # Strip CNR prefix if present (16 alphanumeric chars + dash)
+                # e.g. "APGU000054682016-order-1.pdf" → "order-1.pdf"
+                bare = re.sub(r"^[A-Z0-9]{16}-", "", filename)
+                return bare if bare else filename
+        return None
+
+    def _validate_provider_filename(self, filename: str) -> str:
+        bare_filename = str(filename or "").strip()
+        if (
+            not bare_filename
+            or "/" in bare_filename
+            or "\\" in bare_filename
+            or bare_filename in {".", ".."}
+            or not bare_filename.lower().endswith(".pdf")
+        ):
+            raise ValueError("Provider order filename is not a bare PDF filename")
+        return bare_filename
+
     def _order_filename(self, order: dict[str, Any], order_id: str) -> str:
-        raw_name = (
-            order.get("filename")
-            or order.get("title")
-            or f"court-order-{order.get('order_date') or order_id}"
-        )
-        base_name = re.sub(r"[^A-Za-z0-9._ -]+", "_", str(raw_name)).strip(" ._")
+        """Generate a human-readable filename for the downloaded order PDF.
+
+        Uses the provider filename as the base (since that's what the order-md
+        endpoint requires), prefixed with the order date for easy identification.
+        """
+        provider_filename = self._provider_order_filename(order)
+        order_date = str(order.get("order_date") or "").strip()[:10]
+
+        if provider_filename:
+            # Provider filename exists — prefix with date for clarity
+            # e.g. "order-1.pdf" → "2023-05-04_order-1.pdf"
+            if order_date and not provider_filename.startswith(order_date):
+                base_name = f"{order_date}_{provider_filename}"
+            else:
+                base_name = provider_filename
+            base_name = re.sub(r"[^A-Za-z0-9._ -]+", "_", base_name).strip(" ._")
+            return base_name[:180]
+
+        # No provider filename — build from available metadata
+        raw_title = str(order.get("title") or "").strip()
+        parts: list[str] = ["Order"]
+        if order_date:
+            parts.append(order_date)
+        if raw_title and raw_title.lower() not in {"order", "court order", "interim order", "copy of order/copy final order"}:
+            clean_title = re.sub(r"[^A-Za-z0-9 -]+", "", raw_title)[:40].strip()
+            if clean_title:
+                parts.append(clean_title)
+        elif not order_date:
+            parts.append(order_id[:20])
+
+        base_name = "-".join(parts)
+        base_name = re.sub(r"[^A-Za-z0-9._ -]+", "_", base_name).strip(" ._")
         if not base_name:
             base_name = f"court-order-{order_id}"
         if not base_name.lower().endswith(".pdf"):

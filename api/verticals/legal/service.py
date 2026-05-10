@@ -450,11 +450,10 @@ class LegalMatterService:
         if matter_payload.cnr_number:
             duplicate = self.repository.find_active_by_cnr(business_id, matter_payload.cnr_number)
             if duplicate:
-                raise LegalProviderError(
-                    code="LEGAL_IMPORT_DUPLICATE_MATTER",
-                    message="A matter with this CNR already exists",
-                    provider=LegalProviderSource.ecourts_india.value,
-                    status_code=409,
+                return self._confirm_existing_matter_for_snapshot(
+                    business_id=business_id,
+                    matter=duplicate,
+                    snapshot_id=payload.snapshot_id,
                 )
 
         matter = self.repository.create_from_import(
@@ -509,6 +508,41 @@ class LegalMatterService:
             timeline_count=len(timeline),
             obligation_count=len(obligations),
             change_signal_count=len(change_signals),
+        )
+
+    def _confirm_existing_matter_for_snapshot(
+        self,
+        *,
+        business_id: str,
+        matter: dict[str, Any],
+        snapshot_id: str,
+    ) -> LegalMatterImportConfirmResponse:
+        project_id = self._ensure_matter_project(business_id=business_id, matter=matter)
+        if project_id and matter.get("linked_project_id") != project_id:
+            matter = self.repository.find_by_id(business_id, matter["matter_id"]) or matter
+        self.import_repository.mark_confirmed(business_id, snapshot_id, matter["matter_id"])
+        self._dispatch_order_pdf_downloads_from_snapshot(
+            business_id=business_id,
+            matter_id=matter["matter_id"],
+            snapshot_id=snapshot_id,
+            project_id=project_id or matter.get("linked_project_id"),
+        )
+        return LegalMatterImportConfirmResponse(
+            matter_id=matter["matter_id"],
+            snapshot_id=snapshot_id,
+            matter=matter,
+            timeline_count=len(self.timeline_repository.list_by_matter(
+                business_id=business_id,
+                matter_id=matter["matter_id"],
+            )),
+            obligation_count=len(self.action_repository.list_by_matter(
+                business_id=business_id,
+                matter_id=matter["matter_id"],
+            )),
+            change_signal_count=len(self.change_signal_repository.list_by_matter(
+                business_id=business_id,
+                matter_id=matter["matter_id"],
+            )),
         )
 
     def list_timeline(self, business_id: str, matter_id: str) -> list[dict[str, Any]]:
@@ -1329,6 +1363,21 @@ class LegalMatterService:
             )
             return None
 
+        cnr_number = matter.get("cnr_number")
+        if cnr_number:
+            existing_matter = self.repository.find_project_by_cnr(business_id, cnr_number)
+            if existing_matter:
+                project_id = str(existing_matter["linked_project_id"])
+                if self._project_exists(business_id, project_id):
+                    updated = self.repository.update(
+                        business_id,
+                        matter["matter_id"],
+                        UpdateLegalMatterRequest(linked_project_id=project_id),
+                    )
+                    if updated:
+                        matter.update(updated)
+                    return project_id
+
         project = self.project_service.create_project(
             business_id=business_id,
             name=self._matter_project_name(matter),
@@ -1353,6 +1402,11 @@ class LegalMatterService:
             project_id=project_id,
         )
         return project_id
+
+    def _project_exists(self, business_id: str, project_id: str) -> bool:
+        if not self.project_repository or not hasattr(self.project_repository, "find_by_id"):
+            return True
+        return bool(self.project_repository.find_by_id(project_id, business_id))
 
     def _matter_project_name(self, matter: dict[str, Any]) -> str:
         title = str(matter.get("title") or "Legal matter").strip()
@@ -1562,6 +1616,8 @@ class LegalMatterService:
             "status": "needs_review",
             "source_event_id": None,
             "source_order_id": obligation.source_order_id,
+            "source_order_url": obligation.source_order_url,
+            "source_order_filename": obligation.source_order_filename,
             "source_document_id": obligation.source_order_document_id,
             "source_order_pdf_status": obligation.source_order_pdf_status,
             "source_order_document_id": obligation.source_order_document_id,

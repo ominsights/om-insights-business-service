@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from base64 import b64encode
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -269,6 +270,35 @@ class FakeMatterRepository:
                 if matter["business_id"] == business_id
                 and matter.get("cnr_number") == cnr_number
                 and matter["is_active"]
+            ),
+            None,
+        )
+
+    def find_active_project_by_cnr(self, business_id: str, cnr_number: str):
+        return next(
+            (
+                matter
+                for matter in self.matters.values()
+                if matter["business_id"] == business_id
+                and matter.get("cnr_number") == cnr_number
+                and matter.get("linked_project_id")
+                and matter["is_active"]
+            ),
+            None,
+        )
+
+    def find_project_by_cnr(self, business_id: str, cnr_number: str):
+        return next(
+            (
+                matter
+                for matter in sorted(
+                    self.matters.values(),
+                    key=lambda item: (bool(item.get("is_active")), item.get("updated_at")),
+                    reverse=True,
+                )
+                if matter["business_id"] == business_id
+                and matter.get("cnr_number") == cnr_number
+                and matter.get("linked_project_id")
             ),
             None,
         )
@@ -1524,7 +1554,7 @@ def test_order_pdf_dispatch_claims_download_before_thread_start(monkeypatch):
         }],
     )
     service = LegalOrderPdfDownloadService(
-        settings=Settings(environment="dev"),
+        settings=Settings(environment="dev", legal_ecourts_india_base_url="https://provider.example"),
         document_service=object(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
@@ -1607,7 +1637,7 @@ def test_order_pdf_production_gap_keeps_order_retryable_without_attempt_timestam
 
 def test_order_pdf_download_rejects_non_pdf_provider_content(monkeypatch):
     service = LegalOrderPdfDownloadService(
-        settings=Settings(environment="dev"),
+        settings=Settings(environment="dev", legal_ecourts_india_base_url="https://provider.example"),
         document_service=object(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
@@ -1626,6 +1656,62 @@ def test_order_pdf_download_rejects_non_pdf_provider_content(monkeypatch):
 
     with pytest.raises(ValueError, match="Provider returned non-PDF content"):
         service._download_pdf("https://provider.example/expired")
+
+
+def test_order_pdf_download_rejects_untrusted_provider_url_before_http(monkeypatch):
+    service = LegalOrderPdfDownloadService(
+        settings=Settings(environment="dev"),
+        document_service=object(),
+        matter_repository=FakeMatterRepository(),
+        timeline_repository=FakeWorkflowRepository("event_id"),
+        action_repository=FakeWorkflowRepository("action_id"),
+    )
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("untrusted provider URL must not reach httpx")
+
+    monkeypatch.setattr("api.verticals.legal.order_pdf_service.httpx.get", fail_if_called)
+
+    with pytest.raises(ValueError, match="untrusted host"):
+        service._download_pdf("http://169.254.169.254/latest/meta-data")
+
+
+def test_order_pdf_download_uses_order_markdown_endpoint_for_provider_filename(monkeypatch):
+    service = LegalOrderPdfDownloadService(
+        settings=Settings(
+            environment="dev",
+            legal_ecourts_india_base_url="https://webapi.ecourtsindia.com",
+            legal_ecourts_india_api_token="token",
+        ),
+        document_service=object(),
+        matter_repository=FakeMatterRepository(),
+        timeline_repository=FakeWorkflowRepository("event_id"),
+        action_repository=FakeWorkflowRepository("action_id"),
+    )
+    pdf_bytes = b"%PDF-1.4\nreal provider pdf"
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append({"url": url, **kwargs})
+        return httpx.Response(
+            200,
+            json={"data": {"pdfBase64": b64encode(pdf_bytes).decode("ascii")}},
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr("api.verticals.legal.order_pdf_service.httpx.get", fake_get)
+
+    content = service._download_order_pdf(
+        {"filename": "order-1.pdf"},
+        matter={"cnr_number": "APGU000054682016"},
+    )
+
+    assert content == pdf_bytes
+    assert calls[0]["url"] == (
+        "https://webapi.ecourtsindia.com/api/partner/case/APGU000054682016/order-md/order-1.pdf"
+    )
+    assert calls[0]["headers"]["Authorization"] == "Bearer token"
+    assert calls[0]["timeout"] == service.settings.enrichment_timeout_seconds
 
 
 @pytest.mark.asyncio
@@ -1673,6 +1759,43 @@ async def test_confirm_import_creates_matter_project_and_dispatches_order_pdf_do
 
     assert replay.matter_id == confirmed.matter_id
     assert replay.matter.linked_project_id == "proj-1"
+    assert len(service.project_service.projects) == 1
+
+
+@pytest.mark.asyncio
+async def test_reimport_after_archive_reuses_existing_cnr_project():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    first_preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="APGU000054682016"),
+    )
+    first = service.confirm_import_from_snapshot(
+        "business-1",
+        ConfirmLegalMatterImportRequest(snapshot_id=first_preview.snapshot_id),
+    )
+
+    assert first.matter.linked_project_id == "proj-1"
+    assert service.archive_matter("business-1", first.matter_id) is True
+
+    second_preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="APGU000054682016"),
+    )
+    second = service.confirm_import_from_snapshot(
+        "business-1",
+        ConfirmLegalMatterImportRequest(snapshot_id=second_preview.snapshot_id),
+    )
+
+    assert second.matter_id != first.matter_id
+    assert second.matter.linked_project_id == "proj-1"
     assert len(service.project_service.projects) == 1
 
 

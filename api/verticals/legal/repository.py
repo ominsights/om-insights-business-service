@@ -20,6 +20,7 @@ from .models import (
     LegalTimelineEventResponse,
     ReviewState,
     UpdateLegalMatterRequest,
+    normalize_cnr_number,
 )
 from .readiness_repository import LegalReadinessPacketRepository
 
@@ -216,9 +217,52 @@ class LegalMatterRepository:
 
     def find_active_by_cnr(self, business_id: str, cnr_number: str) -> dict[str, Any] | None:
         self._ensure_indexes()
+        normalized_cnr = normalize_cnr_number(cnr_number)
+        if not normalized_cnr:
+            return None
 
         matter = self.collection.find_one(
-            {"business_id": business_id, "cnr_number": cnr_number, "is_active": True}
+            {
+                "business_id": business_id,
+                "cnr_number": {"$regex": f"^{re.escape(normalized_cnr)}$", "$options": "i"},
+                "is_active": True,
+            }
+        )
+        if not matter:
+            return None
+        return self._to_response_doc(matter)
+
+    def find_active_project_by_cnr(self, business_id: str, cnr_number: str) -> dict[str, Any] | None:
+        self._ensure_indexes()
+        normalized_cnr = normalize_cnr_number(cnr_number)
+        if not normalized_cnr:
+            return None
+
+        matter = self.collection.find_one(
+            {
+                "business_id": business_id,
+                "cnr_number": {"$regex": f"^{re.escape(normalized_cnr)}$", "$options": "i"},
+                "linked_project_id": {"$exists": True, "$nin": [None, ""]},
+                "is_active": True,
+            }
+        )
+        if not matter:
+            return None
+        return self._to_response_doc(matter)
+
+    def find_project_by_cnr(self, business_id: str, cnr_number: str) -> dict[str, Any] | None:
+        self._ensure_indexes()
+        normalized_cnr = normalize_cnr_number(cnr_number)
+        if not normalized_cnr:
+            return None
+
+        matter = self.collection.find_one(
+            {
+                "business_id": business_id,
+                "cnr_number": {"$regex": f"^{re.escape(normalized_cnr)}$", "$options": "i"},
+                "linked_project_id": {"$exists": True, "$nin": [None, ""]},
+            },
+            sort=[("is_active", -1), ("updated_at", -1)],
         )
         if not matter:
             return None

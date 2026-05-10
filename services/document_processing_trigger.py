@@ -58,7 +58,7 @@ def trigger_document_processing(document_meta: Dict[str, Any]) -> None:
 				 "filename": document_meta["filename"], "mime_type": document_meta["mime_type"],
 				 "s3_bucket": document_meta.get("s3_bucket", settings.s3_bucket_name),
 				 "s3_key": document_meta["storage_key"], "file_size": document_meta["file_size"],
-				 "vertical": document_meta.get("vertical", "all"),
+						 "vertical": document_meta.get("vertical", "all"),
 				 "metadata": document_meta.get("metadata"), "processing_mode": document_meta.get("processing_mode", "default"),
 				 "idempotency_key": idempotency_key, }
 		sqs = _get_sqs_client()
@@ -68,11 +68,19 @@ def trigger_document_processing(document_meta: Dict[str, Any]) -> None:
 	
 	def _call_fp():
 		try:
-			payload={"document_id": document_meta["document_id"], "user_id": document_meta["user_id"],
-					 "business_id": document_meta["business_id"], "filename": document_meta["filename"],
-					 "mime_type": document_meta["mime_type"], "s3_bucket": document_meta.get("s3_bucket", "local"),
-					 "s3_key": document_meta["storage_key"], "file_size": document_meta["file_size"],
-					 "vertical": document_meta.get("vertical", "all"), }
+			payload = {
+				"document_id": document_meta["document_id"],
+				"user_id": document_meta["user_id"],
+				"business_id": document_meta["business_id"],
+				"filename": document_meta["filename"],
+				"mime_type": document_meta["mime_type"],
+				"s3_bucket": document_meta.get("s3_bucket", "local"),
+				"s3_key": document_meta["storage_key"],
+				"file_size": document_meta["file_size"],
+				"vertical": document_meta.get("vertical", "all"),
+				"metadata": document_meta.get("metadata"),
+				"processing_mode": document_meta.get("processing_mode", "default"),
+			}
 			
 			resp=httpx.post(_FP_URL, json=payload, timeout=300)
 			

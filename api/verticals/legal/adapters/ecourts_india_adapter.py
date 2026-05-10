@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timezone
 from hashlib import sha256
 from typing import Any
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
 
@@ -488,15 +489,22 @@ class EcourtsIndiaCourtDataAdapter:
                     ["purpose", "purposeOfListing", "nextPurpose", "stage", "proceeding", "status"],
                 )
             )
+            judge = self._string(
+                self._first_present(item, ["judge", "judgeName", "bench", "coram", "beforeHonorable"])
+            )
+            description_parts = [
+                self._string(self._first_present(item, ["description", "remarks", "order", "business"])),
+            ]
+            if judge:
+                description_parts.insert(0, f"Before: {judge}")
+            description = " · ".join(part for part in description_parts if part) or None
             events.append(
                 LegalTimelineEventDraft(
                     provider=self.PROVIDER,
                     event_type="court_hearing",
                     event_date=event_date,
                     title=purpose or "Court hearing",
-                    description=self._string(
-                        self._first_present(item, ["description", "remarks", "order", "business"])
-                    ),
+                    description=description,
                     source_ref=f"hearing_history[{index}]",
                     confidence=0.7,
                 )
@@ -509,26 +517,90 @@ class EcourtsIndiaCourtDataAdapter:
             value = data.get(key)
             if isinstance(value, list):
                 raw_orders.extend(value)
+
+        # The provider's files.files section contains enriched versions of the same
+        # orders (with markdown content and CNR-prefixed filenames). Merge this data
+        # INTO the existing orders rather than creating duplicates.
+        files_by_base_name: dict[str, dict[str, Any]] = {}
         if isinstance(data.get("files"), dict) and isinstance(data["files"].get("files"), list):
-            raw_orders.extend(data["files"]["files"])
-        if not raw_orders:
+            for file_item in data["files"]["files"]:
+                if not isinstance(file_item, dict):
+                    continue
+                pdf_file = self._string(file_item.get("pdfFile"))
+                if pdf_file:
+                    # Strip CNR prefix to get the base order filename
+                    # e.g. "APGU000054682016-order-1.pdf" → "order-1.pdf"
+                    base_name = self._strip_cnr_prefix(pdf_file)
+                    files_by_base_name[base_name.lower()] = file_item
+
+        if not raw_orders and not files_by_base_name:
             return []
+
+        # If we have NO raw_orders but DO have files, use files as the source
+        if not raw_orders and files_by_base_name:
+            raw_orders = list(files_by_base_name.values())
+
         orders: list[LegalCourtOrderDraft] = []
+        seen_order_keys: set[str] = set()
         for index, item in enumerate(raw_orders):
             if not isinstance(item, dict):
                 continue
+            order_url_source = self._first_present(
+                item,
+                [
+                    "orderUrl",
+                    "order_url",
+                    "orderDetailsUrl",
+                    "order_details_url",
+                    "downloadUrl",
+                    "download_url",
+                    "pdfUrl",
+                    "pdf_url",
+                    "pdfFile",
+                    "url",
+                ],
+            )
+            order_url = self._safe_order_url(order_url_source)
+
+            # Extract filename from this order entry
+            filename = self._order_filename(item, order_url_source)
+
+            # Try to merge enriched data from files.files section
+            if filename and filename.lower() in files_by_base_name:
+                enriched = files_by_base_name[filename.lower()]
+                # Merge markdown content from the enriched version
+                if not item.get("markdownContent") and enriched.get("markdownContent"):
+                    item = {**item, "markdownContent": enriched["markdownContent"]}
+                # Use the CNR-prefixed filename as the canonical provider filename
+                # (this is what the order-md endpoint expects)
+                cnr_filename = self._string(enriched.get("pdfFile"))
+                if cnr_filename:
+                    filename = cnr_filename
+
+            # Extract a stable order_id — prefer explicit ID fields
+            order_id = self._string(self._first_present(
+                item,
+                ["orderId", "order_id", "id", "orderNumber", "order_number"],
+            ))
+            if not order_id:
+                order_id = filename or str(index)
+
+            # Deduplicate by base filename (strip CNR prefix for comparison)
+            dedup_key = self._strip_cnr_prefix(filename or order_id).lower()
+            if dedup_key in seen_order_keys:
+                continue
+            seen_order_keys.add(dedup_key)
+
             text = self._first_present(item, ["markdownContent", "markdown", "text", "orderText"])
+
             orders.append(
                 LegalCourtOrderDraft(
                     provider=self.PROVIDER,
-                    order_id=(
-                        self._string(self._first_present(item, ["orderId", "id", "filename", "orderUrl", "pdfFile"]))
-                        or str(index)
-                    ),
-                    order_date=self._string(self._first_present(item, ["orderDate", "date"])),
+                    order_id=order_id,
+                    order_date=self._string(self._first_present(item, ["orderDate", "order_date", "date"])),
                     title=self._string(self._first_present(item, ["title", "orderType", "description"])),
-                    filename=self._string(self._first_present(item, ["filename", "fileName", "orderUrl", "pdfFile"])),
-                    order_url=self._string(self._first_present(item, ["orderUrl", "url", "downloadUrl"])),
+                    filename=filename,
+                    order_url=order_url,
                     text_available=bool(text),
                     text_excerpt=self._excerpt(text),
                     markdown_available=bool(self._first_present(item, ["markdownContent", "markdown"])),
@@ -537,6 +609,18 @@ class EcourtsIndiaCourtDataAdapter:
                 )
             )
         return orders
+
+    def _strip_cnr_prefix(self, filename: str) -> str:
+        """Strip CNR number prefix from provider filenames.
+
+        eCourtsIndia returns files with CNR-prefixed names like
+        'APGU000054682016-order-1.pdf'. Strip the prefix to get the base
+        order filename 'order-1.pdf' for dedup comparison.
+        """
+        import re as _re
+        # CNR format: 16 alphanumeric chars followed by a dash
+        stripped = _re.sub(r"^[A-Z0-9]{16}-", "", filename, count=1)
+        return stripped if stripped else filename
 
     def _change_signals(
         self,
@@ -676,13 +760,65 @@ class EcourtsIndiaCourtDataAdapter:
         return CourtType.other
 
     def _case_title(self, data: dict[str, Any]) -> str | None:
-        title = self._first_present(data, ["title", "caseTitle"])
-        if title:
-            return self._string(title)
+        case_title = self._first_present(data, ["caseTitle", "case_title"])
+        if case_title:
+            return self._string(case_title)
         petitioners = self._string_list(self._first_present(data, ["petitioners", "petitioner", "appellants"]))
         respondents = self._string_list(self._first_present(data, ["respondents", "respondent"]))
         if petitioners and respondents:
             return f"{petitioners[0]} vs {respondents[0]}"
+        title = self._first_present(data, ["title"])
+        if title:
+            return self._string(title)
+        return None
+
+    def _safe_order_url(self, value: Any) -> str | None:
+        raw_url = self._string(value)
+        if not raw_url:
+            return None
+        if not urlparse(raw_url).scheme and not raw_url.startswith("/"):
+            return None
+        if not urlparse(raw_url).scheme:
+            raw_url = urljoin(f"{self._base_url}/", raw_url.lstrip("/"))
+        parsed = urlparse(raw_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            return None
+        provider_host = (urlparse(self._base_url).hostname or "").lower()
+        host = (parsed.hostname or "").lower()
+        if provider_host and host == provider_host:
+            return raw_url
+        if self._is_presigned_order_url(raw_url):
+            return raw_url
+        return None
+
+    def _is_presigned_order_url(self, value: str) -> bool:
+        parsed = urlparse(value)
+        query = {key.lower() for key in parse_qs(parsed.query)}
+        if {"x-amz-signature", "x-amz-credential"} & query:
+            return True
+        return "amazonaws.com" in parsed.netloc.lower() and bool(parsed.query)
+
+    def _order_filename(self, item: dict[str, Any], order_url_source: Any) -> str | None:
+        for value in [
+            self._first_present(item, ["filename", "fileName", "pdfFile"]),
+            order_url_source,
+            self._first_present(item, ["orderUrl", "order_url"]),
+            self._first_present(item, ["title"]),
+        ]:
+            filename = self._bare_pdf_filename(value)
+            if filename:
+                return filename
+        return None
+
+    def _bare_pdf_filename(self, value: Any) -> str | None:
+        raw_value = self._string(value)
+        if not raw_value:
+            return None
+        parsed = urlparse(raw_value)
+        path = parsed.path if parsed.scheme else raw_value.split("?", 1)[0]
+        filename = path.rsplit("/", 1)[-1].strip()
+        if filename.lower().endswith(".pdf") and filename not in {".", ".."}:
+            return filename
         return None
 
     def _first_present(self, data: dict[str, Any], keys: list[str]) -> Any:

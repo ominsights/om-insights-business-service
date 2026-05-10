@@ -528,6 +528,8 @@ class LegalMatterSyncService:
             "status": "needs_review",
             "source_event_id": None,
             "source_order_id": obligation.source_order_id,
+            "source_order_url": obligation.source_order_url,
+            "source_order_filename": obligation.source_order_filename,
             "source_document_id": obligation.source_order_document_id,
             "source_order_pdf_status": obligation.source_order_pdf_status,
             "source_order_document_id": obligation.source_order_document_id,

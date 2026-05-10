@@ -16,6 +16,7 @@ from api.verticals.legal.adapters.exceptions import LegalProviderError
 from api.verticals.legal.models import (
     ConfirmLegalMatterImportRequest,
     CreateLegalMatterRequest,
+    ExtractLegalObligationsRequest,
     ImportLegalMatterPreviewRequest,
     LegalChangeSignalDraft,
     LegalCourtImportSnapshot,
@@ -245,6 +246,15 @@ class FakeImportRepository:
                 count += 1
         return count
 
+    def hard_delete_by_matter(self, business_id: str, matter_id: str):
+        matching = [
+            snapshot_id for snapshot_id, snapshot in self.snapshots.items()
+            if snapshot["business_id"] == business_id and snapshot.get("matter_id") == matter_id
+        ]
+        for snapshot_id in matching:
+            self.snapshots.pop(snapshot_id, None)
+        return len(matching)
+
 
 class FakeMatterRepository:
     def __init__(self):
@@ -445,21 +455,31 @@ class FakeMatterRepository:
         matter["updated_at"] = datetime.now(timezone.utc)
         return matter
 
-    def soft_delete(self, business_id: str, matter_id: str):
-        matter = self.find_by_id(business_id, matter_id)
-        if not matter:
-            return False
-        matter["status"] = "archived"
-        matter["is_active"] = False
-        matter["deleted_at"] = datetime.now(timezone.utc)
-        return True
+    def hard_delete(self, business_id: str, matter_id: str):
+        matter = self.matters.get(matter_id)
+        if not matter or matter.get("business_id") != business_id:
+            return None
+        return self.matters.pop(matter_id)
+
+    def create_deletion_tombstone(self, business_id: str, matter: dict):
+        self.deleted_tombstone = {
+            "business_id": business_id,
+            "matter_id": matter.get("matter_id"),
+            "cnr_number": matter.get("cnr_number"),
+        }
+
+    def find_deleted_by_cnr(self, business_id: str, cnr_number: str):
+        tombstone = getattr(self, "deleted_tombstone", None)
+        if tombstone and tombstone["business_id"] == business_id and tombstone.get("cnr_number") == cnr_number:
+            return tombstone
+        return None
 
 
 class FakeDocumentRepository:
     def __init__(self):
         self.documents = {
-            "doc-1": {"document_id": "doc-1", "business_id": "business-1"},
-            "doc-2": {"document_id": "doc-2", "business_id": "business-1"},
+            "doc-1": {"document_id": "doc-1", "business_id": "business-1", "status": "processed"},
+            "doc-2": {"document_id": "doc-2", "business_id": "business-1", "status": "processed"},
         }
 
     def find_by_id(self, document_id: str, business_id: str):
@@ -588,16 +608,30 @@ class FakeWorkflowRepository:
                 return row
         return None
 
+    def update_event_fields(self, *, business_id: str, matter_id: str, event_id: str, updates: dict):
+        for row in self.rows:
+            if (
+                row["business_id"] == business_id
+                and row["matter_id"] == matter_id
+                and row.get("event_id") == event_id
+                and row["is_active"]
+            ):
+                row.update(updates)
+                row["updated_at"] = datetime.now(timezone.utc)
+                return row
+        return None
+
     def review_action(
         self,
         *,
         business_id: str,
         matter_id: str,
         action_id: str,
-        review_status: str,
+        review_status: str | None,
         reviewed_by: str,
         description: str | None = None,
         review_note: str | None = None,
+        lifecycle_status: str | None = None,
     ):
         for row in self.rows:
             if (
@@ -606,6 +640,11 @@ class FakeWorkflowRepository:
                 and row.get("action_id") == action_id
                 and row["is_active"]
             ):
+                if lifecycle_status:
+                    row["lifecycle_status"] = lifecycle_status
+                if review_status is None:
+                    row["updated_at"] = datetime.now(timezone.utc)
+                    return row
                 if review_status == "verified":
                     row["status"] = "accepted"
                     row["review_status"] = "verified"
@@ -661,6 +700,7 @@ class FakeWorkflowRepository:
         action_id: str,
         proof_document_ids: list[str],
         reviewed_by: str,
+        proof_status: str | None = None,
     ):
         for row in self.rows:
             if (
@@ -670,6 +710,7 @@ class FakeWorkflowRepository:
                 and row["is_active"]
             ):
                 row["proof_document_ids"] = list(proof_document_ids)
+                row["proof_status"] = proof_status or ("proof_linked" if proof_document_ids else "no_proof")
                 row["proof_linked_by"] = reviewed_by
                 row["proof_linked_at"] = datetime.now(timezone.utc)
                 row["updated_at"] = datetime.now(timezone.utc)
@@ -783,6 +824,14 @@ class FakeWorkflowRepository:
                 count += 1
         return count
 
+    def hard_delete_by_matter(self, business_id: str, matter_id: str):
+        before = len(self.rows)
+        self.rows = [
+            row for row in self.rows
+            if not (row["business_id"] == business_id and row["matter_id"] == matter_id)
+        ]
+        return before - len(self.rows)
+
 
 class FakeReadinessRepository:
     def __init__(self):
@@ -813,6 +862,14 @@ class FakeReadinessRepository:
     def soft_delete_by_matter(self, business_id: str, matter_id: str):
         return 0
 
+    def hard_delete_by_matter(self, business_id: str, matter_id: str):
+        before = len(self.rows)
+        self.rows = [
+            row for row in self.rows
+            if not (row["business_id"] == business_id and row["matter_id"] == matter_id)
+        ]
+        return before - len(self.rows)
+
 
 class FakeResourceCounter:
     def __init__(self):
@@ -840,6 +897,14 @@ class FakeProjectService:
         }
         self.projects.append(project)
         return project
+
+    def delete_project(self, project_id: str, business_id: str):
+        before = len(self.projects)
+        self.projects = [
+            project for project in self.projects
+            if not (project["project_id"] == project_id and project["business_id"] == business_id)
+        ]
+        return before != len(self.projects)
 
 
 class FakeOrderPdfService:
@@ -880,6 +945,9 @@ class FakeOrderDocumentService:
 class FakeExtractionRunRepository:
     def __init__(self):
         self.runs = []
+
+    def document_scope_key(self, document_ids: list[str]) -> str:
+        return "|".join(sorted({document_id for document_id in document_ids if document_id}))
 
     def create_or_get(
         self,
@@ -973,6 +1041,48 @@ class FakeExtractionRunRepository:
         return None
 
 
+class FakeContextEngineAdapter:
+    def __init__(self, response: dict | None = None):
+        self.response = response or {
+            "status": "completed",
+            "degradation_level": "none",
+            "pages_analyzed": 2,
+            "pages_total": 2,
+            "pages_unreadable": [],
+            "language_confidence": 0.98,
+            "model_name": "unit-test-model",
+            "tokens_used": 123,
+            "candidates": [
+                {
+                    "description": "Respondent shall file reply within two weeks.",
+                    "responsible_party": "Respondent",
+                    "due_date": "2026-05-24",
+                    "priority": "normal",
+                    "source_document_ids": ["doc-1"],
+                    "source_refs": ["page 2 para 4"],
+                    "confidence": 0.82,
+                    "reasoning_summary": "The order uses shall and fixes a filing step.",
+                    "condition": None,
+                    "proof_required": "Filed reply or court filing receipt",
+                }
+            ],
+        }
+        self.calls: list[dict] = []
+
+    def extract_legal_order_obligations(self, payload: dict, *, request_id: str | None = None):
+        self.calls.append({"payload": payload, "request_id": request_id})
+        return self.response
+
+    def extract_structured(self, payload: dict, *, request_id: str | None = None):
+        self.calls.append({"payload": payload, "request_id": request_id})
+        return {
+            "status": self.response.get("status", "completed"),
+            "structured_data": self.response,
+            "model_name": self.response.get("model_name", "unit-test-model"),
+            "token_usage": {"total": self.response.get("tokens_used", 0)},
+        }
+
+
 def build_service(resource_counter_service=None):
     matter_repository = FakeMatterRepository()
     import_repository = FakeImportRepository()
@@ -1010,7 +1120,7 @@ def build_service(resource_counter_service=None):
     )
 
 
-def test_archived_and_disposed_matter_create_do_not_consume_active_counter():
+def test_inactive_and_disposed_matter_create_do_not_consume_active_counter():
     counter = FakeResourceCounter()
     (
         service,
@@ -1024,8 +1134,8 @@ def test_archived_and_disposed_matter_create_do_not_consume_active_counter():
     service.create_matter(
         "business-1",
         CreateLegalMatterRequest(
-            title="Archived matter",
-            status="archived",
+            title="Inactive matter",
+            status="inactive_over_limit",
             court_name="District Court",
             client_name="Alpha",
         ),
@@ -1151,7 +1261,7 @@ async def test_check_updates_marks_provider_unavailable_without_throwing():
     )
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id),
+        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
     )
     service.sync_service.court_data_provider = None
 
@@ -1180,7 +1290,7 @@ async def test_prepare_readiness_packet_returns_phase_3_ready_contract():
     )
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id),
+        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
     )
     service.link_documents(
         "business-1",
@@ -1266,7 +1376,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
 
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id),
+        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
     )
 
     assert confirmed.snapshot_id == preview.snapshot_id
@@ -1300,7 +1410,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
 
     replay = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id),
+        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
     )
 
     assert replay.matter_id == confirmed.matter_id
@@ -1481,10 +1591,10 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     document_section = next(section for section in packet["sections"] if section["section_key"] == "document_readiness")
     assert all("role_label" in item for item in document_section["items"])
 
-    assert service.archive_matter("business-1", confirmed.matter_id) is True
+    assert service.delete_matter("business-1", confirmed.matter_id) is True
     assert service.get_matter("business-1", confirmed.matter_id) is None
     assert service.repository.find_by_import_snapshot("business-1", preview.snapshot_id) is None
-    assert import_repository.snapshots[preview.snapshot_id]["is_active"] is False
+    assert preview.snapshot_id not in import_repository.snapshots
     assert not timeline_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
     assert not action_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
     assert not change_signal_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
@@ -1563,6 +1673,106 @@ async def test_refresh_disposed_provider_record_clears_stale_next_date():
         matter_id=matter["matter_id"],
     )
     assert [signal["change_kind"] for signal in signals] == ["status_changed"]
+
+
+@pytest.mark.asyncio
+async def test_refresh_enriches_existing_timeline_with_rich_business_text_without_duplicate():
+    (
+        service,
+        _import_repository,
+        timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Appeal matter",
+            status="active",
+            court_name="District Court",
+            client_name="Alpha",
+            cnr_number="APGU000054682016",
+            next_date="2023-03-21",
+        ),
+    )
+    timeline_repository.create_many(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        snapshot_id="snapshot-old",
+        events=[{
+            "event_type": "court_hearing",
+            "event_date": "2023-03-10",
+            "title": "HEARING",
+            "description": "Before: Prl. District and Sessions Judge",
+            "source_ref": "hearing_history[48]",
+            "confidence": 0.7,
+            "review_status": "unreviewed",
+            "trust_state": "ai_extracted_needs_review",
+        }],
+    )
+
+    class RichTimelineRefreshProvider(FakeCourtProvider):
+        async def refresh_case(self, cnr_number: str, **kwargs):
+            now = datetime.now(timezone.utc)
+            return {
+                "matter": LegalMatterImportDraft(
+                    provider=LegalProviderSource.ecourts_india,
+                    provider_request_id="provider-refresh-rich",
+                    cnr_number=cnr_number,
+                    court_type="district_court",
+                    court_name="District Court",
+                    case_type="AS",
+                    case_number="AS 1/2016",
+                    status="PENDING",
+                    title="Alpha vs Beta",
+                    petitioners=["Alpha"],
+                    respondents=["Beta"],
+                    next_date="2023-03-21",
+                    trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+                ),
+                "timeline_events": [
+                    LegalTimelineEventDraft(
+                        provider=LegalProviderSource.ecourts_india,
+                        event_type="court_hearing",
+                        event_date="2023-03-10",
+                        title="HEARING",
+                        description=(
+                            "Before: Prl. District and Sessions Judge · For hearing, at request of "
+                            "appellant counsel adjourned on payment of costs of Rs.100/- payable to respondents."
+                        ),
+                        next_hearing_date="2023-03-21",
+                        source_ref="business_on_date:2023-03-10:abc123:0",
+                        confidence=0.9,
+                    )
+                ],
+                "orders": [],
+                "change_signals": [],
+                "warnings": [],
+                "snapshot": LegalCourtImportSnapshot(
+                    provider=LegalProviderSource.ecourts_india,
+                    provider_request_id="provider-refresh-rich",
+                    request_kind="case_refresh",
+                    request_hash="hash-refresh-rich",
+                    normalized_payload={},
+                    raw_payload={"case": {"cnr": cnr_number}},
+                    warnings=[],
+                    created_at=now,
+                    stored=False,
+                ),
+            }
+
+    service.sync_service.court_data_provider = RichTimelineRefreshProvider()
+
+    refresh = await service.check_for_updates("business-1", matter["matter_id"])
+    timeline = timeline_repository.list_by_matter(business_id="business-1", matter_id=matter["matter_id"])
+
+    assert refresh.created_timeline_count == 0
+    assert len(timeline) == 1
+    assert "payment of costs" in timeline[0]["description"]
+    assert timeline[0]["next_hearing_date"] == "2023-03-21"
+    assert timeline[0]["source_ref"].startswith("business_on_date:")
 
 
 def test_order_pdf_dispatch_claims_download_before_thread_start(monkeypatch):
@@ -1741,7 +1951,7 @@ def test_order_pdf_download_uses_order_markdown_endpoint_for_provider_filename(m
     assert calls[0]["timeout"] == service.settings.enrichment_timeout_seconds
 
 
-def test_order_pdf_dispatch_reuses_existing_project_document_after_archive_reimport(monkeypatch):
+def test_order_pdf_dispatch_reuses_existing_project_document_when_present(monkeypatch):
     action_repository = FakeWorkflowRepository("action_id")
     action_repository.create_many(
         business_id="business-1",
@@ -1873,7 +2083,7 @@ async def test_confirm_import_creates_matter_project_and_dispatches_order_pdf_do
 
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id),
+        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
     )
 
     assert confirmed.matter.linked_project_id == "proj-1"
@@ -1888,7 +2098,7 @@ async def test_confirm_import_creates_matter_project_and_dispatches_order_pdf_do
 
     replay = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id),
+        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
     )
 
     assert replay.matter_id == confirmed.matter_id
@@ -1897,7 +2107,7 @@ async def test_confirm_import_creates_matter_project_and_dispatches_order_pdf_do
 
 
 @pytest.mark.asyncio
-async def test_reimport_after_archive_reuses_existing_cnr_project():
+async def test_reimport_after_delete_creates_fresh_project():
     (
         service,
         _import_repository,
@@ -1913,11 +2123,12 @@ async def test_reimport_after_archive_reuses_existing_cnr_project():
     )
     first = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=first_preview.snapshot_id),
+        ConfirmLegalMatterImportRequest(snapshot_id=first_preview.snapshot_id, client_role="petitioner"),
     )
 
     assert first.matter.linked_project_id == "proj-1"
-    assert service.archive_matter("business-1", first.matter_id) is True
+    assert service.delete_matter("business-1", first.matter_id) is True
+    assert service.project_service.projects == []
 
     second_preview = await service.preview_import_from_cnr(
         "business-1",
@@ -1925,7 +2136,7 @@ async def test_reimport_after_archive_reuses_existing_cnr_project():
     )
     second = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=second_preview.snapshot_id),
+        ConfirmLegalMatterImportRequest(snapshot_id=second_preview.snapshot_id, client_role="petitioner"),
     )
 
     assert second.matter_id != first.matter_id
@@ -1950,7 +2161,7 @@ async def test_check_updates_dispatches_newly_available_existing_order_pdf():
     )
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id),
+        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
     )
     assert action_repository.rows[0]["source_order_pdf_status"] == "unavailable"
 
@@ -2030,7 +2241,7 @@ async def test_link_timeline_document_updates_event_and_matter_document_role():
     )
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id),
+        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
     )
     event_id = timeline_repository.rows[0]["event_id"]
 
@@ -2113,7 +2324,7 @@ async def test_pre_ce_provenance_defaults_and_review_lifecycle():
     )
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id),
+        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
     )
 
     provider_event = timeline_repository.rows[0]
@@ -2363,6 +2574,57 @@ def test_readiness_packet_degrades_to_deterministic_when_ce_unavailable():
     assert degraded["degraded_reason"] == "AI enhancement unavailable"
     assert degraded["model_metadata"]["ce_invoked"] is False
     assert degraded["model_metadata"]["mcp_invoked"] is False
+
+
+def test_extract_obligations_from_order_persists_validated_candidates_with_locked_state():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    service.extraction_run_repository = FakeExtractionRunRepository()
+    service.context_engine_adapter = FakeContextEngineAdapter()
+
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Manual matter",
+            court_name="District Court",
+            client_name="Alpha",
+            client_role="respondent",
+        ),
+    )
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(
+            linked_documents=[{"document_id": "doc-1", "role": "order"}],
+        ),
+    )
+
+    result = service.extract_obligations_from_orders(
+        "business-1",
+        matter["matter_id"],
+        ExtractLegalObligationsRequest(),
+        requested_by="user-1",
+        plan_code=PlanCode.FREE,
+    )
+
+    assert result.status == "completed"
+    assert result.candidates_produced == 1
+    assert result.candidates_accepted == 1
+    created = action_repository.rows[-1]
+    assert created["review_status"] == "unreviewed"
+    assert created["lifecycle_status"] == "open"
+    assert created["proof_status"] == "no_proof"
+    assert created["relevance"] == "our_side"
+    assert created["confidence_label"] == "candidate"
+    assert created["source_coverage"]["pages_analyzed"] == 2
+    assert created["provenance"]["source_document_ids"] == ["doc-1"]
+    assert created["provenance"]["tool_slug"] == "legal_order_obligation_extraction"
 
 
 def test_ai_extraction_run_idempotency_supersedes_only_unreviewed_ai_candidates():

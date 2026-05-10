@@ -1757,6 +1757,10 @@ Layer 1 hardening (done):
 - [x] Atomic claim prevents race condition on double-confirm PDF downloads
 - [x] Production pending orders allow retry on next refresh (no permanent stuck state)
 - [x] Timeline document link supports configurable role (not hardcoded to order)
+- [x] eCourts raw payload normalization is alias-driven, not sample-CNR-driven
+- [x] Timeline refresh merges rich business-on-date text into existing rows without duplicating hearings
+- [x] Court status normalization prefers court-specific case status over generic provider/transport status
+- [x] Delete means delete for beta: matter/timeline/obligations/signals/snapshots/packet/project are hard-deleted, with only a 60-day CNR tombstone for re-import safety
 
 Cold-start zero-effort value (Section 18.1 Risk A):
 - [ ] Import preview surfaces actionable intelligence from provider metadata alone (e.g., "next date in 3 days", "3 unreviewed order candidates")
@@ -1767,9 +1771,10 @@ Foundation trust surface (done):
 - [x] Source snapshot read endpoint (GET /matters/{id}/source-snapshot)
 - [x] Source inspection drawer in UI (from Import Audit card)
 - [x] Explicit document linking endpoint (POST /matters/{id}/documents/link)
+- [x] Timeline-level document linking endpoint (POST /matters/{id}/timeline/{event_id}/document)
 - [x] Import preview warnings tightened to Found / Missing / Needs review
 - [x] Initial deterministic readiness packet endpoint, persistence, and UI panel
-- [ ] Beta data deletion flow (Phase 5 beta hardening, not a Phase 1 blocker)
+- [x] Beta matter deletion flow uses hard-delete + project cleanup + short CNR tombstone
 
 ### Pre-Phase 3 Readiness Inputs — BUILT
 

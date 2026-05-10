@@ -100,6 +100,7 @@ ACTION_LIMIT_FIELD = {
     ActionKey.QUERY.value: "ai_actions",
     ActionKey.CREATE_LEGAL_MATTER.value: "active_matters",
     ActionKey.GENERATE_HEARING_PACKET.value: "hearing_packets_monthly",
+    ActionKey.EXTRACT_LEGAL_OBLIGATIONS.value: "ai_actions",
     ActionKey.EXPORT_MATTER_PACKET.value: "ai_export_monthly",
     ActionKey.UPLOAD_DOCUMENT.value: "linked_documents",
     ActionKey.PUBLISH_CUSTOM_TOOL.value: "custom_tools",

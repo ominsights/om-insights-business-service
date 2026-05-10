@@ -144,7 +144,13 @@ class LegalAIExtractionValidator:
     def _should_downgrade(self, candidate: dict[str, Any], content: str) -> bool:
         if not self._source_refs(candidate):
             return True
-        confidence = str(candidate.get("confidence") or "").lower()
+        confidence_value = candidate.get("confidence")
+        try:
+            if confidence_value is not None and float(confidence_value) < 0.6:
+                return True
+        except (TypeError, ValueError):
+            pass
+        confidence = str(confidence_value or candidate.get("confidence_label") or "").lower()
         extraction_note = str(candidate.get("extraction_note") or "").lower()
         return (
             confidence in {"low", "cannot_determine"}

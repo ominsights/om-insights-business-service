@@ -92,8 +92,9 @@ class LegalOrderPdfDownloadService:
             matter_id=matter_id,
         )
 
-        # Also check if the project already has documents for these orders
-        # (handles archive + re-import scenario where project is reused but action ledger is fresh)
+        # Also check if the project already has documents for these orders.
+        # This handles duplicate dispatches/re-confirm flows without storing
+        # the same court order PDF twice.
         existing_project_docs = self._existing_project_order_docs(
             business_id=business_id,
             project_id=project_id,
@@ -119,7 +120,7 @@ class LegalOrderPdfDownloadService:
             }:
                 continue
 
-            # Check if project already has this order's document (from a prior archived matter)
+            # Check if the project already has this order's document.
             existing_doc_id = self._find_existing_order_document_id(
                 existing_project_docs,
                 order=order,
@@ -573,7 +574,7 @@ class LegalOrderPdfDownloadService:
         business_id: str,
         project_id: str,
     ) -> dict[str, str]:
-        """Check if the project already has order documents (from a prior archived matter).
+        """Check if the project already has order documents.
 
         Returns a dict of stable order-document dedup keys -> document_id.
         Metadata keys are preferred for new documents; filename keys preserve

@@ -113,6 +113,46 @@ class ContextEngineAdapter:
 		except httpx.RequestError as exc:
 			raise ContextEngineAdapterError("Style extraction transport failed") from exc
 
+	def extract_structured(
+		self,
+		payload: dict[str, Any],
+		*,
+		request_id: str | None = None,
+	) -> dict[str, Any]:
+		"""Generic structured extraction via CE pipeline. Raises typed safe adapter errors.
+
+		The payload shape is defined by the calling vertical service. CE treats
+		the `query` field as an opaque prompt and orchestrates the pipeline.
+		"""
+		try:
+			response = httpx.post(
+				f"{self._base_url}/v1/context-engine/extract",
+				json=payload,
+				headers=self._headers(request_id),
+				timeout=self._settings.context_engine_query_timeout_seconds,
+			)
+			if response.status_code == 200:
+				data = response.json()
+				# Defense-in-depth: CE returns success=False or status=failed
+				# on pipeline errors even with HTTP 200. Surface these as typed
+				# errors so the caller hits the proper degradation path instead
+				# of silently treating a crash as "no candidates found."
+				if isinstance(data, dict) and not data.get("success", True):
+					reason = (data.get("data") or {}).get("degraded_reason") or "Extraction pipeline failed"
+					raise ContextEngineAdapterError(f"Structured extraction pipeline failed: {reason}")
+				result = data.get("data", data)
+				if isinstance(result, dict) and result.get("status") == "failed":
+					reason = result.get("degraded_reason") or "Extraction pipeline returned failure status"
+					raise ContextEngineAdapterError(f"Structured extraction failed: {reason}")
+				return result
+			raise ContextEngineAdapterError("Structured extraction service returned an error")
+		except httpx.TimeoutException as exc:
+			raise ContextEngineTimeoutError("Structured extraction timed out") from exc
+		except httpx.ConnectError as exc:
+			raise ContextEngineUnavailableError("Structured extraction service unavailable") from exc
+		except httpx.RequestError as exc:
+			raise ContextEngineAdapterError("Structured extraction transport failed") from exc
+
 	def _headers(self, request_id: str | None = None) -> dict[str, str]:
 		headers = dict(self._settings.context_engine_auth_headers)
 		if request_id:

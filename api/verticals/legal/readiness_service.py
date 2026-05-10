@@ -94,6 +94,11 @@ class LegalReadinessService:
             "document_readiness_assembly",
             lambda: self._document_readiness_items(business_id, matter),
         )
+        source_coverage = self._trace_step(
+            step_trace,
+            "source_coverage_assembly",
+            lambda: self._source_coverage_summary(timeline, obligations, documents),
+        )
         source_snapshot = self._trace_step(
             step_trace,
             "source_snapshot_lookup",
@@ -114,7 +119,7 @@ class LegalReadinessService:
         warnings = self._trace_step(
             step_trace,
             "warning_assembly",
-            lambda: self._readiness_warnings(matter, timeline, obligations, documents, source_snapshot),
+            lambda: self._readiness_warnings(matter, timeline, obligations, documents, source_snapshot, source_coverage),
         )
         warnings.extend(document_warnings)
 
@@ -167,6 +172,13 @@ class LegalReadinessService:
             "source_map": source_list,
             "warnings": warnings,
             "staleness_warnings": self._staleness_warnings(matter),
+            "coverage_summary": source_coverage["summary"],
+            "source_coverage": source_coverage,
+            "missed_important_feedback": {
+                "prompt": "Did we miss anything important?",
+                "response": None,
+                "captured_at": None,
+            },
             "linked_document_ids": list(matter.get("linked_document_ids") or []),
             "timeline_event_ids": [event["event_id"] for event in timeline if event.get("event_id")],
             "obligation_ids": [item["action_id"] for item in obligations if item.get("action_id")],
@@ -184,6 +196,7 @@ class LegalReadinessService:
                 "ai_sections_included": ai_sections_included,
                 "degradation_level": degradation_level,
                 "degraded_reason": degraded_reason,
+                "source_coverage": source_coverage,
             },
             "latency_ms": latency_ms,
             "created_at": now,
@@ -646,7 +659,7 @@ class LegalReadinessService:
                 if document_id in linked_document_ids
             ]
             if proof_ids:
-                status = "verified_with_proof"
+                status = "proof_linked"
             elif obligation.get("review_status") in {"verified", "edited"}:
                 status = "reviewed_no_proof"
             else:
@@ -659,7 +672,7 @@ class LegalReadinessService:
                 "description": obligation.get("description"),
                 "source_ref": obligation.get("source_ref") or f"obligation:{obligation.get('action_id')}",
             })
-        no_proof = [item for item in items if item["status"] != "verified_with_proof"]
+        no_proof = [item for item in items if item["status"] != "proof_linked"]
         return LegalReadinessSection(
             section_key="proof_link_status",
             title="Proof link status",
@@ -859,6 +872,7 @@ class LegalReadinessService:
         obligations: list[dict[str, Any]],
         documents: list[dict[str, Any]],
         snapshot: dict[str, Any] | None,
+        source_coverage: dict[str, Any] | None = None,
     ) -> list[str]:
         warnings: list[str] = []
         if not matter.get("next_date"):
@@ -866,14 +880,76 @@ class LegalReadinessService:
         if not timeline:
             warnings.append("Matter has no timeline events.")
         if not obligations:
-            warnings.append("Matter has no obligation candidates.")
+            # Distinguish "extraction not run" from "extraction ran, zero found"
+            order_docs = [d for d in documents if d.get("role") == "order" and d.get("parsed_available")]
+            if order_docs:
+                warnings.append(
+                    f"{len(order_docs)} order(s) available but not yet analyzed. "
+                    "Run extraction for better readiness."
+                )
+            else:
+                warnings.append("Matter has no obligation candidates.")
         if not documents:
             warnings.append("Matter has no linked documents.")
         if matter.get("import_snapshot_id") and not snapshot:
             warnings.append("Matter import snapshot metadata could not be read.")
         if snapshot and self.is_snapshot_expired(snapshot):
             warnings.append("Matter source snapshot retention has expired.")
+        if source_coverage and source_coverage.get("latest_hearing_missing_source"):
+            warnings.append("Latest hearing has no order or note. Readiness may be incomplete.")
         return warnings
+
+    def _source_coverage_summary(
+        self,
+        timeline: list[dict[str, Any]],
+        obligations: list[dict[str, Any]],
+        documents: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        order_documents = [
+            document for document in documents
+            if document.get("role") == "order"
+        ]
+        orders_analyzed = len([
+            document for document in order_documents
+            if document.get("status") in {"processed", "completed"}
+        ])
+        unavailable_order_ids = {
+            obligation.get("source_order_id")
+            for obligation in obligations
+            if obligation.get("source_order_id")
+            and obligation.get("source_order_pdf_status") in {"unavailable", "failed"}
+        }
+        orders_missing_pdf = len(unavailable_order_ids)
+        hearing_count = len(timeline)
+        latest_missing = self._latest_hearing_missing_order_or_note(timeline)
+        summary = (
+            f"Based on {orders_analyzed} order{'s' if orders_analyzed != 1 else ''} analyzed "
+            f"out of {hearing_count} hearing{'s' if hearing_count != 1 else ''}. "
+            f"{orders_missing_pdf} order{'s' if orders_missing_pdf != 1 else ''} have no PDF."
+        )
+        return {
+            "summary": summary,
+            "orders_analyzed": orders_analyzed,
+            "hearings_total": hearing_count,
+            "orders_missing_pdf": orders_missing_pdf,
+            "order_documents_total": len(order_documents),
+            "latest_hearing_missing_source": latest_missing,
+        }
+
+    def _latest_hearing_missing_order_or_note(self, timeline: list[dict[str, Any]]) -> bool:
+        dated_events = [
+            event for event in timeline
+            if event.get("event_date")
+        ]
+        if not dated_events:
+            return False
+        latest = sorted(dated_events, key=lambda event: str(event.get("event_date") or ""))[-1]
+        has_order = bool(latest.get("linked_document_id") or latest.get("source_order_id"))
+        has_note = latest.get("source_type") in {"lawyer_note", "user_manual"} or latest.get("event_type") in {
+            "hearing_outcome",
+            "post_hearing_note",
+        }
+        return not has_order and not has_note
 
     def _parse_date(self, value: Any) -> date | None:
         if isinstance(value, datetime):

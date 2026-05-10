@@ -57,6 +57,30 @@ def test_ecourts_initial_import_does_not_emit_baseline_change_signals():
     assert result["change_signals"] == []
 
 
+def test_ecourts_business_on_date_only_payload_is_not_treated_as_not_found():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "DLHC010001232024",
+            "caseStatus": "PENDING",
+            "petitioners": ["Alpha"],
+            "respondents": ["Beta"],
+            "businessOnDateEntries": [
+                {
+                    "businessOnDate": "2026-04-01",
+                    "business": "Matter adjourned for reply. List on 2026-04-15.",
+                }
+            ],
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+
+    assert result["matter"].status == "PENDING"
+    assert len(result["timeline_events"]) == 1
+    assert "adjourned for reply" in (result["timeline_events"][0].description or "")
+
+
 def test_ecourts_case_title_prefers_parties_over_generic_provider_title():
     adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
     raw = {
@@ -143,6 +167,67 @@ def test_ecourts_disposed_case_does_not_surface_stale_next_date():
     assert result["orders"]
     assert result["change_signals"] == []
     assert all(warning.field != "next_date" for warning in result["warnings"])
+
+
+def test_ecourts_case_status_prefers_court_status_over_provider_status():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "status": "active",
+            "courtCaseData": {
+                "cnr": "APGU000054682016",
+                "courtName": "District Court",
+                "caseType": "AS",
+                "caseStatus": "DISPOSED",
+                "nextHearingDate": "2023-05-04",
+                "petitioners": ["A"],
+                "respondents": ["B"],
+            },
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_refresh", include_raw=False)
+
+    assert result["matter"].status == "DISPOSED"
+    assert result["matter"].next_date is None
+
+
+def test_ecourts_timeline_merges_rich_business_with_compact_history():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "APGU000054682016",
+            "courtName": "District Court",
+            "caseType": "AS",
+            "caseStatus": "PENDING",
+            "petitioners": ["A"],
+            "respondents": ["B"],
+            "historyOfCaseHearings": [
+                {
+                    "businessOnDate": "2023-03-10",
+                    "hearingDate": "2023-03-21",
+                    "purposeOfListing": "HEARING",
+                    "judge": "Prl. District and Sessions Judge",
+                }
+            ],
+            "businessOnDateEntries": [
+                {
+                    "businessOnDate": "2023-03-10",
+                    "business": "For hearing, at request of appellant counsel adjourned on payment of costs of Rs.100/- payable to contesting respondents.",
+                }
+            ],
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    event = result["timeline_events"][0]
+
+    assert event.event_date == "2023-03-10"
+    assert event.title == "HEARING"
+    assert event.next_hearing_date == "2023-03-21"
+    assert "payment of costs" in event.description
+    assert "Prl. District" in event.description
+    assert event.source_ref.startswith("business_on_date:")
 
 
 def test_ecourts_rate_limit_maps_to_safe_provider_error():

@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import date, datetime, timezone
+from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
+from adapters.context_engine_adapter import (
+    ContextEngineAdapterError,
+    ContextEngineTimeoutError,
+    ContextEngineUnavailableError,
+)
 from api.v1.business_mode.enums import PlanCode
 from config.settings import Settings
 from repositories.document_repository import DocumentRepository
@@ -20,9 +27,11 @@ from .models import (
     CreateLegalMatterRequest,
     EcourtsCnrProofRequest,
     EcourtsSearchProofRequest,
+    ExtractLegalObligationsRequest,
     ImportLegalMatterPreviewRequest,
     IndianKanoonDocumentProofRequest,
     IndianKanoonSearchProofRequest,
+    LegalConfidenceLabel,
     LegalHearingOutcomeResponse,
     LegalCourtOrderDraft,
     LegalMatterDocumentLink,
@@ -33,9 +42,14 @@ from .models import (
     LegalMatterImportRefreshResponse,
     LegalMatterSourceSnapshotResponse,
     LegalObligationCandidateDraft,
+    LegalObligationExtractionRunResponse,
+    LegalObligationRelevance,
+    LegalObligationReviewStatus,
+    LegalProofStatus,
     LegalProviderWarning,
     LegalProviderSource,
     LegalProviderTrustState,
+    LegalSourceCoverage,
     LinkLegalObligationProofDocumentsRequest,
     LinkLegalMatterDocumentsRequest,
     LinkLegalTimelineDocumentRequest,
@@ -47,6 +61,7 @@ from .models import (
     is_disposed_court_status,
     normalize_court_status,
 )
+from .extraction_validator import LegalAIExtractionValidator, ValidationOutcome
 from .repository import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
@@ -106,6 +121,8 @@ class LegalMatterService:
         project_service: Any | None = None,
         document_service: Any | None = None,
         order_pdf_service: Any | None = None,
+        context_engine_adapter: Any | None = None,
+        extraction_validator: LegalAIExtractionValidator | None = None,
     ):
         self.repository = repository
         self.import_repository = import_repository
@@ -123,6 +140,8 @@ class LegalMatterService:
         self.project_service = project_service
         self.document_service = document_service
         self.order_pdf_service = order_pdf_service
+        self.context_engine_adapter = context_engine_adapter
+        self.extraction_validator = extraction_validator or LegalAIExtractionValidator()
         self.readiness_service = readiness_service or LegalReadinessService(
             repository,
             import_repository,
@@ -205,26 +224,60 @@ class LegalMatterService:
         )
         return updated_matter
 
-    def archive_matter(self, business_id: str, matter_id: str) -> bool:
+    def delete_matter(self, business_id: str, matter_id: str) -> bool:
+        """Hard-delete a matter and all its associated data."""
         self._ensure_matter_editable(business_id, matter_id)
         current_matter = self.repository.find_by_id(business_id, matter_id)
-        deleted = self.repository.soft_delete(business_id, matter_id)
-        if not deleted:
+        matter = self.repository.hard_delete(business_id, matter_id)
+        if not matter:
             return False
 
-        self.timeline_repository.soft_delete_by_matter(business_id, matter_id)
-        self.action_repository.soft_delete_by_matter(business_id, matter_id)
-        self.change_signal_repository.soft_delete_by_matter(business_id, matter_id)
-        self.import_repository.soft_delete_by_matter(business_id, matter_id)
-        self.readiness_repository.soft_delete_by_matter(business_id, matter_id)
+        # Store lightweight tombstone for 60-day dedup safety
+        if matter.get("cnr_number"):
+            self.repository.create_deletion_tombstone(business_id, matter)
+
+        # Cascade hard-delete all associated data
+        self.timeline_repository.hard_delete_by_matter(business_id, matter_id)
+        self.action_repository.hard_delete_by_matter(business_id, matter_id)
+        self.change_signal_repository.hard_delete_by_matter(business_id, matter_id)
+        self.import_repository.hard_delete_by_matter(business_id, matter_id)
+        self.readiness_repository.hard_delete_by_matter(business_id, matter_id)
+
+        # Delete the matter's project and documents
+        project_id = matter.get("linked_project_id")
+        if project_id and self.project_service:
+            try:
+                self.project_service.delete_project(project_id, business_id)
+            except Exception as exc:
+                logger.warning(
+                    "legal_matter_project_delete_failed",
+                    business_id=business_id,
+                    matter_id=matter_id,
+                    project_id=project_id,
+                    error=str(exc),
+                )
+
         if self._counts_against_active_matter_limit((current_matter or {}).get("status")):
             self._record_active_matter_delta(
                 business_id=business_id,
                 matter_id=matter_id,
                 delta=-1,
-                source="vertical_legal_matter_archive",
+                source="vertical_legal_matter_delete",
+            )
+
+        logger.info(
+            "Legal matter hard-deleted",
+            component="LegalMatterService",
+            operation="delete_matter",
+            business_id=business_id,
+            matter_id=matter_id,
+            cnr_number=matter.get("cnr_number"),
             )
         return True
+
+    def archive_matter(self, business_id: str, matter_id: str) -> bool:
+        """Backward-compatible alias; legal beta delete semantics are hard-delete."""
+        return self.delete_matter(business_id, matter_id)
 
     def link_documents(
         self,
@@ -447,6 +500,8 @@ class LegalMatterService:
         normalized = snapshot.get("normalized_payload") or {}
         matter_draft = LegalMatterImportDraft.model_validate(normalized.get("matter") or {})
         matter_payload = payload.matter or self._matter_payload_from_import(matter_draft)
+        if payload.client_role and not payload.matter:
+            matter_payload = matter_payload.model_copy(update={"client_role": payload.client_role})
         if matter_payload.cnr_number:
             duplicate = self.repository.find_active_by_cnr(business_id, matter_payload.cnr_number)
             if duplicate:
@@ -454,6 +509,18 @@ class LegalMatterService:
                     business_id=business_id,
                     matter=duplicate,
                     snapshot_id=payload.snapshot_id,
+                )
+
+            # Check if this CNR was recently deleted — warn but allow re-import
+            tombstone = self.repository.find_deleted_by_cnr(business_id, matter_payload.cnr_number)
+            if tombstone:
+                logger.info(
+                    "Re-importing previously deleted CNR",
+                    component="LegalMatterService",
+                    operation="confirm_import",
+                    business_id=business_id,
+                    cnr_number=matter_payload.cnr_number,
+                    deleted_at=tombstone.get("deleted_at"),
                 )
 
         matter = self.repository.create_from_import(
@@ -603,6 +670,7 @@ class LegalMatterService:
             reviewed_by=reviewed_by,
             description=payload.description,
             review_note=payload.review_note,
+            lifecycle_status=str(payload.lifecycle_status) if payload.lifecycle_status else None,
         )
         if not action:
             raise LegalProviderError(
@@ -623,6 +691,30 @@ class LegalMatterService:
             review_state=action.get("review_state"),
             user_id=reviewed_by,
         )
+        return action
+
+    def restore_obligation(
+        self,
+        business_id: str,
+        matter_id: str,
+        action_id: str,
+        *,
+        restored_by: str,
+    ) -> dict[str, Any]:
+        self._ensure_matter_exists(business_id, matter_id)
+        action = self.action_repository.restore_dismissed_action(
+            business_id=business_id,
+            matter_id=matter_id,
+            action_id=action_id,
+            restored_by=restored_by,
+        )
+        if not action:
+            raise LegalProviderError(
+                code="LEGAL_OBLIGATION_NOT_FOUND",
+                message="Dismissed legal obligation was not found",
+                provider="legal",
+                status_code=404,
+            )
         return action
 
     def link_obligation_proof_documents(
@@ -649,12 +741,14 @@ class LegalMatterService:
                 status_code=400,
             )
         self._validate_documents_for_matter_link(business_id, proof_document_ids)
+        proof_status = self._proof_status_for_documents(business_id, proof_document_ids)
         obligation = self.action_repository.update_proof_documents(
             business_id=business_id,
             matter_id=matter_id,
             action_id=action_id,
             proof_document_ids=proof_document_ids,
             reviewed_by=reviewed_by,
+            proof_status=proof_status,
         )
         if not obligation:
             raise LegalProviderError(
@@ -701,6 +795,7 @@ class LegalMatterService:
             action_id=action_id,
             proof_document_ids=proof_document_ids,
             reviewed_by=reviewed_by,
+            proof_status=self._proof_status_for_documents(business_id, proof_document_ids),
         )
         if not obligation:
             raise LegalProviderError(
@@ -850,6 +945,221 @@ class LegalMatterService:
             plan_value,
             LEGAL_AI_TOKEN_BUDGETS[PlanCode.FREE.value],
         ).get(action, 4000)
+
+    def extract_obligations_from_orders(
+        self,
+        business_id: str,
+        matter_id: str,
+        payload: ExtractLegalObligationsRequest,
+        *,
+        requested_by: str,
+        plan_code: PlanCode | str,
+    ) -> LegalObligationExtractionRunResponse:
+        started_at = perf_counter()
+        self._ensure_matter_editable(business_id, matter_id)
+        matter = self._get_matter_or_raise(business_id, matter_id)
+        if not self.context_engine_adapter:
+            raise LegalProviderError(
+                code="LEGAL_AI_EXTRACTION_NOT_CONFIGURED",
+                message="Legal obligation extraction is not configured",
+                provider="legal",
+                status_code=503,
+            )
+        if not self.extraction_run_repository:
+            raise LegalProviderError(
+                code="LEGAL_AI_EXTRACTION_REPOSITORY_NOT_CONFIGURED",
+                message="Legal AI extraction is not configured",
+                provider="legal",
+                status_code=503,
+            )
+
+        document_ids = self._resolve_extraction_document_ids(matter, payload.document_ids)
+        document_scope = set(self.get_matter_document_scope(business_id, matter_id))
+        out_of_scope = [document_id for document_id in document_ids if document_id not in document_scope]
+        if out_of_scope:
+            raise LegalProviderError(
+                code="LEGAL_AI_DOCUMENT_SCOPE_VIOLATION",
+                message="AI extraction can only use documents linked to this matter",
+                provider="legal",
+                status_code=400,
+            )
+
+        ready_document_ids, skipped_document_ids = self._ready_document_ids_for_extraction(
+            business_id=business_id,
+            document_ids=document_ids,
+        )
+        if not ready_document_ids:
+            raise LegalProviderError(
+                code="LEGAL_ORDER_DOCUMENTS_NOT_READY",
+                message="No linked order documents are ready for obligation extraction",
+                provider="legal",
+                status_code=409,
+            )
+
+        tool_slug = "legal_order_obligation_extraction"
+        scope_key = self.extraction_run_repository.document_scope_key(ready_document_ids)
+        idempotency_key = payload.idempotency_key or f"{tool_slug}:{matter_id}:{scope_key}"
+        if payload.force_rerun:
+            import time
+            idempotency_key = f"{idempotency_key}:rerun:{int(time.time())}"
+        token_budget = self.derive_token_budget(plan_code, "obligation_extraction")
+        run, created = self.extraction_run_repository.create_or_get(
+            business_id=business_id,
+            matter_id=matter_id,
+            tool_slug=tool_slug,
+            document_ids=ready_document_ids,
+            idempotency_key=idempotency_key,
+            token_budget=token_budget,
+        )
+        if not created:
+            return LegalObligationExtractionRunResponse(
+                run_id=run["run_id"],
+                status=run.get("status") or "pending",
+                message=self._extraction_message(run.get("status") or "pending", int(run.get("candidates_produced") or 0)),
+                document_ids=ready_document_ids,
+                candidates_produced=int(run.get("candidates_produced") or 0),
+                candidates_accepted=int(run.get("candidates_accepted") or 0),
+                candidates_dismissed=int(run.get("candidates_dismissed") or 0),
+                degradation_level=run.get("degradation_level") or "none",
+                degraded_reason=run.get("degraded_reason"),
+                skipped_document_ids=skipped_document_ids,
+            )
+        if created:
+            self._supersede_ai_suggested_candidates_from_prior_run(
+                business_id=business_id,
+                matter_id=matter_id,
+                superseded_run_id=run.get("supersedes_run_id"),
+            )
+
+        ce_payload = {
+            "business_id": business_id,
+            "user_id": requested_by,
+            "domain": "legal",
+            "tier": self._ce_tier_for_plan(plan_code),
+            "document_ids": ready_document_ids,
+            "project_id": (matter.get("linked_project_id") or None),
+            "query": self._build_extraction_query(
+                matter=matter,
+                business_id=business_id,
+                document_ids=ready_document_ids,
+            ),
+            "response_mode": "raw_json",
+            "token_budget": token_budget,
+            "active_tools": ["legal_order_obligation_extraction"],
+            "request_id": run["run_id"],
+            "metadata": {
+                "operation": "structured_extraction",
+                "vertical": "legal",
+                "matter_id": matter_id,
+            },
+        }
+        try:
+            ce_response = self.context_engine_adapter.extract_structured(
+                ce_payload,
+                request_id=run["run_id"],
+            )
+        except (ContextEngineTimeoutError, ContextEngineUnavailableError, ContextEngineAdapterError) as exc:
+            self.complete_ai_extraction_run(
+                business_id=business_id,
+                run_id=run["run_id"],
+                status="failed",
+                actual_tokens=None,
+                cost_units=None,
+                candidates_produced=0,
+                candidates_accepted=0,
+                candidates_dismissed=0,
+                degradation_level="full",
+                degraded_reason=str(exc),
+                duration_ms=int((perf_counter() - started_at) * 1000),
+            )
+            raise LegalProviderError(
+                code="LEGAL_AI_EXTRACTION_FAILED",
+                message="Legal obligation extraction is temporarily unavailable",
+                provider="legal",
+                status_code=503,
+            ) from exc
+
+        # Parse the generic CE response — extract the LLM's structured output
+        extraction_data = self._parse_ce_extraction_response(ce_response)
+        candidates = list(extraction_data.get("candidates") or [])
+        coverage = self._source_coverage_from_ce(extraction_data)
+        accepted_actions: list[dict[str, Any]] = []
+        accepted = downgraded = rejected = 0
+        for candidate in candidates:
+            normalized = self._normalize_ce_obligation_candidate(
+                candidate,
+                matter=matter,
+                document_ids=ready_document_ids,
+                run_id=run["run_id"],
+                source_coverage=coverage,
+                model_name=ce_response.get("model_name"),
+            )
+            validation = self.extraction_validator.validate_obligation(
+                normalized,
+                matter_linked_doc_ids=list(document_scope),
+            )
+            if validation.outcome == ValidationOutcome.REJECTED:
+                rejected += 1
+                continue
+            next_candidate = dict(validation.candidate)
+            if validation.outcome == ValidationOutcome.DOWNGRADED:
+                downgraded += 1
+                next_candidate["confidence"] = normalized.get("confidence")
+                next_candidate["review_status"] = LegalObligationReviewStatus.cannot_determine.value
+                next_candidate["trust_state"] = "cannot_determine"
+                next_candidate["confidence_label"] = LegalConfidenceLabel.cannot_determine.value
+            else:
+                accepted += 1
+            accepted_actions.append(next_candidate)
+
+        created_actions = self.action_repository.create_many(
+            business_id=business_id,
+            matter_id=matter_id,
+            snapshot_id=None,
+            actions=accepted_actions,
+        )
+        status = "partial" if extraction_data.get("degradation_level") == "partial" else "completed"
+        if extraction_data.get("status") == "partial":
+            status = "partial"
+        elif extraction_data.get("status") == "failed":
+            status = "failed"
+        token_usage = ce_response.get("token_usage") or {}
+        completed = self.complete_ai_extraction_run(
+            business_id=business_id,
+            run_id=run["run_id"],
+            status=status,
+            actual_tokens=token_usage.get("total") if isinstance(token_usage, dict) else None,
+            cost_units=None,
+            candidates_produced=len(candidates),
+            candidates_accepted=len(created_actions),
+            candidates_dismissed=rejected,
+            degradation_level=extraction_data.get("degradation_level") or "none",
+            degraded_reason=extraction_data.get("degraded_reason"),
+            duration_ms=int((perf_counter() - started_at) * 1000),
+        ) or run
+        self.log_extraction_validated(
+            business_id=business_id,
+            run_id=run["run_id"],
+            accepted=accepted,
+            downgraded=downgraded,
+            rejected=rejected,
+        )
+        final_status = completed.get("status") or status
+        return LegalObligationExtractionRunResponse(
+            run_id=run["run_id"],
+            status=final_status,
+            message=self._extraction_message(final_status, len(candidates)),
+            document_ids=ready_document_ids,
+            candidates_produced=len(candidates),
+            candidates_accepted=len(created_actions),
+            candidates_dismissed=rejected,
+            candidates_downgraded=downgraded,
+            candidates_rejected=rejected,
+            degradation_level=completed.get("degradation_level") or "none",
+            degraded_reason=completed.get("degraded_reason"),
+            skipped_document_ids=skipped_document_ids,
+            source_coverage=coverage,
+        )
 
     def create_ai_extraction_run(
         self,
@@ -1162,6 +1472,397 @@ class LegalMatterService:
             include_raw=self._allow_raw(include_raw),
         )
         return self._proof_response(LegalProviderSource.indian_kanoon, result)
+
+    def _resolve_extraction_document_ids(
+        self,
+        matter: dict[str, Any],
+        requested_document_ids: list[str],
+    ) -> list[str]:
+        if requested_document_ids:
+            return list(dict.fromkeys(requested_document_ids))
+        order_document_ids = [
+            link.get("document_id")
+            for link in matter.get("linked_document_links") or []
+            if link.get("document_id") and link.get("role") == LegalMatterDocumentRole.order.value
+        ]
+        return list(dict.fromkeys(order_document_ids))
+
+    def _ready_document_ids_for_extraction(
+        self,
+        *,
+        business_id: str,
+        document_ids: list[str],
+    ) -> tuple[list[str], list[str]]:
+        ready: list[str] = []
+        skipped: list[str] = []
+        for document_id in document_ids:
+            document = self.document_repository.find_by_id(document_id, business_id)
+            if not document:
+                skipped.append(document_id)
+                continue
+            status = str(document.get("status") or "").lower()
+            if status in {"processed", "completed"}:
+                ready.append(document_id)
+            else:
+                skipped.append(document_id)
+        return ready, skipped
+
+    def _build_extraction_query(
+        self,
+        *,
+        matter: dict[str, Any],
+        business_id: str,
+        document_ids: list[str],
+    ) -> str:
+        """Assemble the extraction query using the vertical prompts module.
+
+        The query provides matter-specific context and extraction rules.
+        The system prompt and template structure live in the MCP tool definition.
+        CE is vertical-agnostic — it just passes this query through the pipeline.
+        """
+        from .prompts import build_legal_order_extraction_query
+
+        matter_context = self._legal_extraction_context(
+            business_id=business_id,
+            matter=matter,
+            document_ids=document_ids,
+        )
+        order_metadata = self._order_metadata_for_documents(matter, document_ids)
+        return build_legal_order_extraction_query(
+            matter_context=matter_context,
+            order_metadata=order_metadata,
+            document_ids=document_ids,
+        )
+
+    def _legal_extraction_context(
+        self,
+        *,
+        business_id: str,
+        matter: dict[str, Any],
+        document_ids: list[str],
+    ) -> dict[str, Any]:
+        matter_id = matter["matter_id"]
+        timeline = self.timeline_repository.list_by_matter(
+            business_id=business_id,
+            matter_id=matter_id,
+        )
+        obligations = self.action_repository.list_by_matter(
+            business_id=business_id,
+            matter_id=matter_id,
+        )
+        return {
+            "matter": {
+                "matter_id": matter_id,
+                "title": matter.get("title"),
+                "court_name": matter.get("court_name"),
+                "case_type": matter.get("case_type"),
+                "case_number": matter.get("case_number"),
+                "cnr_number": matter.get("cnr_number"),
+                "linked_project_id": matter.get("linked_project_id"),
+                "client_role": matter.get("client_role"),
+                "client_name": matter.get("client_name"),
+                "opponent_name": matter.get("opponent_name"),
+                "petitioners": matter.get("petitioners") or [],
+                "respondents": matter.get("respondents") or [],
+                "next_date": matter.get("next_date"),
+            },
+            "document_ids": document_ids,
+            "timeline_events": [
+                {
+                    "event_id": event.get("event_id"),
+                    "event_date": event.get("event_date"),
+                    "title": event.get("title"),
+                    "description": event.get("description"),
+                    "source_type": event.get("source_type"),
+                    "linked_document_id": event.get("linked_document_id"),
+                }
+                for event in timeline[-30:]
+            ],
+            "hearing_notes": [
+                {
+                    "event_id": event.get("event_id"),
+                    "event_date": event.get("event_date"),
+                    "description": event.get("description"),
+                }
+                for event in timeline
+                if event.get("source_type") in {"lawyer_note", "user_manual"}
+                or event.get("event_type") in {"hearing_outcome", "post_hearing_note"}
+            ][-10:],
+            "existing_obligations": [
+                {
+                    "action_id": obligation.get("action_id"),
+                    "description": obligation.get("description"),
+                    "responsible_party": obligation.get("responsible_party"),
+                    "due_date": obligation.get("due_date"),
+                    "review_status": obligation.get("review_status"),
+                    "lifecycle_status": obligation.get("lifecycle_status"),
+                    "relevance": obligation.get("relevance"),
+                }
+                for obligation in obligations[-50:]
+            ],
+        }
+
+    def _order_metadata_for_documents(
+        self,
+        matter: dict[str, Any],
+        document_ids: list[str],
+    ) -> list[dict[str, Any]]:
+        matter_id = matter["matter_id"]
+        order_actions = self.action_repository.list_order_actions_by_matter(
+            business_id=matter["business_id"],
+            matter_id=matter_id,
+        )
+        metadata: list[dict[str, Any]] = []
+        for document_id in document_ids:
+            action = next(
+                (
+                    item for item in order_actions
+                    if item.get("source_order_document_id") == document_id
+                    or item.get("source_document_id") == document_id
+                ),
+                None,
+            )
+            metadata.append({
+                "document_id": document_id,
+                "order_id": (action or {}).get("source_order_id"),
+                "source_ref": (action or {}).get("source_ref"),
+                "source_order_pdf_status": (action or {}).get("source_order_pdf_status"),
+            })
+        return metadata
+
+    def _parse_ce_extraction_response(self, ce_response: dict[str, Any]) -> dict[str, Any]:
+        """Parse the generic CE extraction response into the extraction payload.
+
+        The generic endpoint returns:
+          {"status": "completed", "response": "...", "structured_data": {...}, ...}
+
+        The LLM's structured output (with candidates, status, etc.) lives in
+        `structured_data` if CE parsed it, or in `response` as raw JSON text.
+        """
+        # If CE already parsed structured data with candidates, use it directly
+        structured = ce_response.get("structured_data")
+        if isinstance(structured, dict) and "candidates" in structured:
+            return structured
+
+        # Fall back to parsing the raw response text
+        response_text = str(ce_response.get("response") or "").strip()
+        if not response_text:
+            return {"status": "failed", "candidates": [], "degraded_reason": "Empty CE response"}
+
+        json_match = re.search(r'\{[\s\S]*\}', response_text)
+        if not json_match:
+            return {"status": "failed", "candidates": [], "degraded_reason": "No JSON in CE response"}
+
+        try:
+            parsed = json.loads(json_match.group(0))
+        except (TypeError, json.JSONDecodeError):
+            return {"status": "failed", "candidates": [], "degraded_reason": "Invalid JSON in CE response"}
+
+        return parsed if isinstance(parsed, dict) else {"candidates": []}
+
+    def _source_coverage_from_ce(self, ce_response: dict[str, Any]) -> LegalSourceCoverage:
+        raw = ce_response.get("source_coverage") or ce_response
+        unreadable = raw.get("pages_unreadable") or []
+        if isinstance(unreadable, int):
+            unreadable = list(range(1, unreadable + 1))
+        return LegalSourceCoverage(
+            pages_analyzed=int(raw.get("pages_analyzed") or 0),
+            pages_total=raw.get("pages_total"),
+            pages_unreadable=[
+                int(page) for page in unreadable
+                if str(page).strip().isdigit()
+            ],
+            language_confidence=raw.get("language_confidence"),
+        )
+
+    def _normalize_ce_obligation_candidate(
+        self,
+        candidate: dict[str, Any],
+        *,
+        matter: dict[str, Any],
+        document_ids: list[str],
+        run_id: str,
+        source_coverage: LegalSourceCoverage,
+        model_name: str | None,
+    ) -> dict[str, Any]:
+        confidence = self._numeric_confidence(candidate.get("confidence"))
+        confidence_label = self._confidence_label(confidence)
+        source_refs = self._source_refs(candidate)
+        source_document_ids = self._source_document_ids(candidate, document_ids)
+        primary_document_id = source_document_ids[0] if source_document_ids else document_ids[0]
+        responsible_party = candidate.get("responsible_party")
+        review_status = (
+            LegalObligationReviewStatus.cannot_determine.value
+            if confidence_label == LegalConfidenceLabel.cannot_determine.value
+            else LegalObligationReviewStatus.unreviewed.value
+        )
+        return {
+            "action_type": "court_direction",
+            "description": str(candidate.get("description") or "").strip(),
+            "responsible_party": responsible_party,
+            "owner_user_id": None,
+            "due_date": candidate.get("due_date"),
+            "priority": "high" if candidate.get("priority") == "high" else "normal",
+            "status": "needs_review",
+            "source_event_id": None,
+            "source_order_id": candidate.get("source_order_id"),
+            "source_document_id": primary_document_id,
+            "source_ref": source_refs[0] if source_refs else f"document:{primary_document_id}",
+            "proof_required": candidate.get("proof_required"),
+            "proof_document_ids": [],
+            "confidence": confidence,
+            "review_status": review_status,
+            "lifecycle_status": "open",
+            "proof_status": LegalProofStatus.no_proof.value,
+            "relevance": self._relevance_for_responsible_party(
+                responsible_party=responsible_party,
+                client_role=matter.get("client_role"),
+            ),
+            "confidence_label": confidence_label,
+            "source_coverage": source_coverage.model_dump(mode="json"),
+            "condition": candidate.get("condition"),
+            "reasoning_summary": candidate.get("reasoning_summary"),
+            "trust_state": (
+                "cannot_determine"
+                if confidence_label == LegalConfidenceLabel.cannot_determine.value
+                else "ai_extracted_needs_review"
+            ),
+            "client_safe_summary": None,
+            "review_metadata": {
+                "extraction_run_id": run_id,
+                "reasoning_summary": candidate.get("reasoning_summary"),
+            },
+            "provenance": {
+                "source_type": "ai_extracted",
+                "confidence": confidence_label,
+                "source_snapshot_id": None,
+                "source_document_ids": source_document_ids,
+                "source_refs": source_refs or [f"document:{primary_document_id}"],
+                "extraction_run_id": run_id,
+                "tool_slug": "legal_order_obligation_extraction",
+                "source_model": model_name,
+                "prompt_version": "legal_order_obligation_extraction.v1",
+                "extracted_at": datetime.now(timezone.utc),
+                "metadata": {
+                    "condition": candidate.get("condition"),
+                    "reasoning_summary": candidate.get("reasoning_summary"),
+                    "source_coverage": source_coverage.model_dump(mode="json"),
+                },
+            },
+        }
+
+    def _source_refs(self, candidate: dict[str, Any]) -> list[str]:
+        refs = candidate.get("source_refs") or candidate.get("source_ref") or []
+        if isinstance(refs, str):
+            refs = [refs]
+        normalized: list[str] = []
+        for ref in refs:
+            if isinstance(ref, dict):
+                page = ref.get("page") or ref.get("page_number")
+                paragraph = ref.get("paragraph") or ref.get("paragraph_ref")
+                label = ", ".join(str(part) for part in [f"page {page}" if page else None, paragraph] if part)
+                if label:
+                    normalized.append(label)
+                continue
+            text = str(ref or "").strip()
+            if text:
+                normalized.append(text)
+        return list(dict.fromkeys(normalized))
+
+    def _source_document_ids(self, candidate: dict[str, Any], fallback_document_ids: list[str]) -> list[str]:
+        source_ids = candidate.get("source_document_ids") or candidate.get("source_document_id") or []
+        if isinstance(source_ids, str):
+            source_ids = [source_ids]
+        source_ids = [str(document_id).strip() for document_id in source_ids if str(document_id).strip()]
+        if not source_ids:
+            return fallback_document_ids[:1]
+        return list(dict.fromkeys(source_ids))
+
+    def _numeric_confidence(self, value: Any) -> float:
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError):
+            return 0.75
+        return max(0.0, min(1.0, numeric))
+
+    def _confidence_label(self, confidence: float) -> str:
+        if confidence < 0.6:
+            return LegalConfidenceLabel.cannot_determine.value
+        if confidence < 0.75:
+            return LegalConfidenceLabel.needs_careful_review.value
+        return LegalConfidenceLabel.candidate.value
+
+    def _extraction_message(self, status: str, candidates_produced: int) -> str:
+        if status == "failed":
+            return "Extraction failed. The AI service was temporarily unavailable. Try again later."
+        if status == "partial":
+            return f"{candidates_produced} possible direction(s) found. Some content could not be fully analyzed."
+        if candidates_produced == 0:
+            return "No directions found in the analyzed order(s)."
+        return f"{candidates_produced} possible direction(s) found. Review them before relying on this for hearing preparation."
+
+    def _relevance_for_responsible_party(
+        self,
+        *,
+        responsible_party: Any,
+        client_role: Any,
+    ) -> str:
+        party = str(responsible_party or "").strip().lower()
+        role = str(client_role or "").strip().lower()
+        if not party:
+            return LegalObligationRelevance.unknown.value
+        if any(marker in party for marker in ("both", "all parties", "parties")):
+            return LegalObligationRelevance.both.value
+        role_aliases = self._role_aliases(role)
+        if any(alias in party for alias in role_aliases):
+            return LegalObligationRelevance.our_side.value
+        opponent_aliases = self._opponent_aliases(role)
+        if any(alias in party for alias in opponent_aliases):
+            return LegalObligationRelevance.opponent_side.value
+        return LegalObligationRelevance.unknown.value
+
+    def _role_aliases(self, role: str) -> set[str]:
+        aliases = {
+            "petitioner": {"petitioner", "petitioners", "applicant", "applicants", "complainant"},
+            "respondent": {"respondent", "respondents", "defendant", "defendants", "accused"},
+            "appellant": {"appellant", "appellants"},
+            "accused": {"accused"},
+            "complainant": {"complainant", "complainants"},
+            "applicant": {"applicant", "applicants", "petitioner"},
+            "defendant": {"defendant", "defendants", "respondent"},
+            "claimant": {"claimant", "claimants", "applicant"},
+        }
+        return aliases.get(role, {role} if role else set())
+
+    def _opponent_aliases(self, role: str) -> set[str]:
+        opponent = {
+            "petitioner": {"respondent", "respondents", "defendant", "defendants", "accused"},
+            "applicant": {"respondent", "respondents", "opposite party"},
+            "complainant": {"accused", "respondent", "respondents"},
+            "appellant": {"respondent", "respondents"},
+            "respondent": {"petitioner", "petitioners", "applicant", "applicants", "complainant"},
+            "defendant": {"plaintiff", "plaintiffs", "petitioner", "petitioners"},
+            "accused": {"complainant", "state", "prosecution"},
+            "claimant": {"respondent", "respondents"},
+        }
+        return opponent.get(role, set())
+
+    def _proof_status_for_documents(self, business_id: str, document_ids: list[str]) -> str:
+        if not document_ids:
+            return LegalProofStatus.no_proof.value
+        for document_id in document_ids:
+            document = self.document_repository.find_by_id(document_id, business_id)
+            if not document or str(document.get("status") or "").lower() not in {"processed", "completed"}:
+                return LegalProofStatus.proof_linked_unprocessed.value
+        return LegalProofStatus.proof_linked.value
+
+    def _ce_tier_for_plan(self, plan_code: PlanCode | str) -> str:
+        value = plan_code.value if isinstance(plan_code, PlanCode) else str(plan_code or "").lower()
+        if value in {"professional", "chambers"}:
+            return "pro"
+        if value == "enterprise":
+            return "enterprise"
+        return "free"
 
     def _validate_links(
         self,

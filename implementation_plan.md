@@ -1839,13 +1839,13 @@ Deferred intentionally:
 
 ### Phase 2: Obligation Ledger Deep + CE Extraction — NEXT CE PHASE 2 SLICE
 
-- [ ] CE structured obligation extraction workflow (legal_order_obligation_extraction)
-- [ ] MCP read-only matter/document tools
-- [ ] Obligation extraction from linked uploaded order PDFs via CE/MCP document retrieval
+- [x] CE structured obligation extraction workflow (legal_order_obligation_extraction) wired through BS -> CE generic `/v1/context-engine/extract`
+- [ ] MCP read-only matter-context tool beyond document search
+- [x] Obligation extraction from linked uploaded order PDFs via CE/MCP document retrieval
 - [ ] Matter client_role required before extraction relevance mapping (petitioner/respondent/appellant/accused/complainant/other)
-- [ ] Timeline source coverage flags: has_order, has_note, has_linked_docs
-- [ ] Provider purpose strings shown as hints only; no obligation candidates from purpose strings
-- [ ] Hearing notes included as context only; no hearing-note extraction in Layer 2 V1
+- [x] Timeline source coverage visible in UI via linked order/document/note indicators
+- [x] Provider purpose strings shown as hints only; no obligation candidates from purpose strings
+- [x] Hearing notes included as context only; no hearing-note extraction in Layer 2 V1
 - [ ] Obligation edit with audit trail (original preserved)
 - [ ] Orthogonal obligation dimensions: review_status, lifecycle_status, proof_status, relevance
 - [ ] Relevance grouping: Your side / Opposite side / Both or unclear

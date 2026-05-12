@@ -16,6 +16,7 @@ from api.verticals.legal.extraction_validator import (
     ValidationOutcome,
 )
 from api.verticals.legal.models import (
+    AugmentLegalReadinessRequest,
     ConfirmLegalMatterImportRequest,
     CreateLegalMatterRequest,
     ExtractLegalObligationsRequest,
@@ -26,6 +27,7 @@ from api.verticals.legal.models import (
     LegalProviderSource,
     LegalProviderTrustState,
     LegalTimelineEventDraft,
+    MatterReadinessContext,
     LinkLegalMatterDocumentsRequest,
     LinkLegalObligationProofDocumentsRequest,
     LinkLegalTimelineDocumentRequest,
@@ -3602,3 +3604,203 @@ def test_ai_extraction_run_idempotency_supersedes_only_unreviewed_ai_candidates(
             token_budget=4000,
         )
     assert "AI extraction can only use documents linked to this matter" in str(error.value)
+
+
+def test_matter_readiness_context_enforces_hard_caps():
+    context = MatterReadinessContext.model_validate({
+        "matter": {"title": "Cap test"},
+        "document_ids": ["doc-1"],
+        "timeline_highlights": [
+            {"description": "x" * 500, "title": f"Event {index}"}
+            for index in range(8)
+        ],
+        "hearing_notes": [
+            {"hearing_note": "y" * 500}
+            for _ in range(5)
+        ],
+        "verified_obligations": [
+            {"description": "z" * 500}
+            for _ in range(20)
+        ],
+        "missing_or_untrusted_inputs": [
+            {"message": "missing"}
+            for _ in range(20)
+        ],
+    })
+
+    assert len(context.timeline_highlights) == 5
+    assert len(context.timeline_highlights[0]["description"]) == 300
+    assert len(context.hearing_notes) == 3
+    assert len(context.hearing_notes[0]["hearing_note"]) == 300
+    assert len(context.verified_obligations) == 15
+    assert len(context.verified_obligations[0]["description"]) == 120
+    assert len(context.missing_or_untrusted_inputs) == 10
+
+
+def test_readiness_augmentation_progressively_merges_sourced_ai_sections():
+    (
+        service,
+        _import_repository,
+        timeline_repository,
+        action_repository,
+        _change_signal_repository,
+        readiness_repository,
+    ) = build_service()
+    service.context_engine_adapter = FakeContextEngineAdapter({
+        "status": "completed",
+        "degradation_level": "none",
+        "coverage_estimate": 0.9,
+        "model_name": "unit-test-readiness-model",
+        "tokens_used": 456,
+        "sections": [
+            {
+                "section_key": "last_order_summary",
+                "title": "Last order summary",
+                "content": "The last order directed respondent to file reply.",
+                "items": [{
+                    "label": "Direction",
+                    "value": "File reply",
+                    "source_refs": ["page 1 para 3"],
+                    "trust_state": "ai_extracted_needs_review",
+                }],
+                "source_document_ids": ["doc-1"],
+                "source_refs": ["page 1 para 3"],
+                "trust_state": "ai_extracted_needs_review",
+                "confidence": "high",
+                "assumptions": [],
+                "cannot_determine": [],
+                "warnings": [],
+            }
+        ],
+    })
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Readiness augmentation matter",
+            status="active",
+            court_name="District Court",
+            client_name="Alpha",
+            linked_document_ids=["doc-1"],
+        ),
+    )
+    service.repository.matters[matter["matter_id"]]["linked_document_links"] = [
+        {"document_id": "doc-1", "role": "order"}
+    ]
+    timeline_repository.create_many(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        snapshot_id=None,
+        events=[{
+            "event_type": "hearing",
+            "event_date": "2026-05-01",
+            "title": "For reply",
+            "description": "Respondent to file reply.",
+            "source_type": "provider_import",
+            "source_ref": "timeline:2026-05-01",
+            "trust_state": "provider_verified",
+            "review_status": "unreviewed",
+        }],
+    )
+    action_repository.create_many(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        snapshot_id=None,
+        actions=[{
+            "action_type": "court_direction",
+            "description": "Respondent shall file reply.",
+            "priority": "normal",
+            "status": "accepted",
+            "source_document_id": "doc-1",
+            "source_ref": "page 1 para 3",
+            "review_status": "verified",
+            "lifecycle_status": "open",
+            "proof_status": "no_proof",
+            "trust_state": "user_verified",
+        }],
+    )
+
+    base_packet = service.prepare_readiness_packet(
+        "business-1",
+        matter["matter_id"],
+        generated_by="user-1",
+    )
+    augmented = service.augment_readiness_packet(
+        "business-1",
+        matter["matter_id"],
+        AugmentLegalReadinessRequest(base_packet_id=base_packet["packet_id"]),
+        generated_by="user-1",
+        plan_code=PlanCode.PROFESSIONAL,
+    )
+
+    assert readiness_repository.rows[0]["packet_id"] == base_packet["packet_id"]
+    assert augmented["packet_id"] != base_packet["packet_id"]
+    assert augmented["ai_sections_included"] is True
+    ai_section = next(section for section in augmented["sections"] if section["section_key"] == "last_order_summary")
+    assert ai_section["provenance"]["source_type"] == "ai_enhanced"
+    assert ai_section["provenance"]["tool_slug"] == "legal_readiness_augmentation"
+    assert ai_section["source_refs"] == ["page 1 para 3"]
+    call = service.context_engine_adapter.calls[-1]["payload"]
+    assert call["active_tools"] == ["legal_readiness_augmentation"]
+    assert call["document_ids"] == ["doc-1"]
+    assert call["response_mode"] == "raw_json"
+    assert call["token_budget"] == 16000
+    assert len(call["metadata"]["matter_context"]["timeline_highlights"]) <= 5
+
+
+def test_readiness_augmentation_rejects_out_of_scope_ai_section_sources():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    service.context_engine_adapter = FakeContextEngineAdapter({
+        "status": "completed",
+        "degradation_level": "none",
+        "model_name": "unit-test-readiness-model",
+        "tokens_used": 50,
+        "sections": [{
+            "section_key": "next_hearing_preparation",
+            "title": "Prepare",
+            "content": "Prepare using a different matter document.",
+            "items": [{
+                "label": "Bad source",
+                "value": "Wrong document",
+                "source_refs": ["page 2"],
+                "trust_state": "ai_extracted_needs_review",
+            }],
+            "source_document_ids": ["doc-2"],
+            "source_refs": ["page 2"],
+            "trust_state": "ai_extracted_needs_review",
+            "confidence": "high",
+        }],
+    })
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Scope rejection matter",
+            status="active",
+            court_name="District Court",
+            client_name="Alpha",
+            linked_document_ids=["doc-1"],
+        ),
+    )
+
+    base_packet = service.prepare_readiness_packet(
+        "business-1",
+        matter["matter_id"],
+        generated_by="user-1",
+    )
+    augmented = service.augment_readiness_packet(
+        "business-1",
+        matter["matter_id"],
+        AugmentLegalReadinessRequest(base_packet_id=base_packet["packet_id"]),
+        generated_by="user-1",
+        plan_code=PlanCode.FREE,
+    )
+
+    assert augmented["ai_sections_included"] is False
+    assert augmented["degradation_level"] == "full"
+    assert not any(section["section_key"] == "next_hearing_preparation" for section in augmented["sections"])

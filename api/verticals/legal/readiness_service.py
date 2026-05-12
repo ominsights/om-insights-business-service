@@ -13,9 +13,11 @@ from repositories.document_repository import DocumentRepository
 from .adapters.exceptions import LegalProviderError
 from .models import (
     AIReadinessAugmentationResult,
+    AIReadinessSectionCandidate,
     LegalReadinessSection,
     LegalSourceType,
     MatterReadinessContext,
+    ReviewState,
 )
 from .repository import (
     LegalActionLedgerRepository,

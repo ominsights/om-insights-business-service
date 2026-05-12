@@ -1,8 +1,8 @@
 # India Legal Vertical Matter Readiness Implementation Plan
 
-Version: 2.6
+Version: 2.7
 Last updated: 2026-05-12
-Status: Pre-CE-Phase-2 / pre-Phase-3 execution plan. Phase 0, Phase 1, Layer 1 Court Truth hardening, provider status/readiness display hardening, and Pre-Phase-3 readiness inputs are built; Layer 2 product contracts are locked for CE obligation extraction; Phase 2.5 Business Mode and the local/test-mode Payment Architecture Gate foundation are implemented; browser gates for Legal Matter workflows have passed. Live eCourts credential certification, real Razorpay test-mode E2E, CE/MCP augmentation, copy/export, full team RBAC, target Atlas index/grant seeding, and beta operations remain before paid beta.
+Status: Pre-Phase-3 execution plan. Phase 0, Phase 1, Layer 1 Court Truth hardening, provider status/readiness display hardening, Pre-Phase-3 readiness inputs, and the Layer 2 Legal obligation extraction golden path are built; Phase 2.5 Business Mode and the local/test-mode Payment Architecture Gate foundation are implemented; browser gates for Legal Matter workflows and linked-order obligation extraction have passed. Local MCP tool seeding and cache invalidation were verified for `legal_order_obligation_extraction`; dismissed AI candidates are hidden from the active ledger but restorable; extraction coverage now carries explicit `coverage_estimate`; each target environment still needs seed/cache activation during release. Live eCourts credential certification, real Razorpay test-mode E2E, CE/MCP readiness augmentation, copy/export, async extraction scaling, full team RBAC, target Atlas index/grant seeding, and beta operations remain before paid beta.
 Audience: OmInsights product, engineering, and beta execution
 Primary repo anchor: `om-insights-business-service`
 Cross-service scope: UI, Business Service, Context Engine, MCP Server, File Processing
@@ -47,13 +47,14 @@ Current build spine:
 | 7 | Business Mode and RBAC-ready access | Built foundation; explicit team RBAC later | Makes usage, plans, actor scope, rate limits, and future chamber collaboration safe before expensive AI expansion. |
 | 8 | Payment Architecture Gate | Built in local/test-mode foundation; live provider E2E still required | Keeps paid activation webhook-owned and money-safe before live Razorpay keys or paid beta. |
 | 9 | Browser QA reliability gate | Passed controlled local gate | Proves the Legal Matter workflow is usable enough for CE augmentation without hiding broken matter/data paths. |
-| 10 | CE extraction and hearing brief | Next CE Phase 2 / Phase 3 augmentation | Makes the packet smarter but must not become the first source of truth. |
+| 10 | CE obligation extraction from linked orders | Built golden path; harden for scale | Makes the obligation ledger smarter while BS remains the source-of-truth gate. |
+| 11 | CE hearing brief / readiness augmentation | Phase 3 next | Makes the packet smarter after verified obligations exist. |
 
 Layer-later ideas that should not complicate the first beta story: morning brief dashboard, limitation-risk indicator, related-matter detection, client summaries, broad Ask AI, WhatsApp automation, and full daily-desk workflows.
 
 ## 1.2 Current Sign-Off Snapshot
 
-As of 2026-05-12, treat the product as ready to move into CE Phase 2 augmentation, not ready for live paid beta.
+As of 2026-05-12, treat the product as ready to move from Layer 2 obligation extraction into Phase 3 readiness augmentation planning, not ready for live paid beta.
 
 Built and browser-proven:
 
@@ -68,10 +69,15 @@ Built and browser-proven:
 
 Test-proven in the scoped backend suites:
 
-- `tests/business_mode tests/verticals/legal`: 225 passed, including provider normalization, readiness display shaping, plan/payment, and legal vertical coverage.
+- `tests/business_mode tests/verticals/legal`: 229 passed, including provider normalization, readiness display shaping, plan/payment, legal vertical coverage, and extraction idempotency.
+- CE structured extraction focused tests: 22 passed.
+- MCP scoped document/template extraction tests: 25 passed.
+- Local MCP seed activation verified: `python3 -m scripts.seed_tools` updated `legal_order_obligation_extraction` in `mcp-server.tools`, and `/internal/cache/invalidate-tools?business_id=system-seed` refreshed the running MCP registry cache.
 - All 5 plans enforce their published limits.
 - Best-valid-access-wins resolves correctly across grants and subscriptions.
 - Annual checkout, fake/test webhook activation, duplicate webhook, failed first charge, amount/currency mismatch, downgrade safety, renewal restoration, and payment/invoice isolation are covered in local/test-mode QA.
+- Browser QA proved linked order PDF extraction through BS -> CE -> MCP, AI candidate review, no duplicate candidate growth on repeated extraction, and the transition from "needs lawyer review" to confirmed obligation.
+- Follow-up Phase 2 plan cleanup verified: dismissed candidates are restorable, readiness shows the beta false-negative prompt, extraction output includes `coverage_estimate`, and UI copy avoids implying complete extraction.
 
 Not yet live-certified:
 
@@ -79,7 +85,7 @@ Not yet live-certified:
 - Real Razorpay test-mode checkout and signed webhook E2E with provider test keys.
 - Target Atlas index verification and seeded beta/founding grants.
 - Production alerts for webhook failures, duplicate spikes, amount mismatch, checkout creation failures, and subscription activation repair.
-- CE/MCP source-grounded legal readiness workflows and linked-document retrieval.
+- CE/MCP source-grounded legal readiness augmentation, matter-scoped Ask AI over the full matter graph, and production-scale async extraction.
 
 ## 2. Source Anchors
 
@@ -1842,29 +1848,34 @@ Deferred intentionally:
 - [ ] Dedicated InternalCostEvent collection or analytics sink if plan-cost calibration needs event-level cost history
 - [ ] 90-day pricing review dashboard and funnel analytics
 
-### Phase 2: Obligation Ledger Deep + CE Extraction — NEXT CE PHASE 2 SLICE
+### Phase 2: Obligation Ledger Deep + CE Extraction — GOLDEN PATH BUILT, SCALE HARDENING NEXT
 
 - [x] CE structured obligation extraction workflow (legal_order_obligation_extraction) wired through BS -> CE generic `/v1/context-engine/extract`
-- [ ] MCP read-only matter-context tool beyond document search
+- [x] Local MCP seed and running tool-cache activation verified for `legal_order_obligation_extraction`
+- [ ] Target environment release step: run MCP seed script against the target `mcp-server` database and invalidate/restart MCP tool cache before browser QA. This is an intentional per-environment release gate, not a local Phase 2 miss.
+- [ ] MCP read-only matter-context tool beyond document search (defer until Phase 3 full matter graph; not needed for linked-order extraction)
 - [x] Obligation extraction from linked uploaded order PDFs via CE/MCP document retrieval
-- [ ] Matter client_role required before extraction relevance mapping (petitioner/respondent/appellant/accused/complainant/other)
+- [x] Matter `client_role` captured during create/import before extraction relevance mapping; `unknown` remains only as a safe legacy/fallback value
 - [x] Timeline source coverage visible in UI via linked order/document/note indicators
 - [x] Provider purpose strings shown as hints only; no obligation candidates from purpose strings
 - [x] Hearing notes included as context only; no hearing-note extraction in Layer 2 V1
-- [ ] Obligation edit with audit trail (original preserved)
-- [ ] Orthogonal obligation dimensions: review_status, lifecycle_status, proof_status, relevance
-- [ ] Relevance grouping: Your side / Opposite side / Both or unclear
-- [ ] Config-driven confidence bands: candidate, needs careful review, cannot_determine
-- [ ] Candidate-level and source-level cannot_determine support
-- [ ] Dismissed candidates hidden from main view but restorable through dismissed-items/audit view
-- [ ] Proof linking supports many-to-many document references without requiring FP completion
-- [ ] Packet/candidate copy says proof linked, not complied, unless lawyer marks completed
-- [ ] Acceptance/edit/dismiss/cannot_determine tracking per lawyer/source/run
-- [ ] Beta false-negative feedback prompt: Did we miss anything important?
-- [ ] cannot_determine review state in UI
+- [x] Obligation edit with audit trail (original preserved)
+- [x] Orthogonal obligation dimensions: review_status, lifecycle_status, proof_status, relevance
+- [x] Relevance grouping: Your side / Opposite side / Both or unclear
+- [x] Config-driven confidence bands: candidate, needs careful review, cannot_determine
+- [x] Candidate-level and source-level cannot_determine support
+- [x] Dismissed candidates hidden from main view but restorable through dismissed-items/audit view
+- [x] Proof linking supports many-to-many document references without requiring FP completion
+- [x] Packet/candidate copy says proof linked, not complied, unless lawyer marks completed
+- [x] Acceptance/edit/dismiss/cannot_determine tracking per lawyer/source/run
+- [x] Beta false-negative feedback prompt: Did we miss anything important?
+- [x] cannot_determine review state in UI
 - [ ] Coverage confidence per document: page-level extraction confidence from FP (Section 18.1 Risk C)
-- [ ] CE extraction output includes `coverage_estimate` field for source material analyzability
-- [ ] Extraction never claims completeness; output says "N found, coverage X%"
+- [x] CE extraction output includes `coverage_estimate` field for source material analyzability
+- [x] Extraction never claims completeness; output says "N found/source coverage X%; review original order"
+- [x] Repeated extraction with same document scope replays existing completed/partial/pending run and does not burn CE/MCP tokens again
+- [x] Failed extraction response persists zero candidates and does not supersede prior lawyer-visible suggestions
+- [ ] Async/polling extraction and stale pending-run repair for production-scale latency
 
 ### Phase 3: Prepare for Next Hearing — DETERMINISTIC VERSION EXISTS, CE AUGMENTATION NEXT
 
@@ -1924,8 +1935,8 @@ Deferred intentionally:
 Build in this order:
 
 1. Keep Phase 0, Phase 1, and Pre-Phase-3 readiness inputs locked; do not expand import scope before beta feedback.
-2. Proceed to CE Phase 2 with linked-document-scoped retrieval, structured obligation extraction, and source-linked cannot-determine behavior.
-3. Add CE-powered hearing-brief sections only after deterministic packet sections render first and entitlement checks run before CE cost.
+2. Treat CE Phase 2 linked-order obligation extraction as built for the narrow golden path; every target release must seed MCP tools and invalidate/restart MCP tool cache before QA, then next harden async/polling, stale pending-run repair, and production cost accounting.
+3. Add CE-powered hearing-brief sections only after verified/edited obligations drive deterministic packet sections and entitlement checks run before CE cost.
 4. Add packet copy/export and gate AI-generated export separately from own-data access.
 5. Run real eCourts credential certification in parallel, but treat it as external-provider readiness, not a blocker for controlled CE Phase 2.
 6. Finish live Razorpay test-mode E2E, seed beta/founding grants, verify target Atlas indexes, and add payment/webhook alerts before live paid access.

@@ -55,6 +55,7 @@ Return JSON only:
   "pages_total": null,
   "pages_unreadable": [],
   "language_confidence": null,
+  "coverage_estimate": null,
   "candidates": [
     {{
       "description": "complete court direction text",

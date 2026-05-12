@@ -614,7 +614,7 @@ class FakeWorkflowRepository:
             events=[event],
         )[0]
 
-    def list_by_matter(self, *, business_id: str, matter_id: str):
+    def list_by_matter(self, *, business_id: str, matter_id: str, include_dismissed: bool = False):
         return [
             row
             for row in self.rows
@@ -622,6 +622,7 @@ class FakeWorkflowRepository:
             and row["matter_id"] == matter_id
             and row["is_active"]
             and row.get("change_kind") not in BASELINE_SIGNAL_KINDS
+            and (include_dismissed or row.get("review_status") != "dismissed")
         ]
 
     def list_order_actions_by_matter(self, *, business_id: str, matter_id: str):
@@ -1200,10 +1201,6 @@ class FakeExtractionRunRepository:
             ),
             None,
         )
-        if previous:
-            previous["status"] = "superseded"
-            previous["completed_at"] = datetime.now(timezone.utc)
-
         now = datetime.now(timezone.utc)
         run = {
             "run_id": str(uuid4()),
@@ -1227,6 +1224,34 @@ class FakeExtractionRunRepository:
         }
         self.runs.append(run)
         return dict(run), True
+
+    def find_latest_for_scope(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        tool_slug: str,
+        document_ids: list[str],
+    ):
+        normalized_docs = sorted({document_id for document_id in document_ids if document_id})
+        for run in reversed(self.runs):
+            if (
+                run["business_id"] == business_id
+                and run["matter_id"] == matter_id
+                and run["tool_slug"] == tool_slug
+                and run["document_ids"] == normalized_docs
+                and run["status"] != "superseded"
+            ):
+                return dict(run)
+        return None
+
+    def mark_superseded(self, *, business_id: str, run_id: str):
+        for run in self.runs:
+            if run["business_id"] == business_id and run["run_id"] == run_id:
+                run["status"] = "superseded"
+                run["completed_at"] = datetime.now(timezone.utc)
+                return dict(run)
+        return None
 
     def mark_completed(
         self,
@@ -3060,6 +3085,14 @@ async def test_pre_ce_provenance_defaults_and_review_lifecycle():
         reviewed_by="user-1",
     )
     assert reviewed["review_state"] == ReviewState.DISMISSED.value
+    active_obligations = service.list_obligations("business-1", confirmed.matter_id)
+    audit_obligations = service.list_obligations(
+        "business-1",
+        confirmed.matter_id,
+        include_dismissed=True,
+    )
+    assert dismissed["action_id"] not in {item["action_id"] for item in active_obligations}
+    assert dismissed["action_id"] in {item["action_id"] for item in audit_obligations}
 
 
 def test_legal_ai_extraction_validator_accepts_downgrades_and_rejects_candidates():
@@ -3258,8 +3291,177 @@ def test_extract_obligations_from_order_persists_validated_candidates_with_locke
     assert created["relevance"] == "our_side"
     assert created["confidence_label"] == "candidate"
     assert created["source_coverage"]["pages_analyzed"] == 2
+    assert created["source_coverage"]["coverage_estimate"] == 1
     assert created["provenance"]["source_document_ids"] == ["doc-1"]
+    assert created["provenance"]["confidence"] == "high"
     assert created["provenance"]["tool_slug"] == "legal_order_obligation_extraction"
+
+
+def test_extract_obligations_fails_closed_on_embedded_json_response():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    service.extraction_run_repository = FakeExtractionRunRepository()
+
+    class NarrativeContextEngineAdapter:
+        def extract_structured(self, payload: dict, *, request_id: str | None = None):
+            return {
+                "status": "completed",
+                "response": 'Here is the JSON: {"status":"completed","candidates":[]}',
+                "structured_data": None,
+                "token_usage": {"total": 99},
+            }
+
+    service.context_engine_adapter = NarrativeContextEngineAdapter()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Manual matter", court_name="District Court", client_name="Alpha"),
+    )
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_documents=[{"document_id": "doc-1", "role": "order"}]),
+    )
+
+    result = service.extract_obligations_from_orders(
+        "business-1",
+        matter["matter_id"],
+        ExtractLegalObligationsRequest(),
+        requested_by="user-1",
+        plan_code=PlanCode.FREE,
+    )
+
+    assert result.status == "failed"
+    assert result.degradation_level == "full"
+    assert result.candidates_accepted == 0
+    assert action_repository.rows == []
+
+
+def test_extract_obligations_auto_retries_failed_auto_idempotency_key():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    service.extraction_run_repository = FakeExtractionRunRepository()
+    adapter = FakeContextEngineAdapter({
+        "status": "failed",
+        "degradation_level": "full",
+        "degraded_reason": "Invalid JSON in tool output",
+        "candidates": [],
+    })
+    service.context_engine_adapter = adapter
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Manual matter", court_name="District Court", client_name="Alpha"),
+    )
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_documents=[{"document_id": "doc-1", "role": "order"}]),
+    )
+
+    failed = service.extract_obligations_from_orders(
+        "business-1",
+        matter["matter_id"],
+        ExtractLegalObligationsRequest(),
+        requested_by="user-1",
+        plan_code=PlanCode.FREE,
+    )
+    adapter.response = {
+        "status": "completed",
+        "degradation_level": "none",
+        "pages_analyzed": 1,
+        "candidates": [],
+    }
+    retried = service.extract_obligations_from_orders(
+        "business-1",
+        matter["matter_id"],
+        ExtractLegalObligationsRequest(),
+        requested_by="user-1",
+        plan_code=PlanCode.FREE,
+    )
+    repeated = service.extract_obligations_from_orders(
+        "business-1",
+        matter["matter_id"],
+        ExtractLegalObligationsRequest(),
+        requested_by="user-1",
+        plan_code=PlanCode.FREE,
+    )
+
+    assert failed.status == "failed"
+    assert retried.status == "completed"
+    assert retried.message == "No directions found in the analyzed source. Review the original order for completeness."
+    assert failed.run_id != retried.run_id
+    assert repeated.run_id == retried.run_id
+    assert repeated.status == "completed"
+    assert len(adapter.calls) == 2
+    assert action_repository.rows == []
+
+
+def test_extract_obligations_rejects_missing_or_out_of_run_source_documents():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    service.extraction_run_repository = FakeExtractionRunRepository()
+    service.context_engine_adapter = FakeContextEngineAdapter({
+        "status": "completed",
+        "degradation_level": "none",
+        "pages_analyzed": 1,
+        "candidates": [
+            {
+                "description": "Missing source document should be rejected.",
+                "source_refs": ["page 1"],
+                "confidence": 0.9,
+                "reasoning_summary": "No document id.",
+            },
+            {
+                "description": "Wrong run document should be rejected.",
+                "source_document_ids": ["doc-2"],
+                "source_refs": ["page 2"],
+                "confidence": 0.9,
+                "reasoning_summary": "Wrong document id.",
+            },
+        ],
+    })
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Manual matter", court_name="District Court", client_name="Alpha"),
+    )
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_documents=[
+            {"document_id": "doc-1", "role": "order"},
+            {"document_id": "doc-2", "role": "order"},
+        ]),
+    )
+
+    result = service.extract_obligations_from_orders(
+        "business-1",
+        matter["matter_id"],
+        ExtractLegalObligationsRequest(document_ids=["doc-1"]),
+        requested_by="user-1",
+        plan_code=PlanCode.FREE,
+    )
+
+    assert result.candidates_produced == 2
+    assert result.candidates_accepted == 0
+    assert result.candidates_rejected == 2
+    assert action_repository.rows == []
 
 
 def test_ai_extraction_run_idempotency_supersedes_only_unreviewed_ai_candidates():
@@ -3361,6 +3563,12 @@ def test_ai_extraction_run_idempotency_supersedes_only_unreviewed_ai_candidates(
     )
 
     assert run_2["supersedes_run_id"] == run_1["run_id"]
+    assert service.extraction_run_repository.runs[0]["status"] == "pending"
+    service._mark_prior_extraction_replaced(
+        business_id="business-1",
+        matter_id=matter_id,
+        superseded_run_id=run_2["supersedes_run_id"],
+    )
     assert service.extraction_run_repository.runs[0]["status"] == "superseded"
     superseded_candidate = next(
         row for row in action_repository.rows if row["action_id"] == ai_candidate["action_id"]

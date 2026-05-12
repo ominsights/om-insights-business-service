@@ -229,6 +229,7 @@ class LegalSourceCoverage(BaseModel):
     pages_total: int | None = Field(default=None, ge=0)
     pages_unreadable: list[int] = Field(default_factory=list)
     language_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    coverage_estimate: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
 class LegalMatterDocumentRole(str, Enum):

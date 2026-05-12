@@ -61,6 +61,8 @@ class LegalAIExtractionValidator:
         content = self._text(candidate, "description", "content", "title")
         if not content:
             return self._reject(candidate, "empty obligation content")
+        if not self._source_document_ids(candidate):
+            return self._reject(candidate, "missing source documents")
         invalid_docs = self._invalid_source_documents(candidate, matter_linked_doc_ids)
         if invalid_docs:
             return self._reject(candidate, "source documents are not linked to this matter")

@@ -133,17 +133,15 @@ class ContextEngineAdapter:
 			)
 			if response.status_code == 200:
 				data = response.json()
-				# Defense-in-depth: CE returns success=False or status=failed
-				# on pipeline errors even with HTTP 200. Surface these as typed
-				# errors so the caller hits the proper degradation path instead
-				# of silently treating a crash as "no candidates found."
+				# Structured extraction callers own the degradation contract.
+				# A typed CE failure envelope is still data: return it so the
+				# vertical service can complete the extraction run honestly.
 				if isinstance(data, dict) and not data.get("success", True):
-					reason = (data.get("data") or {}).get("degraded_reason") or "Extraction pipeline failed"
-					raise ContextEngineAdapterError(f"Structured extraction pipeline failed: {reason}")
+					result = data.get("data")
+					if isinstance(result, dict):
+						return result
+					raise ContextEngineAdapterError("Structured extraction pipeline failed")
 				result = data.get("data", data)
-				if isinstance(result, dict) and result.get("status") == "failed":
-					reason = result.get("degraded_reason") or "Extraction pipeline returned failure status"
-					raise ContextEngineAdapterError(f"Structured extraction failed: {reason}")
 				return result
 			raise ContextEngineAdapterError("Structured extraction service returned an error")
 		except httpx.TimeoutException as exc:

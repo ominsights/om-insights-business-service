@@ -177,7 +177,14 @@ class BusinessServiceStack(Stack):
             )
             function.add_to_role_policy(
                 iam.PolicyStatement(
-                    actions=["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+                    actions=[
+                        "s3:GetObject",
+                        "s3:PutObject",
+                        "s3:DeleteObject",
+                        "s3:DeleteObjectVersion",
+                        "s3:ListBucket",
+                        "s3:ListBucketVersions",
+                    ],
                     resources=["*"],
                 )
             )

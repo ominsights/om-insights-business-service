@@ -291,11 +291,16 @@ def unlink_timeline_document(
 @api_handler()
 def list_matter_obligations(
     matter_id: MatterId,
+    include_dismissed: bool = Query(False, description="Include dismissed/restorable obligation candidates for audit views."),
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     try:
-        obligations = container.service.list_obligations(scope.business_id, matter_id)
+        obligations = container.service.list_obligations(
+            scope.business_id,
+            matter_id,
+            include_dismissed=include_dismissed,
+        )
     except LegalProviderError as exc:
         raise _provider_http_exception(exc) from exc
     return {"success": True, "data": {"obligations": obligations}}

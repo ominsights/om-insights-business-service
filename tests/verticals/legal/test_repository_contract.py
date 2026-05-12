@@ -2,7 +2,10 @@ from datetime import datetime, timezone
 from typing import Any
 
 from api.verticals.legal.models import LegalMatterDocumentLink
-from api.verticals.legal.repository import LegalMatterRepository
+from api.verticals.legal.repository import (
+    LegalMatterRepository,
+    _dedupe_legacy_post_hearing_directions,
+)
 
 
 class FakeLegalMatterCollection:
@@ -265,6 +268,56 @@ def test_create_deletion_tombstone_keeps_only_short_lived_cnr_safety_record():
     assert tombstone["expires_at"] > tombstone["deleted_at"]
     ttl_index = next(index for index in mongodb.tombstones.indexes if index["name"] == "expires_at_1")
     assert ttl_index["expireAfterSeconds"] == 0
+
+
+def test_legacy_post_hearing_direction_dedupe_keeps_best_duplicate_for_display():
+    base = {
+        "matter_id": "matter-1",
+        "business_id": "business-1",
+        "action_type": "post_hearing_direction",
+        "description": "File written statement",
+        "source_event_id": "event-1",
+        "review_metadata": {"created_from": "post_hearing_quick_capture"},
+        "proof_document_ids": [],
+    }
+    deduped = _dedupe_legacy_post_hearing_directions([
+        {
+            **base,
+            "action_id": "older",
+            "review_status": "unreviewed",
+            "created_at": "2026-05-12T01:00:00Z",
+            "updated_at": "2026-05-12T01:00:00Z",
+        },
+        {
+            **base,
+            "action_id": "verified",
+            "review_status": "verified",
+            "created_at": "2026-05-12T01:01:00Z",
+            "updated_at": "2026-05-12T01:01:00Z",
+        },
+        {
+            **base,
+            "action_id": "different-direction",
+            "description": "Pay costs before next hearing",
+            "review_status": "unreviewed",
+            "created_at": "2026-05-12T01:02:00Z",
+            "updated_at": "2026-05-12T01:02:00Z",
+        },
+        {
+            **base,
+            "action_id": "manual-copy",
+            "action_type": "manual_obligation",
+            "review_status": "unreviewed",
+            "created_at": "2026-05-12T01:03:00Z",
+            "updated_at": "2026-05-12T01:03:00Z",
+        },
+    ])
+
+    assert [item["action_id"] for item in deduped] == [
+        "verified",
+        "different-direction",
+        "manual-copy",
+    ]
 
 
 def _matter_doc(

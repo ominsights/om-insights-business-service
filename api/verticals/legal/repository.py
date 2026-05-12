@@ -79,6 +79,53 @@ def _normalized_action_text(value: Any) -> str:
     return re.sub(r"\s+", " ", str(value or "").strip().lower())
 
 
+def _post_hearing_direction_dedupe_key(action: dict[str, Any]) -> tuple[str, str] | None:
+    metadata = action.get("review_metadata") if isinstance(action.get("review_metadata"), dict) else {}
+    if action.get("action_type") != "post_hearing_direction":
+        return None
+    if metadata.get("created_from") != "post_hearing_quick_capture":
+        return None
+    source_event_id = str(action.get("source_event_id") or "").strip()
+    description = _normalized_action_text(action.get("description"))
+    if not source_event_id or not description:
+        return None
+    return (source_event_id, description)
+
+
+def _obligation_preference_score(action: dict[str, Any]) -> tuple[int, int, str]:
+    review_rank = {
+        LegalObligationReviewStatus.edited.value: 4,
+        LegalObligationReviewStatus.verified.value: 3,
+        LegalObligationReviewStatus.cannot_determine.value: 2,
+        LegalObligationReviewStatus.unreviewed.value: 1,
+    }
+    updated_at = action.get("updated_at") or action.get("created_at") or ""
+    return (
+        review_rank.get(str(action.get("review_status") or ""), 0),
+        1 if action.get("proof_document_ids") else 0,
+        str(updated_at),
+    )
+
+
+def _dedupe_legacy_post_hearing_directions(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Hide exact duplicate quick-capture directions left by older note-save behavior."""
+    deduped: list[dict[str, Any]] = []
+    indexes_by_key: dict[tuple[str, str], int] = {}
+    for action in actions:
+        key = _post_hearing_direction_dedupe_key(action)
+        if key is None:
+            deduped.append(action)
+            continue
+        existing_index = indexes_by_key.get(key)
+        if existing_index is None:
+            indexes_by_key[key] = len(deduped)
+            deduped.append(action)
+            continue
+        if _obligation_preference_score(action) > _obligation_preference_score(deduped[existing_index]):
+            deduped[existing_index] = action
+    return deduped
+
+
 class LegalMatterRepository:
     """Persistence boundary for legal matters."""
 
@@ -829,10 +876,23 @@ class LegalTimelineRepository:
         )
         return created[0]
 
-    def list_by_matter(self, *, business_id: str, matter_id: str) -> list[dict[str, Any]]:
+    def list_by_matter(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        include_dismissed: bool = False,
+    ) -> list[dict[str, Any]]:
         self._ensure_indexes()
+        query = {
+            "business_id": business_id,
+            "matter_id": matter_id,
+            "is_active": True,
+        }
+        if not include_dismissed:
+            query["review_status"] = {"$ne": LegalObligationReviewStatus.dismissed.value}
         cursor = (
-            self.collection.find({"business_id": business_id, "matter_id": matter_id, "is_active": True})
+            self.collection.find(query)
             .sort([("event_date", 1), ("created_at", 1)])
             .limit(500)
         )
@@ -1368,7 +1428,8 @@ class LegalActionLedgerRepository:
             .sort([("due_date", 1), ("created_at", 1)])
             .limit(500)
         )
-        return [self._to_response_doc(doc) for doc in cursor]
+        actions = [self._to_response_doc(doc) for doc in cursor]
+        return _dedupe_legacy_post_hearing_directions(actions)
 
     def list_order_actions_by_matter(self, *, business_id: str, matter_id: str) -> list[dict[str, Any]]:
         self._ensure_indexes()

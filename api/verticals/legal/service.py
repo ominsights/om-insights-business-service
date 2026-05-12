@@ -671,9 +671,19 @@ class LegalMatterService:
             )
         return event
 
-    def list_obligations(self, business_id: str, matter_id: str) -> list[dict[str, Any]]:
+    def list_obligations(
+        self,
+        business_id: str,
+        matter_id: str,
+        *,
+        include_dismissed: bool = False,
+    ) -> list[dict[str, Any]]:
         self._ensure_matter_exists(business_id, matter_id)
-        return self.action_repository.list_by_matter(business_id=business_id, matter_id=matter_id)
+        return self.action_repository.list_by_matter(
+            business_id=business_id,
+            matter_id=matter_id,
+            include_dismissed=include_dismissed,
+        )
 
     def review_obligation(
         self,
@@ -1064,8 +1074,7 @@ class LegalMatterService:
         scope_key = self.extraction_run_repository.document_scope_key(ready_document_ids)
         idempotency_key = payload.idempotency_key or f"{tool_slug}:{matter_id}:{scope_key}"
         if payload.force_rerun:
-            import time
-            idempotency_key = f"{idempotency_key}:rerun:{int(time.time())}"
+            idempotency_key = f"{idempotency_key}:rerun:{uuid4()}"
         token_budget = self.derive_token_budget(plan_code, "obligation_extraction")
         run, created = self.extraction_run_repository.create_or_get(
             business_id=business_id,
@@ -1076,28 +1085,44 @@ class LegalMatterService:
             token_budget=token_budget,
         )
         if not created:
-            return LegalObligationExtractionRunResponse(
-                run_id=run["run_id"],
-                status=run.get("status") or "pending",
-                message=self._extraction_message(
-                    run.get("status") or "pending",
-                    int(run.get("candidates_produced") or 0),
-                ),
+            if (
+                not payload.idempotency_key
+                and run.get("status") in {"failed", "superseded"}
+            ):
+                replay = self._latest_replayable_extraction_run(
+                    business_id=business_id,
+                    matter_id=matter_id,
+                    tool_slug=tool_slug,
+                    document_ids=ready_document_ids,
+                    excluded_run_id=run.get("run_id"),
+                )
+                if replay:
+                    return self._extraction_run_response(
+                        replay,
+                        document_ids=ready_document_ids,
+                        skipped_document_ids=skipped_document_ids,
+                    )
+                retry_key = f"{idempotency_key}:retry:{uuid4()}"
+                run, created = self.extraction_run_repository.create_or_get(
+                    business_id=business_id,
+                    matter_id=matter_id,
+                    tool_slug=tool_slug,
+                    document_ids=ready_document_ids,
+                    idempotency_key=retry_key,
+                    token_budget=token_budget,
+                )
+            else:
+                return self._extraction_run_response(
+                    run,
+                    document_ids=ready_document_ids,
+                    skipped_document_ids=skipped_document_ids,
+                )
+        if not created:
+            return self._extraction_run_response(
+                run,
                 document_ids=ready_document_ids,
-                candidates_produced=int(run.get("candidates_produced") or 0),
-                candidates_accepted=int(run.get("candidates_accepted") or 0),
-                candidates_dismissed=int(run.get("candidates_dismissed") or 0),
-                degradation_level=run.get("degradation_level") or "none",
-                degraded_reason=run.get("degraded_reason"),
                 skipped_document_ids=skipped_document_ids,
             )
-        if created:
-            self._supersede_ai_suggested_candidates_from_prior_run(
-                business_id=business_id,
-                matter_id=matter_id,
-                superseded_run_id=run.get("supersedes_run_id"),
-            )
-
         ce_payload = {
             "business_id": business_id,
             "user_id": requested_by,
@@ -1148,6 +1173,40 @@ class LegalMatterService:
 
         # Parse the generic CE response — extract the LLM's structured output
         extraction_data = self._parse_ce_extraction_response(ce_response)
+        if extraction_data.get("status") == "failed":
+            completed = self.complete_ai_extraction_run(
+                business_id=business_id,
+                run_id=run["run_id"],
+                status="failed",
+                actual_tokens=self._actual_tokens_from_ce_response(ce_response),
+                cost_units=None,
+                candidates_produced=0,
+                candidates_accepted=0,
+                candidates_dismissed=0,
+                degradation_level="full",
+                degraded_reason=extraction_data.get("degraded_reason") or "Structured extraction failed",
+                duration_ms=int((perf_counter() - started_at) * 1000),
+            ) or run
+            self.log_extraction_failed(
+                business_id=business_id,
+                run_id=run["run_id"],
+                error=completed.get("degraded_reason") or "Structured extraction failed",
+                degradation_level="full",
+            )
+            return LegalObligationExtractionRunResponse(
+                run_id=run["run_id"],
+                status="failed",
+                message=self._extraction_message("failed", 0),
+                document_ids=ready_document_ids,
+                candidates_produced=0,
+                candidates_accepted=0,
+                candidates_dismissed=0,
+                candidates_downgraded=0,
+                candidates_rejected=0,
+                degradation_level="full",
+                degraded_reason=completed.get("degraded_reason"),
+                skipped_document_ids=skipped_document_ids,
+            )
         candidates = list(extraction_data.get("candidates") or [])
         coverage = self._source_coverage_from_ce(extraction_data)
         accepted_actions: list[dict[str, Any]] = []
@@ -1163,7 +1222,7 @@ class LegalMatterService:
             )
             validation = self.extraction_validator.validate_obligation(
                 normalized,
-                matter_linked_doc_ids=list(document_scope),
+                matter_linked_doc_ids=ready_document_ids,
             )
             if validation.outcome == ValidationOutcome.REJECTED:
                 rejected += 1
@@ -1212,6 +1271,12 @@ class LegalMatterService:
             rejected=rejected,
         )
         final_status = completed.get("status") or status
+        if final_status in {"completed", "partial"}:
+            self._mark_prior_extraction_replaced(
+                business_id=business_id,
+                matter_id=matter_id,
+                superseded_run_id=run.get("supersedes_run_id"),
+            )
         return LegalObligationExtractionRunResponse(
             run_id=run["run_id"],
             status=final_status,
@@ -1272,12 +1337,6 @@ class LegalMatterService:
             idempotency_key=idempotency_key,
             token_budget=token_budget,
         )
-        if created:
-            self._supersede_ai_suggested_candidates_from_prior_run(
-                business_id=business_id,
-                matter_id=matter_id,
-                superseded_run_id=run.get("supersedes_run_id"),
-            )
         return run
 
     def complete_ai_extraction_run(
@@ -1756,40 +1815,71 @@ class LegalMatterService:
         The LLM's structured output (with candidates, status, etc.) lives in
         `structured_data` if CE parsed it, or in `response` as raw JSON text.
         """
-        # If CE already parsed structured data with candidates, use it directly
+        if ce_response.get("status") == "failed":
+            return {
+                "status": "failed",
+                "degradation_level": "full",
+                "candidates": [],
+                "degraded_reason": ce_response.get("degraded_reason") or "Context Engine extraction failed",
+            }
+
+        # If CE already parsed structured data, use it directly.
         structured = ce_response.get("structured_data")
-        if isinstance(structured, dict) and "candidates" in structured:
+        if isinstance(structured, dict) and ("candidates" in structured or structured.get("status") == "failed"):
             return structured
 
-        # Fall back to parsing the raw response text
+        # Fall back only to strict whole-body JSON. Do not extract embedded JSON
+        # from narrative text; extraction output must not pass through synthesis.
         response_text = str(ce_response.get("response") or "").strip()
         if not response_text:
-            return {"status": "failed", "candidates": [], "degraded_reason": "Empty CE response"}
-
-        json_match = re.search(r'\{[\s\S]*\}', response_text)
-        if not json_match:
-            return {"status": "failed", "candidates": [], "degraded_reason": "No JSON in CE response"}
+            return {
+                "status": "failed",
+                "degradation_level": "full",
+                "candidates": [],
+                "degraded_reason": "Empty CE response",
+            }
 
         try:
-            parsed = json.loads(json_match.group(0))
+            parsed = json.loads(response_text)
         except (TypeError, json.JSONDecodeError):
-            return {"status": "failed", "candidates": [], "degraded_reason": "Invalid JSON in CE response"}
+            return {
+                "status": "failed",
+                "degradation_level": "full",
+                "candidates": [],
+                "degraded_reason": "Invalid JSON in CE response",
+            }
 
-        return parsed if isinstance(parsed, dict) else {"candidates": []}
+        if not isinstance(parsed, dict):
+            return {
+                "status": "failed",
+                "degradation_level": "full",
+                "candidates": [],
+                "degraded_reason": "CE extraction JSON was not an object",
+            }
+        return parsed
 
     def _source_coverage_from_ce(self, ce_response: dict[str, Any]) -> LegalSourceCoverage:
         raw = ce_response.get("source_coverage") or ce_response
         unreadable = raw.get("pages_unreadable") or []
         if isinstance(unreadable, int):
             unreadable = list(range(1, unreadable + 1))
+        pages_analyzed = int(raw.get("pages_analyzed") or 0)
+        pages_total = raw.get("pages_total")
+        coverage_estimate = raw.get("coverage_estimate")
+        if coverage_estimate is None and pages_total:
+            try:
+                coverage_estimate = pages_analyzed / int(pages_total)
+            except (TypeError, ValueError, ZeroDivisionError):
+                coverage_estimate = None
         return LegalSourceCoverage(
-            pages_analyzed=int(raw.get("pages_analyzed") or 0),
-            pages_total=raw.get("pages_total"),
+            pages_analyzed=pages_analyzed,
+            pages_total=pages_total,
             pages_unreadable=[
                 int(page) for page in unreadable
                 if str(page).strip().isdigit()
             ],
             language_confidence=raw.get("language_confidence"),
+            coverage_estimate=coverage_estimate,
         )
 
     def _normalize_ce_obligation_candidate(
@@ -1805,8 +1895,8 @@ class LegalMatterService:
         confidence = self._numeric_confidence(candidate.get("confidence"))
         confidence_label = self._confidence_label(confidence)
         source_refs = self._source_refs(candidate)
-        source_document_ids = self._source_document_ids(candidate, document_ids)
-        primary_document_id = source_document_ids[0] if source_document_ids else document_ids[0]
+        source_document_ids = self._source_document_ids(candidate)
+        primary_document_id = source_document_ids[0] if source_document_ids else None
         responsible_party = candidate.get("responsible_party")
         review_status = (
             LegalObligationReviewStatus.cannot_determine.value
@@ -1824,7 +1914,7 @@ class LegalMatterService:
             "source_event_id": None,
             "source_order_id": candidate.get("source_order_id"),
             "source_document_id": primary_document_id,
-            "source_ref": source_refs[0] if source_refs else f"document:{primary_document_id}",
+            "source_ref": source_refs[0] if source_refs else None,
             "proof_required": candidate.get("proof_required"),
             "proof_document_ids": [],
             "confidence": confidence,
@@ -1851,10 +1941,10 @@ class LegalMatterService:
             },
             "provenance": {
                 "source_type": "ai_extracted",
-                "confidence": confidence_label,
+                "confidence": self._provenance_confidence(confidence_label),
                 "source_snapshot_id": None,
                 "source_document_ids": source_document_ids,
-                "source_refs": source_refs or [f"document:{primary_document_id}"],
+                "source_refs": source_refs,
                 "extraction_run_id": run_id,
                 "tool_slug": "legal_order_obligation_extraction",
                 "source_model": model_name,
@@ -1886,20 +1976,18 @@ class LegalMatterService:
                 normalized.append(text)
         return list(dict.fromkeys(normalized))
 
-    def _source_document_ids(self, candidate: dict[str, Any], fallback_document_ids: list[str]) -> list[str]:
+    def _source_document_ids(self, candidate: dict[str, Any]) -> list[str]:
         source_ids = candidate.get("source_document_ids") or candidate.get("source_document_id") or []
         if isinstance(source_ids, str):
             source_ids = [source_ids]
         source_ids = [str(document_id).strip() for document_id in source_ids if str(document_id).strip()]
-        if not source_ids:
-            return fallback_document_ids[:1]
         return list(dict.fromkeys(source_ids))
 
     def _numeric_confidence(self, value: Any) -> float:
         try:
             numeric = float(value)
         except (TypeError, ValueError):
-            return 0.75
+            return 0.0
         return max(0.0, min(1.0, numeric))
 
     def _confidence_label(self, confidence: float) -> str:
@@ -1909,16 +1997,79 @@ class LegalMatterService:
             return LegalConfidenceLabel.needs_careful_review.value
         return LegalConfidenceLabel.candidate.value
 
+    def _provenance_confidence(self, confidence_label: str) -> str:
+        if confidence_label == LegalConfidenceLabel.candidate.value:
+            return "high"
+        if confidence_label == LegalConfidenceLabel.needs_careful_review.value:
+            return "medium"
+        return "cannot_determine"
+
+    def _actual_tokens_from_ce_response(self, ce_response: dict[str, Any]) -> int | None:
+        token_usage = ce_response.get("token_usage") or {}
+        if not isinstance(token_usage, dict):
+            return None
+        try:
+            return int(token_usage.get("total") or 0)
+        except (TypeError, ValueError):
+            return None
+
+    def _latest_replayable_extraction_run(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        tool_slug: str,
+        document_ids: list[str],
+        excluded_run_id: str | None,
+    ) -> dict[str, Any] | None:
+        if not self.extraction_run_repository:
+            return None
+        latest = self.extraction_run_repository.find_latest_for_scope(
+            business_id=business_id,
+            matter_id=matter_id,
+            tool_slug=tool_slug,
+            document_ids=document_ids,
+        )
+        if not latest or latest.get("run_id") == excluded_run_id:
+            return None
+        if latest.get("status") in {"pending", "completed", "partial"}:
+            return latest
+        return None
+
+    def _extraction_run_response(
+        self,
+        run: dict[str, Any],
+        *,
+        document_ids: list[str],
+        skipped_document_ids: list[str],
+    ) -> LegalObligationExtractionRunResponse:
+        status = run.get("status") or "pending"
+        candidates_produced = int(run.get("candidates_produced") or 0)
+        return LegalObligationExtractionRunResponse(
+            run_id=run["run_id"],
+            status=status,
+            message=self._extraction_message(status, candidates_produced),
+            document_ids=document_ids,
+            candidates_produced=candidates_produced,
+            candidates_accepted=int(run.get("candidates_accepted") or 0),
+            candidates_dismissed=int(run.get("candidates_dismissed") or 0),
+            degradation_level=run.get("degradation_level") or "none",
+            degraded_reason=run.get("degraded_reason"),
+            skipped_document_ids=skipped_document_ids,
+        )
+
     def _extraction_message(self, status: str, candidates_produced: int) -> str:
         if status == "failed":
             return "Extraction failed. The AI service was temporarily unavailable. Try again later."
+        if status == "superseded":
+            return "A newer extraction run replaced this result."
         if status == "partial":
             return f"{candidates_produced} possible direction(s) found. Some content could not be fully analyzed."
         if candidates_produced == 0:
-            return "No directions found in the analyzed order(s)."
+            return "No directions found in the analyzed source. Review the original order for completeness."
         return (
             f"{candidates_produced} possible direction(s) found. "
-            "Review them before relying on this for hearing preparation."
+            "Review them against the original order before relying on this for hearing preparation."
         )
 
     def _relevance_for_responsible_party(
@@ -2366,6 +2517,26 @@ class LegalMatterService:
             matter_id=matter_id,
             run_id=superseded_run_id,
             candidates_superseded=count,
+        )
+
+    def _mark_prior_extraction_replaced(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        superseded_run_id: str | None,
+    ) -> None:
+        if not superseded_run_id:
+            return
+        if self.extraction_run_repository:
+            self.extraction_run_repository.mark_superseded(
+                business_id=business_id,
+                run_id=superseded_run_id,
+            )
+        self._supersede_ai_suggested_candidates_from_prior_run(
+            business_id=business_id,
+            matter_id=matter_id,
+            superseded_run_id=superseded_run_id,
         )
 
     def _with_change_signal_counts(

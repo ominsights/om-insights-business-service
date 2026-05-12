@@ -588,24 +588,38 @@ class LegalReadinessService:
         )
 
     def _open_obligations_section(self, obligations: list[dict[str, Any]]) -> LegalReadinessSection:
-        open_items = [
+        needs_review = [
             obligation
             for obligation in obligations
-            if (obligation.get("review_status") or "unreviewed") == "unreviewed"
+            if (obligation.get("review_status") or "unreviewed") in {"unreviewed", "cannot_determine"}
             and obligation.get("is_active", True)
         ]
+        verified_open = [
+            obligation
+            for obligation in obligations
+            if (obligation.get("review_status") or "") in {"verified", "edited"}
+            and (obligation.get("lifecycle_status") or "open") in {"open", "in_progress"}
+            and (obligation.get("relevance") or "unknown") in {"our_side", "both", "unknown"}
+            and obligation.get("is_active", True)
+        ]
+        open_items = verified_open + needs_review
         return LegalReadinessSection(
             section_key="open_obligations",
             title="Open obligations",
-            content=f"{len(open_items)} unreviewed obligations need lawyer review.",
+            content=(
+                f"{len(verified_open)} verified obligation(s) are active. "
+                f"{len(needs_review)} suggested obligation(s) need lawyer review."
+            ),
             items=[{
                 "description": item.get("description") or "-",
                 "due_date": item.get("due_date") or "-",
                 "party": item.get("responsible_party") or "-",
+                "review_status": item.get("review_status") or "-",
+                "lifecycle_status": item.get("lifecycle_status") or "-",
             } for item in open_items],
             source_refs=[self._obligation_source_ref(item) for item in open_items],
-            trust_state="unreviewed" if open_items else "user_verified",
-            warnings=[],
+            trust_state="unreviewed" if needs_review else "user_verified",
+            warnings=[] if not needs_review else ["AI-suggested obligations are not trusted facts until reviewed."],
         )
 
     def _document_readiness_section(self, documents: list[dict[str, Any]]) -> LegalReadinessSection:

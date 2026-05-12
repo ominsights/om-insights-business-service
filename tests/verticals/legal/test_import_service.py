@@ -2163,15 +2163,41 @@ async def test_refresh_status_alias_and_provider_warnings_do_not_create_review_u
             }
         ],
     )
-
-    assert change_signal_repository.list_by_matter(
+    change_signal_repository.create_many(
         business_id="business-1",
         matter_id=matter["matter_id"],
-    ) == []
-    assert change_signal_repository.unreviewed_counts_by_matter(
-        business_id="business-1",
-        matter_ids=[matter["matter_id"]],
-    ) == {}
+        snapshot_id="legacy-snapshot-active",
+        changes=[
+            {
+                "provider": LegalProviderSource.ecourts_india,
+                "change_kind": "status_changed",
+                "title": "Case status changed",
+                "description": "Applied active status should not remain in the current review banner.",
+                "detected_at": datetime.now(timezone.utc),
+                "source_type": "provider",
+                "source_ref": "refresh:legacy-snapshot-active:status",
+                "previous_value": "disposed",
+                "new_value": "active",
+                "trust_state": LegalProviderTrustState.ai_extracted_needs_review,
+                "is_new_since_last_review": True,
+            }
+        ],
+    )
+
+    assert service.list_change_signals("business-1", matter["matter_id"]) == []
+    assert service.get_matter("business-1", matter["matter_id"])["unreviewed_change_signal_count"] == 0
+    packet = service.prepare_readiness_packet(
+        "business-1",
+        matter["matter_id"],
+        generated_by="tester",
+    )
+    court_sync_section = next(
+        section
+        for section in packet["sections"]
+        if section["section_key"] == "court_sync_status"
+    )
+    assert court_sync_section["items"][0]["unreviewed_change_signals"] == 0
+    assert court_sync_section["trust_state"] == "provider_verified"
 
 
 @pytest.mark.asyncio

@@ -10,6 +10,10 @@ from uuid import uuid4
 from pymongo import ReturnDocument
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 
+from .change_signal_policy import (
+    BASELINE_PROVIDER_OBSERVATION_SIGNAL_KINDS,
+    is_non_material_change_signal,
+)
 from .models import (
     CreateLegalMatterRequest,
     LegalActionLedgerItemResponse,
@@ -26,11 +30,9 @@ from .models import (
     ReviewState,
     UpdateLegalMatterRequest,
     normalize_cnr_number,
-    normalize_court_status,
 )
 
 MISSING_NEXT_DATE_SORT = "9999-12-31"
-BASELINE_PROVIDER_OBSERVATION_SIGNAL_KINDS = {"next_date_seen", "orders_seen", "provider_warnings"}
 
 
 def _default_provenance(
@@ -1875,7 +1877,7 @@ class LegalChangeSignalRepository:
             .sort("detected_at", -1)
             .limit(200)
         )
-        return [self._to_response_doc(doc) for doc in cursor if not self._is_non_material_signal(doc)]
+        return [self._to_response_doc(doc) for doc in cursor if not is_non_material_change_signal(doc)]
 
     def soft_delete_by_matter(self, business_id: str, matter_id: str) -> int:
         self._ensure_indexes()
@@ -1957,7 +1959,7 @@ class LegalChangeSignalRepository:
         })
         counts: dict[str, dict[str, Any]] = {}
         for doc in cursor:
-            if self._is_non_material_signal(doc):
+            if is_non_material_change_signal(doc):
                 continue
             matter_id = doc["matter_id"]
             summary = counts.setdefault(matter_id, {
@@ -1977,11 +1979,3 @@ class LegalChangeSignalRepository:
         response = dict(doc)
         response.pop("_id", None)
         return LegalChangeSignalResponse.model_validate(response).model_dump(mode="json")
-
-    def _is_non_material_signal(self, doc: dict[str, Any]) -> bool:
-        """Hide legacy provider observations that are not lawyer-reviewable changes."""
-        if doc.get("change_kind") == "status_changed":
-            previous_status = normalize_court_status(doc.get("previous_value"))
-            new_status = normalize_court_status(doc.get("new_value"))
-            return bool(previous_status and new_status and previous_status == new_status)
-        return False

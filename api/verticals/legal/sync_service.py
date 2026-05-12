@@ -547,7 +547,7 @@ class LegalMatterSyncService:
             provider=LegalProviderSource.ecourts_india,
             change_kind=change_kind,
             title=title,
-            description=f"Provider now reports {field_label} as {new_value}. Review before updating matter facts.",
+            description=f"Provider now reports {field_label} as {new_value}. Review before relying on refreshed matter facts.",
             detected_at=detected_at,
             source_type="provider",
             source_ref=source_ref,

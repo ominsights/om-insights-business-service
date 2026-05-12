@@ -21,6 +21,7 @@ from config.settings import Settings
 from repositories.document_repository import DocumentRepository
 from repositories.project_repository import ProjectRepository
 
+from .change_signal_policy import reviewable_change_signals_for_matter
 from .adapters.contracts import LegalCourtDataProvider, LegalResearchProvider
 from .adapters.exceptions import LegalProviderError
 from .extraction_validator import LegalAIExtractionValidator, ValidationOutcome
@@ -950,8 +951,11 @@ class LegalMatterService:
         )
 
     def list_change_signals(self, business_id: str, matter_id: str) -> list[dict[str, Any]]:
-        self._ensure_matter_exists(business_id, matter_id)
-        return self.change_signal_repository.list_by_matter(business_id=business_id, matter_id=matter_id)
+        matter = self._get_matter_or_raise(business_id, matter_id)
+        return reviewable_change_signals_for_matter(
+            matter,
+            self.change_signal_repository.list_by_matter(business_id=business_id, matter_id=matter_id),
+        )
 
     def review_change_signal(
         self,
@@ -2838,6 +2842,26 @@ class LegalMatterService:
         enriched = []
         for matter in matters:
             change_summary = counts.get(matter["matter_id"], {})
+            if change_summary.get("unreviewed_change_signal_count"):
+                reviewable_signals = reviewable_change_signals_for_matter(
+                    matter,
+                    self.change_signal_repository.list_by_matter(
+                        business_id=business_id,
+                        matter_id=matter["matter_id"],
+                    ),
+                )
+                unreviewed_signals = [
+                    signal
+                    for signal in reviewable_signals
+                    if signal.get("is_new_since_last_review") is True
+                ]
+                change_summary = {
+                    "unreviewed_change_signal_count": len(unreviewed_signals),
+                    "latest_change_signal_at": max(
+                        (signal.get("detected_at") for signal in unreviewed_signals if signal.get("detected_at")),
+                        default=None,
+                    ),
+                }
             enriched.append({
                 **matter,
                 "unreviewed_change_signal_count": change_summary.get("unreviewed_change_signal_count", 0),

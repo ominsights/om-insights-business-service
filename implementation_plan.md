@@ -1,8 +1,8 @@
 # India Legal Vertical Matter Readiness Implementation Plan
 
-Version: 2.9
+Version: 2.10
 Last updated: 2026-05-12
-Status: Pre-paid-beta execution plan. Phase 0, Phase 1, Layer 1 Court Truth hardening, provider status/readiness display hardening, Pre-Phase-3 readiness inputs, and the Layer 2 Legal obligation extraction golden path are built; Phase 2.5 Business Mode and the local/test-mode Payment Architecture Gate foundation are implemented; browser gates for Legal Matter workflows and linked-order obligation extraction have passed. Readiness Augmentation V1 is now implemented locally as deterministic-first packet generation plus source-scoped AI sections (`last_order_summary`, `next_hearing_preparation`, `missing_untrusted_inputs`) through BS -> CE -> MCP with BS validation and provenance. Local verification passed for the BS legal/business suites, MCP template/tool contracts, Python compile checks, and Angular production build. Each target environment still needs MCP seed/cache activation during release. Live eCourts credential certification, real Razorpay test-mode E2E, copy/export, async extraction scaling, full team RBAC, target Atlas index/grant seeding, browser QA for readiness augmentation, and beta operations remain before paid beta.
+Status: Pre-paid-beta execution plan. Phase 0, Phase 1, Layer 1 Court Truth hardening, provider status/readiness display hardening, Pre-Phase-3 readiness inputs, and the Layer 2 Legal obligation extraction golden path are built; Phase 2.5 Business Mode and the local/test-mode Payment Architecture Gate foundation are implemented; browser gates for Legal Matter workflows and linked-order obligation extraction have passed. Readiness Augmentation V1 is now implemented locally as deterministic-first packet generation plus source-scoped AI sections (`last_order_summary`, `next_hearing_preparation`, `missing_untrusted_inputs`) through BS -> CE -> MCP with BS validation and provenance. The Preparation tab now renders a brief-first confidence page by default, with the full readiness packet preserved as a collapsed audit layer and WhatsApp-ready copy. Local verification passed for the BS legal/business suites, MCP template/tool contracts, Python compile checks, and Angular production build. Each target environment still needs MCP seed/cache activation during release. Live eCourts credential certification, real Razorpay test-mode E2E, async extraction scaling, full team RBAC, target Atlas index/grant seeding, target-environment browser QA for readiness augmentation, and beta operations remain before paid beta.
 Audience: OmInsights product, engineering, and beta execution
 Primary repo anchor: `om-insights-business-service`
 Cross-service scope: UI, Business Service, Context Engine, MCP Server, File Processing
@@ -48,19 +48,19 @@ Current build spine:
 | 8 | Payment Architecture Gate | Built in local/test-mode foundation; live provider E2E still required | Keeps paid activation webhook-owned and money-safe before live Razorpay keys or paid beta. |
 | 9 | Browser QA reliability gate | Passed controlled local gate | Proves the Legal Matter workflow is usable enough for CE augmentation without hiding broken matter/data paths. |
 | 10 | CE obligation extraction from linked orders | Built golden path; harden for scale | Makes the obligation ledger smarter while BS remains the source-of-truth gate. |
-| 11 | Readiness Augmentation V1 | Built locally; target seed/cache + browser QA pending | Adds source-scoped AI sections after deterministic truth is already visible. |
+| 11 | Readiness Augmentation V1 | Built locally; target seed/cache + browser QA pending | Adds source-scoped AI sections after deterministic truth is already visible; Preparation defaults to a 30-second confidence brief with full packet detail collapsed. |
 
 Layer-later ideas that should not complicate the first beta story: morning brief dashboard, limitation-risk indicator, related-matter detection, client summaries, broad Ask AI, WhatsApp automation, and full daily-desk workflows.
 
 ## 1.2 Current Sign-Off Snapshot
 
-As of 2026-05-12, treat the product as ready to move from Readiness Augmentation V1 implementation into browser/prod certification and copy/export hardening, not ready for live paid beta.
+As of 2026-05-12, treat the product as ready to move from Readiness Augmentation V1 implementation into target-environment browser/prod certification and export/share hardening, not ready for live paid beta.
 
 Built and browser-proven:
 
 - Controlled CNR preview, import, and confirm from the Legal Matter UI.
 - Duplicate CNR import UX with clear "already in your matters" behavior.
-- Manual provider refresh with changed court data, change signals, and duplicate-prevention on repeated refresh.
+- Manual provider refresh with changed court data, material change signals, duplicate-prevention on repeated refresh, and no false court-update banner for status aliases/provider diagnostics.
 - Cross-business direct URL isolation for tested legal matter routes.
 - Status transitions through the edit UI.
 - Network-loss recovery that keeps the user on the same matter route and shows retryable errors.
@@ -69,7 +69,7 @@ Built and browser-proven:
 
 Test-proven in the scoped backend suites:
 
-- `tests/business_mode tests/verticals/legal`: 246 passed, including provider normalization, readiness display shaping, plan/payment, legal vertical coverage, extraction idempotency, and Readiness Augmentation V1 contracts.
+- `tests/business_mode tests/verticals/legal`: 250 passed, including provider normalization, readiness display shaping, change-signal reviewability policy, plan/payment, legal vertical coverage, extraction idempotency, and Readiness Augmentation V1 contracts.
 - CE structured extraction focused tests: 22 passed.
 - MCP scoped document/template extraction tests: 16 passed for the readiness/obligation tool contract and template executor path.
 - Local MCP seed activation verified: `python3 -m scripts.seed_tools` updated `legal_order_obligation_extraction`, inserted `legal_readiness_augmentation` in `mcp-server.tools`, and `/internal/cache/invalidate-tools?business_id=system-seed` refreshed the running MCP registry cache.
@@ -78,7 +78,7 @@ Test-proven in the scoped backend suites:
 - Annual checkout, fake/test webhook activation, duplicate webhook, failed first charge, amount/currency mismatch, downgrade safety, renewal restoration, and payment/invoice isolation are covered in local/test-mode QA.
 - Browser QA proved linked order PDF extraction through BS -> CE -> MCP, AI candidate review, no duplicate candidate growth on repeated extraction, and the transition from "needs lawyer review" to confirmed obligation.
 - Follow-up Phase 2 plan cleanup verified: dismissed candidates are restorable, readiness shows the beta false-negative prompt, extraction output includes `coverage_estimate`, and UI copy avoids implying complete extraction.
-- Readiness Augmentation V1 code path is locally verified: BS builds bounded `MatterReadinessContext`, CE structured extraction uses `legal_readiness_augmentation`, MCP output schema limits the result to three source-cited sections, BS rejects/downgrades invalid sections, UI shows deterministic content before AI enrichment, and non-sensitive context stats capture payload bytes/list counts for beta monitoring.
+- Readiness Augmentation V1 code path is locally verified: BS builds bounded `MatterReadinessContext`, CE structured extraction uses `legal_readiness_augmentation`, MCP output schema limits the result to three source-cited sections, BS rejects/downgrades invalid sections, UI shows deterministic content before AI enrichment, Preparation is a separate matter-detail tab, the tab now defaults to a calm brief-first confidence page with max-three actionable gaps and collapsed audit detail, and non-sensitive context stats capture payload bytes/list counts for beta monitoring.
 
 Not yet live-certified:
 
@@ -1899,9 +1899,16 @@ Deferred intentionally:
 - [x] BS augmentation endpoint merges AI sections only after validation, provenance stamping, and cannot-determine downgrade/reject rules
 - [x] Progressive loading UI (deterministic sections first, AI sections after)
 - [x] Preparation is a separate matter-detail tab instead of a buried Overview card
+- [x] Preparation tab defaults to a brief-first confidence page, not a raw packet/source dump
+- [x] Full readiness packet remains available in a collapsed audit/detail layer
+- [x] Expanded Preparation detail renders lawyer-readable audit cards and hides UUID/internal identifier noise by default
+- [x] Lawyer-language labels/source refs replace engineering labels on the primary Preparation surface
+- [x] Visible Preparation warnings are capped to actionable gaps; provider/debug diagnostics stay in detail
+- [x] Preparation empty states are non-apologetic: they guide the next step or confirm what linked sources checked, without "0 orders analyzed" / "No AI summary" copy
 - [x] Source map per packet section through `source_refs`, `source_document_ids`, provenance, and section-level trust state
 - [ ] Target environment release step: run MCP seed script against the target `mcp-server` database, invalidate/restart MCP tool cache for `legal_readiness_augmentation`, then run browser QA
-- [ ] Copy/export readiness packet
+- [x] Copy-as-text readiness brief for WhatsApp/SMS-style sharing
+- [ ] Export/share beyond browser print and copy-as-text (image/PDF/client-safe variants)
 - [x] Generation time budget guard at UX level: deterministic packet is visible first; AI augmentation degrades instead of blocking the core checklist
 - [ ] Measured production latency budget for AI augmentation (<15s target after target-environment QA)
 - [x] Top packet coverage line: "Based on X orders analyzed out of Y hearings. Z orders have no PDF."
@@ -1910,6 +1917,9 @@ Deferred intentionally:
 - [x] Packet never says "all obligations extracted"; always shows "N found, coverage X%, review original for completeness"
 - [x] FP-pending proof copy: "Proof linked. Document not yet analyzed."
 - [x] Provider refresh avoids false review updates for status aliases and provider data-quality warnings
+- [x] Resolved active-status refresh rows are hidden from the current "Court updates to review" queue once the matter already reflects active status
+- [x] Shared vertical-local change-signal reviewability policy is used by repository counts, service list/detail enrichment, readiness packets, and future CE context assembly
+- [x] Stale preparation packets show a prominent "needs refresh" warning before section facts are displayed
 - [ ] Senior-facing packet summary vs junior-facing task/action list distinction (Section 18.1 Risk B)
 
 ### Phase 4: Matter-Scoped Ask AI — NOT STARTED
@@ -1952,8 +1962,8 @@ Build in this order:
 
 1. Keep Phase 0, Phase 1, and Pre-Phase-3 readiness inputs locked; do not expand import scope before beta feedback.
 2. Treat CE Phase 2 linked-order obligation extraction as built for the narrow golden path; every target release must seed MCP tools and invalidate/restart MCP tool cache before QA, then next harden async/polling, stale pending-run repair, and production cost accounting.
-3. Treat Readiness Augmentation V1 as locally built but release-gated: seed `legal_readiness_augmentation` in each MCP target database, invalidate/restart tool cache, then browser-test deterministic-first packet generation, AI section merge, validation downgrade/reject paths, and no-score copy.
-4. Add packet copy/export and gate AI-generated export separately from own-data access.
+3. Treat Readiness Augmentation V1 as locally built but release-gated: seed `legal_readiness_augmentation` in each MCP target database, invalidate/restart tool cache, then browser-test deterministic-first packet generation, AI section merge, validation downgrade/reject paths, no-score copy, and brief-first Preparation UX.
+4. Add export/share beyond copy-as-text and gate AI-generated exports separately from own-data access.
 5. Run real eCourts credential certification in parallel, but treat it as external-provider readiness, not a blocker for controlled CE Phase 2.
 6. Finish live Razorpay test-mode E2E, seed beta/founding grants, verify target Atlas indexes, and add payment/webhook alerts before live paid access.
 7. Keep explicit team RBAC, memberships, seat assignment, and matter-access policies as the next collaboration layer; do not block CE Phase 2 on the full team UI.

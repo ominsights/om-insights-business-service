@@ -11,6 +11,7 @@ from models.provenance import ContentProvenance
 from repositories.document_repository import DocumentRepository
 
 from .adapters.exceptions import LegalProviderError
+from .change_signal_policy import reviewable_change_signals_for_matter
 from .models import (
     AIReadinessAugmentationResult,
     AIReadinessSectionCandidate,
@@ -96,9 +97,12 @@ class LegalReadinessService:
         change_signals = self._trace_step(
             step_trace,
             "change_signal_assembly",
-            lambda: self.change_signal_repository.list_by_matter(
-                business_id=business_id,
-                matter_id=matter_id,
+            lambda: reviewable_change_signals_for_matter(
+                matter,
+                self.change_signal_repository.list_by_matter(
+                    business_id=business_id,
+                    matter_id=matter_id,
+                ),
             ),
         )
         documents, document_warnings = self._trace_step(
@@ -281,9 +285,12 @@ class LegalReadinessService:
             business_id=business_id,
             matter_id=matter_id,
         )
-        change_signals = self.change_signal_repository.list_by_matter(
-            business_id=business_id,
-            matter_id=matter_id,
+        change_signals = reviewable_change_signals_for_matter(
+            matter,
+            self.change_signal_repository.list_by_matter(
+                business_id=business_id,
+                matter_id=matter_id,
+            ),
         )
         documents, document_warnings = self._document_readiness_items(business_id, matter)
         source_coverage = self._source_coverage_summary(timeline, obligations, documents)

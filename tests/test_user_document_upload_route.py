@@ -161,6 +161,40 @@ def test_upload_size_limit_uses_settings(monkeypatch):
 	assert document_service.upload_calls == []
 
 
+def test_upload_rejects_empty_file_before_storage(monkeypatch):
+	document_service = FakeDocumentService()
+	client = build_client(monkeypatch, document_service)
+
+	response = client.post(
+		"/businesses/me/documents",
+		files={"file": ("empty.txt", b"", "text/plain")},
+	)
+
+	assert response.status_code == 400
+	assert response.json()["detail"] == {
+		"code": "EMPTY_FILE",
+		"message": "Uploaded file is empty",
+	}
+	assert document_service.upload_calls == []
+
+
+def test_upload_rejects_whitespace_only_text_before_storage(monkeypatch):
+	document_service = FakeDocumentService()
+	client = build_client(monkeypatch, document_service)
+
+	response = client.post(
+		"/businesses/me/documents",
+		files={"file": ("empty.txt", b" \n\t ", "text/plain")},
+	)
+
+	assert response.status_code == 400
+	assert response.json()["detail"] == {
+		"code": "EMPTY_FILE",
+		"message": "Uploaded file is empty",
+	}
+	assert document_service.upload_calls == []
+
+
 def test_upload_rejects_legacy_doc_until_secure_parser_support_exists(monkeypatch):
 	document_service = FakeDocumentService()
 	client = build_client(monkeypatch, document_service)

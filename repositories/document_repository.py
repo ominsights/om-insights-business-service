@@ -148,7 +148,9 @@ class DocumentRepository:
         result = self._mongodb.db["document_chunks"].delete_many({
             "$or": [
                 {"document_id": document_id, "business_id": business_id},
+                {"document_id": document_id, "target_business_id": business_id},
                 {"metadata.document_id": document_id, "metadata.business_id": business_id},
+                {"metadata.document_id": document_id, "metadata.target_business_id": business_id},
             ]
         })
         return result.deleted_count

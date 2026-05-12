@@ -3,6 +3,7 @@ from typing import Any
 
 from api.verticals.legal.models import LegalMatterDocumentLink
 from api.verticals.legal.repository import (
+    LegalActionLedgerRepository,
     LegalMatterRepository,
     _dedupe_legacy_post_hearing_directions,
 )
@@ -64,6 +65,10 @@ class FakeLegalMatterCollection:
                 needle = str(value["$regex"]).lower()
                 haystack = str(matter.get(key) or "").lower()
                 if needle not in haystack:
+                    return False
+                continue
+            if isinstance(value, dict) and "$ne" in value:
+                if matter.get(key) == value["$ne"]:
                     return False
                 continue
             if matter.get(key) != value:
@@ -139,12 +144,17 @@ class FakeTombstoneCollection:
 
 
 class FakeMongoDB:
-    def __init__(self, collection: FakeLegalMatterCollection):
+    def __init__(
+        self,
+        collection: FakeLegalMatterCollection,
+        extra_collections: dict[str, Any] | None = None,
+    ):
         self.tombstones = FakeTombstoneCollection()
         self.db = {
             LegalMatterRepository.COLLECTION_NAME: collection,
             "vertical_legal_deleted_matters": self.tombstones,
         }
+        self.db.update(extra_collections or {})
 
     def ensure_collection_exists(self, collection_name: str, indexes: list[dict[str, Any]]) -> None:
         return None
@@ -193,6 +203,29 @@ def test_link_documents_replaces_current_set_and_allows_clearing():
 
     assert cleared["linked_document_ids"] == []
     assert cleared["linked_document_links"] == []
+
+
+def test_action_ledger_list_by_matter_hides_dismissed_unless_requested():
+    now = datetime.now(timezone.utc)
+    action_collection = FakeLegalMatterCollection([
+        _action_doc("open-action", now, review_status="unreviewed"),
+        _action_doc("dismissed-action", now, review_status="dismissed"),
+        _action_doc("other-matter", now, matter_id="matter-2", review_status="unreviewed"),
+    ])
+    repository = LegalActionLedgerRepository(FakeMongoDB(
+        FakeLegalMatterCollection(_matter_doc("matter-1", now, status="active", is_active=True)),
+        extra_collections={LegalActionLedgerRepository.COLLECTION_NAME: action_collection},
+    ))
+
+    visible = repository.list_by_matter(business_id="business-1", matter_id="matter-1")
+    audit_visible = repository.list_by_matter(
+        business_id="business-1",
+        matter_id="matter-1",
+        include_dismissed=True,
+    )
+
+    assert [action["action_id"] for action in visible] == ["open-action"]
+    assert {action["action_id"] for action in audit_visible} == {"open-action", "dismissed-action"}
 
 
 def test_list_status_filters_keep_legacy_inactive_records_out_of_active_views():
@@ -346,4 +379,32 @@ def _matter_doc(
         "created_at": now,
         "updated_at": now,
         "deleted_at": None,
+    }
+
+
+def _action_doc(
+    action_id: str,
+    now: datetime,
+    *,
+    matter_id: str = "matter-1",
+    review_status: str,
+) -> dict[str, Any]:
+    return {
+        "_id": action_id,
+        "action_id": action_id,
+        "matter_id": matter_id,
+        "business_id": "business-1",
+        "action_type": "ai_extracted_obligation",
+        "description": f"Direction {action_id}",
+        "priority": "normal",
+        "status": "needs_review" if review_status != "dismissed" else "dismissed",
+        "review_status": review_status,
+        "trust_state": "ai_extracted_needs_review",
+        "source_snapshot_id": None,
+        "source_ref": "page 1",
+        "proof_document_ids": [],
+        "is_active": True,
+        "due_date": "2026-05-24",
+        "created_at": now,
+        "updated_at": now,
     }

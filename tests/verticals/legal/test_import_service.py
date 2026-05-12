@@ -9,6 +9,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from adapters.context_engine_adapter import ContextEngineUnavailableError
 from api.v1.business_mode.enums import PlanCode
 from api.verticals.legal.adapters.exceptions import LegalProviderError
 from api.verticals.legal.extraction_validator import (
@@ -26,20 +27,28 @@ from api.verticals.legal.models import (
     LegalMatterImportDraft,
     LegalProviderSource,
     LegalProviderTrustState,
+    LegalProviderWarning,
     LegalTimelineEventDraft,
     MatterReadinessContext,
+    READINESS_CHANGE_SIGNAL_LIMIT,
+    READINESS_HEARING_NOTE_LIMIT,
+    READINESS_LINKED_DOCUMENT_LIMIT,
+    READINESS_MISSING_INPUT_LIMIT,
+    READINESS_TIMELINE_HIGHLIGHT_LIMIT,
+    READINESS_VERIFIED_OBLIGATION_LIMIT,
     LinkLegalMatterDocumentsRequest,
     LinkLegalObligationProofDocumentsRequest,
     LinkLegalTimelineDocumentRequest,
     LogLegalHearingOutcomeRequest,
     ReviewLegalObligationRequest,
     ReviewState,
+    normalize_court_status,
 )
 from api.verticals.legal.order_pdf_service import LegalOrderPdfDownloadService
 from api.verticals.legal.service import LegalMatterService
 from config.settings import Settings
 
-BASELINE_SIGNAL_KINDS = {"next_date_seen", "orders_seen"}
+BASELINE_SIGNAL_KINDS = {"next_date_seen", "orders_seen", "provider_warnings"}
 
 
 def _normalized_action_text(value) -> str:
@@ -624,6 +633,7 @@ class FakeWorkflowRepository:
             and row["matter_id"] == matter_id
             and row["is_active"]
             and row.get("change_kind") not in BASELINE_SIGNAL_KINDS
+            and not self._is_non_material_signal(row)
             and (include_dismissed or row.get("review_status") != "dismissed")
         ]
 
@@ -1026,6 +1036,7 @@ class FakeWorkflowRepository:
                 and row["is_active"]
                 and row.get("is_new_since_last_review") is True
                 and row.get("change_kind") not in BASELINE_SIGNAL_KINDS
+                and not self._is_non_material_signal(row)
             ):
                 summary = counts.setdefault(row["matter_id"], {
                     "unreviewed_change_signal_count": 0,
@@ -1035,6 +1046,13 @@ class FakeWorkflowRepository:
                 if row.get("detected_at") and row["detected_at"] > summary["latest_change_signal_at"]:
                     summary["latest_change_signal_at"] = row["detected_at"]
         return counts
+
+    def _is_non_material_signal(self, row: dict) -> bool:
+        if row.get("change_kind") == "status_changed":
+            previous_status = normalize_court_status(row.get("previous_value"))
+            new_status = normalize_court_status(row.get("new_value"))
+            return bool(previous_status and new_status and previous_status == new_status)
+        return False
 
     def soft_delete_by_matter(self, business_id: str, matter_id: str):
         count = 0
@@ -1326,6 +1344,15 @@ class FakeContextEngineAdapter:
             "model_name": self.response.get("model_name", "unit-test-model"),
             "token_usage": {"total": self.response.get("tokens_used", 0)},
         }
+
+
+class UnavailableContextEngineAdapter:
+    def __init__(self):
+        self.calls: list[dict] = []
+
+    def extract_structured(self, payload: dict, *, request_id: str | None = None):
+        self.calls.append({"payload": payload, "request_id": request_id})
+        raise ContextEngineUnavailableError("Structured extraction service unavailable")
 
 
 def build_service(resource_counter_service=None):
@@ -2035,6 +2062,116 @@ async def test_refresh_disposed_provider_record_clears_stale_next_date():
         matter_id=matter["matter_id"],
     )
     assert [signal["change_kind"] for signal in signals] == ["status_changed"]
+
+
+@pytest.mark.asyncio
+async def test_refresh_status_alias_and_provider_warnings_do_not_create_review_updates():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Legacy listed matter",
+            status="active",
+            court_name="APHC",
+            client_name="Alpha",
+            cnr_number="APHC010571632023",
+            next_date="2026-05-20",
+        ),
+    )
+    service.repository.matters[matter["matter_id"]]["status"] = "listed"
+
+    class WarningOnlyRefreshProvider(FakeCourtProvider):
+        async def refresh_case(self, cnr_number: str, **kwargs):
+            now = datetime.now(timezone.utc)
+            warnings = [
+                LegalProviderWarning(
+                    code="FIELD_MISSING",
+                    message="Provider did not return a filing number.",
+                    field="filing_number",
+                    trust_state=LegalProviderTrustState.cannot_determine,
+                )
+            ]
+            return {
+                "matter": LegalMatterImportDraft(
+                    provider=LegalProviderSource.ecourts_india,
+                    provider_request_id="provider-refresh-warning-only",
+                    cnr_number=cnr_number,
+                    court_type="high_court",
+                    court_name="APHC",
+                    case_type="WP_C",
+                    case_number="WP 1/2023",
+                    status="ACTIVE",
+                    title="Alpha vs State",
+                    petitioners=["Alpha"],
+                    respondents=["State"],
+                    next_date="2026-05-20",
+                    filing_date="2023-01-01",
+                    trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+                ),
+                "timeline_events": [],
+                "orders": [],
+                "change_signals": [],
+                "warnings": warnings,
+                "snapshot": LegalCourtImportSnapshot(
+                    provider=LegalProviderSource.ecourts_india,
+                    provider_request_id="provider-refresh-warning-only",
+                    request_kind="case_refresh",
+                    request_hash="hash-refresh-warning-only",
+                    normalized_payload={},
+                    raw_payload={"case": {"cnr": cnr_number, "status": "ACTIVE"}},
+                    warnings=warnings,
+                    created_at=now,
+                    stored=False,
+                ),
+            }
+
+    service.sync_service.court_data_provider = WarningOnlyRefreshProvider()
+
+    refresh = await service.check_for_updates("business-1", matter["matter_id"])
+
+    assert refresh.status == "no_changes"
+    assert refresh.changed is False
+    assert refresh.created_change_signal_count == 0
+    assert refresh.matter.status == "active"
+    assert refresh.warnings[0].code == "FIELD_MISSING"
+
+    change_signal_repository.create_many(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        snapshot_id="legacy-snapshot",
+        changes=[
+            {
+                "provider": LegalProviderSource.ecourts_india,
+                "change_kind": "status_changed",
+                "title": "Case status changed",
+                "description": "Legacy alias-only signal should not be lawyer-reviewable.",
+                "detected_at": datetime.now(timezone.utc),
+                "source_type": "provider",
+                "source_ref": "refresh:legacy-snapshot:status",
+                "previous_value": "listed",
+                "new_value": "active",
+                "trust_state": LegalProviderTrustState.ai_extracted_needs_review,
+                "is_new_since_last_review": True,
+            }
+        ],
+    )
+
+    assert change_signal_repository.list_by_matter(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+    ) == []
+    assert change_signal_repository.unreviewed_counts_by_matter(
+        business_id="business-1",
+        matter_ids=[matter["matter_id"]],
+    ) == {}
 
 
 @pytest.mark.asyncio
@@ -3344,6 +3481,79 @@ def test_extract_obligations_fails_closed_on_embedded_json_response():
     assert action_repository.rows == []
 
 
+def test_extract_obligations_returns_failed_run_when_context_engine_unavailable():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    service.extraction_run_repository = FakeExtractionRunRepository()
+    adapter = UnavailableContextEngineAdapter()
+    service.context_engine_adapter = adapter
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Manual matter", court_name="District Court", client_name="Alpha"),
+    )
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_documents=[{"document_id": "doc-1", "role": "order"}]),
+    )
+
+    result = service.extract_obligations_from_orders(
+        "business-1",
+        matter["matter_id"],
+        ExtractLegalObligationsRequest(),
+        requested_by="user-1",
+        plan_code=PlanCode.FREE,
+    )
+
+    assert result.status == "failed"
+    assert result.degradation_level == "full"
+    assert "unavailable" in (result.degraded_reason or "").lower()
+    assert result.candidates_accepted == 0
+    assert len(adapter.calls) == 1
+    assert action_repository.rows == []
+    assert service.extraction_run_repository.runs[-1]["status"] == "failed"
+
+
+def test_extract_obligations_blocks_unprocessed_order_documents():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    service.extraction_run_repository = FakeExtractionRunRepository()
+    service.context_engine_adapter = FakeContextEngineAdapter()
+    service.document_repository.documents["doc-1"]["status"] = "processing"
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Manual matter", court_name="District Court", client_name="Alpha"),
+    )
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_documents=[{"document_id": "doc-1", "role": "order"}]),
+    )
+
+    with pytest.raises(LegalProviderError) as exc_info:
+        service.extract_obligations_from_orders(
+            "business-1",
+            matter["matter_id"],
+            ExtractLegalObligationsRequest(),
+            requested_by="user-1",
+            plan_code=PlanCode.FREE,
+        )
+
+    assert exc_info.value.code == "LEGAL_ORDER_DOCUMENTS_NOT_READY"
+
+
 def test_extract_obligations_auto_retries_failed_auto_idempotency_key():
     (
         service,
@@ -3609,7 +3819,7 @@ def test_ai_extraction_run_idempotency_supersedes_only_unreviewed_ai_candidates(
 def test_matter_readiness_context_enforces_hard_caps():
     context = MatterReadinessContext.model_validate({
         "matter": {"title": "Cap test"},
-        "document_ids": ["doc-1"],
+        "document_ids": [f"doc-{index}" for index in range(60)],
         "timeline_highlights": [
             {"description": "x" * 500, "title": f"Event {index}"}
             for index in range(8)
@@ -3626,8 +3836,21 @@ def test_matter_readiness_context_enforces_hard_caps():
             {"message": "missing"}
             for _ in range(20)
         ],
+        "linked_documents": [
+            {"document_id": f"doc-{index}", "title": "d" * 500}
+            for index in range(60)
+        ],
+        "change_signals": [
+            {"change_id": f"change-{index}", "description": "c" * 500}
+            for index in range(20)
+        ],
+        "staleness_warnings": [
+            "w" * 500
+            for _ in range(20)
+        ],
     })
 
+    assert len(context.document_ids) == READINESS_LINKED_DOCUMENT_LIMIT
     assert len(context.timeline_highlights) == 5
     assert len(context.timeline_highlights[0]["description"]) == 300
     assert len(context.hearing_notes) == 3
@@ -3635,6 +3858,119 @@ def test_matter_readiness_context_enforces_hard_caps():
     assert len(context.verified_obligations) == 15
     assert len(context.verified_obligations[0]["description"]) == 120
     assert len(context.missing_or_untrusted_inputs) == 10
+    assert len(context.linked_documents) == READINESS_LINKED_DOCUMENT_LIMIT
+    assert len(context.linked_documents[0]["title"]) == 300
+    assert len(context.change_signals) == READINESS_CHANGE_SIGNAL_LIMIT
+    assert len(context.change_signals[0]["description"]) == 300
+    assert len(context.staleness_warnings) == READINESS_MISSING_INPUT_LIMIT
+    assert len(context.staleness_warnings[0]) == 300
+
+
+@pytest.mark.parametrize(
+    ("field", "limit", "items"),
+    [
+        ("timeline_highlights", READINESS_TIMELINE_HIGHLIGHT_LIMIT, [{"description": str(index)} for index in range(20)]),
+        ("hearing_notes", READINESS_HEARING_NOTE_LIMIT, [{"hearing_note": str(index)} for index in range(20)]),
+        ("verified_obligations", READINESS_VERIFIED_OBLIGATION_LIMIT, [{"description": str(index)} for index in range(20)]),
+        ("missing_or_untrusted_inputs", READINESS_MISSING_INPUT_LIMIT, [{"message": str(index)} for index in range(20)]),
+        ("linked_documents", READINESS_LINKED_DOCUMENT_LIMIT, [{"document_id": f"doc-{index}"} for index in range(60)]),
+        ("change_signals", READINESS_CHANGE_SIGNAL_LIMIT, [{"change_id": f"change-{index}"} for index in range(20)]),
+        ("staleness_warnings", READINESS_MISSING_INPUT_LIMIT, [str(index) for index in range(20)]),
+        ("document_ids", READINESS_LINKED_DOCUMENT_LIMIT, [f"doc-{index}" for index in range(60)]),
+    ],
+)
+def test_matter_readiness_context_caps_each_list_field(field, limit, items):
+    context = MatterReadinessContext.model_validate({field: items})
+
+    assert len(getattr(context, field)) == limit
+
+
+def test_readiness_packet_surfaces_coverage_line_and_unanalyzed_sources():
+    (
+        service,
+        _import_repository,
+        timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    service.document_repository.documents["doc-1"]["status"] = "processing"
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Coverage matter",
+            status="active",
+            court_name="District Court",
+            client_name="Alpha",
+            linked_document_ids=["doc-1"],
+        ),
+    )
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_documents=[{"document_id": "doc-1", "role": "order"}]),
+    )
+    timeline_repository.create_many(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        snapshot_id=None,
+        events=[{
+            "event_type": "hearing",
+            "event_date": "2026-05-20",
+            "title": "For hearing",
+            "description": "Listed for hearing.",
+            "source_type": "provider_import",
+            "source_ref": "timeline:2026-05-20",
+            "trust_state": "provider_verified",
+            "review_status": "unreviewed",
+        }],
+    )
+
+    packet = service.prepare_readiness_packet(
+        "business-1",
+        matter["matter_id"],
+        generated_by="user-1",
+    )
+
+    assert packet["coverage_summary"] == "Based on 0 orders analyzed out of 1 hearing. 0 orders have no PDF."
+    assert "Latest hearing has no order or note. Readiness may be incomplete." in packet["warnings"]
+    section = next(section for section in packet["sections"] if section["section_key"] == "unanalyzed_sources")
+    assert section["trust_state"] == "cannot_determine"
+    assert {item["kind"] for item in section["items"]} == {
+        "order_pdf_not_analyzed",
+        "latest_hearing_missing_source",
+    }
+
+
+def test_timeline_highlights_balance_human_context_and_recent_critical_events():
+    service, *_ = build_service()
+    timeline = [
+        {
+            "event_id": f"critical-{index}",
+            "event_date": f"2018-01-{index + 1:02d}",
+            "title": f"Old critical {index}",
+            "description": "Old critical context",
+            "importance": "critical",
+            "source_ref": f"critical:{index}",
+        }
+        for index in range(6)
+    ]
+    timeline.append({
+        "event_id": "important-note",
+        "event_date": "2026-05-12",
+        "title": "Fresh lawyer note",
+        "description": "Recent important note",
+        "importance": "important",
+        "hearing_note": "Judge directed counsel to file proof before next date.",
+        "source_ref": "important:note",
+    })
+
+    highlights = service.readiness_service._timeline_highlights_for_context(timeline)
+
+    assert len(highlights) == READINESS_TIMELINE_HIGHLIGHT_LIMIT
+    assert highlights[0]["event_id"] == "important-note"
+    assert sum(1 for item in highlights if item["importance"] == "critical") == 4
+    assert all(item["event_id"] != "critical-0" for item in highlights)
 
 
 def test_readiness_augmentation_progressively_merges_sourced_ai_sections():
@@ -3745,6 +4081,9 @@ def test_readiness_augmentation_progressively_merges_sourced_ai_sections():
     assert call["response_mode"] == "raw_json"
     assert call["token_budget"] == 16000
     assert len(call["metadata"]["matter_context"]["timeline_highlights"]) <= 5
+    assert call["metadata"]["context_stats"]["payload_bytes"] > 0
+    assert call["metadata"]["context_stats"]["counts"]["document_ids"] == 1
+    assert call["metadata"]["context_stats"]["counts"]["timeline_highlights"] <= 5
 
 
 def test_readiness_augmentation_rejects_out_of_scope_ai_section_sources():

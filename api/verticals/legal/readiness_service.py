@@ -145,6 +145,7 @@ class LegalReadinessService:
                 self._with_section_provenance(self._recent_timeline_section(timeline), source_list),
                 self._with_section_provenance(self._hearing_notes_section(timeline), source_list),
                 self._with_section_provenance(self._open_obligations_section(obligations), source_list),
+                self._with_section_provenance(self._unanalyzed_sources_section(source_coverage, documents), source_list),
                 self._with_section_provenance(self._document_readiness_section(documents), source_list),
                 self._with_section_provenance(self._document_roles_section(documents), source_list),
                 self._with_section_provenance(self._proof_link_status_section(obligations, documents), source_list),
@@ -354,7 +355,7 @@ class LegalReadinessService:
         step_trace = list(base_packet.get("step_trace") or [])
         step_trace.append({
             "step": "ai_readiness_augmentation",
-            "duration_ms": 0,
+            "duration_ms": int((result.token_usage or {}).get("latency_ms") or 0),
             "status": "failed" if result.status == "failed" else "ok",
         })
         model_metadata = dict(base_packet.get("model_metadata") or {})
@@ -779,6 +780,54 @@ class LegalReadinessService:
             warnings=[] if documents else ["No documents are linked to this matter."],
         )
 
+    def _unanalyzed_sources_section(
+        self,
+        source_coverage: dict[str, Any],
+        documents: list[dict[str, Any]],
+    ) -> LegalReadinessSection:
+        items: list[dict[str, Any]] = []
+        for document in documents:
+            if document.get("role") == "order" and not document.get("parsed_available"):
+                items.append({
+                    "kind": "order_pdf_not_analyzed",
+                    "message": "Order PDF is linked but not yet analyzed by File Processing.",
+                    "document_id": document.get("document_id"),
+                    "filename": document.get("filename"),
+                    "status": document.get("status"),
+                    "source_ref": f"document:{document.get('document_id')}",
+                })
+        if source_coverage.get("orders_missing_pdf"):
+            items.append({
+                "kind": "orders_missing_pdf",
+                "message": f"{source_coverage['orders_missing_pdf']} court order(s) have no linked PDF.",
+                "count": source_coverage["orders_missing_pdf"],
+                "source_ref": "matter:source_coverage",
+            })
+        if source_coverage.get("latest_hearing_missing_source"):
+            items.append({
+                "kind": "latest_hearing_missing_source",
+                "message": "Latest material hearing has no linked order or lawyer note.",
+                "source_ref": "matter:latest_hearing",
+            })
+        return LegalReadinessSection(
+            section_key="unanalyzed_sources",
+            title="Unanalyzed sources",
+            content=(
+                f"{len(items)} source gap(s) may limit readiness. "
+                "Review original court records for completeness."
+                if items
+                else "No unanalyzed order sources were detected in the linked matter documents."
+            ),
+            items=items,
+            source_refs=[
+                str(item.get("source_ref"))
+                for item in items
+                if item.get("source_ref")
+            ],
+            trust_state="cannot_determine" if items else "user_verified",
+            warnings=[] if not items else ["Document coverage is incomplete; do not treat extracted obligations as exhaustive."],
+        )
+
     def _document_roles_section(self, documents: list[dict[str, Any]]) -> LegalReadinessSection:
         role_counts: dict[str, int] = {}
         for document in documents:
@@ -955,33 +1004,61 @@ class LegalReadinessService:
         )[:3]
 
     def _timeline_highlights_for_context(self, timeline: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        priority = {"critical": 0, "important": 1, "normal": 2}
-        ordered = sorted(
+        newest_first = sorted(
             timeline,
-            key=lambda event: (
-                priority.get(str(event.get("importance") or "normal"), 2),
-                str(event.get("event_date") or ""),
-                str(event.get("created_at") or ""),
-            ),
-            reverse=False,
+            key=lambda event: (str(event.get("event_date") or ""), str(event.get("created_at") or "")),
+            reverse=True,
         )
         highlights: list[dict[str, Any]] = []
-        for event in ordered:
-            highlights.append({
-                "event_id": event.get("event_id"),
-                "event_date": event.get("event_date"),
-                "title": event.get("title") or event.get("event_type"),
-                "description": event.get("description"),
-                "hearing_note": event.get("hearing_note"),
-                "note_directions": event.get("note_directions") or [],
-                "linked_document_ids": event.get("linked_document_ids") or [],
-                "importance": event.get("importance") or "normal",
-                "context_reasons": event.get("context_reasons") or [],
-                "source_ref": self._timeline_source_ref(event),
-            })
-            if len(highlights) >= 5:
-                break
+
+        def event_key(event: dict[str, Any]) -> str:
+            return str(event.get("event_id") or self._timeline_source_ref(event))
+
+        seen: set[str] = set()
+
+        def append_group(events: list[dict[str, Any]], *, group_limit: int) -> None:
+            added = 0
+            for event in events:
+                if added >= group_limit or len(highlights) >= 5:
+                    return
+                key = event_key(event)
+                if key in seen:
+                    continue
+                seen.add(key)
+                added += 1
+                highlights.append(self._timeline_highlight_item(event))
+
+        with_human_context = [
+            event for event in newest_first
+            if event.get("hearing_note") or event.get("note_directions")
+        ]
+        critical = [
+            event for event in newest_first
+            if str(event.get("importance") or "normal") == "critical"
+        ]
+        important = [
+            event for event in newest_first
+            if str(event.get("importance") or "normal") == "important"
+        ]
+        append_group(with_human_context, group_limit=2)
+        append_group(critical, group_limit=3)
+        append_group(important, group_limit=3)
+        append_group(newest_first, group_limit=5)
         return highlights
+
+    def _timeline_highlight_item(self, event: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "event_id": event.get("event_id"),
+            "event_date": event.get("event_date"),
+            "title": event.get("title") or event.get("event_type"),
+            "description": event.get("description"),
+            "hearing_note": event.get("hearing_note"),
+            "note_directions": event.get("note_directions") or [],
+            "linked_document_ids": event.get("linked_document_ids") or [],
+            "importance": event.get("importance") or "normal",
+            "context_reasons": event.get("context_reasons") or [],
+            "source_ref": self._timeline_source_ref(event),
+        }
 
     def _verified_obligations_for_context(self, obligations: list[dict[str, Any]]) -> list[dict[str, Any]]:
         verified = [

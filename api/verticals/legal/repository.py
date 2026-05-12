@@ -26,10 +26,11 @@ from .models import (
     ReviewState,
     UpdateLegalMatterRequest,
     normalize_cnr_number,
+    normalize_court_status,
 )
 
 MISSING_NEXT_DATE_SORT = "9999-12-31"
-BASELINE_PROVIDER_OBSERVATION_SIGNAL_KINDS = {"next_date_seen", "orders_seen"}
+BASELINE_PROVIDER_OBSERVATION_SIGNAL_KINDS = {"next_date_seen", "orders_seen", "provider_warnings"}
 
 
 def _default_provenance(
@@ -1421,10 +1422,23 @@ class LegalActionLedgerRepository:
         ))
         return returned
 
-    def list_by_matter(self, *, business_id: str, matter_id: str) -> list[dict[str, Any]]:
+    def list_by_matter(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        include_dismissed: bool = False,
+    ) -> list[dict[str, Any]]:
         self._ensure_indexes()
+        query: dict[str, Any] = {
+            "business_id": business_id,
+            "matter_id": matter_id,
+            "is_active": True,
+        }
+        if not include_dismissed:
+            query["review_status"] = {"$ne": "dismissed"}
         cursor = (
-            self.collection.find({"business_id": business_id, "matter_id": matter_id, "is_active": True})
+            self.collection.find(query)
             .sort([("due_date", 1), ("created_at", 1)])
             .limit(500)
         )
@@ -1861,7 +1875,7 @@ class LegalChangeSignalRepository:
             .sort("detected_at", -1)
             .limit(200)
         )
-        return [self._to_response_doc(doc) for doc in cursor]
+        return [self._to_response_doc(doc) for doc in cursor if not self._is_non_material_signal(doc)]
 
     def soft_delete_by_matter(self, business_id: str, matter_id: str) -> int:
         self._ensure_indexes()
@@ -1934,33 +1948,40 @@ class LegalChangeSignalRepository:
         if not matter_ids:
             return {}
 
-        cursor = self.collection.aggregate([
-            {
-                "$match": {
-                    "business_id": business_id,
-                    "matter_id": {"$in": matter_ids},
-                    "is_active": True,
-                    "is_new_since_last_review": True,
-                    "change_kind": {"$nin": list(BASELINE_PROVIDER_OBSERVATION_SIGNAL_KINDS)},
-                }
-            },
-            {
-                "$group": {
-                    "_id": "$matter_id",
-                    "count": {"$sum": 1},
-                    "latest": {"$max": "$detected_at"},
-                }
-            },
-        ])
-        return {
-            item["_id"]: {
-                "unreviewed_change_signal_count": item.get("count", 0),
-                "latest_change_signal_at": item.get("latest"),
-            }
-            for item in cursor
-        }
+        cursor = self.collection.find({
+            "business_id": business_id,
+            "matter_id": {"$in": matter_ids},
+            "is_active": True,
+            "is_new_since_last_review": True,
+            "change_kind": {"$nin": list(BASELINE_PROVIDER_OBSERVATION_SIGNAL_KINDS)},
+        })
+        counts: dict[str, dict[str, Any]] = {}
+        for doc in cursor:
+            if self._is_non_material_signal(doc):
+                continue
+            matter_id = doc["matter_id"]
+            summary = counts.setdefault(matter_id, {
+                "unreviewed_change_signal_count": 0,
+                "latest_change_signal_at": doc.get("detected_at"),
+            })
+            summary["unreviewed_change_signal_count"] += 1
+            detected_at = doc.get("detected_at")
+            if detected_at and (
+                summary.get("latest_change_signal_at") is None
+                or detected_at > summary["latest_change_signal_at"]
+            ):
+                summary["latest_change_signal_at"] = detected_at
+        return counts
 
     def _to_response_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
         response = dict(doc)
         response.pop("_id", None)
         return LegalChangeSignalResponse.model_validate(response).model_dump(mode="json")
+
+    def _is_non_material_signal(self, doc: dict[str, Any]) -> bool:
+        """Hide legacy provider observations that are not lawyer-reviewable changes."""
+        if doc.get("change_kind") == "status_changed":
+            previous_status = normalize_court_status(doc.get("previous_value"))
+            new_status = normalize_court_status(doc.get("new_value"))
+            return bool(previous_status and new_status and previous_status == new_status)
+        return False

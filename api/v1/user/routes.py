@@ -926,6 +926,10 @@ async def upload_document(file: UploadFile = File(...), project_id: Optional[str
 	
 	# Read file content
 	content=await file.read()
+
+	if len(content) == 0 or (file_ext == ".txt" and not content.strip()):
+		raise HTTPException(status_code=400,
+							detail={"code": "EMPTY_FILE", "message": "Uploaded file is empty"})
 	
 	# Validate file size using Business Service config.
 	max_size_mb=get_settings().max_file_size_mb

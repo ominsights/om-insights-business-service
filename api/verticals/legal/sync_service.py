@@ -422,6 +422,7 @@ class LegalMatterSyncService:
         # states; that creates trust-breaking "status changed" signals.
         stored_status = matter.get("status")
         should_compare_status = stored_status not in {"archived", "inactive_over_limit"}
+        comparable_stored_status = self._canonical_stored_status(stored_status) if should_compare_status else stored_status
         self._append_field_change(
             candidates,
             change_kind="next_date_changed",
@@ -438,7 +439,7 @@ class LegalMatterSyncService:
                 change_kind="status_changed",
                 title="Case status changed",
                 field_label="case status",
-                previous_value=stored_status,
+                previous_value=comparable_stored_status,
                 new_value=fresh_status,
                 detected_at=detected_at,
                 source_ref=f"refresh:{snapshot_id}:status",
@@ -469,19 +470,6 @@ class LegalMatterSyncService:
                 previous_value=0,
                 new_value=created_obligation_count,
                 trust_state=LegalProviderTrustState.provider_verified,
-            ))
-        if warnings:
-            candidates.append(LegalChangeSignalDraft(
-                provider=LegalProviderSource.ecourts_india,
-                change_kind="provider_warnings",
-                title="Provider returned warnings",
-                description=f"{len(warnings)} provider warning(s) need review.",
-                detected_at=detected_at,
-                source_type="provider",
-                source_ref=f"refresh:{snapshot_id}:warnings",
-                previous_value=0,
-                new_value=len(warnings),
-                trust_state=LegalProviderTrustState.cannot_determine,
             ))
         if new_pdf_available_count:
             candidates.append(LegalChangeSignalDraft(
@@ -526,10 +514,20 @@ class LegalMatterSyncService:
         return updates
 
     def _matter_state_changed(self, matter: dict[str, Any], provider_state: dict[str, Any]) -> bool:
-        for field in ("status", "next_date"):
-            if field in provider_state and str(matter.get(field) or "") != str(provider_state.get(field) or ""):
-                return True
+        if "status" in provider_state:
+            stored_status = matter.get("status")
+            if stored_status not in {"archived", "inactive_over_limit"}:
+                if self._canonical_stored_status(stored_status) != str(provider_state.get("status") or ""):
+                    return True
+        if "next_date" in provider_state and str(matter.get("next_date") or "") != str(provider_state.get("next_date") or ""):
+            return True
         return False
+
+    def _canonical_stored_status(self, status: Any) -> str:
+        value = str(status or "").strip()
+        if not value:
+            return ""
+        return normalize_court_status(value)
 
     def _append_field_change(
         self,

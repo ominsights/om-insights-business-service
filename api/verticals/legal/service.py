@@ -1065,6 +1065,19 @@ class LegalMatterService:
 
         token_budget = self.derive_token_budget(plan_code, "readiness_augmentation")
         matter_context = self.readiness_service.build_matter_readiness_context(business_id, matter_id)
+        matter_context_payload = matter_context.model_dump(mode="json")
+        context_stats = self._readiness_context_stats(matter_context_payload)
+        logger.info(
+            "Legal readiness augmentation attempted",
+            component="LegalMatterService",
+            operation="readiness_augmentation_attempted",
+            business_id=business_id,
+            matter_id=matter_id,
+            document_count=len(document_ids),
+            token_budget=token_budget,
+            context_payload_bytes=context_stats["payload_bytes"],
+            context_counts=context_stats["counts"],
+        )
         ce_payload = {
             "business_id": business_id,
             "user_id": generated_by,
@@ -1073,7 +1086,7 @@ class LegalMatterService:
             "document_ids": document_ids,
             "project_id": (matter.get("linked_project_id") or None),
             "query": self._build_readiness_augmentation_query(
-                matter_context=matter_context.model_dump(mode="json"),
+                matter_context=matter_context_payload,
                 document_ids=document_ids,
             ),
             "response_mode": "raw_json",
@@ -1085,7 +1098,8 @@ class LegalMatterService:
                 "vertical": "legal",
                 "matter_id": matter_id,
                 "readiness_packet_id": base_packet.get("packet_id"),
-                "matter_context": matter_context.model_dump(mode="json"),
+                "matter_context": matter_context_payload,
+                "context_stats": context_stats,
             },
         }
         try:
@@ -1266,7 +1280,7 @@ class LegalMatterService:
                 request_id=run["run_id"],
             )
         except (ContextEngineTimeoutError, ContextEngineUnavailableError, ContextEngineAdapterError) as exc:
-            self.complete_ai_extraction_run(
+            completed = self.complete_ai_extraction_run(
                 business_id=business_id,
                 run_id=run["run_id"],
                 status="failed",
@@ -1278,13 +1292,18 @@ class LegalMatterService:
                 degradation_level="full",
                 degraded_reason=str(exc),
                 duration_ms=int((perf_counter() - started_at) * 1000),
+            ) or run
+            self.log_extraction_failed(
+                business_id=business_id,
+                run_id=run["run_id"],
+                error=completed.get("degraded_reason") or str(exc),
+                degradation_level="full",
             )
-            raise LegalProviderError(
-                code="LEGAL_AI_EXTRACTION_FAILED",
-                message="Legal obligation extraction is temporarily unavailable",
-                provider="legal",
-                status_code=503,
-            ) from exc
+            return self._extraction_run_response(
+                completed,
+                document_ids=ready_document_ids,
+                skipped_document_ids=skipped_document_ids,
+            )
 
         # Parse the generic CE response — extract the LLM's structured output
         extraction_data = self._parse_ce_extraction_response(ce_response)
@@ -1824,6 +1843,28 @@ class LegalMatterService:
             document_ids=document_ids,
         )
 
+    def _readiness_context_stats(self, matter_context: dict[str, Any]) -> dict[str, Any]:
+        """Return non-sensitive context-size stats for readiness augmentation monitoring."""
+
+        payload = json.dumps(matter_context, separators=(",", ":"), sort_keys=True, default=str)
+        count_keys = [
+            "document_ids",
+            "timeline_highlights",
+            "hearing_notes",
+            "verified_obligations",
+            "missing_or_untrusted_inputs",
+            "linked_documents",
+            "change_signals",
+            "staleness_warnings",
+        ]
+        return {
+            "payload_bytes": len(payload.encode("utf-8")),
+            "counts": {
+                key: len(matter_context.get(key) or [])
+                for key in count_keys
+            },
+        }
+
     def _legal_extraction_context(
         self,
         *,
@@ -2063,8 +2104,22 @@ class LegalMatterService:
                 })
             accepted_sections.append(candidate)
 
-        degradation_level = data.get("degradation_level") or "none"
-        status = data.get("status") or "completed"
+        valid_section_keys = {
+            "last_order_summary",
+            "next_hearing_preparation",
+            "missing_untrusted_inputs",
+        }
+        raw_status = str(data.get("status") or "completed")
+        status = raw_status if raw_status in {"completed", "partial", "failed"} else "failed"
+        raw_degradation_level = str(data.get("degradation_level") or ("full" if status == "failed" else "none"))
+        degradation_level = raw_degradation_level if raw_degradation_level in {"none", "partial", "full"} else "full"
+        raw_degraded_sections = data.get("degraded_sections") or []
+        if not isinstance(raw_degraded_sections, list):
+            raw_degraded_sections = []
+        degraded_sections = [
+            section_key for section_key in raw_degraded_sections
+            if section_key in valid_section_keys
+        ]
         degraded_reason = data.get("degraded_reason")
         if rejected or downgraded:
             degradation_level = "partial" if accepted_sections else "full"
@@ -2079,7 +2134,7 @@ class LegalMatterService:
             status=status,
             degradation_level=degradation_level,
             degraded_reason=degraded_reason,
-            degraded_sections=data.get("degraded_sections") or ([] if accepted_sections else [
+            degraded_sections=degraded_sections or ([] if accepted_sections else [
                 "last_order_summary",
                 "next_hearing_preparation",
                 "missing_untrusted_inputs",

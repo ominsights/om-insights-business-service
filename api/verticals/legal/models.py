@@ -312,6 +312,11 @@ class MatterReadinessContext(BaseModel):
     def cap_staleness_warnings(cls, value: Any) -> Any:
         return list(value or [])[:READINESS_MISSING_INPUT_LIMIT]
 
+    @field_validator("document_ids", mode="before")
+    @classmethod
+    def cap_document_ids(cls, value: Any) -> Any:
+        return list(value or [])[:READINESS_LINKED_DOCUMENT_LIMIT]
+
     @model_validator(mode="after")
     def enforce_context_caps(self) -> "MatterReadinessContext":
         self.timeline_highlights = _cap_dict_items(

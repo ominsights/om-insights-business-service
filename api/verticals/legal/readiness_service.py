@@ -763,7 +763,8 @@ class LegalReadinessService:
     def _hearing_notes_section(self, timeline: list[dict[str, Any]]) -> LegalReadinessSection:
         notes = [
             event for event in timeline
-            if event.get("event_type") in {"post_hearing_note", "hearing_outcome"}
+            if event.get("hearing_note")
+            or event.get("event_type") in {"post_hearing_note", "hearing_outcome"}
         ]
         recent = sorted(
             notes,
@@ -774,11 +775,25 @@ class LegalReadinessService:
             section_key="post_hearing_notes",
             title="Post-hearing notes",
             content=f"{len(recent)} lawyer-captured hearing note(s).",
-            items=recent,
+            items=[self._hearing_note_readiness_item(event) for event in recent],
             source_refs=[self._timeline_source_ref(event) for event in recent],
             trust_state="user_verified" if recent else "cannot_determine",
             warnings=[] if recent else ["No post-hearing notes have been captured."],
         )
+
+    def _hearing_note_readiness_item(self, event: dict[str, Any]) -> dict[str, Any]:
+        """Shape hearing notes for packet display without leaking internal row fields."""
+        item = {
+            "event_date": event.get("event_date"),
+            "title": event.get("title") or event.get("event_type") or "Hearing",
+            "description": event.get("description"),
+            "hearing_note": event.get("hearing_note") or event.get("description"),
+            "note_directions": event.get("note_directions") or [],
+            "note_document_ids": event.get("note_document_ids") or [],
+            "linked_document_ids": event.get("linked_document_ids") or [],
+            "source_ref": self._timeline_source_ref(event),
+        }
+        return {key: value for key, value in item.items() if value not in (None, "", [])}
 
     def _source_list_section(self, source_list: list[dict[str, Any]]) -> LegalReadinessSection:
         has_provider_source = any(
@@ -877,6 +892,17 @@ class LegalReadinessService:
         warnings: list[str] = []
         if not matter.get("next_date"):
             warnings.append("Matter has no next hearing date.")
+        limitation_date = self._parse_date(matter.get("limitation_date"))
+        if limitation_date:
+            days_until_limitation = (limitation_date - datetime.now(timezone.utc).date()).days
+            if days_until_limitation < 0:
+                warnings.append(
+                    "Limitation date appears overdue. Verify the basis before relying on readiness."
+                )
+            elif days_until_limitation <= 30:
+                warnings.append(
+                    f"Limitation date is {days_until_limitation} day(s) away. Verify the basis before relying on readiness."
+                )
         if not timeline:
             warnings.append("Matter has no timeline events.")
         if not obligations:
@@ -945,7 +971,7 @@ class LegalReadinessService:
             return False
         latest = sorted(dated_events, key=lambda event: str(event.get("event_date") or ""))[-1]
         has_order = bool(latest.get("linked_document_id") or latest.get("source_order_id"))
-        has_note = latest.get("source_type") in {"lawyer_note", "user_manual"} or latest.get("event_type") in {
+        has_note = bool(latest.get("hearing_note")) or latest.get("source_type") in {"lawyer_note", "user_manual"} or latest.get("event_type") in {
             "hearing_outcome",
             "post_hearing_note",
         }

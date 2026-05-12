@@ -22,6 +22,8 @@ from api.verticals.legal.models import (
     LegalTimelineEventDraft,
     is_disposed_court_status,
 )
+from api.verticals.legal.provider_identity import provider_filename_key, strip_cnr_filename_prefix
+from api.verticals.legal.timeline_intelligence import classify_timeline_context
 from config.settings import Settings
 
 from .exceptions import LegalProviderError
@@ -154,6 +156,15 @@ class EcourtsIndiaCourtDataAdapter:
             "warnings": normalized["warnings"],
             "snapshot": normalized["snapshot"],
         }
+
+    def normalize_cached_case_detail(
+        self,
+        raw: dict[str, Any],
+        *,
+        request_kind: str = "cached_case_detail",
+    ) -> dict[str, Any]:
+        """Normalize a stored provider payload without making a provider call."""
+        return self._normalize_case_detail(raw, request_kind=request_kind, include_raw=False)
 
     async def fetch_cause_list(
         self,
@@ -456,8 +467,8 @@ class EcourtsIndiaCourtDataAdapter:
                 else LegalProviderTrustState.cannot_determine
             ),
         )
-        timeline = self._timeline_events(data)
         orders = self._orders(data)
+        timeline = self._timeline_with_order_events(self._timeline_events(data), orders)
         change_signals = self._change_signals(matter, orders)
         normalized = {
             "matter": matter.model_dump(mode="json"),
@@ -626,6 +637,12 @@ class EcourtsIndiaCourtDataAdapter:
         if next_hearing_date and not business_text:
             description_parts.append(f"Next: {next_hearing_date}")
         description = " · ".join(description_parts) if description_parts else None
+        context_signal = classify_timeline_context(
+            title=title,
+            description=description,
+            has_order=False,
+            has_business_text=bool(business_text),
+        )
         return LegalTimelineEventDraft(
             provider=self.PROVIDER,
             event_type="court_hearing",
@@ -634,8 +651,176 @@ class EcourtsIndiaCourtDataAdapter:
             description=description,
             next_hearing_date=next_hearing_date if next_hearing_date != event_date else None,
             source_ref=self._timeline_source_ref(source_family, index, event_date, title, description),
+            importance=context_signal.importance,
+            context_reasons=context_signal.reasons,
             confidence=0.9 if business_text else 0.7,
         )
+
+    def _attach_orders_to_timeline(
+        self,
+        timeline: list[LegalTimelineEventDraft],
+        orders: list[LegalCourtOrderDraft],
+    ) -> list[LegalTimelineEventDraft]:
+        """Attach order identities to exact-date timeline events.
+
+        Live provider samples across High Court and district records show
+        order_date matching the hearing-history date. Treat that date match as
+        the stable normalized link; do not trust display URLs/blobs as identity.
+        """
+        order_ids_by_date: dict[str, list[str]] = {}
+        for order in orders:
+            order_date = (order.order_date or "").strip()
+            order_id = (order.order_id or order.filename or order.source_ref or "").strip()
+            if not order_date or not order_id:
+                continue
+            order_ids_by_date.setdefault(order_date, [])
+            if order_id not in order_ids_by_date[order_date]:
+                order_ids_by_date[order_date].append(order_id)
+
+        attached_order_dates: set[str] = set()
+        for event in self._events_preferred_for_order_attachment(timeline):
+            event_date = event.event_date or ""
+            if event_date in attached_order_dates:
+                continue
+            order_ids = order_ids_by_date.get(event_date, [])
+            if order_ids:
+                event.source_order_id = event.source_order_id or order_ids[0]
+                event.source_order_ids = list(dict.fromkeys([*event.source_order_ids, *order_ids]))
+                attached_order_dates.add(event_date)
+        for event in timeline:
+            context_signal = classify_timeline_context(
+                title=event.title,
+                description=event.description,
+                has_order=bool(event.source_order_ids or event.source_order_id),
+                has_business_text=self._has_business_text(event.description),
+            )
+            event.importance = context_signal.importance
+            event.context_reasons = context_signal.reasons
+        return timeline
+
+    def _timeline_with_order_events(
+        self,
+        timeline: list[LegalTimelineEventDraft],
+        orders: list[LegalCourtOrderDraft],
+    ) -> list[LegalTimelineEventDraft]:
+        """Attach orders to hearing rows and synthesize order-only rows.
+
+        Some live High Court payloads return rich ``interimOrders``/
+        ``judgmentOrders`` plus markdown under ``files.files`` but no hearing
+        history. In the lawyer-facing timeline, those order dates are still
+        legal events. We synthesize a provider-derived order row only when no
+        timeline event already exists for that order date.
+        """
+        attached = self._attach_orders_to_timeline(timeline, orders)
+        existing_dates = {event.event_date for event in attached if event.event_date}
+
+        orders_by_date: dict[str, list[LegalCourtOrderDraft]] = {}
+        for order in orders:
+            order_date = (order.order_date or "").strip()
+            order_id = (order.order_id or order.filename or order.source_ref or "").strip()
+            if not order_date or not order_id:
+                continue
+            if order_date in existing_dates:
+                continue
+            orders_by_date.setdefault(order_date, []).append(order)
+
+        for order_date, date_orders in sorted(orders_by_date.items()):
+            event = self._order_timeline_event(order_date=order_date, orders=date_orders)
+            if event:
+                attached.append(event)
+                existing_dates.add(order_date)
+
+        return sorted(
+            attached,
+            key=lambda event: (
+                event.event_date or "9999-12-31",
+                event.source_ref or "",
+            ),
+        )
+
+    def _order_timeline_event(
+        self,
+        *,
+        order_date: str,
+        orders: list[LegalCourtOrderDraft],
+    ) -> LegalTimelineEventDraft | None:
+        order_ids: list[str] = []
+        labels: list[str] = []
+        text_available = False
+        for order in orders:
+            order_id = (order.order_id or order.filename or order.source_ref or "").strip()
+            if order_id and order_id not in order_ids:
+                order_ids.append(order_id)
+            label = self._string(order.title) or self._string(order.filename) or order_id
+            if label and label not in labels:
+                labels.append(label)
+            text_available = text_available or bool(order.text_available or order.markdown_available)
+        if not order_ids:
+            return None
+
+        title = self._order_event_title(labels=labels, order_count=len(order_ids))
+        description_parts = labels[:4] or order_ids[:4]
+        if len(labels) > 4 or len(order_ids) > 4:
+            description_parts.append(f"+{max(len(labels), len(order_ids)) - 4} more")
+        if text_available:
+            description_parts.append("Provider supplied extracted order text")
+        description = " · ".join(description_parts) if description_parts else None
+        context_signal = classify_timeline_context(
+            title=title,
+            description=description,
+            has_order=True,
+            has_business_text=True,
+        )
+        return LegalTimelineEventDraft(
+            provider=self.PROVIDER,
+            event_type="court_order",
+            event_date=order_date,
+            title=title,
+            description=description,
+            source_ref=self._order_timeline_source_ref(order_date, order_ids),
+            source_order_id=order_ids[0],
+            source_order_ids=order_ids,
+            importance=context_signal.importance,
+            context_reasons=context_signal.reasons,
+            confidence=0.85,
+        )
+
+    def _order_event_title(self, *, labels: list[str], order_count: int) -> str:
+        combined = " ".join(labels).lower()
+        if "final" in combined or "judgment" in combined:
+            return "Final order" if order_count == 1 else "Final orders"
+        if order_count > 1:
+            return "Court orders"
+        return "Court order"
+
+    def _order_timeline_source_ref(self, order_date: str, order_ids: list[str]) -> str:
+        digest_input = "|".join(["orders", order_date, *order_ids])
+        digest = sha256(digest_input.encode("utf-8")).hexdigest()[:12]
+        return f"orders:{order_date}:{digest}"
+
+    def _events_preferred_for_order_attachment(
+        self,
+        timeline: list[LegalTimelineEventDraft],
+    ) -> list[LegalTimelineEventDraft]:
+        """Prefer the same-date row that looks like the actual hearing outcome."""
+        return sorted(
+            timeline,
+            key=lambda event: (
+                0 if event.next_hearing_date and event.next_hearing_date != event.event_date else 1,
+                0 if self._has_business_text(event.description) else 1,
+                event.event_date or "",
+            ),
+        )
+
+    def _has_business_text(self, description: str | None) -> bool:
+        text = (description or "").strip()
+        if not text:
+            return False
+        if text.startswith("Before:") and "·" not in text:
+            return False
+        if "·" in text:
+            return any(part.strip() for part in text.split("·")[1:])
+        return True
 
     def _derive_purpose_from_business(self, business_text: str) -> str | None:
         """Derive a short purpose label from the business text when no explicit purpose is available."""
@@ -736,7 +921,7 @@ class EcourtsIndiaCourtDataAdapter:
                 order_id = filename or str(index)
 
             # Deduplicate by base filename (strip CNR prefix for comparison)
-            dedup_key = self._strip_cnr_prefix(filename or order_id).lower()
+            dedup_key = provider_filename_key(filename or order_id)
             if dedup_key in seen_order_keys:
                 continue
             seen_order_keys.add(dedup_key)
@@ -767,10 +952,7 @@ class EcourtsIndiaCourtDataAdapter:
         'APGU000054682016-order-1.pdf'. Strip the prefix to get the base
         order filename 'order-1.pdf' for dedup comparison.
         """
-        import re as _re
-        # CNR format: 16 alphanumeric chars followed by a dash
-        stripped = _re.sub(r"^[A-Z0-9]{16}-", "", filename, count=1)
-        return stripped if stripped else filename
+        return strip_cnr_filename_prefix(filename)
 
     def _change_signals(
         self,

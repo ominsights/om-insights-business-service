@@ -5,7 +5,12 @@ import pytest
 
 from api.verticals.legal.adapters import EcourtsIndiaCourtDataAdapter, IndianKanoonLegalResearchAdapter
 from api.verticals.legal.adapters.exceptions import LegalProviderError
-from api.verticals.legal.models import LegalProviderTrustState
+from api.verticals.legal.models import (
+    LegalProviderTrustState,
+    is_disposed_court_status,
+    normalize_court_status,
+)
+from api.verticals.legal.provider_identity import provider_filename_key, strip_cnr_filename_prefix
 from config.settings import Settings
 
 
@@ -33,6 +38,45 @@ def test_ecourts_case_detail_normalizes_sparse_payload_without_crashing():
     assert len(result["orders"]) == 1
     assert result["snapshot"].raw_payload is not None
     assert result["warnings"]
+
+
+@pytest.mark.parametrize(
+    ("raw_status", "expected"),
+    [
+        ("DISMISSED FOR DEFAULT", "disposed"),
+        ("Decreed", "disposed"),
+        ("Dismissed as Withdrawn", "disposed"),
+        ("Abated", "disposed"),
+        ("Transferred", "disposed"),
+        ("Rejected", "disposed"),
+        ("Allowed", "disposed"),
+        ("Infructuous", "disposed"),
+        ("Stay Granted", "stayed"),
+        ("STAY VACATED", "active"),
+        ("Vacated stay", "active"),
+        ("STAY REFUSED", "active"),
+        ("Stay Rejected", "active"),
+        ("Stay Expired", "active"),
+        ("Stay Lapsed", "active"),
+        ("Stay Not Granted", "active"),
+    ],
+)
+def test_court_status_normalization_covers_common_ecourts_disposal_terms(raw_status, expected):
+    assert normalize_court_status(raw_status) == expected
+    assert is_disposed_court_status(raw_status) is (expected == "disposed")
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "APGU000054682016-order-1.pdf",
+        "apgu000054682016-order-1.pdf",
+        "ApGu000054682016-order-1.pdf",
+    ],
+)
+def test_cnr_prefixed_provider_filenames_strip_case_insensitively(filename):
+    assert strip_cnr_filename_prefix(filename) == "order-1.pdf"
+    assert provider_filename_key(filename) == "order-1.pdf"
 
 
 def test_ecourts_initial_import_does_not_emit_baseline_change_signals():
@@ -169,6 +213,67 @@ def test_ecourts_disposed_case_does_not_surface_stale_next_date():
     assert all(warning.field != "next_date" for warning in result["warnings"])
 
 
+def test_ecourts_dismissed_case_does_not_surface_stale_next_date():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "APHC010571632023",
+            "courtName": "APHC",
+            "caseType": "WP_C",
+            "caseStatus": "DISMISSED AS WITHDRAWN",
+            "nextHearingDate": "2023-05-04",
+            "petitioners": ["A"],
+            "respondents": ["B"],
+            "judgmentOrders": [{"filename": "final-order.pdf", "orderDate": "2023-05-04"}],
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+
+    assert result["matter"].status == "DISMISSED AS WITHDRAWN"
+    assert result["matter"].next_date is None
+
+
+def test_ecourts_stay_vacated_status_is_active_not_stayed():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "APHC010571632023",
+            "courtName": "APHC",
+            "caseType": "WP_C",
+            "caseStatus": "STAY VACATED",
+            "nextHearingDate": "2026-05-20",
+            "petitioners": ["A"],
+            "respondents": ["B"],
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+
+    assert result["matter"].status == "STAY VACATED"
+    assert result["matter"].next_date == "2026-05-20"
+
+
+def test_ecourts_stay_rejected_status_preserves_next_date():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "APHC010571632023",
+            "courtName": "APHC",
+            "caseType": "WP_C",
+            "caseStatus": "STAY REJECTED",
+            "nextHearingDate": "2026-05-20",
+            "petitioners": ["A"],
+            "respondents": ["B"],
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+
+    assert result["matter"].status == "STAY REJECTED"
+    assert result["matter"].next_date == "2026-05-20"
+
+
 def test_ecourts_case_status_prefers_court_status_over_provider_status():
     adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
     raw = {
@@ -213,7 +318,10 @@ def test_ecourts_timeline_merges_rich_business_with_compact_history():
             "businessOnDateEntries": [
                 {
                     "businessOnDate": "2023-03-10",
-                    "business": "For hearing, at request of appellant counsel adjourned on payment of costs of Rs.100/- payable to contesting respondents.",
+                    "business": (
+                        "For hearing, at request of appellant counsel adjourned on payment of costs "
+                        "of Rs.100/- payable to contesting respondents."
+                    ),
                 }
             ],
         }
@@ -228,6 +336,166 @@ def test_ecourts_timeline_merges_rich_business_with_compact_history():
     assert "payment of costs" in event.description
     assert "Prl. District" in event.description
     assert event.source_ref.startswith("business_on_date:")
+
+
+def test_ecourts_order_dates_are_attached_to_matching_timeline_events():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "APGU000054682016",
+            "courtName": "District Court",
+            "caseType": "AS",
+            "caseStatus": "PENDING",
+            "petitioners": ["A"],
+            "respondents": ["B"],
+            "historyOfCaseHearings": [
+                {
+                    "businessOnDate": "2023-05-04",
+                    "purposeOfListing": "ORDER",
+                    "judge": "I Addl. District and Sessions Judge",
+                }
+            ],
+            "judgmentOrders": [
+                {"orderId": "order-1", "orderUrl": "order-1.pdf", "orderDate": "2023-05-04"},
+            ],
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    event = result["timeline_events"][0]
+
+    assert event.source_order_id == "order-1"
+    assert event.source_order_ids == ["order-1"]
+    assert event.importance == "normal"
+    assert "order_available" in event.context_reasons
+
+
+def test_ecourts_multiple_orders_on_same_date_attach_to_one_timeline_row():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "APHC010654082016",
+            "courtName": "APHC",
+            "caseType": "WP",
+            "caseStatus": "DISPOSED",
+            "petitioners": ["A"],
+            "respondents": ["B"],
+            "historyOfCaseHearings": [{"businessOnDate": "2024-04-24", "purposeOfListing": "JUDGMENT"}],
+            "judgmentOrders": [
+                {"orderId": "order-1", "orderUrl": "order-1.pdf", "orderDate": "2024-04-24"},
+                {"orderId": "order-2", "orderUrl": "order-2.pdf", "orderDate": "2024-04-24"},
+            ],
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    event = result["timeline_events"][0]
+
+    assert event.source_order_id == "order-1"
+    assert event.source_order_ids == ["order-1", "order-2"]
+    assert event.importance in {"important", "critical"}
+
+
+def test_ecourts_order_only_payload_creates_timeline_events():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "DLHC010213652023",
+            "courtName": "High Court of Delhi",
+            "caseType": "Original Miscellaneous Petition",
+            "caseStatus": "PENDING",
+            "petitioners": ["Power Grid Corporation of India Limited"],
+            "respondents": ["Ranjit Singh"],
+            "interimOrders": [
+                {"orderUrl": "order-1.pdf", "orderDate": "2024-01-08", "description": "Interim Order"},
+                {"orderUrl": "order-2.pdf", "orderDate": "2024-01-23", "description": "Interim Order"},
+            ],
+            "files": {
+                "files": [
+                    {
+                        "pdfFile": "DLHC010213652023-order-1.pdf",
+                        "markdownContent": "# ORDER\\nDate: 2024-01-08",
+                    },
+                    {
+                        "pdfFile": "DLHC010213652023-order-2.pdf",
+                        "markdownContent": "# ORDER\\nDate: 2024-01-23",
+                    },
+                ]
+            },
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+
+    assert [event.event_date for event in result["timeline_events"]] == ["2024-01-08", "2024-01-23"]
+    assert [event.event_type for event in result["timeline_events"]] == ["court_order", "court_order"]
+    assert result["timeline_events"][0].source_order_ids == ["order-1.pdf"]
+    assert result["timeline_events"][0].title == "Court order"
+    assert result["timeline_events"][0].importance == "normal"
+    assert result["orders"][0].filename == "order-1.pdf"
+    assert result["orders"][0].text_available is True
+
+
+def test_ecourts_order_date_without_hearing_row_is_not_lost():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "DLSW020513982019",
+            "courtName": "District Court",
+            "caseType": "Criminal Complaint Case",
+            "caseStatus": "PENDING",
+            "petitioners": ["A"],
+            "respondents": ["B"],
+            "historyOfCaseHearings": [
+                {
+                    "businessOnDate": "2025-12-08",
+                    "hearingDate": "2026-03-16",
+                    "purposeOfListing": "Arguments",
+                }
+            ],
+            "interimOrders": [
+                {"orderUrl": "order-22.pdf", "orderDate": "2025-12-08"},
+                {"orderUrl": "order-23.pdf", "orderDate": "2026-01-09"},
+            ],
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+
+    events_by_date = {event.event_date: event for event in result["timeline_events"]}
+    assert events_by_date["2025-12-08"].source_order_ids == ["order-22.pdf"]
+    assert events_by_date["2026-01-09"].event_type == "court_order"
+    assert events_by_date["2026-01-09"].source_order_ids == ["order-23.pdf"]
+
+
+def test_ecourts_timeline_context_flags_critical_generic_legal_markers():
+    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "APGU000054682016",
+            "courtName": "District Court",
+            "caseType": "AS",
+            "caseStatus": "PENDING",
+            "petitioners": ["A"],
+            "respondents": ["B"],
+            "businessOnDateEntries": [
+                {
+                    "businessOnDate": "2020-03-02",
+                    "business": (
+                        "Counsel for appellant filed memo stating that appellant died on 23-01-2020. "
+                        "For steps, call on 16-04-2020."
+                    ),
+                }
+            ],
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    event = result["timeline_events"][0]
+
+    assert event.importance == "critical"
+    assert "party_death_or_substitution" in event.context_reasons
+    assert "next_step_required" in event.context_reasons
 
 
 def test_ecourts_rate_limit_maps_to_safe_provider_error():

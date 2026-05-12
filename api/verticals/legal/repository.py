@@ -27,7 +27,6 @@ from .models import (
     UpdateLegalMatterRequest,
     normalize_cnr_number,
 )
-from .readiness_repository import LegalReadinessPacketRepository
 
 MISSING_NEXT_DATE_SORT = "9999-12-31"
 BASELINE_PROVIDER_OBSERVATION_SIGNAL_KINDS = {"next_date_seen", "orders_seen"}
@@ -63,6 +62,21 @@ def _review_state_from_provenance(provenance: dict[str, Any] | None) -> str:
     if source_type in {"ai_extracted", "ai_enhanced"}:
         return ReviewState.AI_SUGGESTED.value
     return ReviewState.CONFIRMED.value
+
+
+def _append_unique_strings(existing: list[str] | None, *values: str | None) -> list[str]:
+    seen: set[str] = set()
+    items: list[str] = []
+    for value in [*(existing or []), *values]:
+        item = value.strip() if isinstance(value, str) else ""
+        if item and item not in seen:
+            seen.add(item)
+            items.append(item)
+    return items
+
+
+def _normalized_action_text(value: Any) -> str:
+    return re.sub(r"\s+", " ", str(value or "").strip().lower())
 
 
 class LegalMatterRepository:
@@ -834,6 +848,20 @@ class LegalTimelineRepository:
     ) -> dict[str, Any] | None:
         self._ensure_indexes()
 
+        current = self.collection.find_one(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "event_id": event_id,
+                "is_active": True,
+            }
+        )
+        if not current:
+            return None
+        linked_document_ids = _append_unique_strings(
+            current.get("linked_document_ids") or [current.get("linked_document_id")],
+            document_id,
+        )
         result = self.collection.find_one_and_update(
             {
                 "business_id": business_id,
@@ -841,7 +869,67 @@ class LegalTimelineRepository:
                 "event_id": event_id,
                 "is_active": True,
             },
-            {"$set": {"linked_document_id": document_id, "updated_at": datetime.now(timezone.utc)}},
+            {
+                "$set": {
+                    "linked_document_id": current.get("linked_document_id") or document_id,
+                    "linked_document_ids": linked_document_ids,
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if not result:
+            return None
+        return self._to_response_doc(result)
+
+    def unlink_document_by_event_id(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        event_id: str,
+        document_id: str,
+    ) -> dict[str, Any] | None:
+        self._ensure_indexes()
+
+        current = self.collection.find_one(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "event_id": event_id,
+                "is_active": True,
+            }
+        )
+        if not current:
+            return None
+
+        linked_document_ids = [
+            existing_id
+            for existing_id in _append_unique_strings(
+                current.get("linked_document_ids") or [current.get("linked_document_id")]
+            )
+            if existing_id != document_id
+        ]
+        note_document_ids = [
+            existing_id
+            for existing_id in _append_unique_strings(current.get("note_document_ids"))
+            if existing_id != document_id
+        ]
+        result = self.collection.find_one_and_update(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "event_id": event_id,
+                "is_active": True,
+            },
+            {
+                "$set": {
+                    "linked_document_id": linked_document_ids[0] if linked_document_ids else None,
+                    "linked_document_ids": linked_document_ids,
+                    "note_document_ids": note_document_ids,
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            },
             return_document=ReturnDocument.AFTER,
         )
         if not result:
@@ -867,33 +955,136 @@ class LegalTimelineRepository:
             "is_active": True,
         }
         if order_id:
-            by_order_id = self.collection.find_one_and_update(
-                {**query, "source_order_id": order_id},
-                {"$set": {"linked_document_id": document_id, "updated_at": now}},
-                return_document=ReturnDocument.AFTER,
+            by_order_id = self._link_document_to_timeline_match(
+                {
+                    **query,
+                    "$or": [
+                        {"source_order_id": order_id},
+                        {"source_order_ids": order_id},
+                    ],
+                },
+                document_id=document_id,
+                order_id=order_id,
+                now=now,
             )
             if by_order_id:
-                return self._to_response_doc(by_order_id)
+                return by_order_id
 
         if not order_date:
             return None
-        by_date = self.collection.find_one_and_update(
+        by_date = self._link_document_to_timeline_match(
             {
                 **query,
                 "event_date": order_date,
-                "$or": [
-                    {"linked_document_id": {"$exists": False}},
-                    {"linked_document_id": None},
-                    {"linked_document_id": ""},
-                ],
             },
-            {"$set": {"linked_document_id": document_id, "source_order_id": order_id, "updated_at": now}},
+            document_id=document_id,
+            order_id=order_id,
+            now=now,
             sort=[("created_at", 1)],
-            return_document=ReturnDocument.AFTER,
         )
         if not by_date:
             return None
-        return self._to_response_doc(by_date)
+        return by_date
+
+    def _link_document_to_timeline_match(
+        self,
+        query: dict[str, Any],
+        *,
+        document_id: str,
+        order_id: str | None,
+        now: datetime,
+        sort: list[tuple[str, int]] | None = None,
+    ) -> dict[str, Any] | None:
+        current = self.collection.find_one(query, sort=sort)
+        if not current:
+            return None
+        linked_document_ids = _append_unique_strings(
+            current.get("linked_document_ids") or [current.get("linked_document_id")],
+            document_id,
+        )
+        source_order_ids = _append_unique_strings(
+            current.get("source_order_ids") or [current.get("source_order_id")],
+            order_id,
+        )
+        updates: dict[str, Any] = {
+            "linked_document_id": current.get("linked_document_id") or document_id,
+            "linked_document_ids": linked_document_ids,
+            "updated_at": now,
+        }
+        if order_id:
+            updates["source_order_id"] = current.get("source_order_id") or order_id
+            updates["source_order_ids"] = source_order_ids
+        result = self.collection.find_one_and_update(
+            {"business_id": current["business_id"], "event_id": current["event_id"]},
+            {"$set": updates},
+            return_document=ReturnDocument.AFTER,
+        )
+        if not result:
+            return None
+        return self._to_response_doc(result)
+
+    def annotate_event_note(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        event_id: str,
+        note: str,
+        directions: list[str],
+        document_ids: list[str],
+        updated_by: str,
+    ) -> dict[str, Any] | None:
+        """Attach a lawyer note and evidence links to an existing timeline event."""
+        self._ensure_indexes()
+        current = self.collection.find_one(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "event_id": event_id,
+                "is_active": True,
+            }
+        )
+        if not current:
+            return None
+        prior_note_document_ids = set(_append_unique_strings(current.get("note_document_ids")))
+        retained_non_note_links = [
+            existing_id
+            for existing_id in _append_unique_strings(
+                current.get("linked_document_ids") or [current.get("linked_document_id")]
+            )
+            if existing_id not in prior_note_document_ids
+        ]
+        note_document_ids = _append_unique_strings(document_ids)
+        linked_document_ids = _append_unique_strings(retained_non_note_links, *note_document_ids)
+        primary_linked_document_id = linked_document_ids[0] if linked_document_ids else None
+        now = datetime.now(timezone.utc)
+        result = self.collection.find_one_and_update(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "event_id": event_id,
+                "is_active": True,
+            },
+            {
+                "$set": {
+                    "hearing_note": note,
+                    "note_directions": directions,
+                    "note_document_ids": note_document_ids,
+                    "linked_document_id": primary_linked_document_id,
+                    "linked_document_ids": linked_document_ids,
+                    "note_updated_at": now,
+                    "note_updated_by": updated_by,
+                    "review_status": "verified",
+                    "review_state": ReviewState.CONFIRMED.value,
+                    "trust_state": "user_verified",
+                    "updated_at": now,
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if not result:
+            return None
+        return self._to_response_doc(result)
 
     def update_event_fields(
         self,
@@ -910,6 +1101,12 @@ class LegalTimelineRepository:
             "description",
             "next_hearing_date",
             "source_ref",
+            "source_order_id",
+            "source_order_ids",
+            "linked_document_id",
+            "linked_document_ids",
+            "importance",
+            "context_reasons",
             "confidence",
             "trust_state",
         }
@@ -964,6 +1161,15 @@ class LegalTimelineRepository:
             ),
         )
         response.setdefault("review_state", _review_state_from_provenance(response.get("provenance")))
+        response.setdefault("source_order_ids", _append_unique_strings([response.get("source_order_id")]))
+        response.setdefault("linked_document_ids", _append_unique_strings([response.get("linked_document_id")]))
+        response.setdefault("importance", "normal")
+        response.setdefault("context_reasons", [])
+        response.setdefault("hearing_note", None)
+        response.setdefault("note_document_ids", [])
+        response.setdefault("note_directions", [])
+        response.setdefault("note_updated_at", None)
+        response.setdefault("note_updated_by", None)
         return LegalTimelineEventResponse.model_validate(response).model_dump(mode="json")
 
 
@@ -1063,6 +1269,97 @@ class LegalActionLedgerRepository:
             )
         self.collection.insert_many(docs)
         return [self._to_response_doc(doc) for doc in docs]
+
+    def replace_post_hearing_directions(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        source_event_id: str,
+        snapshot_id: str | None,
+        actions: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Upsert note-derived directions for one timeline event without duplicating them."""
+        self._ensure_indexes()
+        existing = list(self.collection.find({
+            "business_id": business_id,
+            "matter_id": matter_id,
+            "source_event_id": source_event_id,
+            "is_active": True,
+            "review_metadata.created_from": "post_hearing_quick_capture",
+        }))
+        existing_by_key: dict[str, dict[str, Any]] = {}
+        duplicate_ids: list[Any] = []
+        for doc in existing:
+            key = _normalized_action_text(doc.get("description"))
+            if key and key not in existing_by_key:
+                existing_by_key[key] = doc
+            else:
+                duplicate_ids.append(doc.get("_id"))
+
+        desired_by_key = {
+            _normalized_action_text(action.get("description")): action
+            for action in actions
+            if _normalized_action_text(action.get("description"))
+        }
+        stale_ids = [
+            doc.get("_id")
+            for key, doc in existing_by_key.items()
+            if key not in desired_by_key and doc.get("review_status") not in {"verified", "edited"}
+        ]
+        ids_to_supersede = [item_id for item_id in [*duplicate_ids, *stale_ids] if item_id]
+        if ids_to_supersede:
+            self.collection.update_many(
+                {"_id": {"$in": ids_to_supersede}},
+                {
+                    "$set": {
+                        "is_active": False,
+                        "status": "superseded",
+                        "lifecycle_status": LegalObligationLifecycleStatus.superseded.value,
+                        "updated_at": datetime.now(timezone.utc),
+                    }
+                },
+            )
+
+        returned: list[dict[str, Any]] = []
+        to_create: list[dict[str, Any]] = []
+        now = datetime.now(timezone.utc)
+        for action in actions:
+            key = _normalized_action_text(action.get("description"))
+            if not key:
+                continue
+            existing_doc = existing_by_key.get(key)
+            if not existing_doc:
+                to_create.append(action)
+                continue
+            updates = {
+                field: action.get(field)
+                for field in (
+                    "due_date",
+                    "source_document_id",
+                    "source_ref",
+                    "proof_required",
+                    "proof_document_ids",
+                    "review_metadata",
+                )
+                if field in action
+            }
+            updates["updated_at"] = now
+            updated = self.collection.find_one_and_update(
+                {"_id": existing_doc["_id"], "is_active": True},
+                {"$set": updates},
+                return_document=ReturnDocument.AFTER,
+            )
+            if updated:
+                returned.append(self._to_response_doc(updated))
+
+        returned.extend(self.create_many(
+            business_id=business_id,
+            matter_id=matter_id,
+            snapshot_id=snapshot_id,
+            actions=to_create,
+        ))
+        return returned
 
     def list_by_matter(self, *, business_id: str, matter_id: str) -> list[dict[str, Any]]:
         self._ensure_indexes()

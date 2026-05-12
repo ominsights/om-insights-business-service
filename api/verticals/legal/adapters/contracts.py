@@ -54,6 +54,15 @@ class LegalCourtDataProvider(Protocol):
     ) -> dict[str, Any]:
         ...
 
+    def normalize_cached_case_detail(
+        self,
+        raw: dict[str, Any],
+        *,
+        request_kind: str = "cached_case_detail",
+    ) -> dict[str, Any]:
+        """Normalize a retained provider payload without making a provider call."""
+        ...
+
     async def fetch_cause_list(
         self,
         params: dict[str, Any],

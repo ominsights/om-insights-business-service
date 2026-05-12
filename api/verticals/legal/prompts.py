@@ -88,7 +88,15 @@ def _slim_context(
 
     recent_timeline = timeline[-5:] if len(timeline) > 5 else timeline
     slim_timeline = [
-        {"date": e.get("event_date"), "title": e.get("title"), "has_order": bool(e.get("linked_document_id"))}
+        {
+            "date": e.get("event_date"),
+            "title": e.get("title"),
+            "has_order": bool(e.get("linked_document_id") or e.get("source_order_id")),
+            "importance": e.get("importance"),
+            "context_reasons": e.get("context_reasons") or [],
+            "has_lawyer_note": bool(e.get("hearing_note")),
+            "linked_document_ids": e.get("linked_document_ids") or [],
+        }
         for e in recent_timeline
     ]
 
@@ -98,7 +106,13 @@ def _slim_context(
     ]
 
     slim_notes = [
-        {"date": n.get("event_date"), "note": (n.get("description") or "")[:200]}
+        {
+            "date": n.get("event_date"),
+            "title": n.get("title"),
+            "note": (n.get("hearing_note") or n.get("description") or "")[:300],
+            "directions": n.get("note_directions") or [],
+            "document_ids": n.get("note_document_ids") or n.get("linked_document_ids") or [],
+        }
         for n in notes[-3:]
     ]
 
@@ -111,6 +125,7 @@ def _slim_context(
             "client_name": matter.get("client_name"),
             "opponent_name": matter.get("opponent_name"),
             "next_date": matter.get("next_date"),
+            "limitation_date": matter.get("limitation_date"),
         },
         "recent_timeline": slim_timeline,
         "existing_obligations_summary": existing_summary,

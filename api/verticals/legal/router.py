@@ -266,6 +266,27 @@ def link_timeline_document(
     return {"success": True, "data": {"timeline_event": event}}
 
 
+@router.delete("/matters/{matter_id}/timeline/{event_id}/documents/{document_id}")
+@api_handler()
+def unlink_timeline_document(
+    matter_id: MatterId,
+    event_id: TimelineEventId,
+    document_id: str,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        event = container.service.unlink_timeline_document(
+            scope.business_id,
+            matter_id,
+            event_id,
+            document_id,
+        )
+    except LegalProviderError as exc:
+        raise _provider_http_exception(exc) from exc
+    return {"success": True, "data": {"timeline_event": event}}
+
+
 @router.get("/matters/{matter_id}/obligations")
 @api_handler()
 def list_matter_obligations(

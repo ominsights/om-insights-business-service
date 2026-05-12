@@ -1,42 +1,47 @@
 from __future__ import annotations
 
+import threading
+import re
 from base64 import b64encode
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-import pytest
 import httpx
+import pytest
 
 from api.v1.business_mode.enums import PlanCode
+from api.verticals.legal.adapters.exceptions import LegalProviderError
 from api.verticals.legal.extraction_validator import (
     LegalAIExtractionValidator,
     ValidationOutcome,
 )
-from api.verticals.legal.adapters.exceptions import LegalProviderError
 from api.verticals.legal.models import (
     ConfirmLegalMatterImportRequest,
     CreateLegalMatterRequest,
     ExtractLegalObligationsRequest,
     ImportLegalMatterPreviewRequest,
-    LegalChangeSignalDraft,
     LegalCourtImportSnapshot,
     LegalCourtOrderDraft,
     LegalMatterImportDraft,
     LegalProviderSource,
     LegalProviderTrustState,
     LegalTimelineEventDraft,
-    LinkLegalObligationProofDocumentsRequest,
     LinkLegalMatterDocumentsRequest,
+    LinkLegalObligationProofDocumentsRequest,
     LinkLegalTimelineDocumentRequest,
     LogLegalHearingOutcomeRequest,
-    ReviewState,
     ReviewLegalObligationRequest,
+    ReviewState,
 )
 from api.verticals.legal.order_pdf_service import LegalOrderPdfDownloadService
 from api.verticals.legal.service import LegalMatterService
 from config.settings import Settings
 
 BASELINE_SIGNAL_KINDS = {"next_date_seen", "orders_seen"}
+
+
+def _normalized_action_text(value) -> str:
+    return re.sub(r"\s+", " ", str(value or "").strip().lower())
 
 
 class FakeCourtProvider:
@@ -178,6 +183,70 @@ class FakeCourtProvider:
                 request_hash="hash-refresh-request-1",
                 normalized_payload={"status": "refresh_requested", "cnr_number": cnr_number},
                 raw_payload={"refresh": {"cnr": cnr_number}},
+                warnings=[],
+                created_at=now,
+                stored=False,
+            ),
+        }
+
+    def normalize_cached_case_detail(self, raw: dict, *, request_kind: str = "cached_case_detail"):
+        cnr_number = (raw.get("case") or {}).get("cnr") or "DLHC010001232026"
+        now = datetime.now(timezone.utc)
+        return {
+            "matter": LegalMatterImportDraft(
+                provider=LegalProviderSource.ecourts_india,
+                provider_request_id="provider-req-1",
+                cnr_number=cnr_number,
+                court_type="high_court",
+                court_name="Delhi High Court",
+                case_type="Writ Petition",
+                case_number="WP 1/2026",
+                title="Alpha vs Beta",
+                petitioners=["Alpha"],
+                respondents=["Beta"],
+                next_date="04/05/2026",
+                filing_date="2026-01-01",
+                trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+            ),
+            "timeline_events": [
+                LegalTimelineEventDraft(
+                    provider=LegalProviderSource.ecourts_india,
+                    event_type="hearing",
+                    event_date="2026-04-01",
+                    title="Arguments from cached raw",
+                    description="Listed for arguments. Order available.",
+                    source_type="court_data",
+                    source_ref="cached-history-1",
+                    source_order_id="order-1",
+                    source_order_ids=["order-1"],
+                    confidence=0.8,
+                    review_status="unreviewed",
+                    trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+                )
+            ],
+            "orders": [
+                LegalCourtOrderDraft(
+                    provider=LegalProviderSource.ecourts_india,
+                    order_id="order-1",
+                    order_date="2026-04-01",
+                    title="Order dated 01 Apr 2026",
+                    filename=None if (raw.get("case") or {}).get("no_order_filename") else "order-1.pdf",
+                    order_url=(raw.get("case") or {}).get("order_url"),
+                    text_available=False,
+                    markdown_available=False,
+                    source_ref="cached-order-1",
+                    trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+                )
+            ],
+            "change_signals": [],
+            "warnings": [],
+            "snapshot": LegalCourtImportSnapshot(
+                provider=LegalProviderSource.ecourts_india,
+                provider_request_id="provider-req-1",
+                request_kind=request_kind,
+                request_hash="hash-renormalized-1",
+                normalized_payload={},
+                raw_payload=None,
                 warnings=[],
                 created_at=now,
                 stored=False,
@@ -570,7 +639,36 @@ class FakeWorkflowRepository:
                 and row.get("event_id") == event_id
                 and row["is_active"]
             ):
-                row["linked_document_id"] = document_id
+                row["linked_document_id"] = row.get("linked_document_id") or document_id
+                row["linked_document_ids"] = list(dict.fromkeys([
+                    *(row.get("linked_document_ids") or []),
+                    document_id,
+                ]))
+                row["updated_at"] = datetime.now(timezone.utc)
+                return row
+        return None
+
+    def unlink_document_by_event_id(self, *, business_id: str, matter_id: str, event_id: str, document_id: str):
+        for row in self.rows:
+            if (
+                row["business_id"] == business_id
+                and row["matter_id"] == matter_id
+                and row.get("event_id") == event_id
+                and row["is_active"]
+            ):
+                linked_document_ids = [
+                    current_id
+                    for current_id in (row.get("linked_document_ids") or [])
+                    if current_id != document_id
+                ]
+                note_document_ids = [
+                    current_id
+                    for current_id in (row.get("note_document_ids") or [])
+                    if current_id != document_id
+                ]
+                row["linked_document_ids"] = linked_document_ids
+                row["note_document_ids"] = note_document_ids
+                row["linked_document_id"] = linked_document_ids[0] if linked_document_ids else None
                 row["updated_at"] = datetime.now(timezone.utc)
                 return row
         return None
@@ -588,10 +686,14 @@ class FakeWorkflowRepository:
             if (
                 row["business_id"] == business_id
                 and row["matter_id"] == matter_id
-                and row.get("source_order_id") == order_id
+                and (row.get("source_order_id") == order_id or order_id in (row.get("source_order_ids") or []))
                 and row["is_active"]
             ):
-                row["linked_document_id"] = document_id
+                row["linked_document_id"] = row.get("linked_document_id") or document_id
+                row["linked_document_ids"] = list(dict.fromkeys([
+                    *(row.get("linked_document_ids") or []),
+                    document_id,
+                ]))
                 row["updated_at"] = datetime.now(timezone.utc)
                 return row
         for row in self.rows:
@@ -600,13 +702,129 @@ class FakeWorkflowRepository:
                 and row["matter_id"] == matter_id
                 and row.get("event_date") == order_date
                 and row["is_active"]
-                and not row.get("linked_document_id")
             ):
-                row["linked_document_id"] = document_id
-                row["source_order_id"] = order_id
+                row["linked_document_id"] = row.get("linked_document_id") or document_id
+                row["linked_document_ids"] = list(dict.fromkeys([
+                    *(row.get("linked_document_ids") or []),
+                    document_id,
+                ]))
+                row["source_order_id"] = row.get("source_order_id") or order_id
+                row["source_order_ids"] = list(dict.fromkeys([
+                    *(row.get("source_order_ids") or []),
+                    *([order_id] if order_id else []),
+                ]))
                 row["updated_at"] = datetime.now(timezone.utc)
                 return row
         return None
+
+    def annotate_event_note(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        event_id: str,
+        note: str,
+        directions: list[str],
+        document_ids: list[str],
+        updated_by: str,
+    ):
+        for row in self.rows:
+            if (
+                row["business_id"] == business_id
+                and row["matter_id"] == matter_id
+                and row.get("event_id") == event_id
+                and row["is_active"]
+            ):
+                row["hearing_note"] = note
+                row["note_directions"] = directions
+                prior_note_document_ids = set(row.get("note_document_ids") or [])
+                retained_non_note_links = [
+                    current_id
+                    for current_id in (row.get("linked_document_ids") or [])
+                    if current_id not in prior_note_document_ids
+                ]
+                row["note_document_ids"] = list(dict.fromkeys(document_ids))
+                row["linked_document_ids"] = list(dict.fromkeys([
+                    *retained_non_note_links,
+                    *row["note_document_ids"],
+                ]))
+                row["linked_document_id"] = row["linked_document_ids"][0] if row["linked_document_ids"] else None
+                row["note_updated_at"] = datetime.now(timezone.utc)
+                row["note_updated_by"] = updated_by
+                row["review_status"] = "verified"
+                row["review_state"] = ReviewState.CONFIRMED.value
+                row["trust_state"] = "user_verified"
+                row["updated_at"] = datetime.now(timezone.utc)
+                return row
+        return None
+
+    def replace_post_hearing_directions(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        source_event_id: str,
+        snapshot_id: str | None,
+        actions: list[dict],
+    ):
+        existing = [
+            row for row in self.rows
+            if row["business_id"] == business_id
+            and row["matter_id"] == matter_id
+            and row.get("source_event_id") == source_event_id
+            and row.get("review_metadata", {}).get("created_from") == "post_hearing_quick_capture"
+            and row["is_active"]
+        ]
+        existing_by_key = {}
+        for row in existing:
+            key = _normalized_action_text(row.get("description"))
+            if key and key not in existing_by_key:
+                existing_by_key[key] = row
+            else:
+                row["is_active"] = False
+                row["status"] = "superseded"
+                row["lifecycle_status"] = "superseded"
+
+        desired_by_key = {
+            _normalized_action_text(action.get("description")): action
+            for action in actions
+            if _normalized_action_text(action.get("description"))
+        }
+        for key, row in existing_by_key.items():
+            if key not in desired_by_key and row.get("review_status") not in {"verified", "edited"}:
+                row["is_active"] = False
+                row["status"] = "superseded"
+                row["lifecycle_status"] = "superseded"
+
+        returned = []
+        to_create = []
+        for key, action in desired_by_key.items():
+            existing_row = existing_by_key.get(key)
+            if not existing_row or not existing_row.get("is_active"):
+                to_create.append(action)
+                continue
+            for field in (
+                "due_date",
+                "source_document_id",
+                "source_ref",
+                "proof_required",
+                "proof_document_ids",
+                "review_metadata",
+            ):
+                if field in action:
+                    existing_row[field] = action[field]
+            existing_row["updated_at"] = datetime.now(timezone.utc)
+            returned.append(existing_row)
+
+        return [
+            *returned,
+            *self.create_many(
+                business_id=business_id,
+                matter_id=matter_id,
+                snapshot_id=snapshot_id,
+                actions=to_create,
+            ),
+        ]
 
     def update_event_fields(self, *, business_id: str, matter_id: str, event_id: str, updates: dict):
         for row in self.rows:
@@ -1389,6 +1607,8 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert confirmed.change_signal_count == 0
     assert import_repository.snapshots[preview.snapshot_id]["matter_id"] == confirmed.matter_id
     assert timeline_repository.rows[0]["source_snapshot_id"] == preview.snapshot_id
+    assert timeline_repository.rows[0]["title"] == "Arguments from cached raw"
+    assert timeline_repository.rows[0]["source_order_ids"] == ["order-1"]
     assert action_repository.rows[0]["source_snapshot_id"] == preview.snapshot_id
     assert change_signal_repository.rows == []
 
@@ -1518,6 +1738,121 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert hearing.timeline_event.trust_state == "user_verified"
     assert len(hearing.obligation_candidates) == 2
     assert {candidate.trust_state for candidate in hearing.obligation_candidates} == {"user_verified"}
+
+    provider_event = timeline_repository.create_many(
+        business_id="business-1",
+        matter_id=confirmed.matter_id,
+        snapshot_id="snapshot-1",
+        events=[{
+            "event_type": "court_hearing",
+            "event_date": "2026-05-20",
+            "title": "FOR STEPS",
+            "description": "Before: Court · For steps",
+            "source_type": "court_data",
+            "source_ref": "business_on_date:2026-05-20:abc:0",
+            "confidence": 0.9,
+            "review_status": "unreviewed",
+            "trust_state": "ai_extracted_needs_review",
+        }],
+    )[0]
+    annotated = service.log_hearing_outcome(
+        "business-1",
+        confirmed.matter_id,
+        LogLegalHearingOutcomeRequest(
+            event_id=provider_event["event_id"],
+            hearing_date="2026-05-20",
+            outcome="Filed memo and court granted time for rejoinder.",
+            next_date="2026-06-10",
+            directions=["File rejoinder"],
+            document_ids=["doc-2"],
+        ),
+        created_by="user-1",
+    )
+
+    assert annotated.timeline_event.event_id == provider_event["event_id"]
+    assert annotated.timeline_event.hearing_note == "Filed memo and court granted time for rejoinder."
+    assert annotated.timeline_event.note_document_ids == ["doc-2"]
+    assert annotated.timeline_event.linked_document_ids == ["doc-2"]
+    assert annotated.obligation_candidates[0].source_event_id == provider_event["event_id"]
+    assert annotated.obligation_candidates[0].source_document_id == "doc-2"
+
+    reannotated = service.log_hearing_outcome(
+        "business-1",
+        confirmed.matter_id,
+        LogLegalHearingOutcomeRequest(
+            event_id=provider_event["event_id"],
+            hearing_date="2026-05-20",
+            outcome="Filed memo and court granted time for rejoinder. Corrected typo.",
+            next_date="2026-05-25",
+            directions=["File rejoinder"],
+            document_ids=[],
+        ),
+        created_by="user-1",
+    )
+
+    assert reannotated.matter.next_date == "2026-06-10"
+    assert reannotated.timeline_event.event_id == provider_event["event_id"]
+    assert reannotated.timeline_event.note_document_ids == []
+    assert reannotated.timeline_event.linked_document_ids == []
+    quick_directions = [
+        row for row in action_repository.rows
+        if row.get("source_event_id") == provider_event["event_id"]
+        and row.get("review_metadata", {}).get("created_from") == "post_hearing_quick_capture"
+        and row.get("is_active")
+    ]
+    assert len(quick_directions) == 1
+
+    relinked_event = service.link_timeline_document(
+        "business-1",
+        confirmed.matter_id,
+        provider_event["event_id"],
+        LinkLegalTimelineDocumentRequest(document_id="doc-2"),
+    )
+    assert relinked_event["linked_document_ids"] == ["doc-2"]
+
+    unlinked_event = service.unlink_timeline_document(
+        "business-1",
+        confirmed.matter_id,
+        provider_event["event_id"],
+        "doc-2",
+    )
+    assert unlinked_event["linked_document_ids"] == []
+
+    note_packet = service.prepare_readiness_packet(
+        "business-1",
+        confirmed.matter_id,
+        generated_by="user-1",
+    )
+    hearing_note_section = next(
+        section for section in note_packet["sections"]
+        if section["section_key"] == "post_hearing_notes"
+    )
+    note_item = next(
+        item for item in hearing_note_section["items"]
+        if item.get("hearing_note") == "Filed memo and court granted time for rejoinder. Corrected typo."
+    )
+    assert note_item["event_date"] == provider_event["event_date"]
+    assert note_item["source_ref"] == provider_event["source_ref"]
+    assert "event_id" not in note_item
+    assert "business_id" not in note_item
+    assert "matter_id" not in note_item
+    assert "is_active" not in note_item
+    extraction_context = service._legal_extraction_context(
+        business_id="business-1",
+        matter=service.repository.matters[confirmed.matter_id],
+        document_ids=["doc-2"],
+    )
+    assert any(
+        note.get("event_id") == provider_event["event_id"]
+        and note.get("hearing_note") == "Filed memo and court granted time for rejoinder. Corrected typo."
+        for note in extraction_context["hearing_notes"]
+    )
+    assert any(
+        event.get("event_id") == provider_event["event_id"]
+        and event.get("context_reasons") is not None
+        and "note_directions" in event
+        for event in extraction_context["timeline_events"]
+    )
 
     relinked = service.link_documents(
         "business-1",
@@ -2006,6 +2341,42 @@ def test_order_pdf_download_uses_order_markdown_endpoint_for_provider_filename(m
     assert calls[0]["timeout"] == service.settings.enrichment_timeout_seconds
 
 
+def test_order_pdf_download_strips_cnr_prefix_before_order_markdown_endpoint(monkeypatch):
+    service = LegalOrderPdfDownloadService(
+        settings=Settings(
+            environment="dev",
+            legal_ecourts_india_base_url="https://webapi.ecourtsindia.com",
+            legal_ecourts_india_api_token="token",
+        ),
+        document_service=object(),
+        matter_repository=FakeMatterRepository(),
+        timeline_repository=FakeWorkflowRepository("event_id"),
+        action_repository=FakeWorkflowRepository("action_id"),
+    )
+    pdf_bytes = b"%PDF-1.4\nreal provider pdf"
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append({"url": url, **kwargs})
+        return httpx.Response(
+            200,
+            json={"data": {"pdfBase64": b64encode(pdf_bytes).decode("ascii")}},
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr("api.verticals.legal.order_pdf_service.httpx.get", fake_get)
+
+    content = service._download_order_pdf(
+        {"filename": "APGU000054682016-order-1.pdf"},
+        matter={"cnr_number": "APGU000054682016"},
+    )
+
+    assert content == pdf_bytes
+    assert calls[0]["url"] == (
+        "https://webapi.ecourtsindia.com/api/partner/case/APGU000054682016/order-md/order-1.pdf"
+    )
+
+
 def test_order_pdf_dispatch_reuses_existing_project_document_when_present(monkeypatch):
     action_repository = FakeWorkflowRepository("action_id")
     action_repository.create_many(
@@ -2113,6 +2484,211 @@ def test_order_pdf_download_stores_source_metadata_for_future_project_dedup(monk
     assert metadata["source_order_key"] == "ecourts_india:APGU000054682016:order-1.pdf"
 
 
+def test_order_pdf_dispatch_dedupes_duplicate_provider_orders(monkeypatch):
+    action_repository = FakeWorkflowRepository("action_id")
+    action_repository.create_many(
+        business_id="business-1",
+        matter_id="matter-1",
+        snapshot_id="snapshot-1",
+        actions=[
+            {
+                "action_type": "imported_order_review",
+                "description": "Review order",
+                "source_order_id": "order-1",
+                "source_order_pdf_status": "pending",
+                "review_status": "unreviewed",
+                "trust_state": "cannot_determine",
+            },
+            {
+                "action_type": "imported_order_review",
+                "description": "Duplicate review order",
+                "source_order_id": "order-1",
+                "source_order_pdf_status": "pending",
+                "review_status": "unreviewed",
+                "trust_state": "cannot_determine",
+            },
+        ],
+    )
+    service = LegalOrderPdfDownloadService(
+        settings=Settings(environment="dev", legal_ecourts_india_base_url="https://provider.example"),
+        document_service=object(),
+        matter_repository=FakeMatterRepository(),
+        timeline_repository=FakeWorkflowRepository("event_id"),
+        action_repository=action_repository,
+    )
+    calls = []
+
+    class ImmediateThread:
+        def __init__(self, *, target, kwargs, daemon):
+            self.target = target
+            self.kwargs = kwargs
+            self.daemon = daemon
+
+        def start(self):
+            self.target(**self.kwargs)
+
+    monkeypatch.setattr("api.verticals.legal.order_pdf_service.threading.Thread", ImmediateThread)
+    monkeypatch.setattr(service, "_download_and_store_order_pdf", lambda **kwargs: calls.append(kwargs))
+
+    order = {
+        "order_id": "order-1",
+        "filename": "order-1.pdf",
+        "order_date": "2023-05-04",
+        "order_url": "https://provider.example/order-1.pdf",
+    }
+    service.dispatch_order_pdf_downloads(
+        business_id="business-1",
+        matter_id="matter-1",
+        project_id="proj-1",
+        orders=[order, dict(order)],
+    )
+
+    assert len(calls) == 1
+
+
+def test_order_pdf_dispatch_dedupes_same_pdf_filename_with_different_provider_ids(monkeypatch):
+    action_repository = FakeWorkflowRepository("action_id")
+    action_repository.create_many(
+        business_id="business-1",
+        matter_id="matter-1",
+        snapshot_id="snapshot-1",
+        actions=[
+            {
+                "action_type": "imported_order_review",
+                "description": "Review first provider shape",
+                "source_order_id": "provider-id-a",
+                "source_order_pdf_status": "pending",
+                "review_status": "unreviewed",
+                "trust_state": "cannot_determine",
+            },
+            {
+                "action_type": "imported_order_review",
+                "description": "Review duplicate provider shape",
+                "source_order_id": "provider-id-b",
+                "source_order_pdf_status": "pending",
+                "review_status": "unreviewed",
+                "trust_state": "cannot_determine",
+            },
+        ],
+    )
+    service = LegalOrderPdfDownloadService(
+        settings=Settings(environment="dev", legal_ecourts_india_base_url="https://provider.example"),
+        document_service=object(),
+        matter_repository=FakeMatterRepository(),
+        timeline_repository=FakeWorkflowRepository("event_id"),
+        action_repository=action_repository,
+    )
+    calls = []
+
+    class ImmediateThread:
+        def __init__(self, *, target, kwargs, daemon):
+            self.target = target
+            self.kwargs = kwargs
+            self.daemon = daemon
+
+        def start(self):
+            self.target(**self.kwargs)
+
+    monkeypatch.setattr("api.verticals.legal.order_pdf_service.threading.Thread", ImmediateThread)
+    monkeypatch.setattr(service, "_download_and_store_order_pdf", lambda **kwargs: calls.append(kwargs))
+
+    service.dispatch_order_pdf_downloads(
+        business_id="business-1",
+        matter_id="matter-1",
+        project_id="proj-1",
+        orders=[
+            {
+                "order_id": "provider-id-a",
+                "filename": "order-1.pdf",
+                "order_date": "2023-05-04",
+                "order_url": "https://provider.example/order-1.pdf",
+            },
+            {
+                "order_id": "provider-id-b",
+                "filename": "APGU000054682016-order-1.pdf",
+                "order_date": "2023-05-04",
+                "order_url": "https://provider.example/order-1.pdf",
+            },
+        ],
+    )
+
+    assert len(calls) == 1
+
+
+def test_order_pdf_concurrent_local_upload_rechecks_project_docs_before_duplicate_upload(monkeypatch):
+    action_repository = FakeWorkflowRepository("action_id")
+    action_repository.create_many(
+        business_id="business-1",
+        matter_id="matter-1",
+        snapshot_id="snapshot-1",
+        actions=[{
+            "action_type": "imported_order_review",
+            "description": "Review order",
+            "source_order_id": "order-1",
+            "source_order_pdf_status": "pending",
+            "review_status": "unreviewed",
+            "trust_state": "cannot_determine",
+        }],
+    )
+    matter_repository = FakeMatterRepository()
+    matter_repository.matters["matter-1"] = {
+        "matter_id": "matter-1",
+        "business_id": "business-1",
+        "title": "Alpha vs Beta",
+        "cnr_number": "APGU000054682016",
+        "linked_document_links": [],
+        "linked_document_ids": [],
+        "is_active": True,
+    }
+
+    class RacingOrderDocumentService(FakeOrderDocumentService):
+        def __init__(self):
+            super().__init__()
+            self._barrier = threading.Barrier(2)
+            self._list_calls = 0
+
+        def list_project_documents(self, *, business_id: str, project_id: str):
+            self._list_calls += 1
+            if self._list_calls <= 2:
+                try:
+                    self._barrier.wait(timeout=0.2)
+                except threading.BrokenBarrierError:
+                    pass
+            return super().list_project_documents(business_id=business_id, project_id=project_id)
+
+    document_service = RacingOrderDocumentService()
+    service = LegalOrderPdfDownloadService(
+        settings=Settings(environment="dev", legal_ecourts_india_base_url="https://webapi.ecourtsindia.com"),
+        document_service=document_service,
+        matter_repository=matter_repository,
+        timeline_repository=FakeWorkflowRepository("event_id"),
+        action_repository=action_repository,
+    )
+    monkeypatch.setattr(service, "_download_order_pdf", lambda order, matter: b"%PDF-1.4\norder")
+    monkeypatch.setattr("api.verticals.legal.order_pdf_service.trigger_document_processing", lambda _payload: None)
+
+    kwargs = {
+        "business_id": "business-1",
+        "matter_id": "matter-1",
+        "project_id": "proj-1",
+        "order": {"order_id": "order-1", "filename": "order-1.pdf", "order_date": "2023-05-04"},
+        "order_id": "order-1",
+        "user_id": "user-1",
+        "attempted_at": datetime.now(timezone.utc),
+    }
+    threads = [
+        threading.Thread(target=service._download_and_store_order_pdf, kwargs=kwargs),
+        threading.Thread(target=service._download_and_store_order_pdf, kwargs=kwargs),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len(document_service.uploads) == 1
+    assert matter_repository.matters["matter-1"]["linked_document_ids"] == ["doc-order-1"]
+
+
 @pytest.mark.asyncio
 async def test_confirm_import_creates_matter_project_and_dispatches_order_pdf_download():
     (
@@ -2129,12 +2705,7 @@ async def test_confirm_import_creates_matter_project_and_dispatches_order_pdf_do
         ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
     )
     snapshot = import_repository.snapshots[preview.snapshot_id]
-    snapshot["normalized_payload"]["orders"][0]["order_url"] = "https://provider.example/order-1.pdf"
-    snapshot["normalized_payload"]["orders"][0]["pdf_status"] = "pending"
-    snapshot["normalized_payload"]["obligation_candidates"][0]["source_order_url"] = (
-        "https://provider.example/order-1.pdf"
-    )
-    snapshot["normalized_payload"]["obligation_candidates"][0]["source_order_pdf_status"] = "pending"
+    snapshot["raw_payload"]["case"]["order_url"] = "https://provider.example/order-1.pdf"
 
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
@@ -2144,11 +2715,13 @@ async def test_confirm_import_creates_matter_project_and_dispatches_order_pdf_do
     assert confirmed.matter.linked_project_id == "proj-1"
     assert service.project_service.projects[0]["name"] == "Alpha vs Beta — DLHC010001232026"
     assert action_repository.rows[0]["source_order_pdf_status"] == "pending"
+    dispatched_orders = service.order_pdf_service.dispatches[0]["orders"]
+    assert dispatched_orders[0]["order_url"] == "https://provider.example/order-1.pdf"
     assert service.order_pdf_service.dispatches == [{
         "business_id": "business-1",
         "matter_id": confirmed.matter_id,
         "project_id": "proj-1",
-        "orders": snapshot["normalized_payload"]["orders"],
+        "orders": dispatched_orders,
     }]
 
     replay = service.confirm_import_from_snapshot(
@@ -2214,6 +2787,7 @@ async def test_check_updates_dispatches_newly_available_existing_order_pdf():
         "business-1",
         ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
     )
+    service.import_repository.snapshots[preview.snapshot_id]["raw_payload"]["case"]["no_order_filename"] = True
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
         ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
@@ -2259,7 +2833,13 @@ async def test_check_updates_dispatches_newly_available_existing_order_pdf():
                 request_kind="case_refresh",
                 request_hash="hash-refresh-pdf-1",
                 normalized_payload={},
-                raw_payload={"case": {"cnr": cnr_number, "order_pdf": True}},
+                raw_payload={
+                    "case": {
+                        "cnr": cnr_number,
+                        "order_pdf": True,
+                        "order_url": "https://provider.example/order-1.pdf",
+                    }
+                },
                 warnings=[],
                 created_at=now,
                 stored=False,
@@ -2782,8 +3362,14 @@ def test_ai_extraction_run_idempotency_supersedes_only_unreviewed_ai_candidates(
 
     assert run_2["supersedes_run_id"] == run_1["run_id"]
     assert service.extraction_run_repository.runs[0]["status"] == "superseded"
-    assert next(row for row in action_repository.rows if row["action_id"] == ai_candidate["action_id"])["is_active"] is False
-    assert next(row for row in action_repository.rows if row["action_id"] == confirmed_candidate["action_id"])["is_active"] is True
+    superseded_candidate = next(
+        row for row in action_repository.rows if row["action_id"] == ai_candidate["action_id"]
+    )
+    confirmed_row = next(
+        row for row in action_repository.rows if row["action_id"] == confirmed_candidate["action_id"]
+    )
+    assert superseded_candidate["is_active"] is False
+    assert confirmed_row["is_active"] is True
 
     service.complete_ai_extraction_run(
         business_id="business-1",

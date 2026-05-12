@@ -13,19 +13,58 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 # that needs this check MUST use this helper instead of inlining
 # keyword matching, so future keyword additions are always consistent.
 
-_DISPOSED_KEYWORDS = ("disposed", "closed", "decided")
-_STAYED_KEYWORDS = ("stay",)
+_DISPOSED_KEYWORDS = (
+    "disposed",
+    "closed",
+    "decided",
+    "dismissed",
+    "decreed",
+    "withdrawn",
+    "compromised",
+    "settled",
+    "abated",
+    "transferred",
+    "rejected",
+    "allowed",
+    "infructuous",
+    "acquitted",
+    "convicted",
+    "award passed",
+    "plaint rejected",
+    "plaint returned",
+    "proceedings stopped",
+    "discharged",
+)
+_STAY_NEGATED_KEYWORDS = (
+    "stay vacated",
+    "vacated stay",
+    "stay refused",
+    "stay rejected",
+    "stay expired",
+    "stay lapsed",
+    "stay not granted",
+)
+_STAYED_KEYWORDS = ("stayed", "stay granted", "interim stay", "stay order", "stay")
+
+
+def _normalized_status_text(status: str | None) -> str:
+    return " ".join(str(status or "").replace("_", " ").replace("-", " ").strip().lower().split())
 
 
 def is_disposed_court_status(status: str | None) -> bool:
     """Return True if *status* indicates the case is no longer active (disposed/closed/decided)."""
-    normalized = str(status or "").strip().lower()
+    normalized = _normalized_status_text(status)
+    if any(keyword in normalized for keyword in _STAY_NEGATED_KEYWORDS):
+        return False
     return any(keyword in normalized for keyword in _DISPOSED_KEYWORDS)
 
 
 def normalize_court_status(status: str | None) -> str:
     """Map a raw court status string to a canonical MatterStatus value."""
-    normalized = str(status or "").strip().lower()
+    normalized = _normalized_status_text(status)
+    stay_is_negated = any(keyword in normalized for keyword in _STAY_NEGATED_KEYWORDS)
+    if stay_is_negated:
+        return "active"
     if any(keyword in normalized for keyword in _DISPOSED_KEYWORDS):
         return "disposed"
     if any(keyword in normalized for keyword in _STAYED_KEYWORDS):
@@ -145,6 +184,12 @@ class LegalConfidenceLabel(str, Enum):
     candidate = "candidate"
     needs_careful_review = "needs_careful_review"
     cannot_determine = "cannot_determine"
+
+
+class LegalTimelineImportance(str, Enum):
+    normal = "normal"
+    important = "important"
+    critical = "critical"
 
 
 class ReviewState(str, Enum):
@@ -519,11 +564,45 @@ class LegalTimelineEventDraft(BaseModel):
     source_type: str = Field(default="court_data", max_length=80)
     source_ref: str | None = Field(default=None, max_length=240)
     source_order_id: str | None = Field(default=None, max_length=160)
+    source_order_ids: list[str] = Field(default_factory=list, max_length=20)
     linked_document_id: str | None = Field(default=None, max_length=120)
+    linked_document_ids: list[str] = Field(default_factory=list, max_length=20)
+    importance: LegalTimelineImportance = LegalTimelineImportance.normal
+    context_reasons: list[str] = Field(default_factory=list, max_length=12)
+    hearing_note: str | None = Field(default=None, max_length=1000)
+    note_document_ids: list[str] = Field(default_factory=list, max_length=20)
+    note_directions: list[str] = Field(default_factory=list, max_length=10)
+    note_updated_at: datetime | None = None
+    note_updated_by: str | None = Field(default=None, max_length=120)
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     review_status: str = Field(default="unreviewed", max_length=80)
     trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
     source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
+
+    _normalize_source_order_ids = field_validator("source_order_ids", mode="before")(
+        _normalize_string_list
+    )
+    _trim_unique_source_order_ids = field_validator("source_order_ids")(_trim_unique_string_list)
+    _normalize_linked_document_ids = field_validator("linked_document_ids", mode="before")(
+        _normalize_document_ids
+    )
+    _trim_unique_linked_document_ids = field_validator("linked_document_ids")(
+        _trim_unique_document_ids
+    )
+    _normalize_context_reasons = field_validator("context_reasons", mode="before")(
+        _normalize_string_list
+    )
+    _trim_unique_context_reasons = field_validator("context_reasons")(_trim_unique_string_list)
+    _normalize_note_document_ids = field_validator("note_document_ids", mode="before")(
+        _normalize_document_ids
+    )
+    _trim_unique_note_document_ids = field_validator("note_document_ids")(
+        _trim_unique_document_ids
+    )
+    _normalize_note_directions = field_validator("note_directions", mode="before")(
+        _normalize_string_list
+    )
+    _trim_unique_note_directions = field_validator("note_directions")(_trim_unique_string_list)
 
 
 class LegalCourtOrderDraft(BaseModel):
@@ -848,13 +927,17 @@ class LinkLegalTimelineDocumentRequest(BaseModel):
 class LogLegalHearingOutcomeRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
+    event_id: str | None = Field(default=None, max_length=120)
     hearing_date: date
     outcome: str = Field(min_length=1, max_length=500)
     next_date: date | None = None
     directions: list[str] = Field(default_factory=list, max_length=10)
+    document_ids: list[str] = Field(default_factory=list, max_length=20)
 
     _normalize_directions = field_validator("directions", mode="before")(_normalize_string_list)
     _trim_unique_directions = field_validator("directions")(_trim_unique_string_list)
+    _normalize_document_ids = field_validator("document_ids", mode="before")(_normalize_document_ids)
+    _trim_unique_document_ids = field_validator("document_ids")(_trim_unique_document_ids)
 
 
 class LegalReadinessPacketFeedbackRequest(BaseModel):
@@ -963,7 +1046,16 @@ class LegalTimelineEventResponse(BaseModel):
     source_type: str
     source_ref: str | None = None
     source_order_id: str | None = None
+    source_order_ids: list[str] = Field(default_factory=list)
     linked_document_id: str | None = None
+    linked_document_ids: list[str] = Field(default_factory=list)
+    importance: LegalTimelineImportance = LegalTimelineImportance.normal
+    context_reasons: list[str] = Field(default_factory=list)
+    hearing_note: str | None = None
+    note_document_ids: list[str] = Field(default_factory=list)
+    note_directions: list[str] = Field(default_factory=list)
+    note_updated_at: datetime | None = None
+    note_updated_by: str | None = None
     source_snapshot_id: str | None = None
     confidence: float | None = None
     review_status: str

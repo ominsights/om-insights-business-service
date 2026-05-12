@@ -1,8 +1,8 @@
 # India Legal Vertical Matter Readiness Implementation Plan
 
-Version: 2.5
-Last updated: 2026-05-10
-Status: Pre-CE-Phase-2 / pre-Phase-3 execution plan. Phase 0, Phase 1, Layer 1 Court Truth hardening, and Pre-Phase-3 readiness inputs are built; Layer 2 product contracts are locked for CE obligation extraction; Phase 2.5 Business Mode and the local/test-mode Payment Architecture Gate foundation are implemented; browser gates for Legal Matter workflows have passed. Live eCourts credential certification, real Razorpay test-mode E2E, CE/MCP augmentation, copy/export, full team RBAC, target Atlas index/grant seeding, and beta operations remain before paid beta.
+Version: 2.6
+Last updated: 2026-05-12
+Status: Pre-CE-Phase-2 / pre-Phase-3 execution plan. Phase 0, Phase 1, Layer 1 Court Truth hardening, provider status/readiness display hardening, and Pre-Phase-3 readiness inputs are built; Layer 2 product contracts are locked for CE obligation extraction; Phase 2.5 Business Mode and the local/test-mode Payment Architecture Gate foundation are implemented; browser gates for Legal Matter workflows have passed. Live eCourts credential certification, real Razorpay test-mode E2E, CE/MCP augmentation, copy/export, full team RBAC, target Atlas index/grant seeding, and beta operations remain before paid beta.
 Audience: OmInsights product, engineering, and beta execution
 Primary repo anchor: `om-insights-business-service`
 Cross-service scope: UI, Business Service, Context Engine, MCP Server, File Processing
@@ -53,7 +53,7 @@ Layer-later ideas that should not complicate the first beta story: morning brief
 
 ## 1.2 Current Sign-Off Snapshot
 
-As of 2026-05-06, treat the product as ready to move into CE Phase 2 augmentation, not ready for live paid beta.
+As of 2026-05-12, treat the product as ready to move into CE Phase 2 augmentation, not ready for live paid beta.
 
 Built and browser-proven:
 
@@ -68,7 +68,7 @@ Built and browser-proven:
 
 Test-proven in the scoped backend suites:
 
-- `tests/business_mode tests/verticals/legal`: 146 passed.
+- `tests/business_mode tests/verticals/legal`: 225 passed, including provider normalization, readiness display shaping, plan/payment, and legal vertical coverage.
 - All 5 plans enforce their published limits.
 - Best-valid-access-wins resolves correctly across grants and subscriptions.
 - Annual checkout, fake/test webhook activation, duplicate webhook, failed first charge, amount/currency mismatch, downgrade safety, renewal restoration, and payment/invoice isolation are covered in local/test-mode QA.
@@ -321,6 +321,7 @@ Locked Phase 0 proof:
 - eCourtsIndia is the primary court lifecycle provider.
 - Indian Kanoon is the legal research and citation provider.
 - AP/Telangana live-provider validation covered 5+ representative CNR paths, including active, disposed, order metadata, missing-field warning, and invalid-CNR safe failure.
+- Provider status normalization is now explicit about common terminal Indian court statuses and negated stay statuses; helper predicates must stay consistent because they drive `next_date` suppression and active-slot behavior.
 - Manual live-provider validation exists at `tests/verticals/legal/live_provider_validation.py` and must remain out of CI because it consumes live provider credits.
 - Proof endpoints stay gated by environment flag.
 - Raw provider payloads are only visible through controlled source-inspection paths.
@@ -1712,7 +1713,7 @@ Run only the commands relevant to the service changed, except the UI production 
 
 ## 21. Implementation Status Tracker
 
-Last updated: 2026-05-10
+Last updated: 2026-05-12
 
 ### Phase 0: Provider Proof — COMPLETE
 
@@ -1760,6 +1761,10 @@ Layer 1 hardening (done):
 - [x] eCourts raw payload normalization is alias-driven, not sample-CNR-driven
 - [x] Timeline refresh merges rich business-on-date text into existing rows without duplicating hearings
 - [x] Court status normalization prefers court-specific case status over generic provider/transport status
+- [x] Court status classifier covers common terminal Indian statuses and negated stay phrases (`stay rejected`, `stay refused`, `stay expired`, `stay lapsed`, `stay vacated`) without hiding active `next_date`
+- [x] Status helper predicates share precedence so classifier output and `next_date` suppression cannot drift
+- [x] CNR-prefixed provider order filenames use one shared identity helper across normalization and order-PDF dedup
+- [x] Readiness post-hearing note items are display-shaped and do not pass raw timeline/internal fields to the UI
 - [x] Delete means delete for beta: matter/timeline/obligations/signals/snapshots/packet/project are hard-deleted, with only a 60-day CNR tombstone for re-import safety
 
 Cold-start zero-effort value (Section 18.1 Risk A):
@@ -1894,6 +1899,11 @@ Deferred intentionally:
 - [x] Duplicate CNR import UX checked and fixed
 - [x] Concurrent edit behavior checked; current accepted behavior is last-write-wins
 - [ ] Broader cross-business matter, document, packet, source snapshot, payment, invoice, and session isolation test pass
+- [ ] Provider status normalization backfill for retained snapshots after any future status-keyword change, preserving user-authored notes and links
+- [ ] Stable timeline source fingerprint independent of provider array order before scheduled/high-volume refresh
+- [ ] Timeline pagination or virtualization before supporting 500+ event matters on mobile
+- [ ] Limitation countdown and court-holiday awareness before claiming production-grade deadline safety
+- [ ] Repeat duplicate-CNR live browser retest with Chrome/Computer if Browser text entry is blocked by tooling
 - [ ] Beta capture events
 - [ ] Beta deletion flow
 - [ ] Provider cost tracking

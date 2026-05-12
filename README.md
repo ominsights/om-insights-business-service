@@ -87,8 +87,8 @@ Useful commands:
 ```bash
 make run        # FastAPI on http://localhost:8005
 make verify     # import app and count routes
-make test-unit  # unit tests only
-make test       # full test suite
+make test-unit  # unit tests only; real network/AWS calls are blocked
+make test       # same unit-only suite used by CI agents
 make lint       # ruff check with current repo behavior
 make build      # package Mangum Lambda artifact
 ```

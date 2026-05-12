@@ -9,6 +9,8 @@ from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
+from shared_layer.logging import StructuredLogger
+
 from adapters.context_engine_adapter import (
     ContextEngineAdapterError,
     ContextEngineTimeoutError,
@@ -18,10 +20,10 @@ from api.v1.business_mode.enums import PlanCode
 from config.settings import Settings
 from repositories.document_repository import DocumentRepository
 from repositories.project_repository import ProjectRepository
-from shared_layer.logging import StructuredLogger
 
 from .adapters.contracts import LegalCourtDataProvider, LegalResearchProvider
 from .adapters.exceptions import LegalProviderError
+from .extraction_validator import LegalAIExtractionValidator, ValidationOutcome
 from .models import (
     ConfirmLegalMatterImportRequest,
     CreateLegalMatterRequest,
@@ -32,8 +34,8 @@ from .models import (
     IndianKanoonDocumentProofRequest,
     IndianKanoonSearchProofRequest,
     LegalConfidenceLabel,
-    LegalHearingOutcomeResponse,
     LegalCourtOrderDraft,
+    LegalHearingOutcomeResponse,
     LegalMatterDocumentLink,
     LegalMatterDocumentRole,
     LegalMatterImportConfirmResponse,
@@ -46,22 +48,22 @@ from .models import (
     LegalObligationRelevance,
     LegalObligationReviewStatus,
     LegalProofStatus,
-    LegalProviderWarning,
     LegalProviderSource,
     LegalProviderTrustState,
+    LegalProviderWarning,
     LegalSourceCoverage,
-    LinkLegalObligationProofDocumentsRequest,
     LinkLegalMatterDocumentsRequest,
+    LinkLegalObligationProofDocumentsRequest,
     LinkLegalTimelineDocumentRequest,
     LogLegalHearingOutcomeRequest,
     ProviderProofResponse,
     ReviewLegalChangeSignalRequest,
     ReviewLegalObligationRequest,
     UpdateLegalMatterRequest,
-    is_disposed_court_status,
     normalize_court_status,
 )
-from .extraction_validator import LegalAIExtractionValidator, ValidationOutcome
+from .readiness_repository import LegalReadinessPacketRepository
+from .readiness_service import LegalReadinessService
 from .repository import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
@@ -69,8 +71,6 @@ from .repository import (
     LegalMatterRepository,
     LegalTimelineRepository,
 )
-from .readiness_repository import LegalReadinessPacketRepository
-from .readiness_service import LegalReadinessService
 from .sync_service import LegalMatterSyncService
 
 SNAPSHOT_SECRET_KEY_PARTS = (
@@ -497,7 +497,7 @@ class LegalMatterService:
                 status_code=404,
             )
 
-        normalized = snapshot.get("normalized_payload") or {}
+        normalized = self._normalized_payload_from_snapshot(snapshot)
         matter_draft = LegalMatterImportDraft.model_validate(normalized.get("matter") or {})
         matter_payload = payload.matter or self._matter_payload_from_import(matter_draft)
         if payload.client_role and not payload.matter:
@@ -638,6 +638,29 @@ class LegalMatterService:
             matter_id=matter_id,
             event_id=event_id,
             document_id=payload.document_id,
+        )
+        if not event:
+            raise LegalProviderError(
+                code="LEGAL_TIMELINE_EVENT_NOT_FOUND",
+                message="Legal timeline event was not found",
+                provider="legal",
+                status_code=404,
+            )
+        return event
+
+    def unlink_timeline_document(
+        self,
+        business_id: str,
+        matter_id: str,
+        event_id: str,
+        document_id: str,
+    ) -> dict[str, Any]:
+        self._ensure_matter_editable(business_id, matter_id)
+        event = self.timeline_repository.unlink_document_by_event_id(
+            business_id=business_id,
+            matter_id=matter_id,
+            event_id=event_id,
+            document_id=document_id,
         )
         if not event:
             raise LegalProviderError(
@@ -815,52 +838,93 @@ class LegalMatterService:
         created_by: str,
     ) -> LegalHearingOutcomeResponse:
         matter = self._get_matter_or_raise(business_id, matter_id)
-        event = self.timeline_repository.create_one(
-            business_id=business_id,
-            matter_id=matter_id,
-            snapshot_id=None,
-            event={
-                "event_type": "hearing_outcome",
-                "event_date": payload.hearing_date.isoformat(),
-                "title": "Hearing outcome",
-                "description": payload.outcome,
-                "source_type": "lawyer_note",
-                "source_ref": f"post_hearing:{datetime.now(timezone.utc).isoformat()}",
-                "confidence": 1.0,
-                "review_status": "verified",
-                "trust_state": "user_verified",
-                "created_by": created_by,
-            },
-        )
-        obligation_candidates = self.action_repository.create_many(
-            business_id=business_id,
-            matter_id=matter_id,
-            snapshot_id=None,
-            actions=[
-                {
-                    "action_type": "post_hearing_direction",
-                    "description": direction,
-                    "responsible_party": None,
-                    "owner_user_id": None,
-                    "due_date": payload.next_date.isoformat() if payload.next_date else None,
-                    "priority": "normal",
-                    "status": "needs_review",
-                    "source_event_id": event.get("event_id"),
-                    "source_order_id": None,
-                    "source_document_id": None,
-                    "source_ref": event.get("source_ref"),
-                    "proof_required": "Link proof or filing document when available",
-                    "proof_document_ids": [],
+        if payload.document_ids:
+            self._validate_documents_for_matter_link(business_id, payload.document_ids)
+            for document_id in payload.document_ids:
+                self.repository.append_document_link(
+                    business_id,
+                    matter_id,
+                    LegalMatterDocumentLink(
+                        document_id=document_id,
+                        role=LegalMatterDocumentRole.note,
+                    ),
+                )
+
+        source_ref = f"post_hearing:{datetime.now(timezone.utc).isoformat()}"
+        if payload.event_id:
+            event = self.timeline_repository.annotate_event_note(
+                business_id=business_id,
+                matter_id=matter_id,
+                event_id=payload.event_id,
+                note=payload.outcome,
+                directions=payload.directions,
+                document_ids=payload.document_ids,
+                updated_by=created_by,
+            )
+            if not event:
+                raise LegalProviderError(
+                    code="LEGAL_TIMELINE_EVENT_NOT_FOUND",
+                    message="Legal timeline event was not found",
+                    provider="legal",
+                    status_code=404,
+                )
+            source_ref = event.get("source_ref") or source_ref
+        else:
+            event = self.timeline_repository.create_one(
+                business_id=business_id,
+                matter_id=matter_id,
+                snapshot_id=None,
+                event={
+                    "event_type": "hearing_outcome",
+                    "event_date": payload.hearing_date.isoformat(),
+                    "title": "Hearing outcome",
+                    "description": payload.outcome,
+                    "source_type": "lawyer_note",
+                    "source_ref": source_ref,
+                    "linked_document_id": payload.document_ids[0] if payload.document_ids else None,
+                    "linked_document_ids": payload.document_ids,
+                    "hearing_note": payload.outcome,
+                    "note_document_ids": payload.document_ids,
+                    "note_directions": payload.directions,
+                    "note_updated_at": datetime.now(timezone.utc),
+                    "note_updated_by": created_by,
                     "confidence": 1.0,
-                    "review_status": "unreviewed",
+                    "review_status": "verified",
                     "trust_state": "user_verified",
-                    "client_safe_summary": None,
-                    "review_metadata": {"created_from": "post_hearing_quick_capture"},
-                }
-                for direction in payload.directions
-            ],
+                    "created_by": created_by,
+                },
+            )
+        direction_actions = [
+            {
+                "action_type": "post_hearing_direction",
+                "description": direction,
+                "responsible_party": None,
+                "owner_user_id": None,
+                "due_date": payload.next_date.isoformat() if payload.next_date else None,
+                "priority": "normal",
+                "status": "needs_review",
+                "source_event_id": event.get("event_id"),
+                "source_order_id": None,
+                "source_document_id": payload.document_ids[0] if payload.document_ids else None,
+                "source_ref": source_ref,
+                "proof_required": "Link proof or filing document when available",
+                "proof_document_ids": payload.document_ids,
+                "confidence": 1.0,
+                "review_status": "unreviewed",
+                "trust_state": "user_verified",
+                "client_safe_summary": None,
+                "review_metadata": {"created_from": "post_hearing_quick_capture"},
+            }
+            for direction in payload.directions
+        ]
+        obligation_candidates = self.action_repository.replace_post_hearing_directions(
+            business_id=business_id,
+            matter_id=matter_id,
+            source_event_id=event["event_id"],
+            snapshot_id=None,
+            actions=direction_actions,
         )
-        if payload.next_date:
+        if self._should_update_next_date_from_hearing_note(matter, payload):
             matter = self.repository.update_next_date_from_hearing_note(
                 business_id,
                 matter_id,
@@ -1015,7 +1079,10 @@ class LegalMatterService:
             return LegalObligationExtractionRunResponse(
                 run_id=run["run_id"],
                 status=run.get("status") or "pending",
-                message=self._extraction_message(run.get("status") or "pending", int(run.get("candidates_produced") or 0)),
+                message=self._extraction_message(
+                    run.get("status") or "pending",
+                    int(run.get("candidates_produced") or 0),
+                ),
                 document_ids=ready_document_ids,
                 candidates_produced=int(run.get("candidates_produced") or 0),
                 candidates_accepted=int(run.get("candidates_accepted") or 0),
@@ -1325,7 +1392,10 @@ class LegalMatterService:
                         alert_id=f"legal:matter:{matter['matter_id']}:overdue",
                         alert_type="warning",
                         title="Overdue matter date",
-                        message=f"{matter.get('title', 'Matter')} was listed on {next_date.isoformat()}. Review the next step now.",
+                        message=(
+                            f"{matter.get('title', 'Matter')} was listed on "
+                            f"{next_date.isoformat()}. Review the next step now."
+                        ),
                         priority=0,
                     ))
                 elif days_until <= 7:
@@ -1334,20 +1404,26 @@ class LegalMatterService:
                         alert_id=f"legal:matter:{matter['matter_id']}:upcoming",
                         alert_type="deadline",
                         title="Matter date coming up",
-                        message=f"{matter.get('title', 'Matter')} is listed on {next_date.isoformat()}. Prepare the file before the hearing.",
+                        message=(
+                            f"{matter.get('title', 'Matter')} is listed on "
+                            f"{next_date.isoformat()}. Prepare the file before the hearing."
+                        ),
                         priority=1 + days_until,
                     ))
 
             change_count = matter.get("unreviewed_change_signal_count") or 0
             if change_count > 0:
                 alerts.append(self._matter_alert(
-                    matter,
-                    alert_id=f"legal:matter:{matter['matter_id']}:changes",
-                    alert_type="info",
-                    title="Matter has unreviewed changes",
-                    message=f"{matter.get('title', 'Matter')} has {change_count} unreviewed court change signal{'s' if change_count != 1 else ''}.",
-                    priority=20,
-                ))
+                        matter,
+                        alert_id=f"legal:matter:{matter['matter_id']}:changes",
+                        alert_type="info",
+                        title="Matter has unreviewed changes",
+                        message=(
+                            f"{matter.get('title', 'Matter')} has {change_count} "
+                            f"unreviewed court change signal{'s' if change_count != 1 else ''}."
+                        ),
+                        priority=20,
+                    ))
 
         alerts.sort(key=lambda item: (item.pop("_priority", 99), item["timestamp"]))
         return alerts[:max(1, min(limit, 10))]
@@ -1565,6 +1641,7 @@ class LegalMatterService:
                 "petitioners": matter.get("petitioners") or [],
                 "respondents": matter.get("respondents") or [],
                 "next_date": matter.get("next_date"),
+                "limitation_date": matter.get("limitation_date"),
             },
             "document_ids": document_ids,
             "timeline_events": [
@@ -1573,30 +1650,70 @@ class LegalMatterService:
                     "event_date": event.get("event_date"),
                     "title": event.get("title"),
                     "description": event.get("description"),
+                    "next_hearing_date": event.get("next_hearing_date"),
                     "source_type": event.get("source_type"),
+                    "source_ref": event.get("source_ref"),
+                    "source_order_id": event.get("source_order_id"),
+                    "source_order_ids": event.get("source_order_ids") or [],
                     "linked_document_id": event.get("linked_document_id"),
+                    "linked_document_ids": event.get("linked_document_ids") or [],
+                    "hearing_note": event.get("hearing_note"),
+                    "note_directions": event.get("note_directions") or [],
+                    "note_document_ids": event.get("note_document_ids") or [],
+                    "importance": event.get("importance") or "normal",
+                    "context_reasons": event.get("context_reasons") or [],
+                    "review_state": event.get("review_state"),
+                    "trust_state": event.get("trust_state"),
                 }
                 for event in timeline[-30:]
             ],
+            "critical_timeline_events": [
+                {
+                    "event_id": event.get("event_id"),
+                    "event_date": event.get("event_date"),
+                    "title": event.get("title"),
+                    "description": event.get("description"),
+                    "hearing_note": event.get("hearing_note"),
+                    "note_directions": event.get("note_directions") or [],
+                    "linked_document_ids": event.get("linked_document_ids") or [],
+                    "importance": event.get("importance"),
+                    "context_reasons": event.get("context_reasons") or [],
+                }
+                for event in timeline
+                if event.get("importance") in {"important", "critical"}
+            ][-15:],
             "hearing_notes": [
                 {
                     "event_id": event.get("event_id"),
                     "event_date": event.get("event_date"),
+                    "title": event.get("title"),
                     "description": event.get("description"),
+                    "hearing_note": event.get("hearing_note"),
+                    "note_directions": event.get("note_directions") or [],
+                    "note_document_ids": event.get("note_document_ids") or [],
+                    "linked_document_ids": event.get("linked_document_ids") or [],
                 }
                 for event in timeline
-                if event.get("source_type") in {"lawyer_note", "user_manual"}
+                if event.get("hearing_note")
+                or event.get("source_type") in {"lawyer_note", "user_manual"}
                 or event.get("event_type") in {"hearing_outcome", "post_hearing_note"}
             ][-10:],
             "existing_obligations": [
                 {
                     "action_id": obligation.get("action_id"),
+                    "action_type": obligation.get("action_type"),
                     "description": obligation.get("description"),
                     "responsible_party": obligation.get("responsible_party"),
                     "due_date": obligation.get("due_date"),
                     "review_status": obligation.get("review_status"),
                     "lifecycle_status": obligation.get("lifecycle_status"),
                     "relevance": obligation.get("relevance"),
+                    "source_event_id": obligation.get("source_event_id"),
+                    "source_order_id": obligation.get("source_order_id"),
+                    "source_document_id": obligation.get("source_document_id"),
+                    "proof_document_ids": obligation.get("proof_document_ids") or [],
+                    "priority": obligation.get("priority"),
+                    "trust_state": obligation.get("trust_state"),
                 }
                 for obligation in obligations[-50:]
             ],
@@ -1799,7 +1916,10 @@ class LegalMatterService:
             return f"{candidates_produced} possible direction(s) found. Some content could not be fully analyzed."
         if candidates_produced == 0:
             return "No directions found in the analyzed order(s)."
-        return f"{candidates_produced} possible direction(s) found. Review them before relying on this for hearing preparation."
+        return (
+            f"{candidates_produced} possible direction(s) found. "
+            "Review them before relying on this for hearing preparation."
+        )
 
     def _relevance_for_responsible_party(
         self,
@@ -1953,6 +2073,22 @@ class LegalMatterService:
             return date.fromisoformat(str(value)[:10])
         except ValueError:
             return None
+
+    def _should_update_next_date_from_hearing_note(
+        self,
+        matter: dict[str, Any],
+        payload: LogLegalHearingOutcomeRequest,
+    ) -> bool:
+        """Prevent old hearing annotations from regressing the current next date."""
+        if not payload.next_date:
+            return False
+        current_next_date = self._parse_date(matter.get("next_date"))
+        if not current_next_date:
+            return True
+        hearing_date = payload.hearing_date
+        if current_next_date == hearing_date:
+            return True
+        return payload.next_date >= current_next_date
 
     def _ensure_proof_enabled(self) -> None:
         if not self.settings.is_legal_provider_proof_enabled:
@@ -2130,7 +2266,7 @@ class LegalMatterService:
             snapshot_id,
             include_expired=True,
         )
-        normalized = (snapshot or {}).get("normalized_payload") or {}
+        normalized = self._normalized_payload_from_snapshot(snapshot or {})
         self._dispatch_order_pdf_downloads(
             business_id=business_id,
             matter_id=matter_id,
@@ -2278,6 +2414,34 @@ class LegalMatterService:
                 for signal in result.get("change_signals") or []
             ],
         }
+
+    def _normalized_payload_from_snapshot(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        """Apply the current normalizer to retained raw provider payloads.
+
+        This keeps stored previews useful after normalization fixes without
+        spending another provider call, and prevents stale normalized snapshots
+        from becoming the source of truth during confirm/replay.
+        """
+        raw_payload = snapshot.get("raw_payload")
+        normalizer = getattr(self.court_data_provider, "normalize_cached_case_detail", None)
+        if isinstance(raw_payload, dict) and callable(normalizer):
+            try:
+                result = normalizer(
+                    raw_payload,
+                    request_kind=str(snapshot.get("request_kind") or "cached_case_detail"),
+                )
+                obligations = self._candidate_obligations_for_orders(result.get("orders") or [])
+                return self._normalized_import_payload(result, obligations)
+            except Exception as exc:
+                logger.warning(
+                    "Stored legal import snapshot re-normalization failed; using stored normalized payload",
+                    component="LegalMatterService",
+                    operation="renormalize_import_snapshot",
+                    business_id=snapshot.get("business_id"),
+                    snapshot_id=snapshot.get("snapshot_id"),
+                    error=str(exc),
+                )
+        return snapshot.get("normalized_payload") or {}
 
     def _candidate_obligations_for_orders(
         self,

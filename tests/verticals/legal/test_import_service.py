@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import json
 import re
 from base64 import b64encode
 from datetime import datetime, timedelta, timezone
@@ -42,6 +43,7 @@ from api.verticals.legal.models import (
     LogLegalHearingOutcomeRequest,
     ReviewLegalObligationRequest,
     ReviewState,
+    UpdateLegalMatterRequest,
     normalize_court_status,
 )
 from api.verticals.legal.order_pdf_service import LegalOrderPdfDownloadService
@@ -1318,9 +1320,17 @@ class FakeContextEngineAdapter:
             "candidates": [
                 {
                     "description": "Respondent shall file reply within two weeks.",
+                    "lawyer_action": "File reply within two weeks",
+                    "obligation_kind": "filing",
                     "responsible_party": "Respondent",
+                    "relevance": "our_side",
                     "due_date": "2026-05-24",
                     "priority": "normal",
+                    "urgency_reason": "Due before the next listed hearing.",
+                    "non_compliance_risk": "Court may refuse further time.",
+                    "appears_repeated": True,
+                    "likely_already_addressed": False,
+                    "is_obligation": True,
                     "source_document_ids": ["doc-1"],
                     "source_refs": ["page 2 para 4"],
                     "confidence": 0.82,
@@ -1516,6 +1526,85 @@ def test_readiness_packet_does_not_count_missing_matter_fields_as_sources():
     assert court_sync_section["source_refs"] == []
 
 
+def test_readiness_warnings_are_lifecycle_and_overdue_aware():
+    (
+        service,
+        _import_repository,
+        timeline_repository,
+        action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    disposed = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Disposed matter",
+            status="disposed",
+            court_name="District Court",
+            client_name="Alpha",
+        ),
+    )
+    disposed_packet = service.prepare_readiness_packet(
+        "business-1",
+        disposed["matter_id"],
+        generated_by="user-1",
+    )
+    assert "Matter has no next hearing date." not in disposed_packet["warnings"]
+
+    stale_active = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Stale active matter",
+            status="active",
+            court_name="District Court",
+            client_name="Alpha",
+            next_date="2025-01-01",
+        ),
+    )
+    stale_packet = service.prepare_readiness_packet(
+        "business-1",
+        stale_active["matter_id"],
+        generated_by="user-1",
+    )
+    assert any("over 6 months ago" in warning for warning in stale_packet["warnings"])
+
+    active = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Active matter",
+            status="active",
+            court_name="District Court",
+            client_name="Alpha",
+            next_date="2026-06-01",
+        ),
+    )
+    timeline_repository.create_many(
+        business_id="business-1",
+        matter_id=active["matter_id"],
+        snapshot_id=None,
+        events=[{"event_type": "hearing", "event_date": "2026-05-01", "title": "For steps"}],
+    )
+    action_repository.create_many(
+        business_id="business-1",
+        matter_id=active["matter_id"],
+        snapshot_id=None,
+        actions=[{
+            "description": "File restoration application",
+            "due_date": "2026-01-01",
+            "review_status": "verified",
+            "lifecycle_status": "open",
+        }],
+    )
+
+    active_packet = service.prepare_readiness_packet(
+        "business-1",
+        active["matter_id"],
+        generated_by="user-1",
+    )
+    assert any("Overdue verified obligation" in warning for warning in active_packet["warnings"])
+
+
 @pytest.mark.asyncio
 async def test_check_updates_marks_provider_unavailable_without_throwing():
     (
@@ -1656,6 +1745,8 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert confirmed.matter.petitioners == ["Alpha"]
     assert confirmed.matter.respondents == ["Beta"]
     assert confirmed.matter_id == confirmed.matter.matter_id
+    assert confirmed.matter.case_lifecycle is not None
+    assert confirmed.matter.case_lifecycle.state == "active"
     assert confirmed.timeline_count == 1
     assert confirmed.obligation_count == 1
     assert confirmed.change_signal_count == 0
@@ -1688,6 +1779,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     )
 
     assert replay.matter_id == confirmed.matter_id
+    assert replay.matter.case_lifecycle is not None
     assert len(timeline_repository.rows) == 1
     assert len(action_repository.rows) == 1
     assert len(change_signal_repository.rows) == 0
@@ -2062,6 +2154,212 @@ async def test_refresh_disposed_provider_record_clears_stale_next_date():
         matter_id=matter["matter_id"],
     )
     assert [signal["change_kind"] for signal in signals] == ["status_changed"]
+
+
+@pytest.mark.asyncio
+async def test_refresh_does_not_reopen_matter_when_order_evidence_is_disposed():
+    (
+        service,
+        _import_repository,
+        timeline_repository,
+        action_repository,
+        change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Default dismissal matter",
+            status="active",
+            court_name="District Court",
+            client_name="Alpha",
+            cnr_number="APGU000054682016",
+            next_date=None,
+        ),
+    )
+    timeline_repository.create_many(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        snapshot_id="snapshot-1",
+        events=[
+            {
+                "event_type": "court_order",
+                "event_date": "2023-05-04",
+                "title": "Disposed",
+                "description": "Appeal dismissed for default.",
+                "source_type": "court_data",
+                "source_ref": "orders[0]",
+                "source_order_id": "order-1",
+                "review_status": "confirmed",
+                "trust_state": "provider_verified",
+            }
+        ],
+    )
+    action_repository.create_many(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        snapshot_id="snapshot-1",
+        actions=[
+            {
+                "action_type": "court_order_direction",
+                "description": "Appeal is dismissed for default without costs.",
+                "priority": "normal",
+                "status": "accepted",
+                "source_order_id": "order-1",
+                "source_order_document_id": "doc-1",
+                "source_ref": "doc-1/Page 1",
+                "review_status": "verified",
+                "trust_state": "user_verified",
+            }
+        ],
+    )
+
+    refresh = await service.check_for_updates("business-1", matter["matter_id"])
+
+    assert refresh.matter.status == "disposed"
+    assert refresh.matter.next_date is None
+    assert refresh.matter.case_lifecycle is not None
+    assert refresh.matter.case_lifecycle.disposition_kind == "default_dismissal"
+    signals = change_signal_repository.list_by_matter(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+    )
+    status_signals = [signal for signal in signals if signal["change_kind"] == "status_changed"]
+    assert status_signals
+    assert status_signals[-1]["new_value"] == "disposed"
+
+
+def test_readiness_context_carries_source_backed_case_lifecycle():
+    (
+        service,
+        _import_repository,
+        timeline_repository,
+        action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Default dismissal context matter",
+            status="active",
+            court_name="District Court",
+            client_name="Alpha",
+            cnr_number="APGU000054682016",
+        ),
+    )
+    timeline_repository.create_many(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        snapshot_id="snapshot-1",
+        events=[
+            {
+                "event_type": "court_order",
+                "event_date": "2023-05-04",
+                "title": "Disposed",
+                "description": "Appeal dismissed for default.",
+                "source_type": "court_data",
+                "source_ref": "orders[0]",
+                "source_order_id": "order-1",
+                "review_status": "confirmed",
+                "trust_state": "provider_verified",
+            }
+        ],
+    )
+    action_repository.create_many(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        snapshot_id="snapshot-1",
+        actions=[
+            {
+                "action_type": "court_order_direction",
+                "description": "Appeal is dismissed for default without costs.",
+                "priority": "normal",
+                "status": "accepted",
+                "source_order_id": "order-1",
+                "source_order_document_id": "doc-1",
+                "source_ref": "doc-1/Page 1",
+                "review_status": "verified",
+                "trust_state": "user_verified",
+            }
+        ],
+    )
+
+    context = service.readiness_service.build_matter_readiness_context(
+        "business-1",
+        matter["matter_id"],
+    )
+
+    lifecycle = context.matter["case_lifecycle"]
+    assert lifecycle["state"] == "disposed"
+    assert lifecycle["disposition_kind"] == "default_dismissal"
+    assert "Restoration deadline has passed" in lifecycle["next_action"]
+
+
+def test_mutating_matter_responses_return_fresh_case_lifecycle():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Manual lifecycle matter",
+            status="active",
+            court_name="District Court",
+            client_name="Alpha",
+        ),
+    )
+
+    updated = service.update_matter(
+        "business-1",
+        matter["matter_id"],
+        UpdateLegalMatterRequest(status="disposed"),
+    )
+
+    assert updated["case_lifecycle"]["state"] == "disposed"
+    assert updated["case_lifecycle"]["disposition_kind"] == "other"
+
+
+def test_hearing_note_response_refreshes_lifecycle_without_reload():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Stayed matter",
+            status="stayed",
+            court_name="District Court",
+            client_name="Alpha",
+        ),
+    )
+
+    result = service.log_hearing_outcome(
+        "business-1",
+        matter["matter_id"],
+        LogLegalHearingOutcomeRequest(
+            hearing_date=datetime(2026, 5, 1, tzinfo=timezone.utc).date(),
+            outcome="Stay vacated. Matter relisted for 20-06-2026.",
+        ),
+        created_by="user-1",
+    )
+
+    assert result.matter.case_lifecycle is not None
+    assert result.matter.case_lifecycle.state == "active"
+    assert "stay was vacated" in result.matter.case_lifecycle.next_action.lower()
 
 
 @pytest.mark.asyncio
@@ -3311,6 +3609,52 @@ def test_legal_ai_extraction_validator_accepts_downgrades_and_rejects_candidates
     assert downgraded_date.outcome == ValidationOutcome.DOWNGRADED
     assert downgraded_date.confidence == "cannot_determine"
 
+    rejected_disposition = validator.validate_obligation(
+        {
+            "description": "Appeal is dismissed for default without costs.",
+            "source_document_ids": ["doc-1"],
+            "source_refs": ["doc-1:p5"],
+        },
+        matter_linked_doc_ids=["doc-1"],
+    )
+    assert rejected_disposition.outcome == ValidationOutcome.REJECTED
+    assert "disposition fact" in rejected_disposition.reason
+
+    downgraded_mixed_disposition = validator.validate_obligation(
+        {
+            "description": "Appeal dismissed for default and respondent is directed to pay costs within 7 days.",
+            "source_document_ids": ["doc-1"],
+            "source_refs": ["doc-1:p6"],
+        },
+        matter_linked_doc_ids=["doc-1"],
+    )
+    assert downgraded_mixed_disposition.outcome == ValidationOutcome.DOWNGRADED
+    assert "disposition fact" in downgraded_mixed_disposition.reason
+
+    rejected_non_obligation = validator.validate_obligation(
+        {
+            "description": "Appeal dismissed for default without costs.",
+            "is_obligation": False,
+            "source_document_ids": ["doc-1"],
+            "source_refs": ["doc-1:p7"],
+        },
+        matter_linked_doc_ids=["doc-1"],
+    )
+    assert rejected_non_obligation.outcome == ValidationOutcome.REJECTED
+    assert "non-obligation" in rejected_non_obligation.reason
+
+    downgraded_already_addressed = validator.validate_obligation(
+        {
+            "description": "Respondent shall file reply within two weeks.",
+            "likely_already_addressed": True,
+            "source_document_ids": ["doc-1"],
+            "source_refs": ["doc-1:p8"],
+        },
+        matter_linked_doc_ids=["doc-1"],
+    )
+    assert downgraded_already_addressed.outcome == ValidationOutcome.DOWNGRADED
+    assert "already be addressed" in downgraded_already_addressed.reason
+
     downgraded_source = validator.validate_packet_section(
         {
             "title": "Facts",
@@ -3327,6 +3671,49 @@ def test_legal_ai_extraction_validator_accepts_downgrades_and_rejects_candidates
     )
     assert empty.outcome == ValidationOutcome.REJECTED
     assert "empty" in empty.reason
+
+
+def test_legal_order_extraction_query_includes_bounded_timeline_and_role_guidance():
+    from api.verticals.legal.prompts import build_legal_order_extraction_query
+
+    query = build_legal_order_extraction_query(
+        matter_context={
+            "matter": {
+                "title": "Alpha vs Beta",
+                "client_role": "respondent",
+                "next_date": "2026-06-15",
+            },
+            "timeline_events": [
+                {
+                    "event_date": f"2026-05-{index:02d}",
+                    "title": "HEARING",
+                    "description": "File written statement by next date. Last opportunity. " + ("x" * 300),
+                    "importance": "important",
+                }
+                for index in range(1, 8)
+            ],
+            "existing_obligations": [{
+                "description": "Respondent shall file written statement within 30 days.",
+                "lawyer_action": "File written statement",
+                "due_date": "2026-06-01",
+                "review_status": "verified",
+                "relevance": "our_side",
+            }],
+        },
+        order_metadata=[{"document_id": "doc-1", "order_id": "order-1"}],
+        document_ids=["doc-1"],
+    )
+
+    context = json.loads(query.split("Matter context:\n", 1)[1])
+
+    assert "Your client role is respondent" in query
+    assert "lawyer_action" in query
+    assert len(context["recent_timeline"]) == 5
+    assert context["recent_timeline"][0]["date"] == "2026-05-03"
+    assert len(context["recent_timeline"][0]["description"]) == 200
+    assert context["existing_obligations_summary"][0]["lawyer_action"] == "File written statement"
+    assert context["order_metadata"][0]["sequence_position"] == 1
+    assert context["order_metadata"][0]["sequence_total"] == 1
 
 
 def test_matter_document_scope_and_token_budget_are_plan_aware():
@@ -3453,13 +3840,84 @@ def test_extract_obligations_from_order_persists_validated_candidates_with_locke
     assert created["review_status"] == "unreviewed"
     assert created["lifecycle_status"] == "open"
     assert created["proof_status"] == "no_proof"
+    assert created["lawyer_action"] == "File reply within two weeks"
+    assert created["obligation_kind"] == "filing"
     assert created["relevance"] == "our_side"
+    assert created["urgency_reason"] == "Due before the next listed hearing."
+    assert created["non_compliance_risk"] == "Court may refuse further time."
+    assert created["appears_repeated"] is True
+    assert created["likely_already_addressed"] is False
+    assert created["is_obligation"] is True
     assert created["confidence_label"] == "candidate"
     assert created["source_coverage"]["pages_analyzed"] == 2
     assert created["source_coverage"]["coverage_estimate"] == 1
     assert created["provenance"]["source_document_ids"] == ["doc-1"]
     assert created["provenance"]["confidence"] == "high"
     assert created["provenance"]["tool_slug"] == "legal_order_obligation_extraction"
+    assert created["provenance"]["metadata"]["lawyer_action"] == "File reply within two weeks"
+    assert created["provenance"]["metadata"]["llm_relevance"] == "our_side"
+
+
+def test_extract_obligations_truncates_lawyer_action_at_word_boundary():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    service.extraction_run_repository = FakeExtractionRunRepository()
+    long_action = (
+        "File written statement and reply affidavit before the next hearing without waiting "
+        "for further court notice"
+    )
+    service.context_engine_adapter = FakeContextEngineAdapter({
+        "status": "completed",
+        "degradation_level": "none",
+        "pages_analyzed": 1,
+        "pages_total": 1,
+        "candidates": [{
+            "description": "Respondent shall file written statement and reply affidavit before the next hearing.",
+            "lawyer_action": long_action,
+            "responsible_party": "Respondent",
+            "source_document_ids": ["doc-1"],
+            "source_refs": ["page 1 para 4"],
+            "confidence": 0.88,
+            "is_obligation": True,
+        }],
+    })
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Manual matter",
+            court_name="District Court",
+            client_name="Alpha",
+            client_role="respondent",
+        ),
+    )
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_documents=[{"document_id": "doc-1", "role": "order"}]),
+    )
+
+    result = service.extract_obligations_from_orders(
+        "business-1",
+        matter["matter_id"],
+        ExtractLegalObligationsRequest(),
+        requested_by="user-1",
+        plan_code=PlanCode.FREE,
+    )
+
+    assert result.status == "completed"
+    created = action_repository.rows[-1]
+    assert len(created["lawyer_action"]) <= 80
+    assert created["lawyer_action"].endswith("...")
+    prefix = created["lawyer_action"].removesuffix("...")
+    assert long_action.startswith(prefix)
+    assert long_action[len(prefix)] == " "
+    assert created["provenance"]["metadata"]["lawyer_action"] == created["lawyer_action"]
 
 
 def test_extract_obligations_fails_closed_on_embedded_json_response():
@@ -3699,6 +4157,56 @@ def test_extract_obligations_rejects_missing_or_out_of_run_source_documents():
     assert result.candidates_produced == 2
     assert result.candidates_accepted == 0
     assert result.candidates_rejected == 2
+    assert action_repository.rows == []
+
+
+def test_extract_obligations_rejects_llm_non_obligation_candidates():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    service.extraction_run_repository = FakeExtractionRunRepository()
+    service.context_engine_adapter = FakeContextEngineAdapter({
+        "status": "completed",
+        "degradation_level": "none",
+        "pages_analyzed": 1,
+        "candidates": [{
+            "description": "Appeal is dismissed for default without costs.",
+            "lawyer_action": "Record dismissal for default",
+            "responsible_party": "Petitioner",
+            "is_obligation": False,
+            "source_document_ids": ["doc-1"],
+            "source_refs": ["page 1 para 2"],
+            "confidence": 0.9,
+            "reasoning_summary": "This is the final result of the order, not a compliance direction.",
+        }],
+    })
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Manual matter", court_name="District Court", client_name="Alpha"),
+    )
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_documents=[{"document_id": "doc-1", "role": "order"}]),
+    )
+
+    result = service.extract_obligations_from_orders(
+        "business-1",
+        matter["matter_id"],
+        ExtractLegalObligationsRequest(),
+        requested_by="user-1",
+        plan_code=PlanCode.FREE,
+    )
+
+    assert result.status == "completed"
+    assert result.candidates_produced == 1
+    assert result.candidates_accepted == 0
+    assert result.candidates_rejected == 1
     assert action_repository.rows == []
 
 

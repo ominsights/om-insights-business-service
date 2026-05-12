@@ -1,8 +1,8 @@
 # India Legal Vertical Matter Readiness Implementation Plan
 
-Version: 2.10
+Version: 2.11
 Last updated: 2026-05-12
-Status: Pre-paid-beta execution plan. Phase 0, Phase 1, Layer 1 Court Truth hardening, provider status/readiness display hardening, Pre-Phase-3 readiness inputs, and the Layer 2 Legal obligation extraction golden path are built; Phase 2.5 Business Mode and the local/test-mode Payment Architecture Gate foundation are implemented; browser gates for Legal Matter workflows and linked-order obligation extraction have passed. Readiness Augmentation V1 is now implemented locally as deterministic-first packet generation plus source-scoped AI sections (`last_order_summary`, `next_hearing_preparation`, `missing_untrusted_inputs`) through BS -> CE -> MCP with BS validation and provenance. The Preparation tab now renders a brief-first confidence page by default, with the full readiness packet preserved as a collapsed audit layer and WhatsApp-ready copy. Local verification passed for the BS legal/business suites, MCP template/tool contracts, Python compile checks, and Angular production build. Each target environment still needs MCP seed/cache activation during release. Live eCourts credential certification, real Razorpay test-mode E2E, async extraction scaling, full team RBAC, target Atlas index/grant seeding, target-environment browser QA for readiness augmentation, and beta operations remain before paid beta.
+Status: Pre-paid-beta execution plan. Phase 0, Phase 1, Layer 1 Court Truth hardening, provider status/readiness display hardening, source-backed Legal case lifecycle guardrails, Pre-Phase-3 readiness inputs, and the Layer 2 Legal obligation extraction golden path are built; Phase 2.5 Business Mode and the local/test-mode Payment Architecture Gate foundation are implemented; browser gates for Legal Matter workflows and linked-order obligation extraction have passed. Readiness Augmentation V1 is now implemented locally as deterministic-first packet generation plus source-scoped AI sections (`last_order_summary`, `next_hearing_preparation`, `missing_untrusted_inputs`) through BS -> CE -> MCP with BS validation and provenance. The Preparation tab now renders a brief-first confidence page by default, with the full readiness packet preserved as a collapsed audit layer and WhatsApp-ready copy. Pre-Phase-4 trust guardrails now reject pure disposition facts as obligations, keep terminal matters out of active no-date copy, label next-date source, sort visible warnings by severity, surface stale active/past-date states, and let lawyer notes reopen stale stayed/disposed lifecycle when they record restoration, relisting, or stay-vacated evidence. Post-write freshness is hardened so Legal mutation responses return detail-grade matter lifecycle/counts and the UI updates selected/list state without waiting for reload. Local verification passed for the BS legal/business suites, MCP template/tool contracts, Python compile checks, and Angular production build. Each target environment still needs MCP seed/cache activation during release. Live eCourts credential certification, real Razorpay test-mode E2E, async extraction scaling, full team RBAC, target Atlas index/grant seeding, target-environment browser QA for readiness augmentation, and beta operations remain before paid beta.
 Audience: OmInsights product, engineering, and beta execution
 Primary repo anchor: `om-insights-business-service`
 Cross-service scope: UI, Business Service, Context Engine, MCP Server, File Processing
@@ -49,6 +49,7 @@ Current build spine:
 | 9 | Browser QA reliability gate | Passed controlled local gate | Proves the Legal Matter workflow is usable enough for CE augmentation without hiding broken matter/data paths. |
 | 10 | CE obligation extraction from linked orders | Built golden path; harden for scale | Makes the obligation ledger smarter while BS remains the source-of-truth gate. |
 | 11 | Readiness Augmentation V1 | Built locally; target seed/cache + browser QA pending | Adds source-scoped AI sections after deterministic truth is already visible; Preparation defaults to a 30-second confidence brief with full packet detail collapsed. |
+| 12 | Source-backed matter lifecycle | Built locally; target QA pending | Prevents disposed/stayed/abated/transferred matters from being shown as pending or sent to CE with the wrong active-hearing premise. |
 
 Layer-later ideas that should not complicate the first beta story: morning brief dashboard, limitation-risk indicator, related-matter detection, client summaries, broad Ask AI, WhatsApp automation, and full daily-desk workflows.
 
@@ -67,18 +68,21 @@ Built and browser-proven:
 - Concurrent edit behavior with last-write-wins and no partial corruption.
 - Long, special-character, and Devanagari matter content rendering as text without layout or script execution issues.
 
-Test-proven in the scoped backend suites:
+Test-proven in backend/MCP/UI verification:
 
-- `tests/business_mode tests/verticals/legal`: 250 passed, including provider normalization, readiness display shaping, change-signal reviewability policy, plan/payment, legal vertical coverage, extraction idempotency, and Readiness Augmentation V1 contracts.
+- Business Service full test suite: 409 passed, including provider normalization, readiness display shaping, source-backed lifecycle guardrails, post-write matter freshness, change-signal reviewability policy, plan/payment, legal vertical coverage, extraction idempotency, and Readiness Augmentation V1 contracts.
 - CE structured extraction focused tests: 22 passed.
 - MCP scoped document/template extraction tests: 16 passed for the readiness/obligation tool contract and template executor path.
-- Local MCP seed activation verified: `python3 -m scripts.seed_tools` updated `legal_order_obligation_extraction`, inserted `legal_readiness_augmentation` in `mcp-server.tools`, and `/internal/cache/invalidate-tools?business_id=system-seed` refreshed the running MCP registry cache.
+- Configured MCP seed activation verified: loading `om-insights-mcp-servers/.env`, `python3 -m scripts.seed_tools` updated `legal_order_obligation_extraction`, `legal_readiness_augmentation`, and the other seeded tools in the active `mcp-server.tools` catalog; `/internal/cache/invalidate-tools?business_id=system-seed` refreshed the running MCP registry cache on the configured local MCP port. Any separate ECS/remote MCP runtime still needs the same seed plus cache restart/invalidation during that environment's release.
+- Angular production build passes for Admin Portal; current style-budget warnings remain in existing large stylesheets.
 - All 5 plans enforce their published limits.
 - Best-valid-access-wins resolves correctly across grants and subscriptions.
 - Annual checkout, fake/test webhook activation, duplicate webhook, failed first charge, amount/currency mismatch, downgrade safety, renewal restoration, and payment/invoice isolation are covered in local/test-mode QA.
 - Browser QA proved linked order PDF extraction through BS -> CE -> MCP, AI candidate review, no duplicate candidate growth on repeated extraction, and the transition from "needs lawyer review" to confirmed obligation.
+- Obligation Intelligence V1 is code/test verified: extraction context now includes capped timeline descriptions and party-role guidance, MCP schema/prompt accepts advisory judgment fields, BS rejects non-obligations and downgrades likely duplicates, and obligation cards render lawyer-action headlines with compact urgency/repeated/costs/opponent-side signals.
 - Follow-up Phase 2 plan cleanup verified: dismissed candidates are restorable, readiness shows the beta false-negative prompt, extraction output includes `coverage_estimate`, and UI copy avoids implying complete extraction.
 - Readiness Augmentation V1 code path is locally verified: BS builds bounded `MatterReadinessContext`, CE structured extraction uses `legal_readiness_augmentation`, MCP output schema limits the result to three source-cited sections, BS rejects/downgrades invalid sections, UI shows deterministic content before AI enrichment, Preparation is a separate matter-detail tab, the tab now defaults to a calm brief-first confidence page with max-three actionable gaps and collapsed audit detail, and non-sensitive context stats capture payload bytes/list counts for beta monitoring.
+- Source-backed case lifecycle is locally verified: order-backed/reviewed obligation text wins over raw provider status, timeline evidence is used as the next source, provider status is fallback only, broad absence/interlocutory language does not mark a matter disposed by itself, and matter detail/readiness context now carry `case_lifecycle` so Phase 4 does not reason from a stale active/no-hearing premise.
 
 Not yet live-certified:
 
@@ -86,7 +90,7 @@ Not yet live-certified:
 - Real Razorpay test-mode checkout and signed webhook E2E with provider test keys.
 - Target Atlas index verification and seeded beta/founding grants.
 - Production alerts for webhook failures, duplicate spikes, amount mismatch, checkout creation failures, and subscription activation repair.
-- Target-environment MCP seed/cache activation and browser QA for Readiness Augmentation V1, matter-scoped Ask AI over the full matter graph, and production-scale async extraction.
+- Target-environment MCP seed/cache activation after Obligation Intelligence V1 tool-schema changes, plus browser QA for Readiness Augmentation V1, matter-scoped Ask AI over the full matter graph, and production-scale async extraction.
 
 ## 2. Source Anchors
 
@@ -116,6 +120,11 @@ External anchors checked on 2026-05-03:
 - Indian Kanoon API exposes search, document, original document, document fragment, and metadata endpoints: `https://api.indiankanoon.org/documentation/`
 - Indian Kanoon API pricing is usage based, including search, document, document fragment, and metadata calls: `https://api.indiankanoon.org/pricing/`
 - Legal AI cannot rely on RAG alone; even legal AI research systems can hallucinate or misground answers. This supports our source-linked, review-first design: `https://hai.stanford.edu/news/ai-trial-legal-models-hallucinate-1-out-6-or-more-benchmarking-queries`
+
+External anchors checked on 2026-05-12 for lifecycle guardrails:
+
+- India Code, Limitation Act, 1963 schedule: restoration/default-dismissal adjacent limitation periods use day-bound remedies, including 30-day periods for ex parte/default-style restoration categories. The product should surface these as review prompts, not legal advice or readiness scores: `https://www.indiacode.nic.in/bitstream/123456789/1565/5/A1963-36.pdf`
+- India Code, Code of Civil Procedure, 1908: default dismissal/readmission/restoration concepts are procedural lifecycle states, so a disposed matter may still have post-disposal lawyer work and must not be rendered as ordinary "no hearing date set": `https://www.indiacode.nic.in/bitstream/123456789/11087/1/the_code_of_civil_procedure%2C_1908.pdf`
 
 ## 3. Current Reality
 
@@ -1861,9 +1870,11 @@ Deferred intentionally:
 - [ ] Target environment release step: run MCP seed script against the target `mcp-server` database and invalidate/restart MCP tool cache before browser QA. This is an intentional per-environment release gate, not a local Phase 2 miss.
 - [ ] MCP read-only matter-context tool beyond document search (defer until Phase 3 full matter graph; not needed for linked-order extraction)
 - [x] Obligation extraction from linked uploaded order PDFs via CE/MCP document retrieval
+- [x] Obligation Intelligence V1: extraction prompt carries capped timeline descriptions and party-role guidance; MCP tool schema supports lawyer_action, obligation_kind, urgency/risk/repetition/already-addressed/is_obligation advisory fields; BS preserves the advisory fields behind validation/provenance; UI shows lawyer-action headlines and urgency-first card ordering.
 - [x] Matter `client_role` captured during create/import before extraction relevance mapping; `unknown` remains only as a safe legacy/fallback value
 - [x] Timeline source coverage visible in UI via linked order/document/note indicators
 - [x] Provider purpose strings shown as hints only; no obligation candidates from purpose strings
+- [ ] Observed-provider hearing-purpose aliases for Hindi/regional court data. Defer until real eCourts payload samples justify it; purpose labels are hints only, so unknown regional labels should hide rather than guess.
 - [x] Hearing notes included as context only; no hearing-note extraction in Layer 2 V1
 - [x] Obligation edit with audit trail (original preserved)
 - [x] Orthogonal obligation dimensions: review_status, lifecycle_status, proof_status, relevance
@@ -1881,6 +1892,7 @@ Deferred intentionally:
 - [x] Extraction never claims completeness; output says "N found/source coverage X%; review original order"
 - [x] Repeated extraction with same document scope replays existing completed/partial/pending run and does not burn CE/MCP tokens again
 - [x] Failed extraction response persists zero candidates and does not supersede prior lawyer-visible suggestions
+- [x] Configured MCP tool catalog activation after Obligation Intelligence V1: loaded `om-insights-mcp-servers/.env`, reran `python3 -m scripts.seed_tools` against the active `mcp-server` database, and invalidated the running local MCP tool cache.
 - [ ] Async/polling extraction and stale pending-run repair for production-scale latency
 
 ### Phase 3: Readiness Augmentation V1 — BUILT LOCALLY, RELEASE CERTIFICATION NEXT
@@ -1920,11 +1932,16 @@ Deferred intentionally:
 - [x] Resolved active-status refresh rows are hidden from the current "Court updates to review" queue once the matter already reflects active status
 - [x] Shared vertical-local change-signal reviewability policy is used by repository counts, service list/detail enrichment, readiness packets, and future CE context assembly
 - [x] Stale preparation packets show a prominent "needs refresh" warning before section facts are displayed
+- [x] Source-backed `case_lifecycle` feeds matter header and readiness context; order-backed/timeline disposition evidence prevents stale provider-active/no-next-date copy, while restoration/readmission evidence can reopen the lifecycle to active
+- [x] Lifecycle classifier avoids broad false terminals: absence/no-representation or interlocutory allowed/rejected text alone does not mark the whole matter disposed
+- [x] Pre-Phase-4 trust guardrails: pure disposition facts are rejected as obligations; mixed disposition/direction candidates are downgraded; terminal packets do not show active no-date warnings; stale-active past hearing warnings are explicit; next-date source labels distinguish eCourts, hearing notes, and manual entries; visible preparation warnings are severity-sorted before the max-three cap; lawyer notes can reopen stale stayed/disposed lifecycle through restoration/relisting/stay-vacated evidence
+- [x] Post-write freshness: matter-returning mutations now return detail-grade `case_lifecycle` and reviewable change-signal counts; UI selected/list matter state and visible review counts update immediately after writes with matter-scoped async guards
 - [ ] Senior-facing packet summary vs junior-facing task/action list distinction (Section 18.1 Risk B)
 
 ### Phase 4: Matter-Scoped Ask AI — NOT STARTED
 
 - [ ] Ask about this matter entry point on matter detail
+- [x] Prerequisite satisfied locally: Phase 4 matter graph context includes source-backed `case_lifecycle`, so Ask AI can distinguish active, stayed, disposed, abated, transferred, and uncertain lifecycle states before answering
 - [ ] Matter-scoped query envelope through BS to CE
 - [ ] Source category display (court data vs document vs authority)
 - [ ] Indian Kanoon authority search integration in CE/MCP

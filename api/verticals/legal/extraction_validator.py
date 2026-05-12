@@ -8,6 +8,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .case_lifecycle import classify_disposition_kind, is_pure_disposition_fact
+
 
 class ValidationOutcome(str, Enum):
     ACCEPTED = "accepted"
@@ -61,6 +63,10 @@ class LegalAIExtractionValidator:
         content = self._text(candidate, "description", "content", "title")
         if not content:
             return self._reject(candidate, "empty obligation content")
+        if self._is_explicit_false(candidate.get("is_obligation")):
+            return self._reject(candidate, "AI classified candidate as non-obligation")
+        if is_pure_disposition_fact(content):
+            return self._reject(candidate, "disposition fact is not an obligation")
         if not self._source_document_ids(candidate):
             return self._reject(candidate, "missing source documents")
         invalid_docs = self._invalid_source_documents(candidate, matter_linked_doc_ids)
@@ -71,6 +77,10 @@ class LegalAIExtractionValidator:
             if self._looks_ambiguous(str(due_date)):
                 return self._downgrade(candidate, "ambiguous due date")
             return self._reject(candidate, "due date is not parseable")
+        if classify_disposition_kind(content):
+            return self._downgrade(candidate, "candidate mixes disposition fact with possible obligation")
+        if self._is_explicit_true(candidate.get("likely_already_addressed")):
+            return self._downgrade(candidate, "direction may already be addressed — verify before creating duplicate")
         if self._should_downgrade(candidate, content):
             return self._downgrade(candidate, "candidate lacks enough certainty or source evidence")
         return self._accept(candidate, "valid obligation candidate")
@@ -163,6 +173,16 @@ class LegalAIExtractionValidator:
     def _looks_ambiguous(self, value: str) -> bool:
         normalized = value.strip().lower()
         return any(marker in normalized for marker in self._UNCERTAINTY_MARKERS)
+
+    def _is_explicit_true(self, value: Any) -> bool:
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() in {"true", "yes", "1"}
+
+    def _is_explicit_false(self, value: Any) -> bool:
+        if isinstance(value, bool):
+            return not value
+        return str(value).strip().lower() in {"false", "no", "0"}
 
     def _parse_date(self, value: Any) -> date | None:
         if isinstance(value, datetime):

@@ -5,6 +5,7 @@ import pytest
 
 from api.verticals.legal.adapters import EcourtsIndiaCourtDataAdapter, IndianKanoonLegalResearchAdapter
 from api.verticals.legal.adapters.exceptions import LegalProviderError
+from api.verticals.legal.case_lifecycle import build_case_lifecycle_signal
 from api.verticals.legal.models import (
     LegalProviderTrustState,
     is_disposed_court_status,
@@ -77,6 +78,137 @@ def test_court_status_normalization_covers_common_ecourts_disposal_terms(raw_sta
 def test_cnr_prefixed_provider_filenames_strip_case_insensitively(filename):
     assert strip_cnr_filename_prefix(filename) == "order-1.pdf"
     assert provider_filename_key(filename) == "order-1.pdf"
+
+
+def test_case_lifecycle_prefers_order_text_for_default_dismissal():
+    lifecycle = build_case_lifecycle_signal(
+        {"status": "active", "provider": "ecourts_india"},
+        timeline=[
+            {
+                "event_date": "2023-05-04",
+                "title": "Disposed",
+                "description": "Appeal dismissed for default.",
+                "source_order_id": "order-1",
+            }
+        ],
+        obligations=[
+            {
+                "description": "Appeal is dismissed for default without costs.",
+                "review_status": "verified",
+                "source_order_id": "order-1",
+                "source_order_document_id": "doc-1",
+                "source_ref": "doc-1/Page 1",
+            }
+        ],
+        today=datetime(2026, 5, 12, tzinfo=timezone.utc).date(),
+    )
+
+    assert lifecycle.state == "disposed"
+    assert lifecycle.disposition_kind == "default_dismissal"
+    assert lifecycle.event_date == "2023-05-04"
+    assert lifecycle.deadline_status == "expired"
+    assert lifecycle.deadline_date == "2023-06-03"
+    assert "Restoration deadline has passed" in lifecycle.next_action
+    assert lifecycle.confidence == "high"
+
+
+def test_case_lifecycle_restoration_after_dismissal_returns_active():
+    lifecycle = build_case_lifecycle_signal(
+        {"status": "active", "provider": "ecourts_india", "next_date": "2026-05-20"},
+        timeline=[
+            {"event_date": "2024-01-10", "title": "Dismissed for default"},
+            {"event_date": "2024-02-02", "title": "Restored", "description": "Restoration allowed."},
+        ],
+        obligations=[],
+        today=datetime(2026, 5, 12, tzinfo=timezone.utc).date(),
+    )
+
+    assert lifecycle.state == "active"
+    assert lifecycle.disposition_kind is None
+    assert "restored" in lifecycle.next_action.lower()
+
+
+def test_case_lifecycle_relisting_after_dismissal_returns_active():
+    lifecycle = build_case_lifecycle_signal(
+        {"status": "active", "provider": "ecourts_india", "next_date": "2026-05-20"},
+        timeline=[
+            {"event_date": "2024-01-10", "title": "Appeal dismissed for default"},
+            {"event_date": "2024-02-02", "title": "Relisted", "description": "Case relisted for hearing."},
+        ],
+        obligations=[],
+        today=datetime(2026, 5, 12, tzinfo=timezone.utc).date(),
+    )
+
+    assert lifecycle.state == "active"
+    assert lifecycle.disposition_kind is None
+    assert "relisted" in lifecycle.next_action.lower()
+
+
+def test_case_lifecycle_lawyer_note_can_reopen_stale_stay_status():
+    lifecycle = build_case_lifecycle_signal(
+        {"status": "stayed", "provider": "ecourts_india"},
+        timeline=[
+            {
+                "event_date": "2026-05-01",
+                "title": "HEARING",
+                "hearing_note": "Stay vacated. Matter relisted for 20-06-2026.",
+            }
+        ],
+        obligations=[],
+        today=datetime(2026, 5, 12, tzinfo=timezone.utc).date(),
+    )
+
+    assert lifecycle.state == "active"
+    assert lifecycle.disposition_kind is None
+    assert "stay was vacated" in lifecycle.next_action.lower()
+
+
+def test_case_lifecycle_provider_disposed_without_order_keeps_uncertainty():
+    lifecycle = build_case_lifecycle_signal(
+        {"status": "DISPOSED", "provider": "ecourts_india"},
+        timeline=[],
+        obligations=[],
+    )
+
+    assert lifecycle.state == "disposed"
+    assert lifecycle.disposition_kind == "other"
+    assert lifecycle.confidence == "cannot_determine"
+    assert "Check the order" in lifecycle.next_action
+
+
+def test_case_lifecycle_absence_without_dismissal_stays_active():
+    lifecycle = build_case_lifecycle_signal(
+        {"status": "active", "provider": "ecourts_india", "next_date": "2026-06-01"},
+        timeline=[
+            {
+                "event_date": "2026-05-12",
+                "title": "HEARING",
+                "description": "Respondent called absent. Fresh notice ordered. Call on 01-06-2026.",
+            }
+        ],
+        obligations=[],
+    )
+
+    assert lifecycle.state == "active"
+    assert lifecycle.disposition_kind is None
+    assert "next listed hearing" in lifecycle.next_action
+
+
+def test_case_lifecycle_application_allowed_does_not_dispose_matter():
+    lifecycle = build_case_lifecycle_signal(
+        {"status": "active", "provider": "ecourts_india", "next_date": "2026-06-01"},
+        timeline=[
+            {
+                "event_date": "2026-05-12",
+                "title": "I.A.",
+                "description": "Interlocutory application allowed. Main case posted for hearing.",
+            }
+        ],
+        obligations=[],
+    )
+
+    assert lifecycle.state == "active"
+    assert lifecycle.disposition_kind is None
 
 
 def test_ecourts_initial_import_does_not_emit_baseline_change_signals():

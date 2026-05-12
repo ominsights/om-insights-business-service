@@ -92,6 +92,51 @@ class MatterStatus(str, Enum):
     inactive_over_limit = "inactive_over_limit"
 
 
+LegalCaseLifecycleState = Literal[
+    "active",
+    "disposed",
+    "stayed",
+    "abated",
+    "transferred",
+    "unknown",
+]
+LegalDispositionKind = Literal[
+    "default_dismissal",
+    "merits_dismissal",
+    "decreed",
+    "allowed",
+    "withdrawn",
+    "compromised",
+    "abated",
+    "transferred",
+    "rejected",
+    "infructuous",
+    "acquitted",
+    "convicted",
+    "discharged",
+    "other",
+]
+LegalCaseLifecycleUrgency = Literal["normal", "watch", "critical"]
+LegalCaseLifecycleConfidence = Literal["high", "medium", "cannot_determine"]
+LegalCaseLifecycleDeadlineStatus = Literal["upcoming", "expired", "unknown"]
+
+
+class LegalCaseLifecycleSignal(BaseModel):
+    """Source-backed matter lifecycle signal for UI and future CE context."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    state: LegalCaseLifecycleState
+    disposition_kind: LegalDispositionKind | None = None
+    event_date: str | None = Field(default=None, max_length=40)
+    deadline_date: str | None = Field(default=None, max_length=40)
+    deadline_status: LegalCaseLifecycleDeadlineStatus | None = None
+    next_action: str = Field(min_length=1, max_length=300)
+    urgency: LegalCaseLifecycleUrgency = "normal"
+    confidence: LegalCaseLifecycleConfidence = "cannot_determine"
+    source_refs: list[str] = Field(default_factory=list, max_length=20)
+
+
 class CourtType(str, Enum):
     supreme_court = "supreme_court"
     high_court = "high_court"
@@ -688,6 +733,7 @@ class LegalMatterResponse(BaseModel):
     trust_state: str | None = None
     unreviewed_change_signal_count: int = 0
     latest_change_signal_at: datetime | None = None
+    case_lifecycle: LegalCaseLifecycleSignal | None = None
 
     is_active: bool
     created_at: datetime
@@ -1272,6 +1318,8 @@ class LegalActionLedgerItemResponse(BaseModel):
     business_id: str
     action_type: str
     description: str
+    lawyer_action: str | None = None
+    obligation_kind: str | None = None
     responsible_party: str | None = None
     owner_user_id: str | None = None
     due_date: str | None = None
@@ -1297,6 +1345,11 @@ class LegalActionLedgerItemResponse(BaseModel):
     source_coverage: LegalSourceCoverage | None = None
     condition: str | None = None
     reasoning_summary: str | None = None
+    urgency_reason: str | None = None
+    non_compliance_risk: str | None = None
+    appears_repeated: bool | None = None
+    likely_already_addressed: bool | None = None
+    is_obligation: bool | None = None
     review_state: ReviewState = ReviewState.CONFIRMED
     trust_state: str
     provenance: ContentProvenance | None = None

@@ -22,6 +22,7 @@ from repositories.document_repository import DocumentRepository
 from repositories.project_repository import ProjectRepository
 
 from .change_signal_policy import reviewable_change_signals_for_matter
+from .case_lifecycle import build_case_lifecycle_signal
 from .adapters.contracts import LegalCourtDataProvider, LegalResearchProvider
 from .adapters.exceptions import LegalProviderError
 from .extraction_validator import LegalAIExtractionValidator, ValidationOutcome
@@ -180,7 +181,8 @@ class LegalMatterService:
             page=page,
             page_size=page_size,
         )
-        return self._with_change_signal_counts(business_id, matters), total
+        matters = self._with_change_signal_counts(business_id, matters)
+        return self._with_case_lifecycle_signals(business_id, matters, include_matter_graph=False), total
 
     def create_matter(self, business_id: str, payload: CreateLegalMatterRequest) -> dict[str, Any]:
         self._validate_links(
@@ -196,13 +198,14 @@ class LegalMatterService:
                 delta=1,
                 source="vertical_legal_matter_create",
             )
-        return matter
+        return self._enrich_matter_for_detail(business_id, matter["matter_id"]) or matter
 
     def get_matter(self, business_id: str, matter_id: str) -> dict[str, Any] | None:
         matter = self.repository.find_by_id(business_id, matter_id)
         if not matter:
             return None
-        return self._with_change_signal_counts(business_id, [matter])[0]
+        matter = self._with_change_signal_counts(business_id, [matter])[0]
+        return self._with_case_lifecycle_signals(business_id, [matter], include_matter_graph=True)[0]
 
     def update_matter(
         self,
@@ -226,7 +229,7 @@ class LegalMatterService:
             after=updated_matter,
             source="vertical_legal_matter_status_update",
         )
-        return updated_matter
+        return self._enrich_matter_for_detail(business_id, matter_id) or updated_matter
 
     def delete_matter(self, business_id: str, matter_id: str) -> bool:
         """Hard-delete a matter and all its associated data."""
@@ -307,7 +310,7 @@ class LegalMatterService:
                 provider="legal",
                 status_code=404,
             )
-        return matter
+        return self._enrich_matter_for_detail(business_id, matter_id) or matter
 
     async def check_for_updates(
         self,
@@ -332,6 +335,12 @@ class LegalMatterService:
                 snapshot_id=snapshot_id,
                 project_id=project_id,
             )
+        enriched_matter = self._enrich_matter_for_detail(business_id, matter_id)
+        if enriched_matter and hasattr(result, "model_copy"):
+            result = result.__class__.model_validate({
+                **result.model_dump(mode="json"),
+                "matter": enriched_matter,
+            })
         return result
 
     async def preview_import_from_cnr(
@@ -474,6 +483,7 @@ class LegalMatterService:
                 snapshot_id=payload.snapshot_id,
                 project_id=project_id or existing.get("linked_project_id"),
             )
+            existing = self._enrich_matter_for_detail(business_id, existing["matter_id"]) or existing
             return LegalMatterImportConfirmResponse(
                 matter_id=existing["matter_id"],
                 snapshot_id=payload.snapshot_id,
@@ -572,6 +582,7 @@ class LegalMatterService:
             project_id=matter.get("linked_project_id") or project_id,
             orders=normalized.get("orders") or [],
         )
+        matter = self._enrich_matter_for_detail(business_id, matter_id) or matter
         return LegalMatterImportConfirmResponse(
             matter_id=matter_id,
             snapshot_id=payload.snapshot_id,
@@ -598,6 +609,7 @@ class LegalMatterService:
             snapshot_id=snapshot_id,
             project_id=project_id or matter.get("linked_project_id"),
         )
+        matter = self._enrich_matter_for_detail(business_id, matter["matter_id"]) or matter
         return LegalMatterImportConfirmResponse(
             matter_id=matter["matter_id"],
             snapshot_id=snapshot_id,
@@ -944,6 +956,7 @@ class LegalMatterService:
                 matter_id,
                 next_date=payload.next_date.isoformat(),
             ) or matter
+        matter = self._enrich_matter_for_detail(business_id, matter_id) or matter
         return LegalHearingOutcomeResponse(
             matter=matter,
             timeline_event=event,
@@ -2189,18 +2202,42 @@ class LegalMatterService:
         source_document_ids = self._source_document_ids(candidate)
         primary_document_id = source_document_ids[0] if source_document_ids else None
         responsible_party = candidate.get("responsible_party")
+        mapped_relevance = self._relevance_for_responsible_party(
+            responsible_party=responsible_party,
+            client_role=matter.get("client_role"),
+        )
+        llm_relevance = self._normalized_llm_relevance(candidate.get("relevance"))
+        if not matter.get("client_role") and llm_relevance in {
+            LegalObligationRelevance.our_side.value,
+            LegalObligationRelevance.opponent_side.value,
+        }:
+            llm_relevance = LegalObligationRelevance.unknown.value
         review_status = (
             LegalObligationReviewStatus.cannot_determine.value
             if confidence_label == LegalConfidenceLabel.cannot_determine.value
             else LegalObligationReviewStatus.unreviewed.value
         )
+        lawyer_action = self._truncate_text(candidate.get("lawyer_action"), 80)
+        urgency_reason = self._truncate_text(candidate.get("urgency_reason"), 300)
+        non_compliance_risk = self._truncate_text(candidate.get("non_compliance_risk"), 300)
+        obligation_kind = self._normalized_obligation_kind(candidate.get("obligation_kind"))
+        appears_repeated = self._optional_bool(candidate.get("appears_repeated"))
+        likely_already_addressed = self._optional_bool(candidate.get("likely_already_addressed"))
+        is_obligation = self._optional_bool(candidate.get("is_obligation"))
         return {
             "action_type": "court_direction",
             "description": str(candidate.get("description") or "").strip(),
+            "lawyer_action": lawyer_action,
+            "obligation_kind": obligation_kind,
             "responsible_party": responsible_party,
             "owner_user_id": None,
             "due_date": candidate.get("due_date"),
             "priority": "high" if candidate.get("priority") == "high" else "normal",
+            "urgency_reason": urgency_reason,
+            "non_compliance_risk": non_compliance_risk,
+            "appears_repeated": appears_repeated,
+            "likely_already_addressed": likely_already_addressed,
+            "is_obligation": is_obligation,
             "status": "needs_review",
             "source_event_id": None,
             "source_order_id": candidate.get("source_order_id"),
@@ -2212,9 +2249,10 @@ class LegalMatterService:
             "review_status": review_status,
             "lifecycle_status": "open",
             "proof_status": LegalProofStatus.no_proof.value,
-            "relevance": self._relevance_for_responsible_party(
-                responsible_party=responsible_party,
-                client_role=matter.get("client_role"),
+            "relevance": (
+                llm_relevance
+                if mapped_relevance == LegalObligationRelevance.unknown.value and llm_relevance
+                else mapped_relevance
             ),
             "confidence_label": confidence_label,
             "source_coverage": source_coverage.model_dump(mode="json"),
@@ -2229,6 +2267,14 @@ class LegalMatterService:
             "review_metadata": {
                 "extraction_run_id": run_id,
                 "reasoning_summary": candidate.get("reasoning_summary"),
+                "llm_relevance": llm_relevance,
+                "advisory": {
+                    "urgency_reason": urgency_reason,
+                    "non_compliance_risk": non_compliance_risk,
+                    "appears_repeated": appears_repeated,
+                    "likely_already_addressed": likely_already_addressed,
+                    "is_obligation": is_obligation,
+                },
             },
             "provenance": {
                 "source_type": "ai_extracted",
@@ -2244,6 +2290,14 @@ class LegalMatterService:
                 "metadata": {
                     "condition": candidate.get("condition"),
                     "reasoning_summary": candidate.get("reasoning_summary"),
+                    "lawyer_action": lawyer_action,
+                    "obligation_kind": obligation_kind,
+                    "llm_relevance": llm_relevance,
+                    "urgency_reason": urgency_reason,
+                    "non_compliance_risk": non_compliance_risk,
+                    "appears_repeated": appears_repeated,
+                    "likely_already_addressed": likely_already_addressed,
+                    "is_obligation": is_obligation,
                     "source_coverage": source_coverage.model_dump(mode="json"),
                 },
             },
@@ -2294,6 +2348,61 @@ class LegalMatterService:
         if confidence_label == LegalConfidenceLabel.needs_careful_review.value:
             return "medium"
         return "cannot_determine"
+
+    def _truncate_text(self, value: Any, max_length: int) -> str | None:
+        text = str(value or "").strip()
+        if not text:
+            return None
+        if len(text) <= max_length:
+            return text
+        if max_length <= 3:
+            return text[:max_length]
+        candidate = text[: max_length - 3].rstrip()
+        boundary = candidate.rfind(" ")
+        if boundary > 0:
+            candidate = candidate[:boundary].rstrip()
+        return f"{candidate}..." if candidate else text[:max_length]
+
+    def _optional_bool(self, value: Any) -> bool | None:
+        if isinstance(value, bool):
+            return value
+        if value is None:
+            return None
+        text = str(value).strip().lower()
+        if text in {"true", "yes", "1"}:
+            return True
+        if text in {"false", "no", "0"}:
+            return False
+        return None
+
+    def _normalized_llm_relevance(self, value: Any) -> str | None:
+        normalized = str(value or "").strip().lower()
+        mapping = {
+            "our_side": LegalObligationRelevance.our_side.value,
+            "ours": LegalObligationRelevance.our_side.value,
+            "client": LegalObligationRelevance.our_side.value,
+            "opponent_side": LegalObligationRelevance.opponent_side.value,
+            "opponent": LegalObligationRelevance.opponent_side.value,
+            "both": LegalObligationRelevance.both.value,
+            "all": LegalObligationRelevance.both.value,
+            "unclear": LegalObligationRelevance.unknown.value,
+            "unknown": LegalObligationRelevance.unknown.value,
+        }
+        return mapping.get(normalized)
+
+    def _normalized_obligation_kind(self, value: Any) -> str | None:
+        normalized = str(value or "").strip().lower()
+        allowed = {
+            "filing",
+            "payment",
+            "appearance",
+            "production",
+            "compliance",
+            "deposit",
+            "costs_payment",
+            "other",
+        }
+        return normalized if normalized in allowed else None
 
     def _actual_tokens_from_ce_response(self, ce_response: dict[str, Any]) -> int | None:
         token_usage = ce_response.get("token_usage") or {}
@@ -2481,6 +2590,13 @@ class LegalMatterService:
             provider="legal",
             status_code=404,
         )
+
+    def _enrich_matter_for_detail(self, business_id: str, matter_id: str) -> dict[str, Any] | None:
+        matter = self.repository.find_by_id(business_id, matter_id)
+        if not matter:
+            return None
+        matter = self._with_change_signal_counts(business_id, [matter])[0]
+        return self._with_case_lifecycle_signals(business_id, [matter], include_matter_graph=True)[0]
 
     def _matter_alert(
         self,
@@ -2874,6 +2990,39 @@ class LegalMatterService:
                 matter.get("next_date") or "9999-12-31",
             ),
         )
+
+    def _with_case_lifecycle_signals(
+        self,
+        business_id: str,
+        matters: list[dict[str, Any]],
+        *,
+        include_matter_graph: bool,
+    ) -> list[dict[str, Any]]:
+        enriched: list[dict[str, Any]] = []
+        for matter in matters:
+            timeline: list[dict[str, Any]] = []
+            obligations: list[dict[str, Any]] = []
+            if include_matter_graph:
+                matter_id = matter.get("matter_id")
+                if matter_id:
+                    timeline = self.timeline_repository.list_by_matter(
+                        business_id=business_id,
+                        matter_id=str(matter_id),
+                    )
+                    obligations = self.action_repository.list_by_matter(
+                        business_id=business_id,
+                        matter_id=str(matter_id),
+                    )
+            lifecycle = build_case_lifecycle_signal(
+                matter,
+                timeline=timeline,
+                obligations=obligations,
+            )
+            enriched.append({
+                **matter,
+                "case_lifecycle": lifecycle.model_dump(mode="json"),
+            })
+        return enriched
 
     def _normalized_import_payload(
         self,

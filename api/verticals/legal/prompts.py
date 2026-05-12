@@ -37,14 +37,19 @@ def build_legal_order_extraction_query(
     Returns:
         Query string to pass as the `query` field to CE.
     """
+    slim_context = _slim_context(matter_context, order_metadata, document_ids)
     context_json = json.dumps(
-        _slim_context(matter_context, order_metadata, document_ids),
+        slim_context,
         default=str,
         ensure_ascii=False,
     )
+    party_guidance = slim_context.get("party_role_guidance") or "Client side is not set; mark relevance as unclear unless the order is explicit."
     return f"""Extract obligation candidates from the court order documents scoped to these document_ids: {json.dumps(document_ids)}.
 
 If no document content is available from the search results, return status "failed" with reason "No document content available for extraction."
+
+Party role guidance:
+{party_guidance}
 
 Return JSON only:
 {{
@@ -59,9 +64,17 @@ Return JSON only:
   "candidates": [
     {{
       "description": "complete court direction text",
+      "lawyer_action": "short task phrasing, max 80 chars, or null",
+      "obligation_kind": "filing | payment | appearance | production | compliance | deposit | costs_payment | other",
       "responsible_party": "Petitioner | Respondent | Both parties | text from order | null",
+      "relevance": "our_side | opponent_side | both | unclear",
       "due_date": "YYYY-MM-DD or null",
       "priority": "normal | high",
+      "urgency_reason": "why timing makes this urgent, or null",
+      "non_compliance_risk": "source-supported practical consequence, or null",
+      "appears_repeated": false,
+      "likely_already_addressed": false,
+      "is_obligation": true,
       "source_document_ids": ["document id"],
       "source_refs": ["page/paragraph reference"],
       "confidence": 0.0,
@@ -144,6 +157,7 @@ def _slim_context(
         {
             "date": e.get("event_date"),
             "title": e.get("title"),
+            "description": _clip(e.get("description") or e.get("hearing_note"), 200),
             "has_order": bool(e.get("linked_document_id") or e.get("source_order_id")),
             "importance": e.get("importance"),
             "context_reasons": e.get("context_reasons") or [],
@@ -154,7 +168,13 @@ def _slim_context(
     ]
 
     existing_summary = [
-        {"description": o.get("description", "")[:120], "due_date": o.get("due_date"), "status": o.get("review_status")}
+        {
+            "description": _clip(o.get("description"), 120),
+            "lawyer_action": _clip(o.get("lawyer_action"), 80),
+            "due_date": o.get("due_date"),
+            "status": o.get("review_status"),
+            "relevance": o.get("relevance"),
+        }
         for o in existing[-15:]
     ]
 
@@ -180,9 +200,45 @@ def _slim_context(
             "next_date": matter.get("next_date"),
             "limitation_date": matter.get("limitation_date"),
         },
+        "party_role_guidance": _party_role_guidance(matter),
         "recent_timeline": slim_timeline,
         "existing_obligations_summary": existing_summary,
         "hearing_notes": slim_notes,
-        "order_metadata": order_metadata,
+        "order_metadata": [
+            {
+                **metadata,
+                "sequence_position": index + 1,
+                "sequence_total": len(order_metadata),
+            }
+            for index, metadata in enumerate(order_metadata)
+        ],
         "document_ids": document_ids,
     }
+
+
+def _clip(value: Any, limit: int) -> str | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    return text[:limit]
+
+
+def _party_role_guidance(matter: dict[str, Any]) -> str:
+    role = str(matter.get("client_role") or "").strip()
+    if not role:
+        return "Client side is not set. Mark relevance as unclear unless the order clearly applies to all parties."
+    aliases = {
+        "petitioner": "Petitioner, applicant, complainant, or appellant where the matter context indicates the client is that side",
+        "respondent": "Respondent, defendant, or accused where the matter context indicates the client is that side",
+        "appellant": "Appellant, petitioner, or applicant where the matter context indicates the client is that side",
+        "applicant": "Applicant or petitioner where the matter context indicates the client is that side",
+        "complainant": "Complainant or petitioner where the matter context indicates the client is that side",
+        "defendant": "Defendant or respondent where the matter context indicates the client is that side",
+        "accused": "Accused or respondent where the matter context indicates the client is that side",
+    }
+    our_side = aliases.get(role.lower(), role)
+    return (
+        f"Your client role is {role}. Directions to {our_side} are your side's obligations. "
+        "Directions to the opposing side are opponent_side. Directions to all parties are both. "
+        "If the party cannot be mapped from the order and context, use unclear."
+    )

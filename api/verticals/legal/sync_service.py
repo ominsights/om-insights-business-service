@@ -7,6 +7,7 @@ from typing import Any
 
 from .adapters.contracts import LegalCourtDataProvider
 from .adapters.exceptions import LegalProviderError
+from .case_lifecycle import build_case_lifecycle_signal, storage_status_for_lifecycle
 from .models import (
     LegalChangeSignalDraft,
     LegalCourtOrderDraft,
@@ -185,10 +186,22 @@ class LegalMatterSyncService:
             snapshot_id=snapshot_id,
             actions=new_obligation_docs,
         )
+        fresh_status = self._matter_status_from_import(fresh_matter.status)
+        lifecycle_matter = {
+            **matter,
+            "status": fresh_status or matter.get("status"),
+            "next_date": None if fresh_status == "disposed" else self._safe_date(fresh_matter.next_date),
+        }
+        lifecycle = build_case_lifecycle_signal(
+            lifecycle_matter,
+            timeline=[*existing_timeline, *created_timeline],
+            obligations=[*existing_obligations, *created_obligations],
+        )
 
         change_docs = self._change_signal_docs(
             matter=matter,
             fresh_matter=fresh_matter,
+            lifecycle_status=storage_status_for_lifecycle(lifecycle),
             created_timeline_count=len(created_timeline),
             created_obligation_count=len(created_obligations),
             warnings=warnings,
@@ -203,7 +216,10 @@ class LegalMatterSyncService:
             changes=change_docs,
         )
 
-        provider_state = self._provider_state_update(fresh_matter)
+        provider_state = self._provider_state_update(
+            fresh_matter,
+            lifecycle_status=storage_status_for_lifecycle(lifecycle),
+        )
         matter_state_changed = self._matter_state_changed(matter, provider_state)
         changed = bool(created_timeline or created_obligations or created_signals or matter_state_changed)
         updated_matter = self.matter_repository.mark_checked(
@@ -213,6 +229,8 @@ class LegalMatterSyncService:
             snapshot_id=snapshot_id,
             provider_state=provider_state,
         )
+        if updated_matter:
+            updated_matter["case_lifecycle"] = lifecycle.model_dump(mode="json")
         checked_at = datetime.now(timezone.utc)
 
         return LegalMatterCheckUpdatesResponse(
@@ -407,6 +425,7 @@ class LegalMatterSyncService:
         *,
         matter: dict[str, Any],
         fresh_matter: LegalMatterImportDraft,
+        lifecycle_status: str | None,
         created_timeline_count: int,
         created_obligation_count: int,
         warnings: list[LegalProviderWarning],
@@ -416,7 +435,7 @@ class LegalMatterSyncService:
     ) -> list[dict[str, Any]]:
         detected_at = datetime.now(timezone.utc)
         candidates: list[LegalChangeSignalDraft] = []
-        fresh_status = self._matter_status_from_import(fresh_matter.status)
+        fresh_status = lifecycle_status or self._matter_status_from_import(fresh_matter.status)
         provider_next_date = None if fresh_status == "disposed" else self._safe_date(fresh_matter.next_date)
         # Don't compare court lifecycle facts against local workspace lifecycle
         # states; that creates trust-breaking "status changed" signals.
@@ -502,8 +521,13 @@ class LegalMatterSyncService:
             docs.append(self._change_doc(signal))
         return docs
 
-    def _provider_state_update(self, fresh_matter: LegalMatterImportDraft) -> dict[str, Any]:
-        status = self._matter_status_from_import(fresh_matter.status)
+    def _provider_state_update(
+        self,
+        fresh_matter: LegalMatterImportDraft,
+        *,
+        lifecycle_status: str | None = None,
+    ) -> dict[str, Any]:
+        status = lifecycle_status or self._matter_status_from_import(fresh_matter.status)
         updates: dict[str, Any] = {}
         if status:
             updates["status"] = status

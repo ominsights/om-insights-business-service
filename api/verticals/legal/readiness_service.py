@@ -12,6 +12,7 @@ from repositories.document_repository import DocumentRepository
 
 from .adapters.exceptions import LegalProviderError
 from .change_signal_policy import reviewable_change_signals_for_matter
+from .case_lifecycle import build_case_lifecycle_signal
 from .models import (
     AIReadinessAugmentationResult,
     AIReadinessSectionCandidate,
@@ -19,6 +20,7 @@ from .models import (
     LegalSourceType,
     MatterReadinessContext,
     ReviewState,
+    normalize_court_status,
 )
 from .repository import (
     LegalActionLedgerRepository,
@@ -295,6 +297,11 @@ class LegalReadinessService:
         documents, document_warnings = self._document_readiness_items(business_id, matter)
         source_coverage = self._source_coverage_summary(timeline, obligations, documents)
         staleness_warnings = self._staleness_warnings(matter)
+        lifecycle = build_case_lifecycle_signal(
+            matter,
+            timeline=timeline,
+            obligations=obligations,
+        )
         missing_inputs = self._missing_or_untrusted_context_items(
             matter=matter,
             obligations=obligations,
@@ -318,6 +325,7 @@ class LegalReadinessService:
                 "limitation_date": matter.get("limitation_date"),
                 "sync_status": matter.get("sync_status"),
                 "last_synced_at": matter.get("last_synced_at"),
+                "case_lifecycle": lifecycle.model_dump(mode="json"),
             },
             "document_ids": list(matter.get("linked_document_ids") or []),
             "timeline_highlights": self._timeline_highlights_for_context(timeline),
@@ -1300,8 +1308,19 @@ class LegalReadinessService:
         source_coverage: dict[str, Any] | None = None,
     ) -> list[str]:
         warnings: list[str] = []
-        if not matter.get("next_date"):
+        next_date = self._parse_date(matter.get("next_date"))
+        lifecycle_state = self._case_lifecycle_state(matter)
+        terminal_lifecycle = lifecycle_state in {"disposed", "abated", "transferred"}
+        if not matter.get("next_date") and not terminal_lifecycle:
             warnings.append("Matter has no next hearing date.")
+        elif (
+            normalize_court_status(matter.get("status")) == "active"
+            and next_date
+            and (datetime.now(timezone.utc).date() - next_date).days > 180
+        ):
+            warnings.append(
+                "Last known hearing was over 6 months ago. Court record may be stale or the matter may have been disposed."
+            )
         limitation_date = self._parse_date(matter.get("limitation_date"))
         if limitation_date:
             days_until_limitation = (limitation_date - datetime.now(timezone.utc).date()).days
@@ -1327,6 +1346,11 @@ class LegalReadinessService:
                 warnings.append("Matter has no obligation candidates.")
         if not documents:
             warnings.append("Matter has no linked documents.")
+        overdue_obligation = self._first_overdue_verified_obligation(obligations)
+        if overdue_obligation:
+            warnings.append(
+                f"Overdue verified obligation: {self._short_text(overdue_obligation.get('description'))}"
+            )
         if matter.get("import_snapshot_id") and not snapshot:
             warnings.append("Matter import snapshot metadata could not be read.")
         if snapshot and self.is_snapshot_expired(snapshot):
@@ -1334,6 +1358,36 @@ class LegalReadinessService:
         if source_coverage and source_coverage.get("latest_hearing_missing_source"):
             warnings.append("Latest hearing has no order or note. Readiness may be incomplete.")
         return warnings
+
+    def _case_lifecycle_state(self, matter: dict[str, Any]) -> str:
+        lifecycle = matter.get("case_lifecycle") or {}
+        if isinstance(lifecycle, dict):
+            state = str(lifecycle.get("state") or "").lower()
+            if state:
+                return state
+        if hasattr(lifecycle, "state"):
+            state = str(getattr(lifecycle, "state") or "").lower()
+            if state:
+                return state
+        return normalize_court_status(matter.get("status"))
+
+    def _first_overdue_verified_obligation(self, obligations: list[dict[str, Any]]) -> dict[str, Any] | None:
+        today = datetime.now(timezone.utc).date()
+        overdue = []
+        for obligation in obligations:
+            review_status = str(obligation.get("review_status") or obligation.get("status") or "").lower()
+            if review_status not in {"verified", "edited", "accepted"}:
+                continue
+            if (obligation.get("lifecycle_status") or "open") not in {"open", "in_progress"}:
+                continue
+            due_date = self._parse_date(obligation.get("due_date"))
+            if due_date and due_date < today:
+                overdue.append((due_date, obligation))
+        return sorted(overdue, key=lambda item: item[0])[0][1] if overdue else None
+
+    def _short_text(self, value: Any, *, limit: int = 120) -> str:
+        text = " ".join(str(value or "").split())
+        return text[:limit].rstrip() if text else "Review overdue obligation"
 
     def _source_coverage_summary(
         self,

@@ -35,6 +35,21 @@ from .models import (
 MISSING_NEXT_DATE_SORT = "9999-12-31"
 
 
+def _truncate_at_word_boundary(value: Any, max_length: int) -> str | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if len(text) <= max_length:
+        return text
+    if max_length <= 3:
+        return text[:max_length]
+    candidate = text[: max_length - 3].rstrip()
+    boundary = candidate.rfind(" ")
+    if boundary > 0:
+        candidate = candidate[:boundary].rstrip()
+    return f"{candidate}..." if candidate else text[:max_length]
+
+
 def _default_provenance(
     *,
     source_type: str,
@@ -1522,14 +1537,17 @@ class LegalActionLedgerRepository:
             review_metadata = dict(current.get("review_metadata") or {})
             review_metadata.setdefault("original_description", current.get("description"))
             review_metadata.setdefault("original_ai_text", current.get("description"))
+            review_metadata.setdefault("original_lawyer_action", current.get("lawyer_action"))
             provenance = dict(current.get("provenance") or {})
             metadata = dict(provenance.get("metadata") or {})
             metadata.setdefault("original_description", current.get("description"))
             metadata.setdefault("original_ai_text", current.get("description"))
+            metadata.setdefault("original_lawyer_action", current.get("lawyer_action"))
             provenance["metadata"] = metadata
             updates = {
                 **updates,
                 "description": description,
+                "lawyer_action": _truncate_at_word_boundary(description, 80),
                 "status": "accepted",
                 "review_status": "edited",
                 "review_state": ReviewState.USER_MODIFIED.value,

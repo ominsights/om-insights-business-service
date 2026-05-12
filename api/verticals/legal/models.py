@@ -1133,6 +1133,12 @@ class LegalReadinessPacketFeedbackRequest(BaseModel):
     feedback_text: str | None = Field(default=None, max_length=1000)
 
 
+class AugmentLegalReadinessRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    base_packet_id: str | None = Field(default=None, max_length=120)
+
+
 class LegalMatterCheckUpdatesResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 

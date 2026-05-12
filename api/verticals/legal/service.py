@@ -25,6 +25,9 @@ from .adapters.contracts import LegalCourtDataProvider, LegalResearchProvider
 from .adapters.exceptions import LegalProviderError
 from .extraction_validator import LegalAIExtractionValidator, ValidationOutcome
 from .models import (
+    AIReadinessAugmentationResult,
+    AIReadinessSectionCandidate,
+    AugmentLegalReadinessRequest,
     ConfirmLegalMatterImportRequest,
     CreateLegalMatterRequest,
     EcourtsCnrProofRequest,
@@ -1007,6 +1010,118 @@ class LegalMatterService:
             ce_available=ce_available,
         )
 
+    def augment_readiness_packet(
+        self,
+        business_id: str,
+        matter_id: str,
+        payload: AugmentLegalReadinessRequest,
+        *,
+        generated_by: str,
+        plan_code: PlanCode | str,
+    ) -> dict[str, Any]:
+        """Progressively add sourced AI sections to an existing deterministic packet."""
+
+        started_at = perf_counter()
+        self._ensure_matter_editable(business_id, matter_id)
+        matter = self._get_matter_or_raise(business_id, matter_id)
+        base_packet = self._readiness_base_packet(
+            business_id=business_id,
+            matter_id=matter_id,
+            packet_id=payload.base_packet_id,
+            generated_by=generated_by,
+        )
+        document_ids = self.get_matter_document_scope(business_id, matter_id)
+        run_id = f"readiness-{uuid4()}"
+        if not document_ids:
+            result = AIReadinessAugmentationResult(
+                status="failed",
+                degradation_level="full",
+                degraded_reason="AI enhancement needs linked matter documents",
+                degraded_sections=["last_order_summary", "next_hearing_preparation", "missing_untrusted_inputs"],
+                sections=[],
+            )
+            return self.readiness_service.create_augmented_packet(
+                base_packet,
+                result,
+                generated_by=generated_by,
+                run_id=run_id,
+                model_name=None,
+            )
+        if not self.context_engine_adapter:
+            result = AIReadinessAugmentationResult(
+                status="failed",
+                degradation_level="full",
+                degraded_reason="AI enhancement unavailable",
+                degraded_sections=["last_order_summary", "next_hearing_preparation", "missing_untrusted_inputs"],
+                sections=[],
+            )
+            return self.readiness_service.create_augmented_packet(
+                base_packet,
+                result,
+                generated_by=generated_by,
+                run_id=run_id,
+                model_name=None,
+            )
+
+        token_budget = self.derive_token_budget(plan_code, "readiness_augmentation")
+        matter_context = self.readiness_service.build_matter_readiness_context(business_id, matter_id)
+        ce_payload = {
+            "business_id": business_id,
+            "user_id": generated_by,
+            "domain": "legal",
+            "tier": self._ce_tier_for_plan(plan_code),
+            "document_ids": document_ids,
+            "project_id": (matter.get("linked_project_id") or None),
+            "query": self._build_readiness_augmentation_query(
+                matter_context=matter_context.model_dump(mode="json"),
+                document_ids=document_ids,
+            ),
+            "response_mode": "raw_json",
+            "token_budget": token_budget,
+            "active_tools": ["legal_readiness_augmentation"],
+            "request_id": run_id,
+            "metadata": {
+                "operation": "structured_extraction",
+                "vertical": "legal",
+                "matter_id": matter_id,
+                "readiness_packet_id": base_packet.get("packet_id"),
+                "matter_context": matter_context.model_dump(mode="json"),
+            },
+        }
+        try:
+            ce_response = self.context_engine_adapter.extract_structured(ce_payload, request_id=run_id)
+        except (ContextEngineTimeoutError, ContextEngineUnavailableError, ContextEngineAdapterError) as exc:
+            result = AIReadinessAugmentationResult(
+                status="failed",
+                degradation_level="full",
+                degraded_reason=str(exc),
+                degraded_sections=["last_order_summary", "next_hearing_preparation", "missing_untrusted_inputs"],
+                sections=[],
+            )
+            return self.readiness_service.create_augmented_packet(
+                base_packet,
+                result,
+                generated_by=generated_by,
+                run_id=run_id,
+                model_name=None,
+            )
+
+        result = self._readiness_augmentation_result_from_ce(
+            ce_response=ce_response,
+            document_ids=document_ids,
+        )
+        result.token_usage.update({
+            "latency_ms": int((perf_counter() - started_at) * 1000),
+            "token_budget": token_budget,
+        })
+        return self.readiness_service.create_augmented_packet(
+            base_packet,
+            result,
+            generated_by=generated_by,
+            run_id=run_id,
+            model_name=result.model_name or ce_response.get("model_name"),
+        )
+
     def get_matter_document_scope(self, business_id: str, matter_id: str) -> list[str]:
         """Return exact document IDs CE/MCP may use for this matter-scoped operation."""
 
@@ -1666,6 +1781,46 @@ class LegalMatterService:
         return build_legal_order_extraction_query(
             matter_context=matter_context,
             order_metadata=order_metadata,
+            document_ids=document_ids,
+        )
+
+    def _readiness_base_packet(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        packet_id: str | None,
+        generated_by: str,
+    ) -> dict[str, Any]:
+        if packet_id:
+            packet = self.readiness_service.get_packet(business_id, matter_id, packet_id)
+            if not packet:
+                raise LegalProviderError(
+                    code="LEGAL_READINESS_PACKET_NOT_FOUND",
+                    message="Readiness packet not found",
+                    provider="legal",
+                    status_code=404,
+                )
+            return packet
+        packet = self.readiness_service.get_latest_packet(business_id, matter_id)
+        if packet:
+            return packet
+        return self.readiness_service.prepare_packet(
+            business_id,
+            matter_id,
+            generated_by=generated_by,
+        )
+
+    def _build_readiness_augmentation_query(
+        self,
+        *,
+        matter_context: dict[str, Any],
+        document_ids: list[str],
+    ) -> str:
+        from .prompts import build_legal_readiness_augmentation_query
+
+        return build_legal_readiness_augmentation_query(
+            matter_context=matter_context,
             document_ids=document_ids,
         )
 

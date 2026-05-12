@@ -915,16 +915,7 @@ class LegalReadinessService:
         )
 
     def _hearing_notes_section(self, timeline: list[dict[str, Any]]) -> LegalReadinessSection:
-        notes = [
-            event for event in timeline
-            if event.get("hearing_note")
-            or event.get("event_type") in {"post_hearing_note", "hearing_outcome"}
-        ]
-        recent = sorted(
-            notes,
-            key=lambda event: (event.get("event_date") or "", event.get("created_at") or ""),
-            reverse=True,
-        )[:3]
+        recent = self._recent_hearing_note_events(timeline)
         return LegalReadinessSection(
             section_key="post_hearing_notes",
             title="Post-hearing notes",
@@ -948,6 +939,185 @@ class LegalReadinessService:
             "source_ref": self._timeline_source_ref(event),
         }
         return {key: value for key, value in item.items() if value not in (None, "", [])}
+
+    def _recent_hearing_note_events(self, timeline: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        notes = [
+            event for event in timeline
+            if event.get("hearing_note")
+            or event.get("event_type") in {"post_hearing_note", "hearing_outcome"}
+        ]
+        return sorted(
+            notes,
+            key=lambda event: (event.get("event_date") or "", event.get("created_at") or ""),
+            reverse=True,
+        )[:3]
+
+    def _timeline_highlights_for_context(self, timeline: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        priority = {"critical": 0, "important": 1, "normal": 2}
+        ordered = sorted(
+            timeline,
+            key=lambda event: (
+                priority.get(str(event.get("importance") or "normal"), 2),
+                str(event.get("event_date") or ""),
+                str(event.get("created_at") or ""),
+            ),
+            reverse=False,
+        )
+        highlights: list[dict[str, Any]] = []
+        for event in ordered:
+            highlights.append({
+                "event_id": event.get("event_id"),
+                "event_date": event.get("event_date"),
+                "title": event.get("title") or event.get("event_type"),
+                "description": event.get("description"),
+                "hearing_note": event.get("hearing_note"),
+                "note_directions": event.get("note_directions") or [],
+                "linked_document_ids": event.get("linked_document_ids") or [],
+                "importance": event.get("importance") or "normal",
+                "context_reasons": event.get("context_reasons") or [],
+                "source_ref": self._timeline_source_ref(event),
+            })
+            if len(highlights) >= 5:
+                break
+        return highlights
+
+    def _verified_obligations_for_context(self, obligations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        verified = [
+            obligation for obligation in obligations
+            if obligation.get("review_status") in {"verified", "edited"}
+            and obligation.get("is_active", True)
+            and obligation.get("lifecycle_status", "open") in {"open", "in_progress"}
+        ]
+        ordered = sorted(
+            verified,
+            key=lambda obligation: (str(obligation.get("due_date") or "9999-12-31"), str(obligation.get("created_at") or "")),
+        )
+        return [{
+            "action_id": obligation.get("action_id"),
+            "description": obligation.get("description"),
+            "responsible_party": obligation.get("responsible_party"),
+            "due_date": obligation.get("due_date"),
+            "priority": obligation.get("priority"),
+            "review_status": obligation.get("review_status"),
+            "lifecycle_status": obligation.get("lifecycle_status"),
+            "proof_status": obligation.get("proof_status"),
+            "proof_document_ids": obligation.get("proof_document_ids") or [],
+            "source_ref": obligation.get("source_ref") or f"obligation:{obligation.get('action_id')}",
+        } for obligation in ordered[:15]]
+
+    def _missing_or_untrusted_context_items(
+        self,
+        *,
+        matter: dict[str, Any],
+        obligations: list[dict[str, Any]],
+        documents: list[dict[str, Any]],
+        document_warnings: list[str],
+        staleness_warnings: list[str],
+    ) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        for warning in document_warnings + staleness_warnings:
+            items.append({"kind": "warning", "message": warning, "source_ref": "matter:cnr_number"})
+        for document in documents:
+            if document.get("role") == "order" and not document.get("parsed_available"):
+                items.append({
+                    "kind": "order_pdf_not_ready",
+                    "message": "Order PDF is linked but not ready for AI analysis.",
+                    "document_id": document.get("document_id"),
+                    "filename": document.get("filename"),
+                    "source_ref": f"document:{document.get('document_id')}",
+                })
+        for obligation in obligations:
+            if obligation.get("review_status") in {"verified", "edited"} and obligation.get("proof_required") and not obligation.get("proof_document_ids"):
+                items.append({
+                    "kind": "proof_missing",
+                    "message": obligation.get("proof_required"),
+                    "obligation_id": obligation.get("action_id"),
+                    "source_ref": obligation.get("source_ref") or f"obligation:{obligation.get('action_id')}",
+                })
+            if obligation.get("trust_state") == "cannot_determine" or obligation.get("review_status") == "cannot_determine":
+                items.append({
+                    "kind": "cannot_determine_obligation",
+                    "message": obligation.get("description"),
+                    "obligation_id": obligation.get("action_id"),
+                    "source_ref": obligation.get("source_ref") or f"obligation:{obligation.get('action_id')}",
+                })
+        if matter.get("cnr_number") and not matter.get("last_synced_at"):
+            items.append({
+                "kind": "court_sync_missing",
+                "message": "Court data has not been refreshed after import.",
+                "source_ref": "matter:cnr_number",
+            })
+        return self._dedupe_context_items(items)[:10]
+
+    def _change_signals_for_context(self, change_signals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        unreviewed = [
+            signal for signal in change_signals
+            if signal.get("is_new_since_last_review")
+        ]
+        ordered = sorted(
+            unreviewed,
+            key=lambda signal: str(signal.get("detected_at") or signal.get("created_at") or ""),
+            reverse=True,
+        )
+        return [{
+            "change_id": signal.get("change_id"),
+            "change_kind": signal.get("change_kind"),
+            "title": signal.get("title"),
+            "description": signal.get("description"),
+            "detected_at": signal.get("detected_at"),
+            "source_ref": signal.get("source_ref") or f"change_signal:{signal.get('change_id')}",
+            "trust_state": signal.get("trust_state"),
+        } for signal in ordered[:10]]
+
+    def _dedupe_context_items(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        seen: set[tuple[str, str]] = set()
+        deduped: list[dict[str, Any]] = []
+        for item in items:
+            key = (str(item.get("kind") or ""), str(item.get("source_ref") or item.get("message") or ""))
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(item)
+        return deduped
+
+    def _ai_section_from_candidate(
+        self,
+        candidate: AIReadinessSectionCandidate,
+        *,
+        run_id: str,
+        model_name: str | None,
+        now: datetime,
+    ) -> LegalReadinessSection:
+        warnings = list(candidate.warnings)
+        warnings.extend([f"Cannot determine: {item}" for item in candidate.cannot_determine])
+        warnings.extend([f"Assumption: {item}" for item in candidate.assumptions])
+        return LegalReadinessSection(
+            section_key=candidate.section_key,
+            title=candidate.title,
+            content=candidate.content,
+            items=candidate.items,
+            source_refs=list(dict.fromkeys(candidate.source_refs)),
+            trust_state=candidate.trust_state,
+            review_state=ReviewState.AI_SUGGESTED,
+            provenance=ContentProvenance(
+                source_type="ai_enhanced",
+                confidence=candidate.confidence,
+                source_snapshot_id=None,
+                source_document_ids=list(dict.fromkeys(candidate.source_document_ids)) or None,
+                source_refs=list(dict.fromkeys(candidate.source_refs)) or None,
+                extraction_run_id=run_id,
+                tool_slug="legal_readiness_augmentation",
+                source_model=model_name,
+                prompt_version="legal_readiness_augmentation.v1",
+                extracted_at=now,
+                metadata={
+                    "section_key": candidate.section_key,
+                    "assumptions": candidate.assumptions,
+                    "cannot_determine": candidate.cannot_determine,
+                },
+            ),
+            warnings=list(dict.fromkeys(warnings)),
+        )
 
     def _source_list_section(self, source_list: list[dict[str, Any]]) -> LegalReadinessSection:
         has_provider_source = any(

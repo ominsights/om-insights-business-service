@@ -1980,7 +1980,11 @@ class LegalMatterService:
 
         # If CE already parsed structured data, use it directly.
         structured = ce_response.get("structured_data")
-        if isinstance(structured, dict) and ("candidates" in structured or structured.get("status") == "failed"):
+        if isinstance(structured, dict) and (
+            "candidates" in structured
+            or "sections" in structured
+            or structured.get("status") == "failed"
+        ):
             return structured
 
         # Fall back only to strict whole-body JSON. Do not extract embedded JSON
@@ -2012,6 +2016,79 @@ class LegalMatterService:
                 "degraded_reason": "CE extraction JSON was not an object",
             }
         return parsed
+
+    def _readiness_augmentation_result_from_ce(
+        self,
+        *,
+        ce_response: dict[str, Any],
+        document_ids: list[str],
+    ) -> AIReadinessAugmentationResult:
+        data = self._parse_ce_extraction_response(ce_response)
+        if data.get("status") == "failed":
+            return AIReadinessAugmentationResult(
+                status="failed",
+                degradation_level="full",
+                degraded_reason=data.get("degraded_reason") or "Readiness augmentation failed",
+                degraded_sections=["last_order_summary", "next_hearing_preparation", "missing_untrusted_inputs"],
+                sections=[],
+                token_usage=ce_response.get("token_usage") or {},
+                model_name=ce_response.get("model_name"),
+            )
+
+        accepted_sections: list[AIReadinessSectionCandidate] = []
+        rejected = 0
+        downgraded = 0
+        for raw_section in data.get("sections") or []:
+            if not isinstance(raw_section, dict):
+                rejected += 1
+                continue
+            try:
+                candidate = AIReadinessSectionCandidate.model_validate(raw_section)
+            except Exception:
+                rejected += 1
+                continue
+            validation = self.extraction_validator.validate_packet_section(
+                candidate.model_dump(mode="json"),
+                matter_linked_doc_ids=document_ids,
+            )
+            if validation.outcome == ValidationOutcome.REJECTED:
+                rejected += 1
+                continue
+            if validation.outcome == ValidationOutcome.DOWNGRADED:
+                downgraded += 1
+                candidate = candidate.model_copy(update={
+                    "trust_state": "cannot_determine",
+                    "confidence": "cannot_determine",
+                    "warnings": [*candidate.warnings, validation.reason],
+                })
+            accepted_sections.append(candidate)
+
+        degradation_level = data.get("degradation_level") or "none"
+        status = data.get("status") or "completed"
+        degraded_reason = data.get("degraded_reason")
+        if rejected or downgraded:
+            degradation_level = "partial" if accepted_sections else "full"
+            status = "partial" if accepted_sections else "failed"
+            degraded_reason = degraded_reason or f"{rejected} rejected and {downgraded} downgraded AI readiness section(s)"
+        if not accepted_sections and status != "failed":
+            status = "failed"
+            degradation_level = "full"
+            degraded_reason = degraded_reason or "No valid AI readiness sections were returned"
+
+        return AIReadinessAugmentationResult(
+            status=status,
+            degradation_level=degradation_level,
+            degraded_reason=degraded_reason,
+            degraded_sections=data.get("degraded_sections") or ([] if accepted_sections else [
+                "last_order_summary",
+                "next_hearing_preparation",
+                "missing_untrusted_inputs",
+            ]),
+            coverage_estimate=data.get("coverage_estimate"),
+            sections=accepted_sections,
+            token_usage=ce_response.get("token_usage") or {},
+            model_name=ce_response.get("model_name"),
+        )
 
     def _source_coverage_from_ce(self, ce_response: dict[str, Any]) -> LegalSourceCoverage:
         raw = ce_response.get("source_coverage") or ce_response

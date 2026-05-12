@@ -17,6 +17,7 @@ from api.verticals.legal.dependencies import (
 )
 
 from .models import (
+    AugmentLegalReadinessRequest,
     ConfirmLegalMatterImportRequest,
     CreateLegalMatterRequest,
     EcourtsCnrProofRequest,
@@ -515,6 +516,29 @@ def prepare_matter_readiness_packet(
     except LegalProviderError as exc:
         raise _provider_http_exception(exc) from exc
     record_entitled_usage(action_key=ActionKey.GENERATE_HEARING_PACKET.value, scope=business_mode_scope)
+    return {"success": True, "data": {"packet": packet}}
+
+
+@router.post("/matters/{matter_id}/readiness/augment")
+@api_handler()
+def augment_matter_readiness_packet(
+    matter_id: MatterId,
+    request: AugmentLegalReadinessRequest,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    business_mode_scope = _business_mode_scope(scope)
+    decision = check_entitlement(action_key=ActionKey.GENERATE_HEARING_PACKET.value, scope=business_mode_scope)
+    try:
+        packet = container.service.augment_readiness_packet(
+            scope.business_id,
+            matter_id,
+            request,
+            generated_by=scope.user_id,
+            plan_code=decision.current_plan,
+        )
+    except LegalProviderError as exc:
+        raise _provider_http_exception(exc) from exc
     return {"success": True, "data": {"packet": packet}}
 
 

@@ -11,7 +11,12 @@ from models.provenance import ContentProvenance
 from repositories.document_repository import DocumentRepository
 
 from .adapters.exceptions import LegalProviderError
-from .models import LegalProviderTrustState, LegalReadinessSection, LegalSourceType
+from .models import (
+    AIReadinessAugmentationResult,
+    LegalReadinessSection,
+    LegalSourceType,
+    MatterReadinessContext,
+)
 from .repository import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
@@ -22,6 +27,11 @@ from .repository import (
 from .readiness_repository import LegalReadinessPacketRepository
 
 READINESS_SOURCE_TYPES = {source_type.value for source_type in LegalSourceType}
+AI_READINESS_SECTION_KEYS = {
+    "last_order_summary",
+    "next_hearing_preparation",
+    "missing_untrusted_inputs",
+}
 T = TypeVar("T")
 
 
@@ -251,6 +261,136 @@ class LegalReadinessService:
             [],
             snapshot,
         )
+
+    def build_matter_readiness_context(
+        self,
+        business_id: str,
+        matter_id: str,
+    ) -> MatterReadinessContext:
+        """Build the bounded matter memory CE may receive for readiness augmentation."""
+
+        matter = self._get_matter_or_raise(business_id, matter_id)
+        timeline = self.timeline_repository.list_by_matter(
+            business_id=business_id,
+            matter_id=matter_id,
+        )
+        obligations = self.action_repository.list_by_matter(
+            business_id=business_id,
+            matter_id=matter_id,
+        )
+        change_signals = self.change_signal_repository.list_by_matter(
+            business_id=business_id,
+            matter_id=matter_id,
+        )
+        documents, document_warnings = self._document_readiness_items(business_id, matter)
+        source_coverage = self._source_coverage_summary(timeline, obligations, documents)
+        staleness_warnings = self._staleness_warnings(matter)
+        missing_inputs = self._missing_or_untrusted_context_items(
+            matter=matter,
+            obligations=obligations,
+            documents=documents,
+            document_warnings=document_warnings,
+            staleness_warnings=staleness_warnings,
+        )
+
+        return MatterReadinessContext.model_validate({
+            "matter": {
+                "matter_id": matter.get("matter_id"),
+                "title": matter.get("title"),
+                "court_name": matter.get("court_name"),
+                "case_type": matter.get("case_type"),
+                "case_number": matter.get("case_number"),
+                "cnr_number": matter.get("cnr_number"),
+                "client_role": matter.get("client_role"),
+                "client_name": matter.get("client_name"),
+                "opponent_name": matter.get("opponent_name"),
+                "next_date": matter.get("next_date"),
+                "limitation_date": matter.get("limitation_date"),
+                "sync_status": matter.get("sync_status"),
+                "last_synced_at": matter.get("last_synced_at"),
+            },
+            "document_ids": list(matter.get("linked_document_ids") or []),
+            "timeline_highlights": self._timeline_highlights_for_context(timeline),
+            "hearing_notes": [
+                self._hearing_note_readiness_item(event)
+                for event in self._recent_hearing_note_events(timeline)
+            ],
+            "verified_obligations": self._verified_obligations_for_context(obligations),
+            "missing_or_untrusted_inputs": missing_inputs,
+            "linked_documents": documents,
+            "change_signals": self._change_signals_for_context(change_signals),
+            "source_coverage": source_coverage,
+            "staleness_warnings": staleness_warnings,
+        })
+
+    def create_augmented_packet(
+        self,
+        base_packet: dict[str, Any],
+        result: AIReadinessAugmentationResult,
+        *,
+        generated_by: str,
+        run_id: str,
+        model_name: str | None,
+    ) -> dict[str, Any]:
+        """Create a new packet version with AI sections merged after deterministic sections."""
+
+        now = datetime.now(timezone.utc)
+        ai_sections = [
+            self._ai_section_from_candidate(section, run_id=run_id, model_name=model_name, now=now)
+            for section in result.sections
+        ]
+        deterministic_sections = [
+            section for section in base_packet.get("sections") or []
+            if section.get("section_key") not in AI_READINESS_SECTION_KEYS
+        ]
+        warnings = list(dict.fromkeys([
+            *(base_packet.get("warnings") or []),
+            *(section_warning for section in ai_sections for section_warning in section.warnings),
+        ]))
+        if result.degraded_reason and result.degraded_reason not in warnings:
+            warnings.append(result.degraded_reason)
+        step_trace = list(base_packet.get("step_trace") or [])
+        step_trace.append({
+            "step": "ai_readiness_augmentation",
+            "duration_ms": 0,
+            "status": "failed" if result.status == "failed" else "ok",
+        })
+        model_metadata = dict(base_packet.get("model_metadata") or {})
+        model_metadata.update({
+            "ce_invoked": True,
+            "mcp_invoked": True,
+            "mode": "readiness_augmentation_v1",
+            "ai_sections_included": bool(ai_sections),
+            "degradation_level": result.degradation_level,
+            "degraded_reason": result.degraded_reason,
+            "tool_slug": "legal_readiness_augmentation",
+            "source_model": model_name,
+            "token_usage": result.token_usage,
+            "coverage_estimate": result.coverage_estimate,
+        })
+
+        packet = {
+            **base_packet,
+            "packet_id": str(uuid4()),
+            "generated_at": now,
+            "generated_by": generated_by,
+            "status": "partial" if result.degradation_level in {"partial", "full"} else "completed",
+            "sections": [
+                *deterministic_sections,
+                *[section.model_dump(mode="json") for section in ai_sections],
+            ],
+            "warnings": warnings,
+            "ai_sections": "included" if ai_sections else "degraded",
+            "step_trace": step_trace,
+            "degradation_level": result.degradation_level,
+            "degraded_sections": list(result.degraded_sections or []),
+            "degraded_reason": result.degraded_reason,
+            "ai_sections_included": bool(ai_sections),
+            "model_metadata": model_metadata,
+            "latency_ms": int(base_packet.get("latency_ms") or 0),
+            "created_at": now,
+        }
+        return self.readiness_repository.create(packet)
 
     def is_snapshot_expired(self, snapshot: dict[str, Any]) -> bool:
         expires_at = snapshot.get("expires_at")

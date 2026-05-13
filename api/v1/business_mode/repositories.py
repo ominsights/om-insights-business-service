@@ -15,6 +15,8 @@ from .enums import ActionKey
 
 logger = StructuredLogger.get_logger("business-service.business-mode")
 
+ACTIVE_MATTER_LIMIT_STATUSES = {"active", "stayed"}
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -208,9 +210,7 @@ class UsageRepository:
     def matter_usage(self, business_id: str) -> dict[str, int]:
         direct = self._direct_matter_usage(business_id)
         count = self.get_resource_count(business_id, "active_matters")
-        if count is not None:
-            direct["active_matters"] = count
-        else:
+        if count != direct["active_matters"]:
             self.set_resource_count(
                 business_id=business_id,
                 resource="active_matters",
@@ -226,7 +226,7 @@ class UsageRepository:
                 "$match": {
                     "business_id": business_id,
                     "is_active": True,
-                    "status": {"$in": ["active", "stayed"]},
+                    "status": {"$in": sorted(ACTIVE_MATTER_LIMIT_STATUSES)},
                 }
             },
             {
@@ -360,7 +360,7 @@ class UsageRepository:
                 {
                     "business_id": business_id,
                     "is_active": True,
-                    "status": {"$ne": "inactive_over_limit"},
+                    "status": {"$in": sorted(ACTIVE_MATTER_LIMIT_STATUSES)},
                 },
                 {"matter_id": 1},
             )
@@ -373,7 +373,7 @@ class UsageRepository:
                 {
                     "business_id": business_id,
                     "is_active": True,
-                    "status": {"$ne": "inactive_over_limit"},
+                    "status": {"$in": sorted(ACTIVE_MATTER_LIMIT_STATUSES)},
                 }
             )
             self.set_resource_count(
@@ -391,7 +391,7 @@ class UsageRepository:
             {
                 "business_id": business_id,
                 "is_active": True,
-                "status": {"$ne": "inactive_over_limit"},
+                "status": {"$in": sorted(ACTIVE_MATTER_LIMIT_STATUSES)},
             }
         )
         self.set_resource_count(
@@ -410,7 +410,7 @@ class UsageRepository:
                 {
                     "business_id": business_id,
                     "is_active": True,
-                    "status": {"$ne": "inactive_over_limit"},
+                    "status": {"$in": sorted(ACTIVE_MATTER_LIMIT_STATUSES)},
                 }
             )
         else:
@@ -418,7 +418,7 @@ class UsageRepository:
                 {
                     "business_id": business_id,
                     "is_active": True,
-                    "status": {"$ne": "inactive_over_limit"},
+                    "status": {"$in": sorted(ACTIVE_MATTER_LIMIT_STATUSES)},
                 }
             )
             slots = max(int(target_limit) - int(active_count), 0)

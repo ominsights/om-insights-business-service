@@ -3,7 +3,8 @@ from uuid import uuid4
 
 import pytest
 
-from api.verticals.legal.router import OPAQUE_ID_PATH_PATTERN
+from api.verticals.legal.models import MatterStatus
+from api.verticals.legal.router import OPAQUE_ID_PATH_PATTERN, _activates_matter_capacity
 
 
 @pytest.mark.parametrize(
@@ -33,3 +34,23 @@ def test_legal_route_ids_accept_uuid_and_demo_slugs(identifier):
 )
 def test_legal_route_ids_reject_unsafe_values(identifier):
     assert not re.fullmatch(OPAQUE_ID_PATH_PATTERN, identifier)
+
+
+@pytest.mark.parametrize(
+    "current_status,requested_status,expected",
+    [
+        (MatterStatus.disposed, MatterStatus.active, True),
+        ("disposed", "stayed", True),
+        (MatterStatus.active, MatterStatus.stayed, False),
+        (MatterStatus.stayed, MatterStatus.active, False),
+        (MatterStatus.active, MatterStatus.disposed, False),
+        (MatterStatus.inactive_over_limit, MatterStatus.active, False),
+        (MatterStatus.disposed, None, False),
+    ],
+)
+def test_active_matter_transition_gate_only_runs_when_capacity_is_added(
+    current_status,
+    requested_status,
+    expected,
+):
+    assert _activates_matter_capacity(current_status, requested_status) is expected

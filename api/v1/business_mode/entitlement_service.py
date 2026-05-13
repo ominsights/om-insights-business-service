@@ -253,7 +253,7 @@ class EntitlementService:
             ),
             "linked_documents": self._limit(
                 "linked_documents",
-                matter_usage["linked_documents"],
+                document_usage["count"],
                 plan,
             ),
             "kb_entries": self._limit("kb_entries", _read_result("kb_entries"), plan),

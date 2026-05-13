@@ -27,8 +27,8 @@ from .models import (
     IndianKanoonDocumentProofRequest,
     IndianKanoonSearchProofRequest,
     LegalReadinessPacketFeedbackRequest,
-    LinkLegalObligationProofDocumentsRequest,
     LinkLegalMatterDocumentsRequest,
+    LinkLegalObligationProofDocumentsRequest,
     LinkLegalTimelineDocumentRequest,
     LogLegalHearingOutcomeRequest,
     MatterStatus,
@@ -56,6 +56,19 @@ def _business_mode_scope(scope: LegalScope) -> BusinessModeScope:
 def _counts_against_active_matter_limit(status_value: MatterStatus | str | None) -> bool:
     value = status_value.value if isinstance(status_value, MatterStatus) else status_value
     return str(value or "").strip().lower() in ACTIVE_MATTER_LIMIT_STATUSES
+
+
+def _activates_matter_capacity(
+    current_status: MatterStatus | str | None,
+    requested_status: MatterStatus | str | None,
+) -> bool:
+    current_value = current_status.value if isinstance(current_status, MatterStatus) else current_status
+    return (
+        requested_status is not None
+        and str(current_value or "").strip().lower() != MatterStatus.inactive_over_limit.value
+        and not _counts_against_active_matter_limit(current_status)
+        and _counts_against_active_matter_limit(requested_status)
+    )
 
 
 @router.get("/matters")
@@ -137,12 +150,23 @@ def update_matter(
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
+    business_mode_scope = _business_mode_scope(scope)
+    should_count_active_matter = False
+    if request.status is not None:
+        current_matter = container.service.get_matter(scope.business_id, matter_id)
+        if not current_matter:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Legal matter not found")
+        should_count_active_matter = _activates_matter_capacity(current_matter.get("status"), request.status)
+        if should_count_active_matter:
+            check_entitlement(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=business_mode_scope)
     try:
         matter = container.service.update_matter(scope.business_id, matter_id, request)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     if not matter:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Legal matter not found")
+    if should_count_active_matter:
+        record_entitled_usage(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=business_mode_scope)
     return {"success": True, "data": {"matter": matter}}
 
 
@@ -302,7 +326,9 @@ def unlink_timeline_document(
 @api_handler()
 def list_matter_obligations(
     matter_id: MatterId,
-    include_dismissed: bool = Query(False, description="Include dismissed/restorable obligation candidates for audit views."),
+    include_dismissed: bool = Query(
+        False, description="Include dismissed/restorable obligation candidates for audit views."
+    ),
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):

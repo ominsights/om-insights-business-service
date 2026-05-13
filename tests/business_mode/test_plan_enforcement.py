@@ -275,7 +275,11 @@ class FakePlanChangeRequestRepo:
 
     def find_pending_downgrade(self, business_id):
         for request in reversed(self.requests):
-            if request["business_id"] == business_id and request["request_type"] == "downgrade" and request["status"] == "pending":
+            if (
+                request["business_id"] == business_id
+                and request["request_type"] == "downgrade"
+                and request["status"] == "pending"
+            ):
                 return dict(request)
         return None
 
@@ -286,7 +290,11 @@ class FakePlanChangeRequestRepo:
     def supersede_pending_downgrades(self, business_id, *, superseded_by=None):
         count = 0
         for request in self.requests:
-            if request["business_id"] == business_id and request["request_type"] == "downgrade" and request["status"] == "pending":
+            if (
+                request["business_id"] == business_id
+                and request["request_type"] == "downgrade"
+                and request["status"] == "pending"
+            ):
                 request["status"] = "superseded"
                 count += 1
         return count
@@ -593,11 +601,31 @@ def test_checkout_webhook_upgrades_effective_plan_and_limits(current_plan, targe
 @pytest.mark.parametrize(
     "current_plan,allowed_targets,denied_targets",
     [
-        (PlanCode.FREE, {PlanCode.STARTER, PlanCode.PROFESSIONAL, PlanCode.CHAMBERS}, {PlanCode.FREE, PlanCode.ENTERPRISE}),
-        (PlanCode.STARTER, {PlanCode.PROFESSIONAL, PlanCode.CHAMBERS}, {PlanCode.FREE, PlanCode.STARTER, PlanCode.ENTERPRISE}),
-        (PlanCode.PROFESSIONAL, {PlanCode.CHAMBERS}, {PlanCode.FREE, PlanCode.STARTER, PlanCode.PROFESSIONAL, PlanCode.ENTERPRISE}),
-        (PlanCode.CHAMBERS, set(), {PlanCode.FREE, PlanCode.STARTER, PlanCode.PROFESSIONAL, PlanCode.CHAMBERS, PlanCode.ENTERPRISE}),
-        (PlanCode.ENTERPRISE, set(), {PlanCode.FREE, PlanCode.STARTER, PlanCode.PROFESSIONAL, PlanCode.CHAMBERS, PlanCode.ENTERPRISE}),
+        (
+            PlanCode.FREE,
+            {PlanCode.STARTER, PlanCode.PROFESSIONAL, PlanCode.CHAMBERS},
+            {PlanCode.FREE, PlanCode.ENTERPRISE},
+        ),
+        (
+            PlanCode.STARTER,
+            {PlanCode.PROFESSIONAL, PlanCode.CHAMBERS},
+            {PlanCode.FREE, PlanCode.STARTER, PlanCode.ENTERPRISE},
+        ),
+        (
+            PlanCode.PROFESSIONAL,
+            {PlanCode.CHAMBERS},
+            {PlanCode.FREE, PlanCode.STARTER, PlanCode.PROFESSIONAL, PlanCode.ENTERPRISE},
+        ),
+        (
+            PlanCode.CHAMBERS,
+            set(),
+            {PlanCode.FREE, PlanCode.STARTER, PlanCode.PROFESSIONAL, PlanCode.CHAMBERS, PlanCode.ENTERPRISE},
+        ),
+        (
+            PlanCode.ENTERPRISE,
+            set(),
+            {PlanCode.FREE, PlanCode.STARTER, PlanCode.PROFESSIONAL, PlanCode.CHAMBERS, PlanCode.ENTERPRISE},
+        ),
     ],
 )
 def test_checkout_eligibility_by_current_plan(current_plan, allowed_targets, denied_targets):
@@ -624,7 +652,9 @@ def test_checkout_eligibility_by_current_plan(current_plan, allowed_targets, den
 
 
 @pytest.mark.parametrize("plan_code", list(PlanCode))
-@pytest.mark.parametrize("action,scope_key", [(ActionKey.QUERY, "query_per_minute"), ("create_checkout", "general_per_minute")])
+@pytest.mark.parametrize(
+    "action,scope_key", [(ActionKey.QUERY, "query_per_minute"), ("create_checkout", "general_per_minute")]
+)
 def test_rate_limit_boundaries_per_plan(plan_code, action, scope_key):
     plan_service = PlanService()
     rate_service = RateLimitService(repo=FakeRateLimitRepo(), plan_service=plan_service)
@@ -657,13 +687,25 @@ def test_rate_limit_boundaries_per_plan(plan_code, action, scope_key):
     "subscription,grants,expected",
     [
         (None, [grant_doc(PlanCode.PROFESSIONAL, grant_type=GrantType.BETA)], PlanCode.PROFESSIONAL),
-        (subscription_doc(PlanCode.PROFESSIONAL), [grant_doc(PlanCode.CHAMBERS, grant_type=GrantType.FOUNDING)], PlanCode.CHAMBERS),
-        (subscription_doc(PlanCode.PROFESSIONAL), [grant_doc(PlanCode.CHAMBERS, expires_at=NOW - timedelta(minutes=1))], PlanCode.PROFESSIONAL),
+        (
+            subscription_doc(PlanCode.PROFESSIONAL),
+            [grant_doc(PlanCode.CHAMBERS, grant_type=GrantType.FOUNDING)],
+            PlanCode.CHAMBERS,
+        ),
+        (
+            subscription_doc(PlanCode.PROFESSIONAL),
+            [grant_doc(PlanCode.CHAMBERS, expires_at=NOW - timedelta(minutes=1))],
+            PlanCode.PROFESSIONAL,
+        ),
         (None, [grant_doc(PlanCode.PROFESSIONAL, revoked_at=NOW - timedelta(minutes=1))], PlanCode.FREE),
         (None, [grant_doc(PlanCode.PROFESSIONAL), grant_doc(PlanCode.CHAMBERS)], PlanCode.CHAMBERS),
         (subscription_doc(PlanCode.PROFESSIONAL), [grant_doc(PlanCode.STARTER)], PlanCode.PROFESSIONAL),
         (subscription_doc(PlanCode.STARTER), [grant_doc(PlanCode.PROFESSIONAL)], PlanCode.PROFESSIONAL),
-        (subscription_doc(PlanCode.FREE, status=SubscriptionStatus.FREE, period_end=None), [grant_doc(PlanCode.ENTERPRISE)], PlanCode.ENTERPRISE),
+        (
+            subscription_doc(PlanCode.FREE, status=SubscriptionStatus.FREE, period_end=None),
+            [grant_doc(PlanCode.ENTERPRISE)],
+            PlanCode.ENTERPRISE,
+        ),
     ],
 )
 def test_best_valid_access_wins_for_grants_and_subscriptions(subscription, grants, expected):
@@ -723,14 +765,18 @@ def test_daily_and_monthly_usage_cycles_reset_at_expected_boundaries():
     starter = make_entitlement_stack(plan_code=PlanCode.STARTER)
     may = datetime(2026, 5, 31, 23, 59, tzinfo=timezone.utc)
     june = datetime(2026, 6, 1, 0, 1, tzinfo=timezone.utc)
-    set_usage(starter, action=ActionKey.QUERY, plan_code=PlanCode.STARTER, limit_key="ai_actions_monthly", used=149, now=may)
+    set_usage(
+        starter, action=ActionKey.QUERY, plan_code=PlanCode.STARTER, limit_key="ai_actions_monthly", used=149, now=may
+    )
     allowed_150 = starter.entitlement_service.can_perform(
         business_id=BIZ,
         action_key=ActionKey.QUERY,
         user_id=USER,
         now=may,
     )
-    set_usage(starter, action=ActionKey.QUERY, plan_code=PlanCode.STARTER, limit_key="ai_actions_monthly", used=150, now=may)
+    set_usage(
+        starter, action=ActionKey.QUERY, plan_code=PlanCode.STARTER, limit_key="ai_actions_monthly", used=150, now=may
+    )
     denied_151 = starter.entitlement_service.can_perform(
         business_id=BIZ,
         action_key=ActionKey.QUERY,
@@ -749,6 +795,42 @@ def test_daily_and_monthly_usage_cycles_reset_at_expected_boundaries():
     assert denied_151.cycle_key == "2026-05"
     assert reset_month.allowed is True
     assert reset_month.cycle_key == "2026-06"
+
+
+def test_durable_capacity_usage_does_not_reset_at_month_boundary():
+    stack = make_entitlement_stack(plan_code=PlanCode.STARTER)
+    may = datetime(2026, 5, 31, 23, 59, tzinfo=timezone.utc)
+    june = datetime(2026, 6, 1, 0, 1, tzinfo=timezone.utc)
+    stack.usage_repo.active_matters = 5
+    stack.usage_repo.document_count = 12
+    stack.usage_repo.storage_bytes = 128 * 1024 * 1024
+    set_usage(
+        stack,
+        action=ActionKey.GENERATE_HEARING_PACKET,
+        plan_code=PlanCode.STARTER,
+        limit_key="hearing_packets_monthly",
+        used=3,
+        now=may,
+    )
+
+    may_snapshot = stack.entitlement_service.get_snapshot(BIZ, user_id=USER, now=may)
+    june_snapshot = stack.entitlement_service.get_snapshot(BIZ, user_id=USER, now=june)
+
+    for snapshot in (may_snapshot, june_snapshot):
+        active_matters = snapshot.usage["active_matters"]
+        documents = snapshot.usage["linked_documents"]
+        assert active_matters.used == 5
+        assert active_matters.limit == EXPECTED_LIMITS[PlanCode.STARTER]["active_matters"]
+        assert active_matters.cycle_scope == "current"
+        assert active_matters.reset_label == "Current workspace total"
+        assert active_matters.is_exceeded is True
+        assert documents.used == 12
+        assert documents.cycle_scope == "current"
+
+    assert may_snapshot.usage["hearing_packets"].used == 3
+    assert may_snapshot.usage["hearing_packets"].cycle_key == "2026-05"
+    assert june_snapshot.usage["hearing_packets"].used == 0
+    assert june_snapshot.usage["hearing_packets"].cycle_key == "2026-06"
 
 
 def test_downgrade_marks_over_limit_resources_and_paid_renewal_restores_without_deleting():
@@ -793,27 +875,36 @@ def test_resource_counter_delta_is_idempotent_and_clamped():
     repo = FakeUsageRepo()
     service = BusinessModeResourceCounterService(repo)
 
-    assert service.record_delta(
-        business_id=BIZ,
-        resource="active_matters",
-        delta=1,
-        source="legal_matter_create",
-        idempotency_key="matter_1:create",
-    ) == 1
-    assert service.record_delta(
-        business_id=BIZ,
-        resource="active_matters",
-        delta=1,
-        source="legal_matter_create",
-        idempotency_key="matter_1:create",
-    ) == 1
-    assert service.record_delta(
-        business_id=BIZ,
-        resource="active_matters",
-        delta=-5,
-        source="legal_matter_delete",
-        idempotency_key="matter_1:delete",
-    ) == 0
+    assert (
+        service.record_delta(
+            business_id=BIZ,
+            resource="active_matters",
+            delta=1,
+            source="legal_matter_create",
+            idempotency_key="matter_1:create",
+        )
+        == 1
+    )
+    assert (
+        service.record_delta(
+            business_id=BIZ,
+            resource="active_matters",
+            delta=1,
+            source="legal_matter_create",
+            idempotency_key="matter_1:create",
+        )
+        == 1
+    )
+    assert (
+        service.record_delta(
+            business_id=BIZ,
+            resource="active_matters",
+            delta=-5,
+            source="legal_matter_delete",
+            idempotency_key="matter_1:delete",
+        )
+        == 0
+    )
 
 
 def test_concurrent_different_plan_checkouts_create_distinct_intents():

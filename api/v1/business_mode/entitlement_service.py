@@ -310,12 +310,12 @@ class EntitlementService:
         return self._usage_service.get_action_count(business_id, action, plan_code, now)
 
     def _limit_key_for(self, action: ActionKey, plan_code: PlanCode) -> str:
-        if action == ActionKey.QUERY:
+        if action in {ActionKey.QUERY, ActionKey.EXTRACT_LEGAL_OBLIGATIONS}:
             return "ai_actions_daily" if plan_code == PlanCode.FREE else "ai_actions_monthly"
         return ACTION_LIMIT_FIELD[action.value]
 
     def _recommendation_limit_key(self, action: ActionKey, limit_key: str) -> str:
-        if action == ActionKey.QUERY and limit_key == "ai_actions_daily":
+        if action in {ActionKey.QUERY, ActionKey.EXTRACT_LEGAL_OBLIGATIONS} and limit_key == "ai_actions_daily":
             return "ai_actions_monthly"
         return limit_key
 

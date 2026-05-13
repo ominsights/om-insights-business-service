@@ -8,6 +8,7 @@ from adapters.context_engine_adapter import (
 
 class FakeSettings:
 	context_engine_url = "http://context-engine.local"
+	context_engine_query_timeout_seconds = 30.0
 
 	@property
 	def context_engine_auth_headers(self):
@@ -77,3 +78,58 @@ def test_invalidate_cache_logs_and_returns_false_on_transport_failure(monkeypatc
 	assert warnings[0][1]["component"] == "TestService"
 	assert warnings[0][1]["business_id"] == "biz_1"
 	assert warnings[0][1]["error_type"] == "ConnectError"
+
+
+def test_extract_structured_returns_failed_status_for_vertical_degradation(monkeypatch):
+	class FailedResponse:
+		status_code = 200
+
+		def json(self):
+			return {
+				"success": True,
+				"data": {
+					"status": "failed",
+					"degradation_level": "full",
+					"degraded_reason": "Invalid JSON in tool output",
+					"candidates": [],
+				},
+			}
+
+	def fake_post(*args, **kwargs):
+		assert args[0] == "http://context-engine.local/v1/context-engine/extract"
+		assert kwargs["timeout"] == 30.0
+		return FailedResponse()
+
+	monkeypatch.setattr(httpx, "post", fake_post)
+
+	adapter = ContextEngineAdapter(FakeSettings())
+
+	result = adapter.extract_structured({"query": "extract"})
+
+	assert result["status"] == "failed"
+	assert result["candidates"] == []
+
+
+def test_extract_structured_returns_success_false_data_for_vertical_handling(monkeypatch):
+	class FailedEnvelopeResponse:
+		status_code = 200
+
+		def json(self):
+			return {
+				"success": False,
+				"data": {
+					"status": "failed",
+					"degradation_level": "full",
+					"degraded_reason": "CE timeout",
+					"candidates": [],
+				},
+			}
+
+	monkeypatch.setattr(httpx, "post", lambda *_args, **_kwargs: FailedEnvelopeResponse())
+
+	adapter = ContextEngineAdapter(FakeSettings())
+
+	result = adapter.extract_structured({"query": "extract"})
+
+	assert result["status"] == "failed"
+	assert result["degraded_reason"] == "CE timeout"

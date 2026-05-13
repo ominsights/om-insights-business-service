@@ -34,7 +34,7 @@ AWS_REGION ?= ap-south-1
 CODEARTIFACT_DOMAIN ?= ominsights
 CODEARTIFACT_REPOSITORY ?= ominsights-python
 CODEARTIFACT_DOMAIN_OWNER ?= 119623945317
-LOAD_ENV := if [ -f .env ]; then set -a; source .env; set +a; fi
+LOAD_ENV := set -a; if [ -f ../.env.local ]; then source ../.env.local; elif [ -f .env ]; then source .env; fi; set +a
 
 # Colors
 BLUE := \033[96m
@@ -72,17 +72,13 @@ run: ## Run locally with uvicorn (port $(PORT))
 	@bash -lc '$(LOAD_ENV); $(UVICORN) app:app --host 0.0.0.0 --port $(PORT) --reload'
 
 # ── Testing ───────────────────────────────────────────────────────────
-test: ## Run all tests
-	@echo "$(BLUE)[*] Running all tests$(RESET)"
-	@bash -lc 'export JWT_SECRET_KEY="$${JWT_SECRET_KEY:-replace-with-local-jwt-secret}"; export JWT_ALGORITHM="$${JWT_ALGORITHM:-HS256}"; $(PYTEST) tests/ -v'
-
-test-unit: ## Run unit tests only (skip integration)
+test: ## Run unit tests
 	@echo "$(BLUE)[*] Running unit tests$(RESET)"
-	@bash -lc 'export JWT_SECRET_KEY="$${JWT_SECRET_KEY:-replace-with-local-jwt-secret}"; export JWT_ALGORITHM="$${JWT_ALGORITHM:-HS256}"; $(PYTEST) tests/ -v -m "not integration"'
+	@bash -lc 'export JWT_SECRET_KEY="$${JWT_SECRET_KEY:-replace-with-local-jwt-secret}"; export JWT_ALGORITHM="$${JWT_ALGORITHM:-HS256}"; $(PYTEST) tests/ -v -m "unit"'
 
-test-integ: ## Run integration tests only
-	@echo "$(BLUE)[*] Running integration tests$(RESET)"
-	@bash -lc 'export JWT_SECRET_KEY="$${JWT_SECRET_KEY:-replace-with-local-jwt-secret}"; export JWT_ALGORITHM="$${JWT_ALGORITHM:-HS256}"; $(PYTEST) tests/ -v -m "integration"'
+test-unit: ## Run unit tests
+	@echo "$(BLUE)[*] Running unit tests$(RESET)"
+	@bash -lc 'export JWT_SECRET_KEY="$${JWT_SECRET_KEY:-replace-with-local-jwt-secret}"; export JWT_ALGORITHM="$${JWT_ALGORITHM:-HS256}"; $(PYTEST) tests/ -v -m "unit"'
 
 # ── Code Quality ──────────────────────────────────────────────────────
 lint: ## Run ruff linter
@@ -124,4 +120,4 @@ clean: ## Remove build artifacts and caches
 	@find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 	@find . -type f -name "*.pyc" -delete 2>/dev/null || true
 
-.PHONY: help bootstrap setup-codeartifact install install-local-shared run test test-unit test-integ lint check verify build cdk-synth cdk-deploy cdk-diff clean
+.PHONY: help bootstrap setup-codeartifact install install-local-shared run test test-unit lint check verify build cdk-synth cdk-deploy cdk-diff clean

@@ -17,13 +17,16 @@ from api.verticals.legal.dependencies import (
 )
 
 from .models import (
+    AugmentLegalReadinessRequest,
     ConfirmLegalMatterImportRequest,
     CreateLegalMatterRequest,
     EcourtsCnrProofRequest,
     EcourtsSearchProofRequest,
+    ExtractLegalObligationsRequest,
     ImportLegalMatterPreviewRequest,
     IndianKanoonDocumentProofRequest,
     IndianKanoonSearchProofRequest,
+    LegalReadinessPacketFeedbackRequest,
     LinkLegalObligationProofDocumentsRequest,
     LinkLegalMatterDocumentsRequest,
     LinkLegalTimelineDocumentRequest,
@@ -140,10 +143,10 @@ def delete_matter(
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
-    deleted = container.service.archive_matter(scope.business_id, matter_id)
+    deleted = container.service.delete_matter(scope.business_id, matter_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Legal matter not found")
-    return {"success": True, "data": {"matter_id": matter_id}}
+    return {"success": True, "data": {"matter_id": matter_id, "deleted": True}}
 
 
 @router.post("/matters/{matter_id}/documents/link")
@@ -264,18 +267,71 @@ def link_timeline_document(
     return {"success": True, "data": {"timeline_event": event}}
 
 
-@router.get("/matters/{matter_id}/obligations")
+@router.delete("/matters/{matter_id}/timeline/{event_id}/documents/{document_id}")
 @api_handler()
-def list_matter_obligations(
+def unlink_timeline_document(
     matter_id: MatterId,
+    event_id: TimelineEventId,
+    document_id: str,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     try:
-        obligations = container.service.list_obligations(scope.business_id, matter_id)
+        event = container.service.unlink_timeline_document(
+            scope.business_id,
+            matter_id,
+            event_id,
+            document_id,
+        )
+    except LegalProviderError as exc:
+        raise _provider_http_exception(exc) from exc
+    return {"success": True, "data": {"timeline_event": event}}
+
+
+@router.get("/matters/{matter_id}/obligations")
+@api_handler()
+def list_matter_obligations(
+    matter_id: MatterId,
+    include_dismissed: bool = Query(False, description="Include dismissed/restorable obligation candidates for audit views."),
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        obligations = container.service.list_obligations(
+            scope.business_id,
+            matter_id,
+            include_dismissed=include_dismissed,
+        )
     except LegalProviderError as exc:
         raise _provider_http_exception(exc) from exc
     return {"success": True, "data": {"obligations": obligations}}
+
+
+@router.post("/matters/{matter_id}/obligations/extract")
+@api_handler()
+def extract_matter_obligations(
+    matter_id: MatterId,
+    request: ExtractLegalObligationsRequest,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    business_mode_scope = _business_mode_scope(scope)
+    decision = check_entitlement(action_key=ActionKey.EXTRACT_LEGAL_OBLIGATIONS.value, scope=business_mode_scope)
+    try:
+        result = container.service.extract_obligations_from_orders(
+            scope.business_id,
+            matter_id,
+            request,
+            requested_by=scope.user_id,
+            plan_code=decision.current_plan,
+        )
+    except LegalProviderError as exc:
+        raise _provider_http_exception(exc) from exc
+    record_entitled_usage(
+        action_key=ActionKey.EXTRACT_LEGAL_OBLIGATIONS.value,
+        scope=business_mode_scope,
+    )
+    return {"success": True, "data": {"extraction_run": result.model_dump(mode="json")}}
 
 
 @router.post("/matters/{matter_id}/obligations/{action_id}/review")
@@ -294,6 +350,48 @@ def review_matter_obligation(
             action_id,
             request,
             reviewed_by=scope.user_id,
+        )
+    except LegalProviderError as exc:
+        raise _provider_http_exception(exc) from exc
+    return {"success": True, "data": {"obligation": obligation}}
+
+
+@router.patch("/matters/{matter_id}/obligations/{action_id}")
+@api_handler()
+def patch_matter_obligation(
+    matter_id: MatterId,
+    action_id: ActionId,
+    request: ReviewLegalObligationRequest,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        obligation = container.service.review_obligation(
+            scope.business_id,
+            matter_id,
+            action_id,
+            request,
+            reviewed_by=scope.user_id,
+        )
+    except LegalProviderError as exc:
+        raise _provider_http_exception(exc) from exc
+    return {"success": True, "data": {"obligation": obligation}}
+
+
+@router.post("/matters/{matter_id}/obligations/{action_id}/restore")
+@api_handler()
+def restore_matter_obligation(
+    matter_id: MatterId,
+    action_id: ActionId,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        obligation = container.service.restore_obligation(
+            scope.business_id,
+            matter_id,
+            action_id,
+            restored_by=scope.user_id,
         )
     except LegalProviderError as exc:
         raise _provider_http_exception(exc) from exc
@@ -421,6 +519,29 @@ def prepare_matter_readiness_packet(
     return {"success": True, "data": {"packet": packet}}
 
 
+@router.post("/matters/{matter_id}/readiness/augment")
+@api_handler()
+def augment_matter_readiness_packet(
+    matter_id: MatterId,
+    request: AugmentLegalReadinessRequest,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    business_mode_scope = _business_mode_scope(scope)
+    decision = check_entitlement(action_key=ActionKey.GENERATE_HEARING_PACKET.value, scope=business_mode_scope)
+    try:
+        packet = container.service.augment_readiness_packet(
+            scope.business_id,
+            matter_id,
+            request,
+            generated_by=scope.user_id,
+            plan_code=decision.current_plan,
+        )
+    except LegalProviderError as exc:
+        raise _provider_http_exception(exc) from exc
+    return {"success": True, "data": {"packet": packet}}
+
+
 @router.get("/matters/{matter_id}/readiness/latest")
 @api_handler()
 def get_latest_matter_readiness_packet(
@@ -450,6 +571,28 @@ def get_matter_readiness_packet(
     if not packet:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Readiness packet not found")
     return {"success": True, "data": {"packet": packet}}
+
+
+@router.patch("/matters/{matter_id}/readiness/{packet_id}/feedback")
+@api_handler()
+def submit_readiness_packet_feedback(
+    matter_id: MatterId,
+    packet_id: PacketId,
+    request: LegalReadinessPacketFeedbackRequest,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    updated = container.readiness_repository.update_feedback(
+        scope.business_id,
+        matter_id,
+        packet_id,
+        missed_important=request.missed_important,
+        feedback_text=request.feedback_text,
+        feedback_by=scope.user_id,
+    )
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Readiness packet not found")
+    return {"success": True, "data": {"packet": updated}}
 
 
 @router.post("/provider-proofs/ecourts/cnr")

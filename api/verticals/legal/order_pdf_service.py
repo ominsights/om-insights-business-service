@@ -2,26 +2,28 @@
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 from base64 import b64decode
 from binascii import Error as Base64DecodeError
-from ipaddress import ip_address
 from datetime import datetime, timezone
+from ipaddress import ip_address
 from typing import Any
 from urllib.parse import parse_qs, quote, urljoin, urlparse
 
 import httpx
+from shared_layer.logging import StructuredLogger
 
 from config.settings import Settings
 from services.document_processing_trigger import trigger_document_processing
-from shared_layer.logging import StructuredLogger
 
 from .models import (
     LegalMatterDocumentLink,
     LegalMatterDocumentRole,
     LegalOrderPdfStatus,
 )
+from .provider_identity import provider_filename_key, strip_cnr_filename_prefix
 from .repository import (
     LegalActionLedgerRepository,
     LegalMatterRepository,
@@ -29,8 +31,11 @@ from .repository import (
 )
 
 logger = StructuredLogger.get_logger("business-service")
+_sqs_client: Any | None = None
+_local_order_pdf_upload_lock = threading.Lock()
 
-ORDER_PDF_SQS_TODO_MESSAGE_SHAPE: dict[str, Any] = {
+ORDER_PDF_SQS_MESSAGE_SCHEMA_VERSION = "1.0.0"
+ORDER_PDF_SQS_MESSAGE_SHAPE: dict[str, Any] = {
     "schema_version": "1.0.0",
     "action": "download_legal_order_pdf",
     "business_id": "<business_id>",
@@ -40,6 +45,7 @@ ORDER_PDF_SQS_TODO_MESSAGE_SHAPE: dict[str, Any] = {
     "order_date": "<YYYY-MM-DD>",
     "filename": "<provider_order_filename.pdf>",
     "order_url": "<provider_presigned_pdf_url_or_null>",
+    "user_id": "<requesting_user_id_or_null>",
     "order_md_endpoint": "/api/partner/case/<cnr>/order-md/<filename>",
     "metadata": {
         "document_type": "court_order",
@@ -51,12 +57,21 @@ ORDER_PDF_SQS_TODO_MESSAGE_SHAPE: dict[str, Any] = {
 }
 
 
+def _get_sqs_client(region_name: str):
+    global _sqs_client
+    if _sqs_client is None:
+        import boto3
+
+        _sqs_client = boto3.client("sqs", region_name=region_name)
+    return _sqs_client
+
+
 class LegalOrderPdfDownloadService:
     """Downloads provider order PDFs into the matter-owned project.
 
     Local/dev uses a daemon thread to keep CNR confirmation fast. Production
-    needs a dedicated SQS/Lambda worker because Lambda request lifetimes cannot
-    safely own fire-and-forget threads.
+    enqueues a dedicated SQS/Lambda worker message because Lambda request
+    lifetimes cannot safely own fire-and-forget threads.
     """
 
     def __init__(
@@ -92,15 +107,16 @@ class LegalOrderPdfDownloadService:
             matter_id=matter_id,
         )
 
-        # Also check if the project already has documents for these orders
-        # (handles archive + re-import scenario where project is reused but action ledger is fresh)
+        # Also check if the project already has documents for these orders.
+        # This handles duplicate dispatches/re-confirm flows without storing
+        # the same court order PDF twice.
         existing_project_docs = self._existing_project_order_docs(
             business_id=business_id,
             project_id=project_id,
         )
         matter = self.matter_repository.find_by_id(business_id, matter_id) or {}
 
-        for order in orders:
+        for order in self._dedupe_orders(orders):
             order_id = self._order_identity(order)
             if not order_id:
                 logger.warning(
@@ -113,13 +129,22 @@ class LegalOrderPdfDownloadService:
                 continue
 
             existing = existing_by_order_id.get(order_id) or {}
-            if existing.get("source_order_document_id") or existing.get("source_order_pdf_status") in {
-                LegalOrderPdfStatus.downloading.value,
-                LegalOrderPdfStatus.downloaded.value,
-            }:
+            existing_status = existing.get("source_order_pdf_status")
+            if existing.get("source_order_document_id") or existing_status == LegalOrderPdfStatus.downloaded.value:
                 continue
+            if existing_status == LegalOrderPdfStatus.downloading.value:
+                if not self._download_claim_is_stale(existing):
+                    continue
+                self.action_repository.set_order_pdf_status(
+                    business_id=business_id,
+                    matter_id=matter_id,
+                    source_order_id=order_id,
+                    pdf_status=LegalOrderPdfStatus.pending.value,
+                    download_error="Previous download attempt did not finish; retrying",
+                    set_attempted=False,
+                )
 
-            # Check if project already has this order's document (from a prior archived matter)
+            # Check if the project already has this order's document.
             existing_doc_id = self._find_existing_order_document_id(
                 existing_project_docs,
                 order=order,
@@ -149,12 +174,14 @@ class LegalOrderPdfDownloadService:
 
             attempted_at = datetime.now(timezone.utc)
             if self.settings.is_production:
-                self._record_production_queue_gap(
+                self._queue_order_pdf_download(
                     business_id=business_id,
                     matter_id=matter_id,
                     project_id=project_id,
                     order_id=order_id,
                     order=order,
+                    user_id=user_id,
+                    attempted_at=attempted_at,
                 )
                 continue
 
@@ -181,6 +208,63 @@ class LegalOrderPdfDownloadService:
             )
             thread.start()
 
+    def process_order_pdf_download_message(self, message: dict[str, Any]) -> None:
+        """Process one production SQS order-PDF download message."""
+        if message.get("action") != "download_legal_order_pdf":
+            raise ValueError("Unsupported legal order PDF worker action")
+
+        business_id = self._required_message_string(message, "business_id")
+        matter_id = self._required_message_string(message, "matter_id")
+        project_id = self._required_message_string(message, "project_id")
+        order_id = self._required_message_string(message, "order_id")
+        user_id = str(message.get("user_id") or "").strip() or None
+        order = self._order_from_download_message(message, order_id=order_id)
+
+        matter = self.matter_repository.find_by_id(business_id, matter_id)
+        if not matter:
+            logger.warning(
+                "Skipping legal order PDF worker message because matter no longer exists",
+                component="LegalOrderPdfDownloadService",
+                operation="process_order_pdf_download_message",
+                business_id=business_id,
+                matter_id=matter_id,
+                order_id=order_id,
+            )
+            return
+
+        existing = self._existing_order_actions_by_id(
+            business_id=business_id,
+            matter_id=matter_id,
+        ).get(order_id) or {}
+        if (
+            existing.get("source_order_document_id")
+            or existing.get("source_order_pdf_status") == LegalOrderPdfStatus.downloaded.value
+        ):
+            return
+
+        attempted_at = datetime.now(timezone.utc)
+        if existing.get("source_order_pdf_status") != LegalOrderPdfStatus.downloading.value:
+            claimed = self.action_repository.claim_order_pdf_download(
+                business_id=business_id,
+                matter_id=matter_id,
+                source_order_id=order_id,
+                attempted_at=attempted_at,
+            )
+            if not claimed:
+                return
+        else:
+            attempted_at = self._coerce_datetime(existing.get("source_order_download_attempted_at")) or attempted_at
+
+        self._download_and_store_order_pdf(
+            business_id=business_id,
+            matter_id=matter_id,
+            project_id=project_id,
+            order=order,
+            order_id=order_id,
+            user_id=user_id,
+            attempted_at=attempted_at,
+        )
+
     def _download_and_store_order_pdf(
         self,
         *,
@@ -193,38 +277,39 @@ class LegalOrderPdfDownloadService:
         attempted_at: datetime,
     ) -> None:
         try:
-            matter = self.matter_repository.find_by_id(business_id, matter_id) or {}
-            existing_doc_id = self._find_existing_order_document_id(
-                self._existing_project_order_docs(business_id=business_id, project_id=project_id),
-                order=order,
-                order_id=order_id,
-                matter=matter,
-            )
-            if existing_doc_id:
-                self._link_existing_order_document(
-                    business_id=business_id,
-                    matter_id=matter_id,
-                    order_id=order_id,
+            with _local_order_pdf_upload_lock:
+                matter = self.matter_repository.find_by_id(business_id, matter_id) or {}
+                existing_doc_id = self._find_existing_order_document_id(
+                    self._existing_project_order_docs(business_id=business_id, project_id=project_id),
                     order=order,
-                    document_id=existing_doc_id,
-                )
-                return
-            content = self._download_order_pdf(order, matter=matter)
-            filename = self._order_filename(order, order_id)
-            result = self.document_service.upload_document(
-                business_id=business_id,
-                filename=filename,
-                content=content,
-                mime_type="application/pdf",
-                project_id=project_id,
-                metadata=self._order_document_metadata(
+                    order_id=order_id,
                     matter=matter,
-                    matter_id=matter_id,
+                )
+                if existing_doc_id:
+                    self._link_existing_order_document(
+                        business_id=business_id,
+                        matter_id=matter_id,
+                        order_id=order_id,
+                        order=order,
+                        document_id=existing_doc_id,
+                    )
+                    return
+                content = self._download_order_pdf(order, matter=matter)
+                filename = self._order_filename(order, order_id)
+                result = self.document_service.upload_document(
+                    business_id=business_id,
+                    filename=filename,
+                    content=content,
+                    mime_type="application/pdf",
                     project_id=project_id,
-                    order=order,
-                    order_id=order_id,
-                ),
-            )
+                    metadata=self._order_document_metadata(
+                        matter=matter,
+                        matter_id=matter_id,
+                        project_id=project_id,
+                        order=order,
+                        order_id=order_id,
+                    ),
+                )
             document_id = result["document_id"]
             self.matter_repository.append_document_link(
                 business_id,
@@ -290,6 +375,25 @@ class LegalOrderPdfDownloadService:
                 error=str(exc),
             )
 
+    def _dedupe_orders(self, orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Keep one provider order per stable identity before queueing downloads."""
+        deduped: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for order in orders:
+            order_id = self._order_identity(order)
+            provider_filename = self._provider_order_filename(order)
+            keys: set[str] = set()
+            if order_id:
+                keys.add(f"source_order_id:{order_id.strip().lower()}")
+            if provider_filename:
+                keys.add(f"source_order_filename:{provider_filename.strip().lower()}")
+                keys.update(self._filename_dedup_keys(provider_filename))
+            if keys and keys & seen:
+                continue
+            seen.update(keys)
+            deduped.append(order)
+        return deduped
+
     def _download_order_pdf(self, order: dict[str, Any], *, matter: dict[str, Any]) -> bytes:
         """Download order PDF using the provider's documented order-md endpoint.
 
@@ -312,7 +416,10 @@ class LegalOrderPdfDownloadService:
         if order_url:
             return self._download_pdf(order_url)
 
-        raise ValueError("Provider did not return a downloadable PDF source (no filename for order-md and no order_url)")
+        raise ValueError(
+            "Provider did not return a downloadable PDF source "
+            "(no filename for order-md and no order_url)"
+        )
 
     def _download_pdf(self, order_url: str) -> bytes:
         download_url = self._absolute_order_url(order_url)
@@ -506,6 +613,78 @@ class LegalOrderPdfDownloadService:
             }
         )
 
+    def _queue_order_pdf_download(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        project_id: str,
+        order_id: str,
+        order: dict[str, Any],
+        user_id: str | None,
+        attempted_at: datetime,
+    ) -> None:
+        if not self.settings.legal_order_pdf_download_queue_url:
+            self._record_production_queue_gap(
+                business_id=business_id,
+                matter_id=matter_id,
+                project_id=project_id,
+                order_id=order_id,
+                order=order,
+            )
+            return
+
+        claimed = self.action_repository.claim_order_pdf_download(
+            business_id=business_id,
+            matter_id=matter_id,
+            source_order_id=order_id,
+            attempted_at=attempted_at,
+        )
+        if not claimed:
+            return
+
+        message = self._order_pdf_download_message(
+            business_id=business_id,
+            matter_id=matter_id,
+            project_id=project_id,
+            order_id=order_id,
+            order=order,
+            user_id=user_id,
+        )
+        try:
+            _get_sqs_client(self.settings.aws_region).send_message(
+                QueueUrl=self.settings.legal_order_pdf_download_queue_url,
+                MessageBody=json.dumps(message, sort_keys=True),
+                MessageGroupId=f"legal-order-pdf:{business_id}:{matter_id}",
+                MessageDeduplicationId=message["idempotency_key"],
+            )
+            logger.info(
+                "Queued legal order PDF download",
+                component="LegalOrderPdfDownloadService",
+                operation="queue_order_pdf_download",
+                business_id=business_id,
+                matter_id=matter_id,
+                order_id=order_id,
+            )
+        except Exception as exc:  # noqa: BLE001 - SQS boundary records retryable state.
+            self.action_repository.set_order_pdf_status(
+                business_id=business_id,
+                matter_id=matter_id,
+                source_order_id=order_id,
+                pdf_status=LegalOrderPdfStatus.failed.value,
+                download_error=f"Could not queue order PDF download: {self._error_message(exc)}",
+                attempted_at=attempted_at,
+            )
+            logger.warning(
+                "Could not queue legal order PDF download",
+                component="LegalOrderPdfDownloadService",
+                operation="queue_order_pdf_download",
+                business_id=business_id,
+                matter_id=matter_id,
+                order_id=order_id,
+                error=str(exc),
+            )
+
     def _record_production_queue_gap(
         self,
         *,
@@ -524,7 +703,7 @@ class LegalOrderPdfDownloadService:
             set_attempted=False,
         )
         message_shape = {
-            **ORDER_PDF_SQS_TODO_MESSAGE_SHAPE,
+            **ORDER_PDF_SQS_MESSAGE_SHAPE,
             "business_id": business_id,
             "matter_id": matter_id,
             "project_id": project_id,
@@ -544,6 +723,75 @@ class LegalOrderPdfDownloadService:
             order_id=order_id,
             sqs_message_shape=message_shape,
         )
+
+    def _order_pdf_download_message(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        project_id: str,
+        order_id: str,
+        order: dict[str, Any],
+        user_id: str | None,
+    ) -> dict[str, Any]:
+        provider_filename = self._provider_order_filename(order)
+        return {
+            "schema_version": ORDER_PDF_SQS_MESSAGE_SCHEMA_VERSION,
+            "action": "download_legal_order_pdf",
+            "business_id": business_id,
+            "matter_id": matter_id,
+            "project_id": project_id,
+            "order_id": order_id,
+            "order_date": order.get("order_date"),
+            "filename": provider_filename,
+            "order_number": order.get("order_number"),
+            "order_url": order.get("order_url"),
+            "title": order.get("title"),
+            "source_ref": order.get("source_ref"),
+            "user_id": user_id,
+            "metadata": {
+                "document_type": "court_order",
+                "matter_id": matter_id,
+                "project_id": project_id,
+                "source": "provider_auto_download",
+            },
+            "idempotency_key": f"legal-order-pdf:{business_id}:{project_id}:{order_id}",
+        }
+
+    def _order_from_download_message(self, message: dict[str, Any], *, order_id: str) -> dict[str, Any]:
+        return {
+            "order_id": order_id,
+            "order_date": message.get("order_date"),
+            "order_number": message.get("order_number"),
+            "filename": message.get("filename"),
+            "order_url": message.get("order_url"),
+            "title": message.get("title"),
+            "source_ref": message.get("source_ref"),
+        }
+
+    def _required_message_string(self, message: dict[str, Any], key: str) -> str:
+        value = str(message.get(key) or "").strip()
+        if not value:
+            raise ValueError(f"Legal order PDF worker message missing {key}")
+        return value
+
+    def _download_claim_is_stale(self, existing: dict[str, Any]) -> bool:
+        attempted_at = self._coerce_datetime(existing.get("source_order_download_attempted_at"))
+        if not attempted_at:
+            return False
+        age_seconds = (datetime.now(timezone.utc) - attempted_at).total_seconds()
+        return age_seconds > 15 * 60
+
+    def _coerce_datetime(self, value: Any) -> datetime | None:
+        if isinstance(value, datetime):
+            return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        if isinstance(value, str) and value.strip():
+            try:
+                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        return None
 
     def _existing_order_actions_by_id(
         self,
@@ -573,7 +821,7 @@ class LegalOrderPdfDownloadService:
         business_id: str,
         project_id: str,
     ) -> dict[str, str]:
-        """Check if the project already has order documents (from a prior archived matter).
+        """Check if the project already has order documents.
 
         Returns a dict of stable order-document dedup keys -> document_id.
         Metadata keys are preferred for new documents; filename keys preserve
@@ -685,6 +933,10 @@ class LegalOrderPdfDownloadService:
         if not normalized or not normalized.endswith(".pdf"):
             return set()
         keys = {f"filename:{normalized}"}
+        cnr_stripped = provider_filename_key(normalized)
+        if cnr_stripped != normalized and cnr_stripped.endswith(".pdf"):
+            keys.add(f"filename:{cnr_stripped}")
+            keys.add(f"source_order_filename:{cnr_stripped}")
         if "_" in normalized:
             suffix = normalized.rsplit("_", 1)[-1]
             if suffix.endswith(".pdf"):
@@ -775,8 +1027,12 @@ class LegalOrderPdfDownloadService:
             path = urlparse(raw_value).path if urlparse(raw_value).scheme else raw_value.split("?", 1)[0]
             filename = path.rsplit("/", 1)[-1].strip()
             if filename.lower().endswith(".pdf"):
-                return filename
+                return self._strip_provider_filename_prefix(filename)
         return None
+
+    def _strip_provider_filename_prefix(self, filename: str) -> str:
+        """Return the bare provider order filename expected by order-md."""
+        return strip_cnr_filename_prefix(filename)
 
     def _validate_provider_filename(self, filename: str) -> str:
         bare_filename = str(filename or "").strip()
@@ -814,7 +1070,13 @@ class LegalOrderPdfDownloadService:
         parts: list[str] = ["Order"]
         if order_date:
             parts.append(order_date)
-        if raw_title and raw_title.lower() not in {"order", "court order", "interim order", "copy of order/copy final order"}:
+        generic_titles = {
+            "order",
+            "court order",
+            "interim order",
+            "copy of order/copy final order",
+        }
+        if raw_title and raw_title.lower() not in generic_titles:
             clean_title = re.sub(r"[^A-Za-z0-9 -]+", "", raw_title)[:40].strip()
             if clean_title:
                 parts.append(clean_title)

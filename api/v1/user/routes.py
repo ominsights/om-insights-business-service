@@ -875,13 +875,13 @@ async def get_tool_details(tool_slug: str, current_user: dict = Depends(get_curr
 # ═══════════════════════════════════════════════════════════════════════════════
 
 from fastapi import File, UploadFile, Form
-from services.document_service import DocumentService
+from services.document_service import DocumentDeletionCleanupError, DocumentService
 from services.project_service import ProjectService
 from services.document_processing_trigger import trigger_document_processing
 
 
 @router.post("/me/documents", status_code=status.HTTP_201_CREATED, summary="Upload document",
-			 description="Upload a document for RAG processing. Supported: PDF, DOC, DOCX, TXT.", )
+			 description="Upload a document for RAG processing. Supported: PDF, DOCX, TXT.", )
 @api_handler()
 async def upload_document(file: UploadFile = File(...), project_id: Optional[str] = Form(None),
 						  current_user: dict = Depends(get_current_user),
@@ -910,19 +910,26 @@ async def upload_document(file: UploadFile = File(...), project_id: Optional[str
 		project_id=default_id
 	
 	# Validate file type
-	allowed_types=["application/pdf", "application/msword",
-				   "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain"]
-	allowed_extensions=[".pdf", ".doc", ".docx", ".txt"]
+	# Secure prod parser alignment: legacy binary .doc is intentionally rejected
+	# until a capable parser provider is wired. BasicTextParser only supports
+	# .docx, so accepting .doc would create a false "uploaded" contract.
+	allowed_types=["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+				   "text/plain"]
+	allowed_extensions=[".pdf", ".docx", ".txt"]
 	
 	filename=file.filename or "document"
 	file_ext="." + filename.split(".")[-1].lower() if "." in filename else ""
 	
 	if file.content_type not in allowed_types and file_ext not in allowed_extensions:
 		raise HTTPException(status_code=400, detail={"code": "INVALID_FILE_TYPE",
-													 "message": "Only PDF, DOC, DOCX, and TXT files are supported"})
+													 "message": "Only PDF, DOCX, and TXT files are supported"})
 	
 	# Read file content
 	content=await file.read()
+
+	if len(content) == 0 or (file_ext == ".txt" and not content.strip()):
+		raise HTTPException(status_code=400,
+							detail={"code": "EMPTY_FILE", "message": "Uploaded file is empty"})
 	
 	# Validate file size using Business Service config.
 	max_size_mb=get_settings().max_file_size_mb
@@ -1064,7 +1071,14 @@ async def delete_document(document_id: str, current_user: dict = Depends(get_cur
 		raise HTTPException(status_code=404,
 							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
-	deleted=service.delete_document(document_id, business_id)
+	try:
+		deleted=service.delete_document(document_id, business_id)
+	except DocumentDeletionCleanupError as e:
+		logger.error("Document delete failed closed during cleanup", user_id=current_user.get("sub"),
+					 business_id=business_id, document_id=document_id, error=str(e))
+		raise HTTPException(status_code=500,
+							detail={"code": "DELETE_CLEANUP_FAILED",
+									"message": "Document could not be fully deleted. Please retry or contact support."})
 	
 	if not deleted:
 		raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Document not found"})

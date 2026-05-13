@@ -26,6 +26,10 @@ from shared_layer.logging import StructuredLogger
 logger=StructuredLogger.get_logger("business-service")
 
 
+class DocumentDeletionCleanupError(RuntimeError):
+	"""Raised when a delete cannot prove retrievable document artifacts are gone."""
+
+
 class DocumentService:
 	"""
 	Service for document management.
@@ -218,10 +222,14 @@ class DocumentService:
 			logger.info("Document chunks deleted", component="DocumentService", operation="delete_document",
 						business_id=business_id, document_id=document_id, deleted_chunks=deleted_chunks)
 		except Exception as e:
-			# Deletion cleanup is best-effort today: do not strand the user on
-			# a failed delete, but log loudly so orphan chunks can be audited.
+			# Legal data delete must fail closed: MCP reads document_chunks as the
+			# retrieval corpus, so metadata deletion cannot continue if searchable
+			# chunks might still exist.
 			logger.error("Document chunk cleanup failed", component="DocumentService", operation="delete_document",
 						 business_id=business_id, document_id=document_id, error=str(e))
+			raise DocumentDeletionCleanupError(
+				f"Document chunks could not be deleted for {document_id}; document metadata was preserved for retry"
+			) from e
 		
 		# Delete from MongoDB
 		self._repo.delete(document_id, business_id)
@@ -344,11 +352,17 @@ class DocumentService:
 			self._delete_from_local(key)
 	
 	def _delete_from_s3(self, key: str):
-		"""Delete file from S3."""
+		"""Permanently delete a raw S3 object, including noncurrent versions."""
 		try:
-			self._s3_client.delete_object(Bucket=self._settings.s3_bucket_name, Key=key)
-		except ClientError as e:
-			logger.warning("S3 delete failed", component="DocumentService", operation="delete_from_s3", error=str(e))
+			deleted_versions=self._delete_s3_versions(prefix=key, exact_key=True)
+			if deleted_versions == 0:
+				self._s3_client.delete_object(Bucket=self._settings.s3_bucket_name, Key=key)
+		except Exception as e:
+			logger.error("S3 raw delete failed", component="DocumentService", operation="delete_from_s3", key=key,
+						 error=str(e))
+			raise DocumentDeletionCleanupError(
+				f"Raw storage object could not be deleted for key {key}; document metadata was preserved for retry"
+			) from e
 	
 	def _delete_from_local(self, key: str):
 		"""Delete file from local storage."""
@@ -365,17 +379,57 @@ class DocumentService:
 			self._delete_local_prefix(prefix)
 
 	def _delete_s3_prefix(self, prefix: str) -> None:
-		"""Delete all S3 objects under a prefix, logging but not blocking delete."""
+		"""Delete all S3 objects and object versions under a prefix."""
 		try:
-			paginator=self._s3_client.get_paginator("list_objects_v2")
-			for page in paginator.paginate(Bucket=self._settings.s3_bucket_name, Prefix=prefix):
-				objects=[{"Key": item["Key"]} for item in page.get("Contents", [])]
-				if objects:
-					self._s3_client.delete_objects(Bucket=self._settings.s3_bucket_name,
-												   Delete={"Objects": objects})
+			deleted_versions=self._delete_s3_versions(prefix=prefix, exact_key=False)
+			if deleted_versions == 0:
+				self._delete_s3_current_objects(prefix)
 		except Exception as e:
-			logger.warning("S3 processed artifact cleanup failed", component="DocumentService",
-						   operation="delete_processed_artifacts", prefix=prefix, error=str(e))
+			logger.error("S3 processed artifact cleanup failed", component="DocumentService",
+						 operation="delete_processed_artifacts", prefix=prefix, error=str(e))
+			raise DocumentDeletionCleanupError(
+				f"Processed artifacts could not be deleted for prefix {prefix}; document metadata was preserved for retry"
+			) from e
+
+	def _delete_s3_versions(self, prefix: str, *, exact_key: bool) -> int:
+		"""Delete all object versions and delete markers for a key or prefix.
+
+		Prod legal buckets may enable versioning for recovery, but user-facing
+		delete must still be a permanent purge. This helper is intentionally
+		best-effort and scoped to the exact document key or processed prefix.
+		"""
+		objects=[]
+		paginator=self._s3_client.get_paginator("list_object_versions")
+		for page in paginator.paginate(Bucket=self._settings.s3_bucket_name, Prefix=prefix):
+			for field in ("Versions", "DeleteMarkers"):
+				for item in page.get(field, []):
+					key=item.get("Key")
+					if not key or (exact_key and key != prefix):
+						continue
+					entry={"Key": key}
+					version_id=item.get("VersionId")
+					if version_id:
+						entry["VersionId"]=version_id
+					objects.append(entry)
+		self._delete_s3_object_batches(objects)
+		return len(objects)
+
+	def _delete_s3_current_objects(self, prefix: str) -> None:
+		"""Fallback delete for non-versioned buckets."""
+		paginator=self._s3_client.get_paginator("list_objects_v2")
+		for page in paginator.paginate(Bucket=self._settings.s3_bucket_name, Prefix=prefix):
+			objects=[{"Key": item["Key"]} for item in page.get("Contents", [])]
+			self._delete_s3_object_batches(objects)
+
+	def _delete_s3_object_batches(self, objects: list[dict[str, str]]) -> None:
+		"""Delete S3 objects in API-sized batches."""
+		for start in range(0, len(objects), 1000):
+			batch=objects[start:start + 1000]
+			if batch:
+				self._s3_client.delete_objects(
+					Bucket=self._settings.s3_bucket_name,
+					Delete={"Objects": batch, "Quiet": True},
+				)
 
 	def _delete_local_prefix(self, prefix: str) -> None:
 		"""Delete local processed artifacts under a prefix."""

@@ -23,6 +23,7 @@ class ActionKey(str, Enum):
     QUERY = "query"
     CREATE_LEGAL_MATTER = "create_legal_matter"
     GENERATE_HEARING_PACKET = "generate_hearing_packet"
+    EXTRACT_LEGAL_OBLIGATIONS = "extract_legal_obligations"
     EXPORT_MATTER_PACKET = "export_matter_packet"
     UPLOAD_DOCUMENT = "upload_document"
     PUBLISH_CUSTOM_TOOL = "publish_custom_tool"
@@ -36,4 +37,3 @@ class GrantType(str, Enum):
     FOUNDING = "founding"
     COUPON = "coupon"
     SUPPORT = "support"
-

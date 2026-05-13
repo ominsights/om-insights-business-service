@@ -13,6 +13,7 @@ from .repositories import UsageRepository
 ACTION_WEIGHT_KEY = {
     ActionKey.QUERY.value: "query",
     ActionKey.GENERATE_HEARING_PACKET.value: "hearing_packet",
+    ActionKey.EXTRACT_LEGAL_OBLIGATIONS.value: "query_with_documents",
     ActionKey.EXPORT_MATTER_PACKET.value: "export",
     ActionKey.UPLOAD_DOCUMENT.value: "ocr_upload",
 }
@@ -34,7 +35,7 @@ class UsageService:
         current = now or datetime.now(timezone.utc)
         action = action_key.value if isinstance(action_key, ActionKey) else str(action_key)
         plan = self._plan_service.normalize_plan_code(plan_code)
-        if action == ActionKey.QUERY.value and plan == PlanCode.FREE:
+        if action in {ActionKey.QUERY.value, ActionKey.EXTRACT_LEGAL_OBLIGATIONS.value} and plan == PlanCode.FREE:
             return current.strftime("%Y-%m-%d")
         return current.strftime("%Y-%m")
 

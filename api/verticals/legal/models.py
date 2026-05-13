@@ -13,19 +13,58 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 # that needs this check MUST use this helper instead of inlining
 # keyword matching, so future keyword additions are always consistent.
 
-_DISPOSED_KEYWORDS = ("disposed", "closed", "decided")
-_STAYED_KEYWORDS = ("stay",)
+_DISPOSED_KEYWORDS = (
+    "disposed",
+    "closed",
+    "decided",
+    "dismissed",
+    "decreed",
+    "withdrawn",
+    "compromised",
+    "settled",
+    "abated",
+    "transferred",
+    "rejected",
+    "allowed",
+    "infructuous",
+    "acquitted",
+    "convicted",
+    "award passed",
+    "plaint rejected",
+    "plaint returned",
+    "proceedings stopped",
+    "discharged",
+)
+_STAY_NEGATED_KEYWORDS = (
+    "stay vacated",
+    "vacated stay",
+    "stay refused",
+    "stay rejected",
+    "stay expired",
+    "stay lapsed",
+    "stay not granted",
+)
+_STAYED_KEYWORDS = ("stayed", "stay granted", "interim stay", "stay order", "stay")
+
+
+def _normalized_status_text(status: str | None) -> str:
+    return " ".join(str(status or "").replace("_", " ").replace("-", " ").strip().lower().split())
 
 
 def is_disposed_court_status(status: str | None) -> bool:
     """Return True if *status* indicates the case is no longer active (disposed/closed/decided)."""
-    normalized = str(status or "").strip().lower()
+    normalized = _normalized_status_text(status)
+    if any(keyword in normalized for keyword in _STAY_NEGATED_KEYWORDS):
+        return False
     return any(keyword in normalized for keyword in _DISPOSED_KEYWORDS)
 
 
 def normalize_court_status(status: str | None) -> str:
     """Map a raw court status string to a canonical MatterStatus value."""
-    normalized = str(status or "").strip().lower()
+    normalized = _normalized_status_text(status)
+    stay_is_negated = any(keyword in normalized for keyword in _STAY_NEGATED_KEYWORDS)
+    if stay_is_negated:
+        return "active"
     if any(keyword in normalized for keyword in _DISPOSED_KEYWORDS):
         return "disposed"
     if any(keyword in normalized for keyword in _STAYED_KEYWORDS):
@@ -49,9 +88,53 @@ class MatterType(str, Enum):
 class MatterStatus(str, Enum):
     active = "active"
     disposed = "disposed"
-    archived = "archived"
     stayed = "stayed"
     inactive_over_limit = "inactive_over_limit"
+
+
+LegalCaseLifecycleState = Literal[
+    "active",
+    "disposed",
+    "stayed",
+    "abated",
+    "transferred",
+    "unknown",
+]
+LegalDispositionKind = Literal[
+    "default_dismissal",
+    "merits_dismissal",
+    "decreed",
+    "allowed",
+    "withdrawn",
+    "compromised",
+    "abated",
+    "transferred",
+    "rejected",
+    "infructuous",
+    "acquitted",
+    "convicted",
+    "discharged",
+    "other",
+]
+LegalCaseLifecycleUrgency = Literal["normal", "watch", "critical"]
+LegalCaseLifecycleConfidence = Literal["high", "medium", "cannot_determine"]
+LegalCaseLifecycleDeadlineStatus = Literal["upcoming", "expired", "unknown"]
+
+
+class LegalCaseLifecycleSignal(BaseModel):
+    """Source-backed matter lifecycle signal for UI and future CE context."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    state: LegalCaseLifecycleState
+    disposition_kind: LegalDispositionKind | None = None
+    event_date: str | None = Field(default=None, max_length=40)
+    deadline_date: str | None = Field(default=None, max_length=40)
+    deadline_status: LegalCaseLifecycleDeadlineStatus | None = None
+    next_action: str = Field(min_length=1, max_length=300)
+    urgency: LegalCaseLifecycleUrgency = "normal"
+    confidence: LegalCaseLifecycleConfidence = "cannot_determine"
+    source_refs: list[str] = Field(default_factory=list, max_length=20)
 
 
 class CourtType(str, Enum):
@@ -114,6 +197,46 @@ class LegalOrderPdfStatus(str, Enum):
     failed = "failed"
 
 
+class LegalObligationReviewStatus(str, Enum):
+    unreviewed = "unreviewed"
+    verified = "verified"
+    edited = "edited"
+    dismissed = "dismissed"
+    cannot_determine = "cannot_determine"
+
+
+class LegalObligationLifecycleStatus(str, Enum):
+    open = "open"
+    in_progress = "in_progress"
+    completed = "completed"
+    superseded = "superseded"
+
+
+class LegalProofStatus(str, Enum):
+    no_proof = "no_proof"
+    proof_linked = "proof_linked"
+    proof_linked_unprocessed = "proof_linked_unprocessed"
+
+
+class LegalObligationRelevance(str, Enum):
+    our_side = "our_side"
+    opponent_side = "opponent_side"
+    both = "both"
+    unknown = "unknown"
+
+
+class LegalConfidenceLabel(str, Enum):
+    candidate = "candidate"
+    needs_careful_review = "needs_careful_review"
+    cannot_determine = "cannot_determine"
+
+
+class LegalTimelineImportance(str, Enum):
+    normal = "normal"
+    important = "important"
+    critical = "critical"
+
+
 class ReviewState(str, Enum):
     AI_SUGGESTED = "ai_suggested"
     CONFIRMED = "confirmed"
@@ -142,6 +265,206 @@ class AIExtractionRun(BaseModel):
     degraded_reason: str | None = None
     started_at: datetime
     completed_at: datetime | None = None
+
+
+class LegalSourceCoverage(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    pages_analyzed: int = Field(default=0, ge=0)
+    pages_total: int | None = Field(default=None, ge=0)
+    pages_unreadable: list[int] = Field(default_factory=list)
+    language_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    coverage_estimate: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+READINESS_TIMELINE_HIGHLIGHT_LIMIT = 5
+READINESS_HEARING_NOTE_LIMIT = 3
+READINESS_VERIFIED_OBLIGATION_LIMIT = 15
+READINESS_MISSING_INPUT_LIMIT = 10
+READINESS_CHANGE_SIGNAL_LIMIT = 10
+READINESS_LINKED_DOCUMENT_LIMIT = 50
+READINESS_TIMELINE_TEXT_LIMIT = 300
+READINESS_HEARING_NOTE_TEXT_LIMIT = 300
+READINESS_OBLIGATION_TEXT_LIMIT = 120
+READINESS_AI_SECTION_LIMIT = 3
+READINESS_AI_SECTION_ITEM_LIMIT = 8
+READINESS_AI_SECTION_TEXT_LIMIT = 1200
+READINESS_AI_ITEM_TEXT_LIMIT = 300
+
+
+def _truncate_text(value: Any, limit: int) -> Any:
+    if isinstance(value, str) and len(value) > limit:
+        return value[:limit].rstrip()
+    return value
+
+
+def _truncate_nested(value: Any, limit: int) -> Any:
+    if isinstance(value, dict):
+        return {key: _truncate_nested(item, limit) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_truncate_nested(item, limit) for item in value]
+    return _truncate_text(value, limit)
+
+
+def _cap_dict_items(items: list[dict[str, Any]], *, max_items: int, text_limit: int) -> list[dict[str, Any]]:
+    return [
+        _truncate_nested(dict(item), text_limit)
+        for item in (items or [])[:max_items]
+        if isinstance(item, dict)
+    ]
+
+
+class MatterReadinessContext(BaseModel):
+    """Bounded matter memory Business Service is allowed to send to CE."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    matter: dict[str, Any] = Field(default_factory=dict)
+    document_ids: list[str] = Field(default_factory=list, max_length=READINESS_LINKED_DOCUMENT_LIMIT)
+    timeline_highlights: list[dict[str, Any]] = Field(default_factory=list, max_length=READINESS_TIMELINE_HIGHLIGHT_LIMIT)
+    hearing_notes: list[dict[str, Any]] = Field(default_factory=list, max_length=READINESS_HEARING_NOTE_LIMIT)
+    verified_obligations: list[dict[str, Any]] = Field(default_factory=list, max_length=READINESS_VERIFIED_OBLIGATION_LIMIT)
+    missing_or_untrusted_inputs: list[dict[str, Any]] = Field(default_factory=list, max_length=READINESS_MISSING_INPUT_LIMIT)
+    linked_documents: list[dict[str, Any]] = Field(default_factory=list, max_length=READINESS_LINKED_DOCUMENT_LIMIT)
+    change_signals: list[dict[str, Any]] = Field(default_factory=list, max_length=READINESS_CHANGE_SIGNAL_LIMIT)
+    source_coverage: dict[str, Any] = Field(default_factory=dict)
+    staleness_warnings: list[str] = Field(default_factory=list, max_length=READINESS_MISSING_INPUT_LIMIT)
+
+    @field_validator(
+        "timeline_highlights",
+        "hearing_notes",
+        "verified_obligations",
+        "missing_or_untrusted_inputs",
+        "linked_documents",
+        "change_signals",
+        mode="before",
+    )
+    @classmethod
+    def cap_context_list_lengths(cls, value: Any, info: Any) -> Any:
+        limits = {
+            "timeline_highlights": READINESS_TIMELINE_HIGHLIGHT_LIMIT,
+            "hearing_notes": READINESS_HEARING_NOTE_LIMIT,
+            "verified_obligations": READINESS_VERIFIED_OBLIGATION_LIMIT,
+            "missing_or_untrusted_inputs": READINESS_MISSING_INPUT_LIMIT,
+            "linked_documents": READINESS_LINKED_DOCUMENT_LIMIT,
+            "change_signals": READINESS_CHANGE_SIGNAL_LIMIT,
+        }
+        limit = limits.get(info.field_name, READINESS_MISSING_INPUT_LIMIT)
+        return list(value or [])[:limit]
+
+    @field_validator("staleness_warnings", mode="before")
+    @classmethod
+    def cap_staleness_warnings(cls, value: Any) -> Any:
+        return list(value or [])[:READINESS_MISSING_INPUT_LIMIT]
+
+    @field_validator("document_ids", mode="before")
+    @classmethod
+    def cap_document_ids(cls, value: Any) -> Any:
+        return list(value or [])[:READINESS_LINKED_DOCUMENT_LIMIT]
+
+    @model_validator(mode="after")
+    def enforce_context_caps(self) -> "MatterReadinessContext":
+        self.timeline_highlights = _cap_dict_items(
+            self.timeline_highlights,
+            max_items=READINESS_TIMELINE_HIGHLIGHT_LIMIT,
+            text_limit=READINESS_TIMELINE_TEXT_LIMIT,
+        )
+        self.hearing_notes = _cap_dict_items(
+            self.hearing_notes,
+            max_items=READINESS_HEARING_NOTE_LIMIT,
+            text_limit=READINESS_HEARING_NOTE_TEXT_LIMIT,
+        )
+        self.verified_obligations = _cap_dict_items(
+            self.verified_obligations,
+            max_items=READINESS_VERIFIED_OBLIGATION_LIMIT,
+            text_limit=READINESS_OBLIGATION_TEXT_LIMIT,
+        )
+        self.missing_or_untrusted_inputs = _cap_dict_items(
+            self.missing_or_untrusted_inputs,
+            max_items=READINESS_MISSING_INPUT_LIMIT,
+            text_limit=READINESS_AI_ITEM_TEXT_LIMIT,
+        )
+        self.linked_documents = _cap_dict_items(
+            self.linked_documents,
+            max_items=READINESS_LINKED_DOCUMENT_LIMIT,
+            text_limit=READINESS_AI_ITEM_TEXT_LIMIT,
+        )
+        self.change_signals = _cap_dict_items(
+            self.change_signals,
+            max_items=READINESS_CHANGE_SIGNAL_LIMIT,
+            text_limit=READINESS_AI_ITEM_TEXT_LIMIT,
+        )
+        self.staleness_warnings = [
+            str(item)[:READINESS_AI_ITEM_TEXT_LIMIT].rstrip()
+            for item in self.staleness_warnings[:READINESS_MISSING_INPUT_LIMIT]
+            if str(item or "").strip()
+        ]
+        return self
+
+
+AIReadinessSectionKey = Literal[
+    "last_order_summary",
+    "next_hearing_preparation",
+    "missing_untrusted_inputs",
+]
+
+
+class AIReadinessSectionCandidate(BaseModel):
+    """One source-cited AI augmentation section proposed by CE/MCP."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    section_key: AIReadinessSectionKey
+    title: str = Field(min_length=1, max_length=80)
+    content: str = Field(min_length=1, max_length=READINESS_AI_SECTION_TEXT_LIMIT)
+    items: list[dict[str, Any]] = Field(default_factory=list, max_length=READINESS_AI_SECTION_ITEM_LIMIT)
+    source_document_ids: list[str] = Field(default_factory=list, max_length=READINESS_LINKED_DOCUMENT_LIMIT)
+    source_refs: list[str] = Field(default_factory=list, max_length=30)
+    trust_state: Literal["ai_extracted_needs_review", "cannot_determine"] = "ai_extracted_needs_review"
+    confidence: Literal["high", "medium", "low", "cannot_determine"] = "cannot_determine"
+    assumptions: list[str] = Field(default_factory=list, max_length=READINESS_MISSING_INPUT_LIMIT)
+    cannot_determine: list[str] = Field(default_factory=list, max_length=READINESS_MISSING_INPUT_LIMIT)
+    warnings: list[str] = Field(default_factory=list, max_length=READINESS_MISSING_INPUT_LIMIT)
+
+    @model_validator(mode="after")
+    def enforce_section_caps(self) -> "AIReadinessSectionCandidate":
+        self.content = str(self.content)[:READINESS_AI_SECTION_TEXT_LIMIT].rstrip()
+        self.items = _cap_dict_items(
+            self.items,
+            max_items=READINESS_AI_SECTION_ITEM_LIMIT,
+            text_limit=READINESS_AI_ITEM_TEXT_LIMIT,
+        )
+        self.assumptions = [
+            str(item)[:READINESS_AI_ITEM_TEXT_LIMIT].rstrip()
+            for item in self.assumptions[:READINESS_MISSING_INPUT_LIMIT]
+            if str(item or "").strip()
+        ]
+        self.cannot_determine = [
+            str(item)[:READINESS_AI_ITEM_TEXT_LIMIT].rstrip()
+            for item in self.cannot_determine[:READINESS_MISSING_INPUT_LIMIT]
+            if str(item or "").strip()
+        ]
+        self.warnings = [
+            str(item)[:READINESS_AI_ITEM_TEXT_LIMIT].rstrip()
+            for item in self.warnings[:READINESS_MISSING_INPUT_LIMIT]
+            if str(item or "").strip()
+        ]
+        return self
+
+
+class AIReadinessAugmentationResult(BaseModel):
+    """Structured CE/MCP result for Readiness Augmentation V1."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    status: Literal["completed", "partial", "failed"]
+    degradation_level: Literal["none", "partial", "full"] = "none"
+    degraded_reason: str | None = Field(default=None, max_length=300)
+    degraded_sections: list[AIReadinessSectionKey] = Field(default_factory=list, max_length=READINESS_AI_SECTION_LIMIT)
+    coverage_estimate: float | None = Field(default=None, ge=0.0, le=1.0)
+    sections: list[AIReadinessSectionCandidate] = Field(default_factory=list, max_length=READINESS_AI_SECTION_LIMIT)
+    token_usage: dict[str, Any] = Field(default_factory=dict)
+    model_name: str | None = Field(default=None, max_length=120)
 
 
 class LegalMatterDocumentRole(str, Enum):
@@ -410,6 +733,7 @@ class LegalMatterResponse(BaseModel):
     trust_state: str | None = None
     unreviewed_change_signal_count: int = 0
     latest_change_signal_at: datetime | None = None
+    case_lifecycle: LegalCaseLifecycleSignal | None = None
 
     is_active: bool
     created_at: datetime
@@ -434,6 +758,7 @@ class LegalMatterImportDraft(BaseModel):
     court_type: CourtType = CourtType.other
     court_name: str | None = Field(default=None, max_length=240)
     case_type: str | None = Field(default=None, max_length=160)
+    case_type_full: str | None = Field(default=None, max_length=300, description="Full case type with statute reference, e.g. 'CODE OF CIVIL PROCEDURE, 1908 (HB) - 96'")
     case_number: str | None = Field(default=None, max_length=120)
     filing_number: str | None = Field(default=None, max_length=120)
     registration_number: str | None = Field(default=None, max_length=120)
@@ -443,10 +768,22 @@ class LegalMatterImportDraft(BaseModel):
     petitioners: list[str] = Field(default_factory=list)
     respondents: list[str] = Field(default_factory=list)
     advocates: list[str] = Field(default_factory=list)
+    respondent_advocates: list[str] = Field(default_factory=list, description="Opponent's counsel names")
     acts_sections: list[str] = Field(default_factory=list)
     next_date: str | None = Field(default=None, max_length=40)
     filing_date: str | None = Field(default=None, max_length=40)
     registration_date: str | None = Field(default=None, max_length=40)
+    decision_date: str | None = Field(default=None, max_length=40, description="Date of final decision/disposal")
+    first_hearing_date: str | None = Field(default=None, max_length=40)
+    # Rich metadata from provider
+    disposal_type: str | None = Field(default=None, max_length=200, description="How the case was disposed, e.g. 'DISMISSED FOR DEFAULT'")
+    contested_status: str | None = Field(default=None, max_length=80, description="CONTESTED or UNCONTESTED")
+    case_duration_days: int | None = Field(default=None, ge=0, description="Total days from filing to disposal")
+    hearing_count: int | None = Field(default=None, ge=0, description="Total number of hearings")
+    order_count: int | None = Field(default=None, ge=0)
+    district: str | None = Field(default=None, max_length=120)
+    state: str | None = Field(default=None, max_length=80)
+    judges: list[str] = Field(default_factory=list, description="Current/last presiding judge(s)")
     source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
     raw_snapshot_id: str | None = Field(default=None, max_length=120)
     trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
@@ -460,14 +797,49 @@ class LegalTimelineEventDraft(BaseModel):
     event_date: str | None = Field(default=None, max_length=40)
     title: str = Field(min_length=1, max_length=240)
     description: str | None = Field(default=None, max_length=2000)
+    next_hearing_date: str | None = Field(default=None, max_length=40, description="Next date given at this hearing")
     source_type: str = Field(default="court_data", max_length=80)
     source_ref: str | None = Field(default=None, max_length=240)
     source_order_id: str | None = Field(default=None, max_length=160)
+    source_order_ids: list[str] = Field(default_factory=list, max_length=20)
     linked_document_id: str | None = Field(default=None, max_length=120)
+    linked_document_ids: list[str] = Field(default_factory=list, max_length=20)
+    importance: LegalTimelineImportance = LegalTimelineImportance.normal
+    context_reasons: list[str] = Field(default_factory=list, max_length=12)
+    hearing_note: str | None = Field(default=None, max_length=1000)
+    note_document_ids: list[str] = Field(default_factory=list, max_length=20)
+    note_directions: list[str] = Field(default_factory=list, max_length=10)
+    note_updated_at: datetime | None = None
+    note_updated_by: str | None = Field(default=None, max_length=120)
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     review_status: str = Field(default="unreviewed", max_length=80)
     trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
     source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
+
+    _normalize_source_order_ids = field_validator("source_order_ids", mode="before")(
+        _normalize_string_list
+    )
+    _trim_unique_source_order_ids = field_validator("source_order_ids")(_trim_unique_string_list)
+    _normalize_linked_document_ids = field_validator("linked_document_ids", mode="before")(
+        _normalize_document_ids
+    )
+    _trim_unique_linked_document_ids = field_validator("linked_document_ids")(
+        _trim_unique_document_ids
+    )
+    _normalize_context_reasons = field_validator("context_reasons", mode="before")(
+        _normalize_string_list
+    )
+    _trim_unique_context_reasons = field_validator("context_reasons")(_trim_unique_string_list)
+    _normalize_note_document_ids = field_validator("note_document_ids", mode="before")(
+        _normalize_document_ids
+    )
+    _trim_unique_note_document_ids = field_validator("note_document_ids")(
+        _trim_unique_document_ids
+    )
+    _normalize_note_directions = field_validator("note_directions", mode="before")(
+        _normalize_string_list
+    )
+    _trim_unique_note_directions = field_validator("note_directions")(_trim_unique_string_list)
 
 
 class LegalCourtOrderDraft(BaseModel):
@@ -664,36 +1036,80 @@ class ConfirmLegalMatterImportRequest(BaseModel):
 
     snapshot_id: str = Field(min_length=1, max_length=120)
     matter: CreateLegalMatterRequest | None = None
+    client_role: ClientRole | None = None
+
+    @model_validator(mode="after")
+    def _require_client_role_for_auto_confirm(self):
+        if self.matter is None and self.client_role is None:
+            raise ValueError("client_role is required when confirming an imported matter")
+        return self
 
 
 class ReviewLegalObligationRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
 
     decision: LegalObligationReviewDecision | None = None
-    review_status: LegalObligationReviewDecision | None = None
+    review_status: LegalObligationReviewStatus | LegalObligationReviewDecision | None = None
+    lifecycle_status: LegalObligationLifecycleStatus | None = None
     description: str | None = Field(default=None, max_length=1000)
     review_note: str | None = Field(default=None, max_length=1000)
 
     @model_validator(mode="after")
     def _validate_review_payload(self):
         status_value = self.review_status or self.decision
-        if status_value is None:
-            raise ValueError("decision or review_status is required")
+        if status_value is None and self.lifecycle_status is None and not (self.description or "").strip():
+            raise ValueError("decision, review_status, lifecycle_status, or description is required")
         if self._review_value(status_value) == LegalObligationReviewDecision.edited.value and not (self.description or "").strip():
             raise ValueError("description is required when review_status is edited")
         return self
 
-    def normalized_review_status(self) -> str:
+    def normalized_review_status(self) -> str | None:
         value = self.review_status or self.decision
+        if value is None:
+            return None
         review_value = self._review_value(value)
         if review_value == LegalObligationReviewDecision.accept.value:
-            return LegalObligationReviewDecision.verified.value
+            return LegalObligationReviewStatus.verified.value
         if review_value == LegalObligationReviewDecision.dismiss.value:
-            return LegalObligationReviewDecision.dismissed.value
+            return LegalObligationReviewStatus.dismissed.value
         return review_value
 
-    def _review_value(self, value: LegalObligationReviewDecision | str | None) -> str:
-        return value.value if isinstance(value, LegalObligationReviewDecision) else str(value or "")
+    def _review_value(
+        self,
+        value: LegalObligationReviewDecision | LegalObligationReviewStatus | str | None,
+    ) -> str:
+        return value.value if isinstance(value, (LegalObligationReviewDecision, LegalObligationReviewStatus)) else str(value or "")
+
+
+class ExtractLegalObligationsRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    document_ids: list[str] = Field(default_factory=list, max_length=20)
+    idempotency_key: str | None = Field(default=None, max_length=200)
+    force_rerun: bool = Field(default=False, description="Force a new extraction run even if a prior run exists for the same documents.")
+
+    _normalize_document_ids = field_validator("document_ids", mode="before")(
+        _normalize_document_ids
+    )
+    _trim_unique_document_ids = field_validator("document_ids")(_trim_unique_document_ids)
+
+
+class LegalObligationExtractionRunResponse(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    run_id: str
+    status: Literal["pending", "completed", "partial", "failed", "superseded", "skipped"]
+    message: str | None = None
+    document_ids: list[str] = Field(default_factory=list)
+    candidates_produced: int = 0
+    candidates_accepted: int = 0
+    candidates_dismissed: int = 0
+    candidates_downgraded: int = 0
+    candidates_rejected: int = 0
+    degradation_level: Literal["none", "partial", "full"] = "none"
+    degraded_reason: str | None = None
+    skipped_document_ids: list[str] = Field(default_factory=list)
+    source_coverage: LegalSourceCoverage | None = None
 
 
 class ReviewLegalChangeSignalRequest(BaseModel):
@@ -748,13 +1164,30 @@ class LinkLegalTimelineDocumentRequest(BaseModel):
 class LogLegalHearingOutcomeRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
+    event_id: str | None = Field(default=None, max_length=120)
     hearing_date: date
     outcome: str = Field(min_length=1, max_length=500)
     next_date: date | None = None
     directions: list[str] = Field(default_factory=list, max_length=10)
+    document_ids: list[str] = Field(default_factory=list, max_length=20)
 
     _normalize_directions = field_validator("directions", mode="before")(_normalize_string_list)
     _trim_unique_directions = field_validator("directions")(_trim_unique_string_list)
+    _normalize_document_ids = field_validator("document_ids", mode="before")(_normalize_document_ids)
+    _trim_unique_document_ids = field_validator("document_ids")(_trim_unique_document_ids)
+
+
+class LegalReadinessPacketFeedbackRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    missed_important: bool = False
+    feedback_text: str | None = Field(default=None, max_length=1000)
+
+
+class AugmentLegalReadinessRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    base_packet_id: str | None = Field(default=None, max_length=120)
 
 
 class LegalMatterCheckUpdatesResponse(BaseModel):
@@ -856,7 +1289,16 @@ class LegalTimelineEventResponse(BaseModel):
     source_type: str
     source_ref: str | None = None
     source_order_id: str | None = None
+    source_order_ids: list[str] = Field(default_factory=list)
     linked_document_id: str | None = None
+    linked_document_ids: list[str] = Field(default_factory=list)
+    importance: LegalTimelineImportance = LegalTimelineImportance.normal
+    context_reasons: list[str] = Field(default_factory=list)
+    hearing_note: str | None = None
+    note_document_ids: list[str] = Field(default_factory=list)
+    note_directions: list[str] = Field(default_factory=list)
+    note_updated_at: datetime | None = None
+    note_updated_by: str | None = None
     source_snapshot_id: str | None = None
     confidence: float | None = None
     review_status: str
@@ -876,6 +1318,8 @@ class LegalActionLedgerItemResponse(BaseModel):
     business_id: str
     action_type: str
     description: str
+    lawyer_action: str | None = None
+    obligation_kind: str | None = None
     responsible_party: str | None = None
     owner_user_id: str | None = None
     due_date: str | None = None
@@ -893,7 +1337,19 @@ class LegalActionLedgerItemResponse(BaseModel):
     proof_required: str | None = None
     proof_document_ids: list[str] = Field(default_factory=list)
     confidence: float | None = None
-    review_status: str
+    review_status: LegalObligationReviewStatus = LegalObligationReviewStatus.unreviewed
+    lifecycle_status: LegalObligationLifecycleStatus = LegalObligationLifecycleStatus.open
+    proof_status: LegalProofStatus = LegalProofStatus.no_proof
+    relevance: LegalObligationRelevance = LegalObligationRelevance.unknown
+    confidence_label: LegalConfidenceLabel = LegalConfidenceLabel.candidate
+    source_coverage: LegalSourceCoverage | None = None
+    condition: str | None = None
+    reasoning_summary: str | None = None
+    urgency_reason: str | None = None
+    non_compliance_risk: str | None = None
+    appears_repeated: bool | None = None
+    likely_already_addressed: bool | None = None
+    is_obligation: bool | None = None
     review_state: ReviewState = ReviewState.CONFIRMED
     trust_state: str
     provenance: ContentProvenance | None = None
@@ -969,5 +1425,8 @@ class LegalReadinessPacketResponse(BaseModel):
     degraded_reason: str | None = None
     ai_sections_included: bool = False
     model_metadata: dict[str, Any] = Field(default_factory=dict)
+    coverage_summary: str | None = None
+    source_coverage: dict[str, Any] = Field(default_factory=dict)
+    missed_important_feedback: dict[str, Any] = Field(default_factory=dict)
     latency_ms: int
     created_at: datetime

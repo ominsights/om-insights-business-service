@@ -113,6 +113,44 @@ class ContextEngineAdapter:
 		except httpx.RequestError as exc:
 			raise ContextEngineAdapterError("Style extraction transport failed") from exc
 
+	def extract_structured(
+		self,
+		payload: dict[str, Any],
+		*,
+		request_id: str | None = None,
+	) -> dict[str, Any]:
+		"""Generic structured extraction via CE pipeline. Raises typed safe adapter errors.
+
+		The payload shape is defined by the calling vertical service. CE treats
+		the `query` field as an opaque prompt and orchestrates the pipeline.
+		"""
+		try:
+			response = httpx.post(
+				f"{self._base_url}/v1/context-engine/extract",
+				json=payload,
+				headers=self._headers(request_id),
+				timeout=self._settings.context_engine_query_timeout_seconds,
+			)
+			if response.status_code == 200:
+				data = response.json()
+				# Structured extraction callers own the degradation contract.
+				# A typed CE failure envelope is still data: return it so the
+				# vertical service can complete the extraction run honestly.
+				if isinstance(data, dict) and not data.get("success", True):
+					result = data.get("data")
+					if isinstance(result, dict):
+						return result
+					raise ContextEngineAdapterError("Structured extraction pipeline failed")
+				result = data.get("data", data)
+				return result
+			raise ContextEngineAdapterError("Structured extraction service returned an error")
+		except httpx.TimeoutException as exc:
+			raise ContextEngineTimeoutError("Structured extraction timed out") from exc
+		except httpx.ConnectError as exc:
+			raise ContextEngineUnavailableError("Structured extraction service unavailable") from exc
+		except httpx.RequestError as exc:
+			raise ContextEngineAdapterError("Structured extraction transport failed") from exc
+
 	def _headers(self, request_id: str | None = None) -> dict[str, str]:
 		headers = dict(self._settings.context_engine_auth_headers)
 		if request_id:

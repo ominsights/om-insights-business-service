@@ -131,6 +131,7 @@ class LegalVerticalContainer:
             self._core.project_service,
             self._core.document_service,
             self.order_pdf_service,
+            self._core.context_engine_adapter,
         )
 
 

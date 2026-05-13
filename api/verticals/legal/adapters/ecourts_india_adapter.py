@@ -22,6 +22,8 @@ from api.verticals.legal.models import (
     LegalTimelineEventDraft,
     is_disposed_court_status,
 )
+from api.verticals.legal.provider_identity import provider_filename_key, strip_cnr_filename_prefix
+from api.verticals.legal.timeline_intelligence import classify_timeline_context
 from config.settings import Settings
 
 from .exceptions import LegalProviderError
@@ -154,6 +156,15 @@ class EcourtsIndiaCourtDataAdapter:
             "warnings": normalized["warnings"],
             "snapshot": normalized["snapshot"],
         }
+
+    def normalize_cached_case_detail(
+        self,
+        raw: dict[str, Any],
+        *,
+        request_kind: str = "cached_case_detail",
+    ) -> dict[str, Any]:
+        """Normalize a stored provider payload without making a provider call."""
+        return self._normalize_case_detail(raw, request_kind=request_kind, include_raw=False)
 
     async def fetch_cause_list(
         self,
@@ -382,7 +393,7 @@ class EcourtsIndiaCourtDataAdapter:
                 provider=self.PROVIDER.value,
                 status_code=404,
             )
-        status_text = self._string(self._first_present(data, ["status", "caseStatus"]))
+        status_text = self._court_status_text(data)
         is_disposed = is_disposed_court_status(status_text)
         warnings = self._warnings_for_missing_aliases(
             data,
@@ -405,6 +416,7 @@ class EcourtsIndiaCourtDataAdapter:
             court_type=self._court_type(data),
             court_name=self._string(self._first_present(data, ["courtName", "court", "establishmentName"])),
             case_type=self._string(self._first_present(data, ["caseType", "type"])),
+            case_type_full=self._string(self._first_present(data, ["caseTypeSub", "caseTypeDescription"])),
             case_number=self._string(self._first_present(data, ["caseNumber", "caseNo", "registrationNumber"])),
             filing_number=self._string(self._first_present(data, ["filingNumber", "filingNo"])),
             registration_number=self._string(self._first_present(data, ["registrationNumber", "regNo"])),
@@ -418,8 +430,11 @@ class EcourtsIndiaCourtDataAdapter:
             advocates=self._string_list(
                 self._first_present(
                     data,
-                    ["advocates", "advocate", "counsels", "petitionerAdvocates", "respondentAdvocates"],
+                    ["advocates", "advocate", "counsels", "petitionerAdvocates"],
                 )
+            ),
+            respondent_advocates=self._string_list(
+                self._first_present(data, ["respondentAdvocates", "respondentCounsels"])
             ),
             acts_sections=self._string_list(
                 self._first_present(data, ["acts", "actsSections", "actsAndSections", "sections"])
@@ -429,6 +444,22 @@ class EcourtsIndiaCourtDataAdapter:
             ),
             filing_date=self._string(self._first_present(data, ["filingDate", "filing_date"])),
             registration_date=self._string(self._first_present(data, ["registrationDate", "registration_date"])),
+            decision_date=self._string(self._first_present(data, ["decisionDate", "decision_date", "disposalDate"])),
+            first_hearing_date=self._string(self._first_present(data, ["firstHearingDate", "first_hearing_date"])),
+            disposal_type=self._string(
+                self._first_present(data, ["disposalTypeRaw", "disposalType", "natureOfDisposal"])
+            ),
+            contested_status=self._string(self._first_present(data, ["contestedStatus"])),
+            case_duration_days=self._positive_int(data.get("caseDurationDays")),
+            hearing_count=self._positive_int(data.get("hearingCount")),
+            order_count=self._positive_int(
+                data.get("orderCount") or (
+                    (data.get("interimOrderCount") or 0) + (data.get("judgmentCount") or 0)
+                )
+            ),
+            district=self._string(self._first_present(data, ["district", "districtName"])),
+            state=self._string(self._first_present(data, ["state", "stateName"])),
+            judges=self._string_list(self._first_present(data, ["judges", "judge", "bench"])),
             source_warnings=warnings,
             trust_state=(
                 LegalProviderTrustState.ai_extracted_needs_review
@@ -436,8 +467,8 @@ class EcourtsIndiaCourtDataAdapter:
                 else LegalProviderTrustState.cannot_determine
             ),
         )
-        timeline = self._timeline_events(data)
         orders = self._orders(data)
+        timeline = self._timeline_with_order_events(self._timeline_events(data), orders)
         change_signals = self._change_signals(matter, orders)
         normalized = {
             "matter": matter.model_dump(mode="json"),
@@ -463,53 +494,360 @@ class EcourtsIndiaCourtDataAdapter:
         }
 
     def _timeline_events(self, data: dict[str, Any]) -> list[LegalTimelineEventDraft]:
-        raw_events = self._first_present(
+        """Normalize hearing history without trusting one provider field shape.
+
+        eCourts-style providers commonly expose both a compact listing history
+        and a richer "business on date" proceeding note. The rich note is what
+        lawyers care about, but compact rows often carry cleaner purpose/judge
+        fields. Merge by hearing date and fall back gracefully when either side
+        is absent.
+        """
+        rich_entries = self._first_list(
             data,
             [
-                "hearingHistory",
-                "historyOfCaseHearings",
                 "businessOnDateEntries",
-                "history",
-                "caseHistory",
-                "business",
+                "business_on_date_entries",
+                "businessOnDateDetails",
+                "business_on_date_details",
+                "businessDetails",
+                "dailyProceedings",
+                "proceedings",
             ],
         )
-        if not isinstance(raw_events, list):
-            return []
-        events: list[LegalTimelineEventDraft] = []
-        for index, item in enumerate(raw_events):
+        compact_entries = self._first_list(
+            data,
+            [
+                "historyOfCaseHearings",
+                "case_history_details",
+                "caseHistoryDetails",
+                "hearingHistory",
+                "hearing_history",
+                "history",
+                "caseHistory",
+            ],
+        )
+        compact_by_date: dict[str, dict[str, Any]] = {}
+        for item in compact_entries:
             if not isinstance(item, dict):
                 continue
-            event_date = self._string(
-                self._first_present(item, ["date", "hearingDate", "businessDate", "businessOnDate"])
+            date_key = self._timeline_event_date(item, rich=False)
+            if date_key and date_key not in compact_by_date:
+                compact_by_date[date_key] = item
+
+        events: list[LegalTimelineEventDraft] = []
+        rich_dates: set[str] = set()
+        for index, item in enumerate(rich_entries):
+            if not isinstance(item, dict):
+                continue
+            event_date = self._timeline_event_date(item, rich=True)
+            if event_date:
+                rich_dates.add(event_date)
+            compact = compact_by_date.get(event_date or "")
+            event = self._timeline_from_hearing_pair(
+                rich=item,
+                compact=compact,
+                index=index,
+                source_family="business_on_date",
             )
-            purpose = self._string(
-                self._first_present(
-                    item,
-                    ["purpose", "purposeOfListing", "nextPurpose", "stage", "proceeding", "status"],
-                )
+            if event:
+                events.append(event)
+
+        for index, item in enumerate(compact_entries):
+            if not isinstance(item, dict):
+                continue
+            event_date = self._timeline_event_date(item, rich=False)
+            if event_date and event_date in rich_dates:
+                continue
+            event = self._timeline_from_hearing_pair(
+                rich=None,
+                compact=item,
+                index=index,
+                source_family="hearing_history",
             )
-            judge = self._string(
-                self._first_present(item, ["judge", "judgeName", "bench", "coram", "beforeHonorable"])
-            )
-            description_parts = [
-                self._string(self._first_present(item, ["description", "remarks", "order", "business"])),
-            ]
-            if judge:
-                description_parts.insert(0, f"Before: {judge}")
-            description = " · ".join(part for part in description_parts if part) or None
-            events.append(
-                LegalTimelineEventDraft(
-                    provider=self.PROVIDER,
-                    event_type="court_hearing",
-                    event_date=event_date,
-                    title=purpose or "Court hearing",
-                    description=description,
-                    source_ref=f"hearing_history[{index}]",
-                    confidence=0.7,
-                )
-            )
+            if event:
+                events.append(event)
         return events
+
+    def _timeline_from_hearing_pair(
+        self,
+        *,
+        rich: dict[str, Any] | None,
+        compact: dict[str, Any] | None,
+        index: int,
+        source_family: str,
+    ) -> LegalTimelineEventDraft | None:
+        primary = rich or compact
+        if not primary:
+            return None
+        event_date = self._timeline_event_date(primary, rich=rich is not None)
+        compact_date = self._timeline_event_date(compact or {}, rich=False)
+        if not event_date:
+            event_date = compact_date
+        business_text = self._string(
+            self._first_present(
+                rich or {},
+                [
+                    "business",
+                    "businessText",
+                    "business_text",
+                    "proceeding",
+                    "proceedingText",
+                    "description",
+                    "remarks",
+                    "order",
+                    "orderText",
+                    "dailyOrder",
+                    "hearingOutcome",
+                ],
+            )
+        )
+        purpose = self._string(
+            self._first_present(
+                {**(compact or {}), **(rich or {})},
+                [
+                    "purposeOfListing",
+                    "purpose_of_hearing",
+                    "purpose",
+                    "nextPurpose",
+                    "next_purpose",
+                    "stage",
+                    "stageOfCase",
+                    "status",
+                ],
+            )
+        )
+        judge = self._string(
+            self._first_present(
+                {**(compact or {}), **(rich or {})},
+                ["courtOf", "court_of", "judge", "judgeName", "judge_name", "bench", "coram", "presidingOfficer"],
+            )
+        )
+        next_hearing_date = self._string(
+            self._first_present(
+                {**(rich or {}), **(compact or {})},
+                ["nextHearingDate", "next_hearing_date", "nextDate", "next_date", "dateNextList", "hearingDate"],
+            )
+        )
+        title = purpose or self._derive_purpose_from_business(business_text or "") or "Court hearing"
+        description_parts: list[str] = []
+        if judge:
+            description_parts.append(f"Before: {judge}")
+        if business_text:
+            description_parts.append(business_text)
+        if next_hearing_date and not business_text:
+            description_parts.append(f"Next: {next_hearing_date}")
+        description = " · ".join(description_parts) if description_parts else None
+        context_signal = classify_timeline_context(
+            title=title,
+            description=description,
+            has_order=False,
+            has_business_text=bool(business_text),
+        )
+        return LegalTimelineEventDraft(
+            provider=self.PROVIDER,
+            event_type="court_hearing",
+            event_date=event_date,
+            title=title,
+            description=description,
+            next_hearing_date=next_hearing_date if next_hearing_date != event_date else None,
+            source_ref=self._timeline_source_ref(source_family, index, event_date, title, description),
+            importance=context_signal.importance,
+            context_reasons=context_signal.reasons,
+            confidence=0.9 if business_text else 0.7,
+        )
+
+    def _attach_orders_to_timeline(
+        self,
+        timeline: list[LegalTimelineEventDraft],
+        orders: list[LegalCourtOrderDraft],
+    ) -> list[LegalTimelineEventDraft]:
+        """Attach order identities to exact-date timeline events.
+
+        Live provider samples across High Court and district records show
+        order_date matching the hearing-history date. Treat that date match as
+        the stable normalized link; do not trust display URLs/blobs as identity.
+        """
+        order_ids_by_date: dict[str, list[str]] = {}
+        for order in orders:
+            order_date = (order.order_date or "").strip()
+            order_id = (order.order_id or order.filename or order.source_ref or "").strip()
+            if not order_date or not order_id:
+                continue
+            order_ids_by_date.setdefault(order_date, [])
+            if order_id not in order_ids_by_date[order_date]:
+                order_ids_by_date[order_date].append(order_id)
+
+        attached_order_dates: set[str] = set()
+        for event in self._events_preferred_for_order_attachment(timeline):
+            event_date = event.event_date or ""
+            if event_date in attached_order_dates:
+                continue
+            order_ids = order_ids_by_date.get(event_date, [])
+            if order_ids:
+                event.source_order_id = event.source_order_id or order_ids[0]
+                event.source_order_ids = list(dict.fromkeys([*event.source_order_ids, *order_ids]))
+                attached_order_dates.add(event_date)
+        for event in timeline:
+            context_signal = classify_timeline_context(
+                title=event.title,
+                description=event.description,
+                has_order=bool(event.source_order_ids or event.source_order_id),
+                has_business_text=self._has_business_text(event.description),
+            )
+            event.importance = context_signal.importance
+            event.context_reasons = context_signal.reasons
+        return timeline
+
+    def _timeline_with_order_events(
+        self,
+        timeline: list[LegalTimelineEventDraft],
+        orders: list[LegalCourtOrderDraft],
+    ) -> list[LegalTimelineEventDraft]:
+        """Attach orders to hearing rows and synthesize order-only rows.
+
+        Some live High Court payloads return rich ``interimOrders``/
+        ``judgmentOrders`` plus markdown under ``files.files`` but no hearing
+        history. In the lawyer-facing timeline, those order dates are still
+        legal events. We synthesize a provider-derived order row only when no
+        timeline event already exists for that order date.
+        """
+        attached = self._attach_orders_to_timeline(timeline, orders)
+        existing_dates = {event.event_date for event in attached if event.event_date}
+
+        orders_by_date: dict[str, list[LegalCourtOrderDraft]] = {}
+        for order in orders:
+            order_date = (order.order_date or "").strip()
+            order_id = (order.order_id or order.filename or order.source_ref or "").strip()
+            if not order_date or not order_id:
+                continue
+            if order_date in existing_dates:
+                continue
+            orders_by_date.setdefault(order_date, []).append(order)
+
+        for order_date, date_orders in sorted(orders_by_date.items()):
+            event = self._order_timeline_event(order_date=order_date, orders=date_orders)
+            if event:
+                attached.append(event)
+                existing_dates.add(order_date)
+
+        return sorted(
+            attached,
+            key=lambda event: (
+                event.event_date or "9999-12-31",
+                event.source_ref or "",
+            ),
+        )
+
+    def _order_timeline_event(
+        self,
+        *,
+        order_date: str,
+        orders: list[LegalCourtOrderDraft],
+    ) -> LegalTimelineEventDraft | None:
+        order_ids: list[str] = []
+        labels: list[str] = []
+        text_available = False
+        for order in orders:
+            order_id = (order.order_id or order.filename or order.source_ref or "").strip()
+            if order_id and order_id not in order_ids:
+                order_ids.append(order_id)
+            label = self._string(order.title) or self._string(order.filename) or order_id
+            if label and label not in labels:
+                labels.append(label)
+            text_available = text_available or bool(order.text_available or order.markdown_available)
+        if not order_ids:
+            return None
+
+        title = self._order_event_title(labels=labels, order_count=len(order_ids))
+        description_parts = labels[:4] or order_ids[:4]
+        if len(labels) > 4 or len(order_ids) > 4:
+            description_parts.append(f"+{max(len(labels), len(order_ids)) - 4} more")
+        if text_available:
+            description_parts.append("Provider supplied extracted order text")
+        description = " · ".join(description_parts) if description_parts else None
+        context_signal = classify_timeline_context(
+            title=title,
+            description=description,
+            has_order=True,
+            has_business_text=True,
+        )
+        return LegalTimelineEventDraft(
+            provider=self.PROVIDER,
+            event_type="court_order",
+            event_date=order_date,
+            title=title,
+            description=description,
+            source_ref=self._order_timeline_source_ref(order_date, order_ids),
+            source_order_id=order_ids[0],
+            source_order_ids=order_ids,
+            importance=context_signal.importance,
+            context_reasons=context_signal.reasons,
+            confidence=0.85,
+        )
+
+    def _order_event_title(self, *, labels: list[str], order_count: int) -> str:
+        combined = " ".join(labels).lower()
+        if "final" in combined or "judgment" in combined:
+            return "Final order" if order_count == 1 else "Final orders"
+        if order_count > 1:
+            return "Court orders"
+        return "Court order"
+
+    def _order_timeline_source_ref(self, order_date: str, order_ids: list[str]) -> str:
+        digest_input = "|".join(["orders", order_date, *order_ids])
+        digest = sha256(digest_input.encode("utf-8")).hexdigest()[:12]
+        return f"orders:{order_date}:{digest}"
+
+    def _events_preferred_for_order_attachment(
+        self,
+        timeline: list[LegalTimelineEventDraft],
+    ) -> list[LegalTimelineEventDraft]:
+        """Prefer the same-date row that looks like the actual hearing outcome."""
+        return sorted(
+            timeline,
+            key=lambda event: (
+                0 if event.next_hearing_date and event.next_hearing_date != event.event_date else 1,
+                0 if self._has_business_text(event.description) else 1,
+                event.event_date or "",
+            ),
+        )
+
+    def _has_business_text(self, description: str | None) -> bool:
+        text = (description or "").strip()
+        if not text:
+            return False
+        if text.startswith("Before:") and "·" not in text:
+            return False
+        if "·" in text:
+            return any(part.strip() for part in text.split("·")[1:])
+        return True
+
+    def _derive_purpose_from_business(self, business_text: str) -> str | None:
+        """Derive a short purpose label from the business text when no explicit purpose is available."""
+        if not business_text:
+            return None
+        text_lower = business_text.lower()
+        if "dismissed" in text_lower:
+            return "Disposed"
+        if "judgment" in text_lower or "decree" in text_lower:
+            return "Judgment"
+        if "argument" in text_lower:
+            return "Arguments"
+        if "hearing" in text_lower and "for hearing" in text_lower:
+            return "Hearing"
+        if "await lcr" in text_lower or "await record" in text_lower:
+            return "Await LCR"
+        if "notice" in text_lower and ("issue" in text_lower or "fresh" in text_lower):
+            return "Notice"
+        if "exparte" in text_lower or "ex-parte" in text_lower or "ex parte" in text_lower:
+            return "Ex-parte"
+        if "adjourned" in text_lower or "posted to" in text_lower:
+            return "Adjourned"
+        if "steps" in text_lower:
+            return "For Steps"
+        if "covid" in text_lower or "lockdown" in text_lower:
+            return "COVID Adjournment"
+        return None
 
     def _orders(self, data: dict[str, Any]) -> list[LegalCourtOrderDraft]:
         raw_orders: list[Any] = []
@@ -583,7 +921,7 @@ class EcourtsIndiaCourtDataAdapter:
                 order_id = filename or str(index)
 
             # Deduplicate by base filename (strip CNR prefix for comparison)
-            dedup_key = self._strip_cnr_prefix(filename or order_id).lower()
+            dedup_key = provider_filename_key(filename or order_id)
             if dedup_key in seen_order_keys:
                 continue
             seen_order_keys.add(dedup_key)
@@ -614,10 +952,7 @@ class EcourtsIndiaCourtDataAdapter:
         'APGU000054682016-order-1.pdf'. Strip the prefix to get the base
         order filename 'order-1.pdf' for dedup comparison.
         """
-        import re as _re
-        # CNR format: 16 alphanumeric chars followed by a dash
-        stripped = _re.sub(r"^[A-Z0-9]{16}-", "", filename, count=1)
-        return stripped if stripped else filename
+        return strip_cnr_filename_prefix(filename)
 
     def _change_signals(
         self,
@@ -663,10 +998,46 @@ class EcourtsIndiaCourtDataAdapter:
             return merged
         return data if isinstance(data, dict) else {"items": data}
 
+    def _court_status_text(self, data: dict[str, Any]) -> str | None:
+        """Return the court-case status, not a provider transport status.
+
+        Some providers expose both API status fields and court status fields.
+        Prefer court-specific aliases and only fall back to generic "status"
+        after checking disposal indicators.
+        """
+        status = self._string(
+            self._first_present(
+                data,
+                [
+                    "caseStatus",
+                    "case_status",
+                    "caseStatusRaw",
+                    "case_status_raw",
+                    "statusOfCase",
+                    "status_of_case",
+                    "stageOfCase",
+                    "stage_of_case",
+                    "courtStatus",
+                    "court_status",
+                ],
+            )
+        )
+        if status:
+            return status
+        disposal_text = self._string(
+            self._first_present(
+                data,
+                ["disposalTypeRaw", "disposalType", "natureOfDisposal", "decisionDate", "disposalDate"],
+            )
+        )
+        if disposal_text:
+            return f"DISPOSED {disposal_text}"
+        return self._string(data.get("status"))
+
     def _looks_not_found(self, data: dict[str, Any]) -> bool:
         if not data:
             return True
-        status_text = str(self._first_present(data, ["status", "caseStatus", "message", "error"]) or "").lower()
+        status_text = str(self._first_present(data, ["caseStatus", "status", "message", "error"]) or "").lower()
         if any(marker in status_text for marker in ("not found", "no record", "no case", "not available")):
             return True
         meaningful = self._first_present(
@@ -681,13 +1052,17 @@ class EcourtsIndiaCourtDataAdapter:
                 "filingNumber",
                 "caseType",
                 "courtName",
+                "caseStatus",
+                "statusOfCase",
                 "petitioners",
                 "petitioner",
                 "respondents",
                 "respondent",
                 "hearingHistory",
                 "historyOfCaseHearings",
+                "businessOnDateEntries",
                 "judgmentOrders",
+                "interimOrders",
                 "orders",
             ],
         )
@@ -696,6 +1071,54 @@ class EcourtsIndiaCourtDataAdapter:
             results = data.get("results") or data.get("cases")
             return items == [] or results == [] or not data.keys() - {"items", "results", "cases", "message", "error"}
         return False
+
+    def _first_list(self, data: dict[str, Any], keys: list[str]) -> list[Any]:
+        value = self._first_present(data, keys)
+        return value if isinstance(value, list) else []
+
+    def _timeline_event_date(self, item: dict[str, Any], *, rich: bool) -> str | None:
+        if not item:
+            return None
+        if rich:
+            keys = [
+                "businessOnDate",
+                "business_on_date",
+                "businessDate",
+                "business_date",
+                "date",
+                "hearingDate",
+                "hearing_date",
+            ]
+        else:
+            # In compact eCourts-style rows, hearingDate is often the next date
+            # given from this hearing, so businessOnDate/date must win.
+            keys = [
+                "businessOnDate",
+                "business_on_date",
+                "businessDate",
+                "business_date",
+                "date",
+                "hearingDate",
+                "hearing_date",
+            ]
+        return self._string(self._first_present(item, keys))
+
+    def _timeline_source_ref(
+        self,
+        source_family: str,
+        index: int,
+        event_date: str | None,
+        title: str,
+        description: str | None,
+    ) -> str:
+        digest_input = "|".join([
+            source_family,
+            str(event_date or ""),
+            title,
+            str(description or ""),
+        ])
+        digest = sha256(digest_input.encode("utf-8")).hexdigest()[:12]
+        return f"{source_family}:{event_date or 'unknown'}:{digest}:{index}"
 
     def _provider_request_id(self, raw: Any) -> str | None:
         if not isinstance(raw, dict):

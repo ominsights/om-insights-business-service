@@ -79,6 +79,51 @@ class LegalReadinessPacketRepository:
         )
         return result.modified_count
 
+    def hard_delete_by_matter(self, business_id: str, matter_id: str) -> int:
+        """Hard-delete all readiness packets for a matter."""
+        result = self.collection.delete_many(
+            {"business_id": business_id, "matter_id": matter_id}
+        )
+        return result.deleted_count
+
+    def update_feedback(
+        self,
+        business_id: str,
+        matter_id: str,
+        packet_id: str,
+        *,
+        missed_important: bool,
+        feedback_text: str | None,
+        feedback_by: str,
+    ) -> dict[str, Any] | None:
+        self._ensure_indexes()
+
+        now = datetime.now(timezone.utc)
+        result = self.collection.find_one_and_update(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "packet_id": packet_id,
+                "is_active": True,
+            },
+            {
+                "$set": {
+                    "missed_important_feedback": {
+                        "prompt": "Did we miss anything important?",
+                        "missed_important": missed_important,
+                        "response": feedback_text,
+                        "captured_at": now,
+                        "captured_by": feedback_by,
+                    },
+                    "updated_at": now,
+                }
+            },
+            return_document=True,
+        )
+        if not result:
+            return None
+        return self._to_response_doc(result)
+
     def _to_response_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
         response = dict(doc)
         response.pop("_id", None)

@@ -1,5 +1,9 @@
 # Business Service Tests
 
+## Current Goal
+
+The active Business Service test framework is unit-only by default. It must be safe for local agents and CI to run without spending provider credits, touching AWS, opening sockets, or requiring MongoDB/service dependencies.
+
 ## Default: Unit Tests Only
 
 ```bash
@@ -7,26 +11,19 @@ pytest
 pytest -m unit
 ```
 
-The default `pytest` command excludes integration and quarantined legacy API tests through `pytest.ini`.
+The default `pytest` command is now configured for unit tests only via `pytest.ini`.
 
-## Integration Tests
+## Integration / Legacy API Tests
 
-Integration tests require live MongoDB and, for some cases, running services. Do not run these in CI or agent context without confirming infrastructure first.
-
-```bash
-pytest -m integration
-RUN_LEGACY_BUSINESS_API_TESTS=1 pytest -m legacy_api
-```
+No legacy integration test files are active in the current suite.
 
 ## Rules For Agents
 
-- Do not run integration tests unless live services and credentials are intentionally available.
-- Do not use integration tests as reference patterns for business logic; they test wiring and legacy compatibility.
+- Do not add integration-style tests to this suite unless requested by the platform team.
 - Use unit tests as the canonical reference for service behavior and contracts.
+- Real outbound HTTP, raw socket, and AWS SDK calls are blocked in the unit suite.
+- Add explicit `monkeypatch` stubs or local fakes for any tested path that would otherwise touch `httpx`, SMTP, Mongo, S3, SQS, Secrets Manager, or any external provider.
 
-Integration test files:
+Active integration file set:
 
-- `test_api_integration.py`
-- `test_live_api.py`
-- `test_real_integration.py`
-- `test_api_simple.py`
+None

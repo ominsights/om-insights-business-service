@@ -10,8 +10,11 @@ from uuid import uuid4
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
+from shared_layer.logging import StructuredLogger
 
 from .models import AIExtractionRun
+
+logger = StructuredLogger.get_logger("business-service.legal.extraction")
 
 
 class LegalAIExtractionRunRepository:
@@ -30,10 +33,11 @@ class LegalAIExtractionRunRepository:
     def _ensure_indexes(self) -> None:
         if self._indexes_ready:
             return
+        self._drop_legacy_global_idempotency_index()
         self.mongodb.ensure_collection_exists(
             self.COLLECTION_NAME,
             [
-                {"keys": [("idempotency_key", 1)], "unique": True},
+                {"keys": [("business_id", 1), ("idempotency_key", 1)], "unique": True},
                 {"keys": [("business_id", 1), ("matter_id", 1), ("status", 1)], "unique": False},
                 {"keys": [("business_id", 1), ("created_at", -1)], "unique": False},
                 {
@@ -49,6 +53,27 @@ class LegalAIExtractionRunRepository:
             ],
         )
         self._indexes_ready = True
+
+    def _drop_legacy_global_idempotency_index(self) -> None:
+        try:
+            if self.COLLECTION_NAME not in self.mongodb.db.list_collection_names():
+                return
+            for index in self.collection.list_indexes():
+                key = dict(index.get("key") or {})
+                if key == {"idempotency_key": 1} and index.get("unique"):
+                    self.collection.drop_index(index["name"])
+                    logger.info(
+                        "Dropped legacy global extraction idempotency index",
+                        component="LegalAIExtractionRunRepository",
+                        operation="drop_legacy_idempotency_index",
+                    )
+        except Exception as exc:
+            logger.warning(
+                "Could not inspect legacy extraction idempotency index",
+                component="LegalAIExtractionRunRepository",
+                operation="drop_legacy_idempotency_index",
+                error_type=type(exc).__name__,
+            )
 
     def create_or_get(
         self,
@@ -75,11 +100,6 @@ class LegalAIExtractionRunRepository:
             tool_slug=tool_slug,
             document_ids=document_ids,
         )
-        if previous and previous.get("status") != "superseded":
-            self.mark_superseded(
-                business_id=business_id,
-                run_id=previous["run_id"],
-            )
 
         now = datetime.now(timezone.utc)
         run_id = str(uuid4())

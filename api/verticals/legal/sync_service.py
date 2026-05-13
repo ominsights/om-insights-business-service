@@ -7,6 +7,7 @@ from typing import Any
 
 from .adapters.contracts import LegalCourtDataProvider
 from .adapters.exceptions import LegalProviderError
+from .case_lifecycle import build_case_lifecycle_signal, storage_status_for_lifecycle
 from .models import (
     LegalChangeSignalDraft,
     LegalCourtOrderDraft,
@@ -185,10 +186,22 @@ class LegalMatterSyncService:
             snapshot_id=snapshot_id,
             actions=new_obligation_docs,
         )
+        fresh_status = self._matter_status_from_import(fresh_matter.status)
+        lifecycle_matter = {
+            **matter,
+            "status": fresh_status or matter.get("status"),
+            "next_date": None if fresh_status == "disposed" else self._safe_date(fresh_matter.next_date),
+        }
+        lifecycle = build_case_lifecycle_signal(
+            lifecycle_matter,
+            timeline=[*existing_timeline, *created_timeline],
+            obligations=[*existing_obligations, *created_obligations],
+        )
 
         change_docs = self._change_signal_docs(
             matter=matter,
             fresh_matter=fresh_matter,
+            lifecycle_status=storage_status_for_lifecycle(lifecycle),
             created_timeline_count=len(created_timeline),
             created_obligation_count=len(created_obligations),
             warnings=warnings,
@@ -203,7 +216,10 @@ class LegalMatterSyncService:
             changes=change_docs,
         )
 
-        provider_state = self._provider_state_update(fresh_matter)
+        provider_state = self._provider_state_update(
+            fresh_matter,
+            lifecycle_status=storage_status_for_lifecycle(lifecycle),
+        )
         matter_state_changed = self._matter_state_changed(matter, provider_state)
         changed = bool(created_timeline or created_obligations or created_signals or matter_state_changed)
         updated_matter = self.matter_repository.mark_checked(
@@ -213,6 +229,8 @@ class LegalMatterSyncService:
             snapshot_id=snapshot_id,
             provider_state=provider_state,
         )
+        if updated_matter:
+            updated_matter["case_lifecycle"] = lifecycle.model_dump(mode="json")
         checked_at = datetime.now(timezone.utc)
 
         return LegalMatterCheckUpdatesResponse(
@@ -302,19 +320,86 @@ class LegalMatterSyncService:
         existing_timeline: list[dict[str, Any]],
         timeline_events: list[LegalTimelineEventDraft],
     ) -> list[dict[str, Any]]:
-        existing_refs = {
-            event.get("source_ref") or self._timeline_fallback_key(event)
-            for event in existing_timeline
-        }
+        existing_by_ref: dict[str, dict[str, Any]] = {}
+        existing_by_identity: dict[str, dict[str, Any]] = {}
+        existing_by_date: dict[str, dict[str, Any]] = {}
+        for event in existing_timeline:
+            if event.get("source_ref"):
+                existing_by_ref[str(event["source_ref"])] = event
+            identity_key = self._timeline_identity_key(event)
+            if identity_key:
+                existing_by_identity.setdefault(identity_key, event)
+            if event.get("event_date"):
+                existing_by_date.setdefault(str(event["event_date"]), event)
+
         docs: list[dict[str, Any]] = []
         for event in timeline_events:
             event_doc = self._timeline_doc(event)
-            key = event_doc.get("source_ref") or self._timeline_fallback_key(event_doc)
-            if key in existing_refs:
+            existing_event = (
+                existing_by_ref.get(str(event_doc.get("source_ref") or ""))
+                or existing_by_identity.get(self._timeline_identity_key(event_doc))
+                or existing_by_date.get(str(event_doc.get("event_date") or ""))
+            )
+            if existing_event:
+                if self._should_enrich_timeline_entry(existing_event, event_doc):
+                    enriched = self._enrich_existing_timeline_entry(existing_event, event_doc)
+                    if enriched:
+                        if enriched.get("source_ref"):
+                            existing_by_ref[str(enriched["source_ref"])] = enriched
+                        enriched_identity_key = self._timeline_identity_key(enriched)
+                        if enriched_identity_key:
+                            existing_by_identity[enriched_identity_key] = enriched
+                        if enriched.get("event_date"):
+                            existing_by_date[str(enriched["event_date"])] = enriched
                 continue
-            existing_refs.add(key)
+            if event_doc.get("source_ref"):
+                existing_by_ref[str(event_doc["source_ref"])] = event_doc
+            identity_key = self._timeline_identity_key(event_doc)
+            if identity_key:
+                existing_by_identity[identity_key] = event_doc
+            if event_doc.get("event_date"):
+                existing_by_date[str(event_doc["event_date"])] = event_doc
             docs.append(event_doc)
         return docs
+
+    def _should_enrich_timeline_entry(self, existing: dict[str, Any], fresh: dict[str, Any]) -> bool:
+        """Check if the existing timeline entry should be updated with richer data."""
+        existing_desc = str(existing.get("description") or "").strip()
+        fresh_desc = str(fresh.get("description") or "").strip()
+        existing_title = str(existing.get("title") or "").strip().lower()
+        fresh_title = str(fresh.get("title") or "").strip().lower()
+        if fresh_desc and len(fresh_desc) > len(existing_desc) and fresh_desc != existing_desc:
+            return True
+        if fresh.get("next_hearing_date") and not existing.get("next_hearing_date"):
+            return True
+        if fresh_title and fresh_title != "court hearing" and existing_title in {"", "court hearing"}:
+            return True
+        return False
+
+    def _enrich_existing_timeline_entry(self, existing: dict[str, Any], fresh: dict[str, Any]) -> dict[str, Any] | None:
+        """Update an existing timeline entry with richer description from fresh data."""
+        event_id = existing.get("event_id")
+        business_id = existing.get("business_id")
+        matter_id = existing.get("matter_id")
+        if not event_id or not business_id or not matter_id:
+            return None
+        updates: dict[str, Any] = {}
+        if fresh.get("description") and len(str(fresh["description"])) > len(str(existing.get("description") or "")):
+            updates["description"] = fresh["description"]
+        if fresh.get("next_hearing_date") and not existing.get("next_hearing_date"):
+            updates["next_hearing_date"] = fresh["next_hearing_date"]
+        if fresh.get("title") and fresh["title"] != "Court hearing" and existing.get("title") == "Court hearing":
+            updates["title"] = fresh["title"]
+        if fresh.get("source_ref") and str(existing.get("source_ref") or "").startswith("hearing_history["):
+            updates["source_ref"] = fresh["source_ref"]
+        if not updates:
+            return None
+        return self.timeline_repository.update_event_fields(
+            business_id=business_id,
+            matter_id=matter_id,
+            event_id=event_id,
+            updates=updates,
+        )
 
     def _new_obligation_docs(
         self,
@@ -340,6 +425,7 @@ class LegalMatterSyncService:
         *,
         matter: dict[str, Any],
         fresh_matter: LegalMatterImportDraft,
+        lifecycle_status: str | None,
         created_timeline_count: int,
         created_obligation_count: int,
         warnings: list[LegalProviderWarning],
@@ -349,8 +435,13 @@ class LegalMatterSyncService:
     ) -> list[dict[str, Any]]:
         detected_at = datetime.now(timezone.utc)
         candidates: list[LegalChangeSignalDraft] = []
-        fresh_status = self._matter_status_from_import(fresh_matter.status)
+        fresh_status = lifecycle_status or self._matter_status_from_import(fresh_matter.status)
         provider_next_date = None if fresh_status == "disposed" else self._safe_date(fresh_matter.next_date)
+        # Don't compare court lifecycle facts against local workspace lifecycle
+        # states; that creates trust-breaking "status changed" signals.
+        stored_status = matter.get("status")
+        should_compare_status = stored_status not in {"archived", "inactive_over_limit"}
+        comparable_stored_status = self._canonical_stored_status(stored_status) if should_compare_status else stored_status
         self._append_field_change(
             candidates,
             change_kind="next_date_changed",
@@ -361,16 +452,17 @@ class LegalMatterSyncService:
             detected_at=detected_at,
             source_ref=f"refresh:{snapshot_id}:next_date",
         )
-        self._append_field_change(
-            candidates,
-            change_kind="status_changed",
-            title="Case status changed",
-            field_label="case status",
-            previous_value=matter.get("status"),
-            new_value=fresh_status,
-            detected_at=detected_at,
-            source_ref=f"refresh:{snapshot_id}:status",
-        )
+        if should_compare_status:
+            self._append_field_change(
+                candidates,
+                change_kind="status_changed",
+                title="Case status changed",
+                field_label="case status",
+                previous_value=comparable_stored_status,
+                new_value=fresh_status,
+                detected_at=detected_at,
+                source_ref=f"refresh:{snapshot_id}:status",
+            )
 
         if created_timeline_count:
             candidates.append(LegalChangeSignalDraft(
@@ -397,19 +489,6 @@ class LegalMatterSyncService:
                 previous_value=0,
                 new_value=created_obligation_count,
                 trust_state=LegalProviderTrustState.provider_verified,
-            ))
-        if warnings:
-            candidates.append(LegalChangeSignalDraft(
-                provider=LegalProviderSource.ecourts_india,
-                change_kind="provider_warnings",
-                title="Provider returned warnings",
-                description=f"{len(warnings)} provider warning(s) need review.",
-                detected_at=detected_at,
-                source_type="provider",
-                source_ref=f"refresh:{snapshot_id}:warnings",
-                previous_value=0,
-                new_value=len(warnings),
-                trust_state=LegalProviderTrustState.cannot_determine,
             ))
         if new_pdf_available_count:
             candidates.append(LegalChangeSignalDraft(
@@ -442,8 +521,13 @@ class LegalMatterSyncService:
             docs.append(self._change_doc(signal))
         return docs
 
-    def _provider_state_update(self, fresh_matter: LegalMatterImportDraft) -> dict[str, Any]:
-        status = self._matter_status_from_import(fresh_matter.status)
+    def _provider_state_update(
+        self,
+        fresh_matter: LegalMatterImportDraft,
+        *,
+        lifecycle_status: str | None = None,
+    ) -> dict[str, Any]:
+        status = lifecycle_status or self._matter_status_from_import(fresh_matter.status)
         updates: dict[str, Any] = {}
         if status:
             updates["status"] = status
@@ -454,10 +538,20 @@ class LegalMatterSyncService:
         return updates
 
     def _matter_state_changed(self, matter: dict[str, Any], provider_state: dict[str, Any]) -> bool:
-        for field in ("status", "next_date"):
-            if field in provider_state and str(matter.get(field) or "") != str(provider_state.get(field) or ""):
-                return True
+        if "status" in provider_state:
+            stored_status = matter.get("status")
+            if stored_status not in {"archived", "inactive_over_limit"}:
+                if self._canonical_stored_status(stored_status) != str(provider_state.get("status") or ""):
+                    return True
+        if "next_date" in provider_state and str(matter.get("next_date") or "") != str(provider_state.get("next_date") or ""):
+            return True
         return False
+
+    def _canonical_stored_status(self, status: Any) -> str:
+        value = str(status or "").strip()
+        if not value:
+            return ""
+        return normalize_court_status(value)
 
     def _append_field_change(
         self,
@@ -477,7 +571,7 @@ class LegalMatterSyncService:
             provider=LegalProviderSource.ecourts_india,
             change_kind=change_kind,
             title=title,
-            description=f"Provider now reports {field_label} as {new_value}. Review before updating matter facts.",
+            description=f"Provider now reports {field_label} as {new_value}. Review before relying on refreshed matter facts.",
             detected_at=detected_at,
             source_type="provider",
             source_ref=source_ref,
@@ -567,6 +661,14 @@ class LegalMatterSyncService:
             str(event.get("title") or ""),
             str(event.get("event_type") or ""),
         ])
+
+    def _timeline_identity_key(self, event: dict[str, Any]) -> str:
+        event_date = str(event.get("event_date") or "").strip()
+        if not event_date:
+            return ""
+        title = str(event.get("title") or "").strip().lower()
+        event_type = str(event.get("event_type") or "").strip().lower()
+        return "|".join([event_date, title, event_type])
 
     def _signal_duplicate_key(self, change_kind: Any, new_value: Any) -> str:
         return f"{change_kind}:{new_value!r}"

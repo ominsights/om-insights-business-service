@@ -86,6 +86,16 @@ def list_matters(
     }
 
 
+@router.get("/dashboard-summary")
+@api_handler()
+def get_dashboard_summary(
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    summary = container.service.get_dashboard_summary(scope.business_id)
+    return {"success": True, "data": {"summary": summary}}
+
+
 @router.post("/matters", status_code=status.HTTP_201_CREATED)
 @api_handler()
 def create_matter(

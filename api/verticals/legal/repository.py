@@ -286,6 +286,20 @@ class LegalMatterRepository:
         matters = [self._to_response_doc(matter) for matter in cursor]
         return matters, total
 
+    def list_for_dashboard(self, business_id: str) -> tuple[list[dict[str, Any]], int]:
+        """Return all active matters for whole-practice dashboard aggregation."""
+        self._ensure_indexes()
+
+        query: dict[str, Any] = {"business_id": business_id, "is_active": True}
+        total = self.collection.count_documents(query)
+        cursor = (
+            self.collection.find(query)
+            .sort([("next_date_sort", 1), ("updated_at", -1)])
+            .batch_size(500)
+        )
+        matters = [self._to_response_doc(matter) for matter in cursor]
+        return matters, total
+
     def find_by_id(self, business_id: str, matter_id: str) -> dict[str, Any] | None:
         self._ensure_indexes()
 
@@ -916,6 +930,32 @@ class LegalTimelineRepository:
         )
         return [self._to_response_doc(doc) for doc in cursor]
 
+    def list_by_matters(
+        self,
+        *,
+        business_id: str,
+        matter_ids: list[str],
+    ) -> list[dict[str, Any]]:
+        """Return active timeline rows for a set of matters with one scoped query."""
+        self._ensure_indexes()
+        normalized_ids = [matter_id for matter_id in dict.fromkeys(matter_ids) if matter_id]
+        if not normalized_ids:
+            return []
+        rows: list[dict[str, Any]] = []
+        for index in range(0, len(normalized_ids), 500):
+            id_batch = normalized_ids[index:index + 500]
+            cursor = (
+                self.collection.find({
+                    "business_id": business_id,
+                    "matter_id": {"$in": id_batch},
+                    "is_active": True,
+                })
+                .sort([("matter_id", 1), ("event_date", -1), ("created_at", -1)])
+                .batch_size(1000)
+            )
+            rows.extend(self._to_response_doc(doc) for doc in cursor)
+        return rows
+
     def link_document_by_event_id(
         self,
         *,
@@ -1461,6 +1501,42 @@ class LegalActionLedgerRepository:
         )
         actions = [self._to_response_doc(doc) for doc in cursor]
         return _dedupe_legacy_post_hearing_directions(actions)
+
+    def list_by_matters(
+        self,
+        *,
+        business_id: str,
+        matter_ids: list[str],
+        include_dismissed: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Return active obligations for a set of matters with one scoped query."""
+        self._ensure_indexes()
+        normalized_ids = [matter_id for matter_id in dict.fromkeys(matter_ids) if matter_id]
+        if not normalized_ids:
+            return []
+        actions: list[dict[str, Any]] = []
+        for index in range(0, len(normalized_ids), 500):
+            id_batch = normalized_ids[index:index + 500]
+            query: dict[str, Any] = {
+                "business_id": business_id,
+                "matter_id": {"$in": id_batch},
+                "is_active": True,
+            }
+            if not include_dismissed:
+                query["review_status"] = {"$ne": "dismissed"}
+            cursor = (
+                self.collection.find(query)
+                .sort([("matter_id", 1), ("due_date", 1), ("created_at", 1)])
+                .batch_size(1000)
+            )
+            actions.extend(self._to_response_doc(doc) for doc in cursor)
+        by_matter: dict[str, list[dict[str, Any]]] = {}
+        for action in actions:
+            by_matter.setdefault(action.get("matter_id") or "", []).append(action)
+        deduped: list[dict[str, Any]] = []
+        for matter_id in normalized_ids:
+            deduped.extend(_dedupe_legacy_post_hearing_directions(by_matter.get(matter_id, [])))
+        return deduped
 
     def list_order_actions_by_matter(self, *, business_id: str, matter_id: str) -> list[dict[str, Any]]:
         self._ensure_indexes()

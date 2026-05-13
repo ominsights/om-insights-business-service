@@ -57,6 +57,17 @@ class DocumentRepository:
             {"document_id": document_id, "business_id": business_id},
         )
 
+    def find_by_ids(self, business_id: str, document_ids: List[str]) -> List[Dict[str, Any]]:
+        """Find documents by ID with one business-scoped query."""
+        normalized_ids = [document_id for document_id in dict.fromkeys(document_ids) if document_id]
+        if not normalized_ids:
+            return []
+        collection = self._mongodb.db[self._collection]
+        return list(collection.find({
+            "business_id": business_id,
+            "document_id": {"$in": normalized_ids},
+        }))
+
     def find_by_business(
         self,
         business_id: str,

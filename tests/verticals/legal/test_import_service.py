@@ -407,6 +407,18 @@ class FakeMatterRepository:
             for matter in self.matters.values()
             if matter["business_id"] == business_id and matter["is_active"]
         ]
+        page = max(int(kwargs.get("page") or 1), 1)
+        page_size = max(int(kwargs.get("page_size") or len(matters) or 1), 1)
+        start = (page - 1) * page_size
+        end = start + page_size
+        return matters[start:end], len(matters)
+
+    def list_for_dashboard(self, business_id: str):
+        matters = [
+            matter
+            for matter in self.matters.values()
+            if matter["business_id"] == business_id and matter["is_active"]
+        ]
         return matters, len(matters)
 
     def create(self, business_id: str, payload: CreateLegalMatterRequest):
@@ -570,6 +582,13 @@ class FakeDocumentRepository:
             return document
         return None
 
+    def find_by_ids(self, business_id: str, document_ids: list[str]):
+        return [
+            document
+            for document_id in dict.fromkeys(document_ids)
+            if (document := self.documents.get(document_id)) and document["business_id"] == business_id
+        ]
+
 
 class FakeWorkflowRepository:
     def __init__(self, id_key: str):
@@ -633,6 +652,19 @@ class FakeWorkflowRepository:
             for row in self.rows
             if row["business_id"] == business_id
             and row["matter_id"] == matter_id
+            and row["is_active"]
+            and row.get("change_kind") not in BASELINE_SIGNAL_KINDS
+            and not self._is_non_material_signal(row)
+            and (include_dismissed or row.get("review_status") != "dismissed")
+        ]
+
+    def list_by_matters(self, *, business_id: str, matter_ids: list[str], include_dismissed: bool = False):
+        matter_id_set = set(matter_ids)
+        return [
+            row
+            for row in self.rows
+            if row["business_id"] == business_id
+            and row["matter_id"] in matter_id_set
             and row["is_active"]
             and row.get("change_kind") not in BASELINE_SIGNAL_KINDS
             and not self._is_non_material_signal(row)
@@ -1448,6 +1480,177 @@ def test_inactive_and_disposed_matter_create_do_not_consume_active_counter():
     assert counter.deltas[0]["resource"] == "active_matters"
     assert counter.deltas[0]["delta"] == 1
     assert counter.deltas[0]["metadata"] == {"matter_id": active_matter["matter_id"]}
+
+
+def test_dashboard_summary_uses_real_overdue_obligations_not_past_hearing_dates():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    today = datetime.now(timezone.utc).date()
+    yesterday = today - timedelta(days=1)
+    tomorrow = today + timedelta(days=1)
+
+    stale_listing = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Stale listing matter",
+            court_name="District Court",
+            client_name="Client",
+            next_date=yesterday,
+        ),
+    )
+    today_matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Today matter",
+            court_name="District Court",
+            client_name="Client",
+            next_date=today,
+        ),
+    )
+    week_matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Tomorrow matter",
+            court_name="District Court",
+            client_name="Client",
+            next_date=tomorrow,
+        ),
+    )
+    service.document_repository.documents["doc-3"] = {
+        "document_id": "doc-3",
+        "business_id": "business-1",
+        "status": "uploaded",
+    }
+    service.link_documents(
+        "business-1",
+        today_matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(
+            linked_documents=[{"document_id": "doc-1", "role": "order"}],
+        ),
+    )
+    service.link_documents(
+        "business-1",
+        week_matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(
+            linked_documents=[{"document_id": "doc-3", "role": "order"}],
+        ),
+    )
+    action_repository.create_many(
+        business_id="business-1",
+        matter_id=stale_listing["matter_id"],
+        snapshot_id=None,
+        actions=[
+            {
+                "action_type": "manual_obligation",
+                "description": "File written statement before next date",
+                "lawyer_action": "File written statement",
+                "due_date": yesterday.isoformat(),
+                "priority": "high",
+                "status": "accepted",
+                "review_status": "verified",
+                "lifecycle_status": "open",
+                "proof_required": "Filing receipt",
+                "proof_document_ids": [],
+                "relevance": "our_side",
+                "trust_state": "user_verified",
+            },
+            {
+                "action_type": "manual_obligation",
+                "description": "Opponent shall file reply",
+                "lawyer_action": "Track opponent reply",
+                "due_date": yesterday.isoformat(),
+                "priority": "high",
+                "status": "accepted",
+                "review_status": "verified",
+                "lifecycle_status": "open",
+                "proof_required": "Reply copy",
+                "proof_document_ids": [],
+                "relevance": "opponent_side",
+                "trust_state": "user_verified",
+            },
+        ],
+    )
+
+    summary = service.get_dashboard_summary("business-1")
+
+    assert summary["active_matter_count"] == 3
+    assert [item["title"] for item in summary["today"]] == ["Today matter"]
+    assert [item["title"] for item in summary["this_week"]] == ["Tomorrow matter"]
+    assert summary["overdue_obligation_count"] == 1
+    assert summary["overdue_obligations"][0]["matter_id"] == stale_listing["matter_id"]
+    assert summary["overdue_obligations"][0]["days_overdue"] == 1
+    assert summary["coverage_gaps"] == {
+        "matters_without_order_pdf": 1,
+        "linked_order_pdfs": 2,
+        "processed_order_pdfs": 1,
+        "unprocessed_order_pdfs": 1,
+        "obligations_without_proof": 1,
+    }
+
+    alerts = service.list_dashboard_attention("business-1")
+    assert "Overdue matter date" not in {alert["title"] for alert in alerts}
+    assert any(alert["title"] == "Overdue court direction" for alert in alerts)
+
+
+def test_dashboard_summary_includes_matters_beyond_first_page():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    today = datetime.now(timezone.utc).date()
+    yesterday = today - timedelta(days=1)
+    target_matter = None
+
+    for index in range(120):
+        matter = service.create_matter(
+            "business-1",
+            CreateLegalMatterRequest(
+                title=f"Active matter {index + 1}",
+                court_name="District Court",
+                client_name="Client",
+            ),
+        )
+        if index == 119:
+            target_matter = matter
+
+    assert target_matter is not None
+    action_repository.create_many(
+        business_id="business-1",
+        matter_id=target_matter["matter_id"],
+        snapshot_id=None,
+        actions=[
+            {
+                "action_type": "manual_obligation",
+                "description": "File compliance affidavit",
+                "lawyer_action": "File compliance affidavit",
+                "due_date": yesterday.isoformat(),
+                "priority": "high",
+                "status": "accepted",
+                "review_status": "verified",
+                "lifecycle_status": "open",
+                "relevance": "our_side",
+                "trust_state": "user_verified",
+            }
+        ],
+    )
+
+    summary = service.get_dashboard_summary("business-1")
+
+    assert summary["matter_count"] == 120
+    assert summary["summarized_matter_count"] == 120
+    assert summary["active_matter_count"] == 120
+    assert summary["overdue_obligation_count"] == 1
+    assert summary["overdue_obligations"][0]["matter_id"] == target_matter["matter_id"]
 
 
 @pytest.mark.asyncio

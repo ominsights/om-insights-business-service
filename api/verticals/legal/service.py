@@ -178,16 +178,31 @@ class LegalMatterService:
         query_text: str | None,
         page: int,
         page_size: int,
+        date_filter: str | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
+        next_date_from, next_date_to = self._matter_list_next_date_range(date_filter)
         matters, total = self.repository.list(
             business_id,
             status=status,
             query_text=query_text,
+            next_date_from=next_date_from,
+            next_date_to=next_date_to,
             page=page,
             page_size=page_size,
         )
         matters = self._with_change_signal_counts(business_id, matters)
         return self._with_case_lifecycle_signals(business_id, matters, include_matter_graph=False), total
+
+    def _matter_list_next_date_range(self, date_filter: str | None) -> tuple[str | None, str | None]:
+        if not date_filter:
+            return None, None
+        today = datetime.now(timezone.utc).date()
+        if date_filter == "today":
+            today_iso = today.isoformat()
+            return today_iso, today_iso
+        if date_filter == "week":
+            return today.isoformat(), (today + timedelta(days=7)).isoformat()
+        return None, None
 
     def create_matter(self, business_id: str, payload: CreateLegalMatterRequest) -> dict[str, Any]:
         self._validate_links(

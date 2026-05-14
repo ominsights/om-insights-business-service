@@ -1,6 +1,6 @@
 """FastAPI routes for the Legal vertical."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from shared_layer.exceptions import api_handler
@@ -93,6 +93,7 @@ def _activates_matter_capacity(
 def list_matters(
     status_filter: MatterStatus | None = Query(default=None, alias="status"),
     q: str | None = Query(default=None, min_length=1, max_length=120),
+    date_filter: Literal["today", "week"] | None = Query(default=None, alias="date"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
     scope: LegalScope = Depends(get_legal_scope),
@@ -102,6 +103,7 @@ def list_matters(
         scope.business_id,
         status=status_filter.value if status_filter else None,
         query_text=q,
+        date_filter=date_filter,
         page=page,
         page_size=page_size,
     )

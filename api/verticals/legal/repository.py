@@ -261,6 +261,8 @@ class LegalMatterRepository:
         query_text: str | None,
         page: int,
         page_size: int,
+        next_date_from: str | None = None,
+        next_date_to: str | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         self._ensure_indexes()
 
@@ -274,6 +276,12 @@ class LegalMatterRepository:
                 query["status"] = status
         if query_text:
             query["$or"] = self._search_clauses(query_text)
+        if next_date_from and next_date_to:
+            query["next_date_sort"] = (
+                next_date_from
+                if next_date_from == next_date_to
+                else {"$gte": next_date_from, "$lte": next_date_to}
+            )
 
         skip = max(page - 1, 0) * page_size
         total = self.collection.count_documents(query)

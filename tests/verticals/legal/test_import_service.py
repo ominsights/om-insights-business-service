@@ -1434,6 +1434,100 @@ def build_service(resource_counter_service=None):
     )
 
 
+def test_build_matter_record_ask_context_is_capped_prompt_visible_and_source_scoped():
+    service, _import_repository, timeline_repository, action_repository, _change_signal_repository, _readiness_repository = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Alpha vs Beta",
+            court_name="District Court",
+            client_name="Alpha",
+            opponent_name="Beta",
+            client_role="petitioner",
+            next_date="2026-06-15",
+            linked_document_ids=["doc-1", "doc-2"],
+        ),
+    )
+    timeline_repository.create_many(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        snapshot_id="snapshot-1",
+        events=[
+            {
+                "event_date": "2026-05-01",
+                "title": "Arguments",
+                "description": "Listed for arguments after reply filing.",
+                "review_status": "verified",
+                "trust_state": "provider_verified",
+            },
+            {
+                "event_date": "2026-04-20",
+                "title": "HEARING",
+                "description": "Petitioner directed to file reply by next date. Last opportunity.",
+                "review_status": "verified",
+                "trust_state": "provider_verified",
+            },
+        ],
+    )
+    action_repository.create_many(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        snapshot_id="snapshot-1",
+        actions=[
+            {
+                "description": "Petitioner shall file reply before the next date.",
+                "lawyer_action": "File reply before next date",
+                "review_status": "verified",
+                "lifecycle_status": "open",
+                "due_date": "2026-06-10",
+                "trust_state": "user_verified",
+            },
+            {
+                "description": "AI suggestion should not enter verified context.",
+                "review_status": "unreviewed",
+                "lifecycle_status": "open",
+                "trust_state": "ai_extracted_needs_review",
+            },
+        ],
+    )
+
+    context = service.build_matter_record_ask_context("business-1", matter["matter_id"])
+
+    assert context["document_ids"] == ["doc-1", "doc-2"]
+    assert context["source_coverage"] == {
+        "linked_document_count": 2,
+        "skipped_unready_document_count": 0,
+        "timeline_event_count": 2,
+        "verified_obligation_count": 1,
+    }
+    prompt = context["prompt_context"]
+    assert "Matter: Alpha vs Beta" in prompt
+    assert "Your client: Alpha (petitioner)" in prompt
+    assert "Use only this matter context and linked matter document search results." in prompt
+    assert "File reply before next date (due 2026-06-10)" in prompt
+    assert "AI suggestion should not enter verified context" not in prompt
+
+
+def test_build_matter_record_ask_context_allows_read_only_plan_locked_matter():
+    service, _import_repository, _timeline_repository, _action_repository, _change_signal_repository, _readiness_repository = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Retained closed matter",
+            status="inactive_over_limit",
+            court_name="District Court",
+            client_name="Alpha",
+            linked_document_ids=["doc-1"],
+        ),
+    )
+
+    context = service.build_matter_record_ask_context("business-1", matter["matter_id"])
+
+    assert context["matter_id"] == matter["matter_id"]
+    assert context["document_ids"] == ["doc-1"]
+    assert "Matter: Retained closed matter" in context["prompt_context"]
+
+
 def test_inactive_and_disposed_matter_create_do_not_consume_active_counter():
     counter = FakeResourceCounter()
     (
@@ -1480,6 +1574,71 @@ def test_inactive_and_disposed_matter_create_do_not_consume_active_counter():
     assert counter.deltas[0]["resource"] == "active_matters"
     assert counter.deltas[0]["delta"] == 1
     assert counter.deltas[0]["metadata"] == {"matter_id": active_matter["matter_id"]}
+
+
+def test_inactive_over_limit_matter_is_read_only_but_deletable():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Locked matter",
+            status="inactive_over_limit",
+            court_name="District Court",
+            client_name="Alpha",
+        ),
+    )
+
+    with pytest.raises(LegalProviderError) as exc_info:
+        service.update_matter(
+            "business-1",
+            matter["matter_id"],
+            UpdateLegalMatterRequest(title="Should not save"),
+        )
+
+    assert exc_info.value.code == "LEGAL_MATTER_INACTIVE_OVER_LIMIT"
+    assert exc_info.value.status_code == 403
+    ask_context = service.build_matter_record_ask_context("business-1", matter["matter_id"])
+    assert ask_context["matter_id"] == matter["matter_id"]
+    assert ask_context["document_ids"] == []
+    assert service.delete_matter("business-1", matter["matter_id"]) is True
+    assert service.get_matter("business-1", matter["matter_id"]) is None
+
+
+@pytest.mark.asyncio
+async def test_inactive_over_limit_matter_cannot_run_provider_refresh():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Locked matter",
+            status="inactive_over_limit",
+            court_name="District Court",
+            client_name="Alpha",
+            cnr_number="MH1234567890123",
+        ),
+    )
+
+    with pytest.raises(LegalProviderError) as exc_info:
+        await service.check_for_updates("business-1", matter["matter_id"])
+
+    assert exc_info.value.code == "LEGAL_MATTER_INACTIVE_OVER_LIMIT"
+    assert exc_info.value.status_code == 403
 
 
 def test_dashboard_summary_uses_real_overdue_obligations_not_past_hearing_dates():
@@ -1806,6 +1965,138 @@ def test_readiness_warnings_are_lifecycle_and_overdue_aware():
         generated_by="user-1",
     )
     assert any("Overdue verified obligation" in warning for warning in active_packet["warnings"])
+
+
+def test_readiness_warnings_include_practitioner_court_states():
+    (
+        service,
+        _import_repository,
+        timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    part_heard = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Part heard matter",
+            status="active",
+            court_name="High Court",
+            client_name="Alpha",
+            court_stage="PART HEARD",
+        ),
+    )
+    part_heard_packet = service.prepare_readiness_packet(
+        "business-1",
+        part_heard["matter_id"],
+        generated_by="user-1",
+    )
+    assert any("Part-heard matter has no next listing" in warning for warning in part_heard_packet["warnings"])
+
+    compliance = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Compliance matter",
+            status="active",
+            court_name="District Court",
+            client_name="Alpha",
+            current_purpose="FOR COMPLIANCE",
+            next_date="2026-06-01",
+        ),
+    )
+    compliance_packet = service.prepare_readiness_packet(
+        "business-1",
+        compliance["matter_id"],
+        generated_by="user-1",
+    )
+    assert any("Compliance listing on 2026-06-01" in warning for warning in compliance_packet["warnings"])
+
+    exparte = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Ex-parte matter",
+            status="active",
+            court_name="District Court",
+            client_name="Alpha",
+            next_date="2026-06-01",
+        ),
+    )
+    timeline_repository.create_many(
+        business_id="business-1",
+        matter_id=exparte["matter_id"],
+        snapshot_id=None,
+        events=[{
+            "event_type": "hearing",
+            "event_date": "2026-05-01",
+            "title": "EX-PARTE EVIDENCE",
+            "description": "Defendant called absent. Hence defendant set exparte.",
+        }],
+    )
+    exparte_packet = service.prepare_readiness_packet(
+        "business-1",
+        exparte["matter_id"],
+        generated_by="user-1",
+    )
+    assert any("Ex-parte event recorded on 2026-05-01" in warning for warning in exparte_packet["warnings"])
+
+    restored_exparte = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Restored ex-parte matter",
+            status="active",
+            court_name="District Court",
+            client_name="Alpha",
+            next_date="2026-06-01",
+        ),
+    )
+    timeline_repository.create_many(
+        business_id="business-1",
+        matter_id=restored_exparte["matter_id"],
+        snapshot_id=None,
+        events=[
+            {
+                "event_type": "hearing",
+                "event_date": "2026-05-01",
+                "title": "EX-PARTE EVIDENCE",
+                "description": "Defendant called absent. Hence defendant set exparte.",
+            },
+            {
+                "event_type": "hearing",
+                "event_date": "2026-05-15",
+                "title": "Restored",
+                "description": "Ex parte order set aside and matter restored.",
+            },
+        ],
+    )
+    restored_packet = service.prepare_readiness_packet(
+        "business-1",
+        restored_exparte["matter_id"],
+        generated_by="user-1",
+    )
+    assert not any("Ex-parte event recorded" in warning for warning in restored_packet["warnings"])
+
+
+def test_import_payload_preserves_proceeding_status_as_stage_when_provider_has_no_stage():
+    service, *_ = build_service()
+    payload = service._matter_payload_from_import(
+        LegalMatterImportDraft(
+            provider=LegalProviderSource.ecourts_india,
+            status="ADJOURNED SINE DIE",
+            court_type="high_court",
+            court_name="High Court",
+            case_type="WP",
+            case_number="WP 1/2026",
+            title="Alpha vs Beta",
+            petitioners=["Alpha"],
+            respondents=["Beta"],
+            trust_state=LegalProviderTrustState.provider_verified,
+        )
+    )
+
+    assert payload.status == "active"
+    assert payload.court_stage == "ADJOURNED SINE DIE"
+    assert payload.current_purpose == "ADJOURNED SINE DIE"
 
 
 @pytest.mark.asyncio
@@ -2285,7 +2576,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
 
 
 @pytest.mark.asyncio
-async def test_refresh_disposed_provider_record_clears_stale_next_date():
+async def test_refresh_disposed_provider_record_preserves_reported_next_listing():
     (
         service,
         _import_repository,
@@ -2350,7 +2641,7 @@ async def test_refresh_disposed_provider_record_clears_stale_next_date():
 
     assert refresh.status == "changes_found"
     assert refresh.matter.status == "disposed"
-    assert refresh.matter.next_date is None
+    assert refresh.matter.next_date == "2023-05-04"
     assert refresh.matter.next_date_source == LegalProviderSource.ecourts_india.value
     signals = change_signal_repository.list_by_matter(
         business_id="business-1",
@@ -2360,7 +2651,172 @@ async def test_refresh_disposed_provider_record_clears_stale_next_date():
 
 
 @pytest.mark.asyncio
-async def test_refresh_does_not_reopen_matter_when_order_evidence_is_disposed():
+async def test_refresh_disposed_provider_record_without_listing_clears_stale_next_date():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Disposed no listing matter",
+            status="active",
+            court_name="APHC",
+            client_name="Alpha",
+            cnr_number="APHC010571632023",
+            next_date="2023-05-04",
+        ),
+    )
+
+    class DisposedNoListingRefreshProvider(FakeCourtProvider):
+        async def refresh_case(self, cnr_number: str, **kwargs):
+            now = datetime.now(timezone.utc)
+            return {
+                "matter": LegalMatterImportDraft(
+                    provider=LegalProviderSource.ecourts_india,
+                    provider_request_id="provider-refresh-disposed-no-listing",
+                    cnr_number=cnr_number,
+                    court_type="high_court",
+                    court_name="APHC",
+                    case_type="WP_C",
+                    case_number="WP 1/2023",
+                    status="DISPOSED",
+                    title="Alpha vs State",
+                    petitioners=["Alpha"],
+                    respondents=["State"],
+                    next_date=None,
+                    filing_date="2023-01-01",
+                    trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+                ),
+                "timeline_events": [],
+                "orders": [],
+                "change_signals": [],
+                "warnings": [],
+                "snapshot": LegalCourtImportSnapshot(
+                    provider=LegalProviderSource.ecourts_india,
+                    provider_request_id="provider-refresh-disposed-no-listing",
+                    request_kind="case_refresh",
+                    request_hash="hash-refresh-disposed-no-listing",
+                    normalized_payload={},
+                    raw_payload={"case": {"cnr": cnr_number, "status": "DISPOSED"}},
+                    warnings=[],
+                    created_at=now,
+                    stored=False,
+                ),
+            }
+
+    service.sync_service.court_data_provider = DisposedNoListingRefreshProvider()
+
+    refresh = await service.check_for_updates("business-1", matter["matter_id"])
+
+    assert refresh.status == "changes_found"
+    assert refresh.matter.status == "disposed"
+    assert refresh.matter.next_date is None
+    signal_kinds = [
+        signal["change_kind"]
+        for signal in change_signal_repository.list_by_matter(
+            business_id="business-1",
+            matter_id=matter["matter_id"],
+        )
+    ]
+    assert "status_changed" in signal_kinds
+    assert "next_date_cleared" in signal_kinds
+
+
+@pytest.mark.asyncio
+async def test_refresh_active_provider_missing_next_date_clears_stale_next_date():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Previously listed matter",
+            status="active",
+            court_name="APHC",
+            client_name="Alpha",
+            cnr_number="APHC010571632023",
+            next_date="2026-05-20",
+        ),
+    )
+
+    class ActiveNoNextDateRefreshProvider(FakeCourtProvider):
+        async def refresh_case(self, cnr_number: str, **kwargs):
+            now = datetime.now(timezone.utc)
+            warnings = [
+                LegalProviderWarning(
+                    code="FIELD_MISSING",
+                    message="Provider did not return a next hearing date.",
+                    field="next_date",
+                    trust_state=LegalProviderTrustState.cannot_determine,
+                )
+            ]
+            return {
+                "matter": LegalMatterImportDraft(
+                    provider=LegalProviderSource.ecourts_india,
+                    provider_request_id="provider-refresh-no-next-date",
+                    cnr_number=cnr_number,
+                    court_type="high_court",
+                    court_name="APHC",
+                    case_type="WP_C",
+                    case_number="WP 1/2023",
+                    status="ACTIVE",
+                    stage="For Orders",
+                    current_purpose="For Orders",
+                    title="Alpha vs State",
+                    petitioners=["Alpha"],
+                    respondents=["State"],
+                    next_date=None,
+                    filing_date="2023-01-01",
+                    trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+                ),
+                "timeline_events": [],
+                "orders": [],
+                "change_signals": [],
+                "warnings": warnings,
+                "snapshot": LegalCourtImportSnapshot(
+                    provider=LegalProviderSource.ecourts_india,
+                    provider_request_id="provider-refresh-no-next-date",
+                    request_kind="case_refresh",
+                    request_hash="hash-refresh-no-next-date",
+                    normalized_payload={},
+                    raw_payload={"case": {"cnr": cnr_number, "status": "ACTIVE"}},
+                    warnings=warnings,
+                    created_at=now,
+                    stored=False,
+                ),
+            }
+
+    service.sync_service.court_data_provider = ActiveNoNextDateRefreshProvider()
+
+    refresh = await service.check_for_updates("business-1", matter["matter_id"])
+
+    assert refresh.status == "changes_found"
+    assert refresh.matter.status == "active"
+    assert refresh.matter.next_date is None
+    assert refresh.matter.next_date_source == LegalProviderSource.ecourts_india.value
+    signals = change_signal_repository.list_by_matter(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+    )
+    signal_kinds = [signal["change_kind"] for signal in signals]
+    assert "next_date_cleared" in signal_kinds
+    assert "next_date_changed" not in signal_kinds
+
+
+@pytest.mark.asyncio
+async def test_refresh_current_provider_status_wins_over_old_disposal_evidence():
     (
         service,
         _import_repository,
@@ -2420,17 +2876,17 @@ async def test_refresh_does_not_reopen_matter_when_order_evidence_is_disposed():
 
     refresh = await service.check_for_updates("business-1", matter["matter_id"])
 
-    assert refresh.matter.status == "disposed"
-    assert refresh.matter.next_date is None
+    assert refresh.matter.status == "active"
+    assert refresh.matter.next_date == "2026-05-10"
     assert refresh.matter.case_lifecycle is not None
-    assert refresh.matter.case_lifecycle.disposition_kind == "default_dismissal"
+    assert refresh.matter.case_lifecycle.state == "active"
+    assert refresh.matter.case_lifecycle.disposition_kind is None
     signals = change_signal_repository.list_by_matter(
         business_id="business-1",
         matter_id=matter["matter_id"],
     )
     status_signals = [signal for signal in signals if signal["change_kind"] == "status_changed"]
-    assert status_signals
-    assert status_signals[-1]["new_value"] == "disposed"
+    assert all(signal["new_value"] != "disposed" for signal in status_signals)
 
 
 def test_readiness_context_carries_source_backed_case_lifecycle():
@@ -2447,7 +2903,7 @@ def test_readiness_context_carries_source_backed_case_lifecycle():
         "business-1",
         CreateLegalMatterRequest(
             title="Default dismissal context matter",
-            status="active",
+            status="disposed",
             court_name="District Court",
             client_name="Alpha",
             cnr_number="APGU000054682016",

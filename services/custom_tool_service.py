@@ -239,7 +239,7 @@ class CustomToolService:
 		if not existing:
 			return None
 		payload = self._doc_to_payload(existing)
-		payload.update(self._clean_payload(data))
+		payload.update(self._clean_payload(data, apply_defaults=False))
 		validation = self._validator.validate(payload)
 		if not validation.ready_to_publish:
 			raise CustomToolValidationFailed("Custom tool update does not pass the quality gate", validation)
@@ -255,21 +255,26 @@ class CustomToolService:
 			self._invalidate_mcp_cache(business_id, tool_id=tool_id, action="delete_tool")
 		return deleted
 
-	def toggle_tool(self, tool_id: str, business_id: str) -> Optional[dict]:
+	def toggle_tool(self, tool_id: str, business_id: str, *, allow_plan_disabled_enable: bool = False) -> Optional[dict]:
 		doc = self._repo.find_custom_by_id_and_business(tool_id, business_id)
 		if not doc:
 			return None
 
 		new_enabled = not doc.get("enabled", False)
 		if new_enabled:
+			if doc.get("disabled_by_plan") and not allow_plan_disabled_enable:
+				raise PermissionError("This custom tool is disabled by your current plan.")
 			payload = self._doc_to_payload(doc)
 			validation = self._validator.validate(payload)
 			if not validation.ready_to_publish:
 				raise CustomToolValidationFailed("Custom tool cannot be enabled until quality issues are fixed", validation)
 
+		update_fields = {"enabled": new_enabled, "updated_at": datetime.now(timezone.utc)}
+		if new_enabled:
+			update_fields["disabled_by_plan"] = False
 		self._repo.update_fields(
 			tool_id,
-			{"enabled": new_enabled, "updated_at": datetime.now(timezone.utc)},
+			update_fields,
 			business_id=business_id,
 		)
 		self._invalidate_mcp_cache(business_id, tool_id=tool_id, action="toggle_tool")
@@ -293,7 +298,7 @@ class CustomToolService:
 		self._mcp_server_adapter.invalidate_tool_cache(business_id, tool_id=tool_id, action=action)
 
 	@staticmethod
-	def _clean_payload(data: Dict[str, Any]) -> Dict[str, Any]:
+	def _clean_payload(data: Dict[str, Any], *, apply_defaults: bool = True) -> Dict[str, Any]:
 		cleaned: Dict[str, Any] = {}
 		for key, value in (data or {}).items():
 			if value is None:
@@ -304,13 +309,14 @@ class CustomToolService:
 				cleaned[key] = [str(item).strip() for item in value if str(item).strip()]
 			else:
 				cleaned[key] = value
-		cleaned.setdefault("tags", [])
-		cleaned.setdefault("usage_examples", [])
-		cleaned.setdefault("output_format_hint", "auto")
-		cleaned.setdefault("use_document_context", True)
-		cleaned.setdefault("model", "gpt-4.1-mini")
-		cleaned.setdefault("temperature", 0.3)
-		cleaned.setdefault("max_tokens", 4000)
+		if apply_defaults:
+			cleaned.setdefault("tags", [])
+			cleaned.setdefault("usage_examples", [])
+			cleaned.setdefault("output_format_hint", "auto")
+			cleaned.setdefault("use_document_context", False)
+			cleaned.setdefault("model", "gpt-4.1-mini")
+			cleaned.setdefault("temperature", 0.3)
+			cleaned.setdefault("max_tokens", 4000)
 		return cleaned
 
 	@staticmethod
@@ -404,6 +410,7 @@ class CustomToolService:
 				"system_prompt": impl.get("system_prompt", ""),
 			},
 			"enabled": doc.get("enabled", False),
+			"disabled_by_plan": doc.get("disabled_by_plan", False),
 			"analytics": doc.get("analytics", {}),
 			"created_at": doc.get("created_at"),
 			"updated_at": doc.get("updated_at"),

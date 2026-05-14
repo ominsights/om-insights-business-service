@@ -28,6 +28,34 @@ def test_free_query_rate_limit_blocks_above_per_minute_limit():
     assert decisions[10].retry_after_seconds == 48
 
 
+def test_query_rate_limit_idempotency_key_dedupes_retries():
+    repo = FakeRateLimitRepo()
+    service = RateLimitService(repo=repo, plan_service=PlanService())
+    now = datetime(2026, 5, 5, 12, 30, 12, tzinfo=timezone.utc)
+
+    first = service.check_and_increment(
+        business_id="biz_1",
+        user_id="user_1",
+        action_key="query",
+        plan_code="free",
+        idempotency_key="retry-key-1",
+        now=now,
+    )
+    replay = service.check_and_increment(
+        business_id="biz_1",
+        user_id="user_1",
+        action_key="query",
+        plan_code="free",
+        idempotency_key="retry-key-1",
+        now=now,
+    )
+
+    assert first.allowed is True
+    assert replay.allowed is True
+    assert first.used == 1
+    assert replay.used == 1
+
+
 def test_general_rate_limit_uses_general_bucket():
     repo = FakeRateLimitRepo()
     service = RateLimitService(repo=repo, plan_service=PlanService())

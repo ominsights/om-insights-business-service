@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 import httpx
+import pytest
 
 from adapters.mcp_server_adapter import McpServerAdapter
 from services.custom_tool_service import CustomToolService
@@ -149,6 +150,54 @@ def test_publish_draft_is_idempotent_for_retries(monkeypatch):
 	assert repo.count_by_business("biz_1") == 1
 	assert draft_repo.docs["draft_1"]["status"] == "published"
 	assert len(invalidations) == 1
+
+
+def test_plan_disabled_tool_requires_explicit_plan_slot_approval(monkeypatch):
+	service, repo, _ = _service_with_draft()
+	repo.docs["tool_1"] = {
+		"_id": "tool_1",
+		"business_id": "biz_1",
+		"created_by": "user",
+		"enabled": False,
+		"disabled_by_plan": True,
+		"implementation": {"type": "template", "system_prompt": "Use the uploaded business documents."},
+		**_valid_payload(),
+	}
+	monkeypatch.setattr(
+		service,
+		"_invalidate_mcp_cache",
+		lambda business_id, *, tool_id=None, action="custom_tool_change": None,
+	)
+
+	with pytest.raises(PermissionError):
+		service.toggle_tool("tool_1", "biz_1")
+
+	enabled = service.toggle_tool("tool_1", "biz_1", allow_plan_disabled_enable=True)
+
+	assert enabled["enabled"] is True
+	assert enabled["disabled_by_plan"] is False
+
+
+def test_update_tool_preserves_document_context_when_field_omitted(monkeypatch):
+	service, repo, _ = _service_with_draft()
+	monkeypatch.setattr(
+		service,
+		"_invalidate_mcp_cache",
+		lambda business_id, *, tool_id=None, action="custom_tool_change": None,
+	)
+	created = service.create_tool("biz_1", "user_1", "all", _valid_payload(), "starter")
+
+	updated = service.update_tool(
+		created["tool_id"],
+		"biz_1",
+		{"short_description": "Builds an updated chronological event timeline."},
+		vertical="all",
+	)
+
+	stored = repo.docs[created["tool_id"]]
+	assert updated["use_document_context"] is True
+	assert stored["use_document_context"] is True
+	assert "evidence_chunks" in stored["requires"]
 
 
 def test_mcp_cache_invalidation_retries_and_logs_context(monkeypatch):

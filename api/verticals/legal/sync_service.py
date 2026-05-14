@@ -7,7 +7,8 @@ from typing import Any
 
 from .adapters.contracts import LegalCourtDataProvider
 from .adapters.exceptions import LegalProviderError
-from .case_lifecycle import build_case_lifecycle_signal, storage_status_for_lifecycle
+from .case_lifecycle import build_case_lifecycle_signal
+from .court_practitioner_signals import status_text_as_proceeding_stage
 from .models import (
     LegalChangeSignalDraft,
     LegalCourtOrderDraft,
@@ -190,7 +191,7 @@ class LegalMatterSyncService:
         lifecycle_matter = {
             **matter,
             "status": fresh_status or matter.get("status"),
-            "next_date": None if fresh_status == "disposed" else self._safe_date(fresh_matter.next_date),
+            "next_date": self._safe_date(fresh_matter.next_date),
         }
         lifecycle = build_case_lifecycle_signal(
             lifecycle_matter,
@@ -201,7 +202,7 @@ class LegalMatterSyncService:
         change_docs = self._change_signal_docs(
             matter=matter,
             fresh_matter=fresh_matter,
-            lifecycle_status=storage_status_for_lifecycle(lifecycle),
+            provider_status=fresh_status,
             created_timeline_count=len(created_timeline),
             created_obligation_count=len(created_obligations),
             warnings=warnings,
@@ -218,7 +219,7 @@ class LegalMatterSyncService:
 
         provider_state = self._provider_state_update(
             fresh_matter,
-            lifecycle_status=storage_status_for_lifecycle(lifecycle),
+            provider_status=fresh_status,
         )
         matter_state_changed = self._matter_state_changed(matter, provider_state)
         changed = bool(created_timeline or created_obligations or created_signals or matter_state_changed)
@@ -425,7 +426,7 @@ class LegalMatterSyncService:
         *,
         matter: dict[str, Any],
         fresh_matter: LegalMatterImportDraft,
-        lifecycle_status: str | None,
+        provider_status: str | None,
         created_timeline_count: int,
         created_obligation_count: int,
         warnings: list[LegalProviderWarning],
@@ -435,8 +436,10 @@ class LegalMatterSyncService:
     ) -> list[dict[str, Any]]:
         detected_at = datetime.now(timezone.utc)
         candidates: list[LegalChangeSignalDraft] = []
-        fresh_status = lifecycle_status or self._matter_status_from_import(fresh_matter.status)
-        provider_next_date = None if fresh_status == "disposed" else self._safe_date(fresh_matter.next_date)
+        fresh_status = provider_status or self._matter_status_from_import(fresh_matter.status)
+        fresh_stage = self._fresh_court_stage(fresh_matter)
+        fresh_purpose = self._fresh_current_purpose(fresh_matter)
+        provider_next_date = self._safe_date(fresh_matter.next_date)
         # Don't compare court lifecycle facts against local workspace lifecycle
         # states; that creates trust-breaking "status changed" signals.
         stored_status = matter.get("status")
@@ -452,6 +455,22 @@ class LegalMatterSyncService:
             detected_at=detected_at,
             source_ref=f"refresh:{snapshot_id}:next_date",
         )
+        if not provider_next_date and matter.get("next_date"):
+            candidates.append(LegalChangeSignalDraft(
+                provider=LegalProviderSource.ecourts_india,
+                change_kind="next_date_cleared",
+                title="Next hearing date not reported",
+                description=(
+                    "Provider no longer reports a next hearing date. "
+                    "Refresh again before relying on hearing-prep facts."
+                ),
+                detected_at=detected_at,
+                source_type="provider",
+                source_ref=f"refresh:{snapshot_id}:next_date",
+                previous_value=matter.get("next_date"),
+                new_value=None,
+                trust_state=LegalProviderTrustState.provider_verified,
+            ))
         if should_compare_status:
             self._append_field_change(
                 candidates,
@@ -463,6 +482,60 @@ class LegalMatterSyncService:
                 detected_at=detected_at,
                 source_ref=f"refresh:{snapshot_id}:status",
             )
+        self._append_field_change(
+            candidates,
+            change_kind="stage_changed",
+            title="Case stage changed",
+            field_label="case stage",
+            previous_value=matter.get("court_stage"),
+            new_value=fresh_stage,
+            detected_at=detected_at,
+            source_ref=f"refresh:{snapshot_id}:stage",
+        )
+        if self._normalized_text(fresh_purpose) != self._normalized_text(fresh_stage):
+            self._append_field_change(
+                candidates,
+                change_kind="purpose_changed",
+                title="Hearing purpose changed",
+                field_label="hearing purpose",
+                previous_value=matter.get("current_purpose"),
+                new_value=fresh_purpose,
+                detected_at=detected_at,
+                source_ref=f"refresh:{snapshot_id}:purpose",
+            )
+        self._append_field_change(
+            candidates,
+            change_kind="last_hearing_changed",
+            title="Last hearing updated",
+            field_label="last hearing date",
+            previous_value=matter.get("last_hearing_date"),
+            new_value=self._safe_date(fresh_matter.last_hearing_date),
+            detected_at=detected_at,
+            source_ref=f"refresh:{snapshot_id}:last-hearing",
+        )
+        self._append_field_change(
+            candidates,
+            change_kind="last_business_changed",
+            title="Court business updated",
+            field_label="latest court business",
+            previous_value=matter.get("last_business_text"),
+            new_value=fresh_matter.last_business_text,
+            detected_at=detected_at,
+            source_ref=f"refresh:{snapshot_id}:last-business",
+        )
+        if self._list_changed(matter.get("judges"), fresh_matter.judges):
+            candidates.append(LegalChangeSignalDraft(
+                provider=LegalProviderSource.ecourts_india,
+                change_kind="bench_changed",
+                title="Bench changed",
+                description="Provider now reports a different judge or bench.",
+                detected_at=detected_at,
+                source_type="provider",
+                source_ref=f"refresh:{snapshot_id}:bench",
+                previous_value=matter.get("judges") or [],
+                new_value=fresh_matter.judges,
+                trust_state=LegalProviderTrustState.provider_verified,
+            ))
 
         if created_timeline_count:
             candidates.append(LegalChangeSignalDraft(
@@ -525,17 +598,49 @@ class LegalMatterSyncService:
         self,
         fresh_matter: LegalMatterImportDraft,
         *,
-        lifecycle_status: str | None = None,
+        provider_status: str | None = None,
     ) -> dict[str, Any]:
-        status = lifecycle_status or self._matter_status_from_import(fresh_matter.status)
+        status = provider_status or self._matter_status_from_import(fresh_matter.status)
         updates: dict[str, Any] = {}
         if status:
             updates["status"] = status
-        provider_next_date = None if status == "disposed" else self._safe_date(fresh_matter.next_date)
-        if status == "disposed" or provider_next_date:
+        provider_next_date = self._safe_date(fresh_matter.next_date)
+        if provider_next_date or fresh_matter.next_date is None:
             updates["next_date"] = provider_next_date
             updates["next_date_source"] = LegalProviderSource.ecourts_india.value
+        fresh_stage = self._fresh_court_stage(fresh_matter)
+        fresh_purpose = self._fresh_current_purpose(fresh_matter)
+        optional_fields = {
+            "case_type_full": fresh_matter.case_type_full,
+            "registration_number": fresh_matter.registration_number,
+            "court_stage": fresh_stage,
+            "current_purpose": fresh_purpose,
+            "last_hearing_date": self._safe_date(fresh_matter.last_hearing_date),
+            "last_business_text": fresh_matter.last_business_text,
+            "provider_data_modified_at": fresh_matter.provider_data_modified_at,
+            "registration_date": self._safe_date(fresh_matter.registration_date),
+            "decision_date": self._safe_date(fresh_matter.decision_date),
+            "first_hearing_date": self._safe_date(fresh_matter.first_hearing_date),
+            "case_duration_days": fresh_matter.case_duration_days,
+            "hearing_count": fresh_matter.hearing_count,
+            "order_count": fresh_matter.order_count,
+            "district": fresh_matter.district,
+            "state": fresh_matter.state,
+            "judges": fresh_matter.judges,
+            "advocates": fresh_matter.advocates,
+            "respondent_advocates": fresh_matter.respondent_advocates,
+            "acts_sections": fresh_matter.acts_sections,
+        }
+        for key, value in optional_fields.items():
+            if value not in (None, "", []):
+                updates[key] = value
         return updates
+
+    def _fresh_court_stage(self, fresh_matter: LegalMatterImportDraft) -> str | None:
+        return fresh_matter.stage or status_text_as_proceeding_stage(fresh_matter.status)
+
+    def _fresh_current_purpose(self, fresh_matter: LegalMatterImportDraft) -> str | None:
+        return fresh_matter.current_purpose or self._fresh_court_stage(fresh_matter)
 
     def _matter_state_changed(self, matter: dict[str, Any], provider_state: dict[str, Any]) -> bool:
         if "status" in provider_state:
@@ -545,6 +650,12 @@ class LegalMatterSyncService:
                     return True
         if "next_date" in provider_state and str(matter.get("next_date") or "") != str(provider_state.get("next_date") or ""):
             return True
+        for key in ("court_stage", "current_purpose", "last_hearing_date", "last_business_text"):
+            if key in provider_state and self._normalized_text(matter.get(key)) != self._normalized_text(provider_state.get(key)):
+                return True
+        for key in ("judges", "advocates", "respondent_advocates"):
+            if key in provider_state and self._list_changed(matter.get(key), provider_state.get(key)):
+                return True
         return False
 
     def _canonical_stored_status(self, status: Any) -> str:
@@ -565,7 +676,7 @@ class LegalMatterSyncService:
         detected_at: datetime,
         source_ref: str,
     ) -> None:
-        if not new_value or str(previous_value or "") == str(new_value):
+        if not new_value or self._normalized_text(previous_value) == self._normalized_text(new_value):
             return
         candidates.append(LegalChangeSignalDraft(
             provider=LegalProviderSource.ecourts_india,
@@ -579,6 +690,27 @@ class LegalMatterSyncService:
             new_value=new_value,
             trust_state=LegalProviderTrustState.provider_verified,
         ))
+
+    def _normalized_text(self, value: Any) -> str:
+        if isinstance(value, datetime):
+            return value.astimezone(timezone.utc).isoformat()
+        return " ".join(str(value or "").strip().split())
+
+    def _list_changed(self, previous_value: Any, new_value: Any) -> bool:
+        previous = self._normalized_string_set(previous_value)
+        new = self._normalized_string_set(new_value)
+        return bool(new) and previous != new
+
+    def _normalized_string_set(self, value: Any) -> tuple[str, ...]:
+        if value is None:
+            return ()
+        if isinstance(value, str):
+            values = [value]
+        elif isinstance(value, list):
+            values = value
+        else:
+            values = [value]
+        return tuple(sorted({" ".join(str(item or "").strip().lower().split()) for item in values if str(item or "").strip()}))
 
     def _candidate_obligations_for_orders(
         self,

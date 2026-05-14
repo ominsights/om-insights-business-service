@@ -27,6 +27,16 @@ except ModuleNotFoundError:
 
 			return _result().__await__()
 
+	class _SyncCursorShim:
+		def __init__(self, cursor):
+			self._cursor=cursor
+
+		def to_list(self, length=None):
+			rows=list(self._cursor)
+			if length is not None:
+				rows=rows[:length]
+			return _AwaitableValue(rows)
+
 	class _SyncCollectionShim:
 		def __init__(self, collection):
 			self._collection=collection
@@ -48,6 +58,12 @@ except ModuleNotFoundError:
 
 		def count_documents(self, *args, **kwargs):
 			return _AwaitableValue(self._collection.count_documents(*args, **kwargs))
+
+		def aggregate(self, *args, **kwargs):
+			return _SyncCursorShim(self._collection.aggregate(*args, **kwargs))
+
+		def delete_many(self, *args, **kwargs):
+			return _AwaitableValue(self._collection.delete_many(*args, **kwargs))
 
 	class _SyncDatabaseShim:
 		def __init__(self, database):
@@ -109,6 +125,40 @@ async def _create_or_replace_index(collection, keys, **kwargs):
 	return await collection.create_index(keys, **kwargs)
 
 
+async def _dedupe_chat_sessions(collection):
+	"""Keep the newest scoped chat session before creating the unique owner/session index."""
+	cursor=collection.aggregate([
+		{
+			"$match": {
+				"business_id": {"$exists": True},
+				"user_id": {"$exists": True},
+				"session_id": {"$exists": True},
+			}
+		},
+		{"$sort": {"updated_at": -1, "created_at": -1}},
+		{
+			"$group": {
+				"_id": {
+					"business_id": "$business_id",
+					"user_id": "$user_id",
+					"session_id": "$session_id",
+				},
+				"ids": {"$push": "$_id"},
+				"count": {"$sum": 1},
+			}
+		},
+		{"$match": {"count": {"$gt": 1}}},
+	])
+	groups=await cursor.to_list(length=None)
+	delete_ids=[]
+	for group in groups:
+		ids=list(group.get("ids") or [])
+		delete_ids.extend(ids[1:])
+	if delete_ids:
+		result=await collection.delete_many({"_id": {"$in": delete_ids}})
+		print(f"   Removed {result.deleted_count} duplicate chat session document(s)")
+
+
 async def setup_indexes():
 	"""Create indexes for business-service collections."""
 	from dotenv import load_dotenv
@@ -165,10 +215,20 @@ async def setup_indexes():
 	# =========================================================================
 	print("\n📁 Setting up 'chat_sessions' collection indexes...")
 	chat_sessions=db["chat_sessions"]
+	await _dedupe_chat_sessions(chat_sessions)
 	await chat_sessions.create_index([("business_id", 1), ("user_id", 1), ("updated_at", -1)],
 		name="idx_chat_sessions_owner_updated")
-	await chat_sessions.create_index([("business_id", 1), ("user_id", 1), ("session_id", 1)],
-		name="idx_chat_sessions_owner_session")
+	await _create_or_replace_index(
+		chat_sessions,
+		[("business_id", 1), ("user_id", 1), ("session_id", 1)],
+		name="idx_chat_sessions_owner_session",
+		unique=True,
+		partialFilterExpression={
+			"business_id": {"$exists": True},
+			"user_id": {"$exists": True},
+			"session_id": {"$exists": True},
+		},
+	)
 	await chat_sessions.create_index([("business_id", 1), ("user_id", 1), ("document_id", 1), ("updated_at", -1)],
 		name="idx_chat_sessions_owner_document_updated")
 	await chat_sessions.create_index([("message_count", 1), ("created_at", 1)],
@@ -257,7 +317,18 @@ async def setup_indexes():
 	await legal_readiness.create_index([("business_id", 1), ("matter_id", 1), ("status", 1)])
 
 	legal_ai_extraction_runs=db["vertical_legal_ai_extraction_runs"]
-	await legal_ai_extraction_runs.create_index("idempotency_key", unique=True)
+	try:
+		for index_name, index_spec in (await legal_ai_extraction_runs.index_information()).items():
+			if index_spec.get("key") == [("idempotency_key", 1)] and index_spec.get("unique"):
+				await legal_ai_extraction_runs.drop_index(index_name)
+				print("   ℹ️  dropped legacy global legal extraction idempotency index")
+	except Exception as exc:
+		print(f"   ⚠️  could not inspect/drop legacy extraction idempotency index: {exc}")
+	await legal_ai_extraction_runs.create_index(
+		[("business_id", 1), ("idempotency_key", 1)],
+		unique=True,
+		name="business_id_1_idempotency_key_1",
+	)
 	await legal_ai_extraction_runs.create_index([("business_id", 1), ("matter_id", 1), ("status", 1)])
 	await legal_ai_extraction_runs.create_index([("business_id", 1), ("created_at", -1)])
 	await legal_ai_extraction_runs.create_index([
@@ -289,6 +360,13 @@ async def setup_indexes():
 	usage_events=db["usage_events"]
 	await usage_events.create_index([("business_id", 1), ("action_key", 1), ("cycle_key", 1)])
 	await usage_events.create_index([("business_id", 1), ("occurred_at", -1)])
+	await _create_or_replace_index(
+		usage_events,
+		[("usage_idempotency_key", 1)],
+		name="usage_idempotency_key_1",
+		unique=True,
+		partialFilterExpression={"usage_idempotency_key": {"$exists": True}},
+	)
 
 	usage_summaries=db["usage_summaries"]
 	await usage_summaries.create_index([("business_id", 1), ("cycle_key", 1)], unique=True)

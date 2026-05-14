@@ -82,7 +82,7 @@ class ToolQualityValidator:
 		self._check_prompt_overrides(combined_text, blocking)
 		self._check_secret_leakage(combined_text, blocking)
 
-		if payload.get("use_document_context", True) is False and self._looks_document_dependent(combined_text):
+		if payload.get("use_document_context", False) is False and self._looks_document_dependent(combined_text):
 			warnings.append(
 				self._issue(
 					"use_document_context",

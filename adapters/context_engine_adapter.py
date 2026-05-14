@@ -41,7 +41,11 @@ class ContextEngineAdapter:
 		self._settings = settings
 		self._base_url = settings.context_engine_url.rstrip("/")
 		self._cache_timeout_seconds = cache_timeout_seconds
-		self._style_timeout_seconds = style_timeout_seconds
+		query_budget = float(
+			getattr(settings, "effective_context_engine_query_timeout_seconds", style_timeout_seconds)
+			or style_timeout_seconds
+		)
+		self._style_timeout_seconds = min(float(style_timeout_seconds), query_budget)
 
 	def invalidate_cache(
 		self,
@@ -129,7 +133,7 @@ class ContextEngineAdapter:
 				f"{self._base_url}/v1/context-engine/extract",
 				json=payload,
 				headers=self._headers(request_id),
-				timeout=self._settings.context_engine_query_timeout_seconds,
+				timeout=self._settings.effective_context_engine_query_timeout_seconds,
 			)
 			if response.status_code == 200:
 				data = response.json()

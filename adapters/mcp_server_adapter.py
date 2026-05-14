@@ -24,6 +24,7 @@ class McpServerAdapter:
 		retry_sleep_seconds: float = 1.0,
 	):
 		self._base_url = settings.mcp_server_url.rstrip("/")
+		self._internal_service_api_key = getattr(settings, "internal_service_api_key", "")
 		self._timeout_seconds = timeout_seconds
 		self._attempts = attempts
 		self._retry_sleep_seconds = retry_sleep_seconds
@@ -37,14 +38,18 @@ class McpServerAdapter:
 		request_id: str | None = None,
 	) -> bool:
 		"""Best-effort tool cache invalidation. Never raises to callers."""
-		headers = {"X-Correlation-Id": request_id} if request_id else None
+		headers = {}
+		if request_id:
+			headers["X-Correlation-Id"] = request_id
+		if self._internal_service_api_key:
+			headers["X-Internal-Service-Key"] = self._internal_service_api_key
 		last_error_type: str | None = None
 		for attempt in range(1, self._attempts + 1):
 			try:
 				response = httpx.post(
 					f"{self._base_url}/internal/cache/invalidate-tools",
 					params={"business_id": business_id},
-					headers=headers,
+					headers=headers or None,
 					timeout=self._timeout_seconds,
 				)
 				response.raise_for_status()

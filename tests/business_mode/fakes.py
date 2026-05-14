@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from datetime import timedelta
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -67,16 +66,24 @@ class FakeUsageRepo:
         self.summaries = {}
         self.active_matters = 0
         self.custom_tools = 0
+        self.custom_tools_enabled = None
         self.kb_entries = 0
         self.linked_docs = 0
         self.document_count = 0
         self.storage_bytes = 0
         self.marked = 0
         self.kb_deactivated = 0
+        self.custom_tools_disabled = 0
         self.resource_counts = {}
         self.resource_event_keys = set()
+        self.usage_idempotency_keys = set()
 
     def insert_event_and_increment(self, event):
+        usage_idempotency_key = event.get("usage_idempotency_key")
+        if usage_idempotency_key:
+            if usage_idempotency_key in self.usage_idempotency_keys:
+                return self.summaries.get((event["business_id"], event["cycle_key"]), {})
+            self.usage_idempotency_keys.add(usage_idempotency_key)
         self.events.append(event)
         key = (event["business_id"], event["cycle_key"])
         summary = self.summaries.setdefault(
@@ -119,7 +126,12 @@ class FakeUsageRepo:
 
     def set_resource_count(self, *, business_id: str, resource: str, count: int, source: str):
         self.resource_counts[(business_id, resource)] = max(int(count), 0)
-        return {"business_id": business_id, "resource": resource, "count": self.resource_counts[(business_id, resource)], "source": source}
+        return {
+            "business_id": business_id,
+            "resource": resource,
+            "count": self.resource_counts[(business_id, resource)],
+            "source": source,
+        }
 
     def record_resource_delta(self, *, business_id, resource, delta, source, idempotency_key, metadata=None):
         if idempotency_key in self.resource_event_keys:
@@ -147,6 +159,13 @@ class FakeUsageRepo:
         self.kb_deactivated = max(self.kb_entries - keep_limit, 0)
         return self.kb_deactivated
 
+    def deactivate_over_limit_custom_tools(self, business_id: str, keep_limit: int):
+        enabled = self.custom_tools if self.custom_tools_enabled is None else self.custom_tools_enabled
+        disabled = max(enabled - keep_limit, 0)
+        self.custom_tools_enabled = max(enabled - disabled, 0)
+        self.custom_tools_disabled += disabled
+        return disabled
+
     def restore_over_limit_matters(self, business_id: str, target_limit: int):
         if target_limit == -1:
             restored = self.marked
@@ -163,12 +182,28 @@ class FakeUsageRepo:
         self.kb_deactivated = max(self.kb_deactivated - restored, 0)
         return restored
 
+    def restore_over_limit_custom_tools(self, business_id: str, target_limit: int):
+        enabled = self.custom_tools if self.custom_tools_enabled is None else self.custom_tools_enabled
+        if target_limit == -1:
+            restored = self.custom_tools_disabled
+        else:
+            restored = min(self.custom_tools_disabled, max(target_limit - enabled, 0))
+        self.custom_tools_enabled = enabled + restored
+        self.custom_tools_disabled = max(self.custom_tools_disabled - restored, 0)
+        return restored
+
 
 class FakeRateLimitRepo:
     def __init__(self):
         self.windows = {}
+        self.window_idempotency_keys = {}
 
-    def increment_window(self, *, window_key, business_id, user_id, scope, window_start, expires_at):
+    def increment_window(self, *, window_key, business_id, user_id, scope, window_start, expires_at, idempotency_key=None):
+        if idempotency_key:
+            seen = self.window_idempotency_keys.setdefault(window_key, set())
+            if idempotency_key in seen:
+                return self.windows.get(window_key, 0)
+            seen.add(idempotency_key)
         self.windows[window_key] = self.windows.get(window_key, 0) + 1
         return self.windows[window_key]
 

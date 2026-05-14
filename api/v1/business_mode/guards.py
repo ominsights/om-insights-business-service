@@ -31,6 +31,7 @@ def check_entitlement(
     metadata: dict[str, Any] | None = None,
 ) -> EntitlementDecision:
     bundle = get_business_mode_bundle()
+    idempotency_key = str((metadata or {}).get("idempotency_key") or "").strip() or None
     decision = bundle.entitlement_service.can_perform(
         business_id=scope.business_id,
         user_id=scope.user_id,
@@ -45,6 +46,7 @@ def check_entitlement(
         user_id=scope.user_id,
         action_key=action_key,
         plan_code=decision.current_plan,
+        idempotency_key=idempotency_key,
     )
     if not rate_decision.allowed:
         raise rate_limit_http_exception(rate_decision)

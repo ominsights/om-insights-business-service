@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 from api.v1.business_mode.entitlement_service import EntitlementService
 from api.v1.business_mode.enums import ActionKey
@@ -8,7 +9,16 @@ from api.v1.business_mode.usage_service import UsageService
 from .fakes import FakeGrantRepo, FakeSubscriptionRepo, FakeUsageRepo
 
 
-def make_service(subscription=None, grants=None, usage_repo=None):
+class FakeBusinessRepo:
+    def __init__(self, plan=None):
+        self.plan = plan
+
+    def get_by_id(self, business_id):
+        del business_id
+        return SimpleNamespace(plan=self.plan) if self.plan is not None else None
+
+
+def make_service(subscription=None, grants=None, usage_repo=None, legacy_business_plan=None):
     plan = PlanService()
     repo = usage_repo or FakeUsageRepo()
     return EntitlementService(
@@ -17,6 +27,7 @@ def make_service(subscription=None, grants=None, usage_repo=None):
         usage_repo=repo,
         subscription_repo=FakeSubscriptionRepo(subscription),
         grant_repo=FakeGrantRepo(grants),
+        business_repo=FakeBusinessRepo(legacy_business_plan) if legacy_business_plan is not None else None,
     )
 
 
@@ -27,6 +38,57 @@ def test_no_subscription_defaults_to_free():
 
     assert plan_code.value == "free"
     assert status.value == "free"
+
+
+def test_legacy_business_plan_applies_only_without_subscription_record():
+    service = make_service(legacy_business_plan="professional")
+
+    plan_code, status, _, _ = service.resolve_effective_plan("biz_1")
+
+    assert plan_code.value == "professional"
+    assert status.value == "active"
+
+
+def test_expired_subscription_suppresses_legacy_paid_profile_plan():
+    now = datetime.now(timezone.utc)
+    repo = FakeUsageRepo()
+    repo.active_matters = 25
+    service = make_service(
+        subscription={
+            "business_id": "biz_1",
+            "plan_code": "professional",
+            "status": "active",
+            "period_end": now - timedelta(days=1),
+        },
+        usage_repo=repo,
+        legacy_business_plan="professional",
+    )
+
+    plan_code, status, subscription, _ = service.resolve_effective_plan("biz_1", now=now)
+
+    assert plan_code.value == "free"
+    assert status.value == "free"
+    assert subscription is not None
+    assert repo.marked == 24
+
+
+def test_active_subscription_suppresses_higher_legacy_profile_plan():
+    now = datetime.now(timezone.utc)
+    service = make_service(
+        subscription={
+            "business_id": "biz_1",
+            "plan_code": "starter",
+            "status": "active",
+            "period_end": now + timedelta(days=30),
+        },
+        legacy_business_plan="professional",
+    )
+
+    plan_code, status, subscription, _ = service.resolve_effective_plan("biz_1", now=now)
+
+    assert plan_code.value == "starter"
+    assert status.value == "active"
+    assert subscription is not None
 
 
 def test_higher_access_grant_overrides_lower_subscription_access():

@@ -40,11 +40,24 @@ _STAY_NEGATED_KEYWORDS = (
     "vacated stay",
     "stay refused",
     "stay rejected",
+    "stay dismissed",
+    "stay application dismissed",
+    "stay petition dismissed",
+    "stay application rejected",
+    "stay petition rejected",
     "stay expired",
     "stay lapsed",
     "stay not granted",
 )
-_STAYED_KEYWORDS = ("stayed", "stay granted", "interim stay", "stay order", "stay")
+_STAYED_KEYWORDS = (
+    "stayed",
+    "stay granted",
+    "stay allowed",
+    "stay is allowed",
+    "interim stay",
+    "stay order",
+    "stay",
+)
 
 
 def _normalized_status_text(status: str | None) -> str:
@@ -54,22 +67,35 @@ def _normalized_status_text(status: str | None) -> str:
 def is_disposed_court_status(status: str | None) -> bool:
     """Return True if *status* indicates the case is no longer active (disposed/closed/decided)."""
     normalized = _normalized_status_text(status)
-    if any(keyword in normalized for keyword in _STAY_NEGATED_KEYWORDS):
+    if _has_negated_stay_status(normalized):
         return False
-    return any(keyword in normalized for keyword in _DISPOSED_KEYWORDS)
+    if _has_stayed_status(normalized):
+        return False
+    return _has_disposed_status(normalized)
 
 
 def normalize_court_status(status: str | None) -> str:
     """Map a raw court status string to a canonical MatterStatus value."""
     normalized = _normalized_status_text(status)
-    stay_is_negated = any(keyword in normalized for keyword in _STAY_NEGATED_KEYWORDS)
-    if stay_is_negated:
+    if _has_negated_stay_status(normalized):
         return "active"
-    if any(keyword in normalized for keyword in _DISPOSED_KEYWORDS):
-        return "disposed"
-    if any(keyword in normalized for keyword in _STAYED_KEYWORDS):
+    if _has_stayed_status(normalized):
         return "stayed"
+    if _has_disposed_status(normalized):
+        return "disposed"
     return "active"
+
+
+def _has_negated_stay_status(normalized: str) -> bool:
+    return any(keyword in normalized for keyword in _STAY_NEGATED_KEYWORDS)
+
+
+def _has_stayed_status(normalized: str) -> bool:
+    return any(keyword in normalized for keyword in _STAYED_KEYWORDS)
+
+
+def _has_disposed_status(normalized: str) -> bool:
+    return any(keyword in normalized for keyword in _DISPOSED_KEYWORDS)
 
 
 def normalize_cnr_number(value: str | None) -> str | None:
@@ -578,19 +604,32 @@ class LegalMatterBase(BaseModel):
     court_type: CourtType = CourtType.district_court
     court_name: str = Field(min_length=1, max_length=240)
     case_type: str | None = Field(default=None, max_length=160)
+    case_type_full: str | None = Field(default=None, max_length=300)
     case_number: str | None = Field(default=None, max_length=120)
     cnr_number: str | None = Field(default=None, max_length=80)
     filing_number: str | None = Field(default=None, max_length=120)
+    registration_number: str | None = Field(default=None, max_length=120)
+    court_stage: str | None = Field(default=None, max_length=180)
+    current_purpose: str | None = Field(default=None, max_length=180)
 
     client_name: str = Field(min_length=1, max_length=200)
     client_role: ClientRole = ClientRole.petitioner
     opponent_name: str | None = Field(default=None, max_length=200)
     petitioners: list[str] = Field(default_factory=list, max_length=24)
     respondents: list[str] = Field(default_factory=list, max_length=24)
+    advocates: list[str] = Field(default_factory=list, max_length=50)
+    respondent_advocates: list[str] = Field(default_factory=list, max_length=50)
+    acts_sections: list[str] = Field(default_factory=list, max_length=50)
 
     next_date: date | None = None
     limitation_date: date | None = None
     filing_date: date | None = None
+    registration_date: date | None = None
+    decision_date: date | None = None
+    first_hearing_date: date | None = None
+    last_hearing_date: date | None = None
+    last_business_text: str | None = Field(default=None, max_length=2000)
+    provider_data_modified_at: datetime | None = None
 
     linked_project_id: str | None = Field(default=None, max_length=120)
     linked_document_ids: list[str] = Field(default_factory=list, max_length=100)
@@ -598,15 +637,28 @@ class LegalMatterBase(BaseModel):
     practice_area: str | None = Field(default=None, max_length=120)
     notes: str | None = Field(default=None, max_length=4000)
     tags: list[str] = Field(default_factory=list, max_length=24)
+    case_duration_days: int | None = Field(default=None, ge=0)
+    hearing_count: int | None = Field(default=None, ge=0)
+    order_count: int | None = Field(default=None, ge=0)
+    district: str | None = Field(default=None, max_length=120)
+    state: str | None = Field(default=None, max_length=80)
+    judges: list[str] = Field(default_factory=list, max_length=24)
 
     _empty_string_to_none = field_validator(
         "case_type",
+        "case_type_full",
         "case_number",
         "filing_number",
+        "registration_number",
+        "court_stage",
+        "current_purpose",
         "opponent_name",
         "linked_project_id",
         "practice_area",
         "notes",
+        "last_business_text",
+        "district",
+        "state",
         mode="before",
     )(_empty_string_to_none)
     _normalize_cnr_number = field_validator("cnr_number", mode="before")(normalize_cnr_number)
@@ -618,6 +670,14 @@ class LegalMatterBase(BaseModel):
     _trim_unique_petitioners = field_validator("petitioners")(_trim_unique_string_list)
     _normalize_respondents = field_validator("respondents", mode="before")(_normalize_string_list)
     _trim_unique_respondents = field_validator("respondents")(_trim_unique_string_list)
+    _normalize_advocates = field_validator("advocates", mode="before")(_normalize_string_list)
+    _trim_unique_advocates = field_validator("advocates")(_trim_unique_string_list)
+    _normalize_respondent_advocates = field_validator("respondent_advocates", mode="before")(_normalize_string_list)
+    _trim_unique_respondent_advocates = field_validator("respondent_advocates")(_trim_unique_string_list)
+    _normalize_acts_sections = field_validator("acts_sections", mode="before")(_normalize_string_list)
+    _trim_unique_acts_sections = field_validator("acts_sections")(_trim_unique_string_list)
+    _normalize_judges = field_validator("judges", mode="before")(_normalize_string_list)
+    _trim_unique_judges = field_validator("judges")(_trim_unique_string_list)
     _normalize_tags = field_validator("tags", mode="before")(_normalize_tags)
     _trim_unique_tags = field_validator("tags")(_trim_unique_tags)
 
@@ -699,19 +759,32 @@ class LegalMatterResponse(BaseModel):
     court_type: str
     court_name: str
     case_type: str | None = None
+    case_type_full: str | None = None
     case_number: str | None = None
     cnr_number: str | None = None
     filing_number: str | None = None
+    registration_number: str | None = None
+    court_stage: str | None = None
+    current_purpose: str | None = None
 
     client_name: str
     client_role: str
     opponent_name: str | None = None
     petitioners: list[str] = Field(default_factory=list)
     respondents: list[str] = Field(default_factory=list)
+    advocates: list[str] = Field(default_factory=list)
+    respondent_advocates: list[str] = Field(default_factory=list)
+    acts_sections: list[str] = Field(default_factory=list)
 
     next_date: str | None = None
     limitation_date: str | None = None
     filing_date: str | None = None
+    registration_date: str | None = None
+    decision_date: str | None = None
+    first_hearing_date: str | None = None
+    last_hearing_date: str | None = None
+    last_business_text: str | None = None
+    provider_data_modified_at: datetime | None = None
 
     linked_project_id: str | None = None
     linked_document_ids: list[str] = Field(default_factory=list)
@@ -734,6 +807,12 @@ class LegalMatterResponse(BaseModel):
     unreviewed_change_signal_count: int = 0
     latest_change_signal_at: datetime | None = None
     case_lifecycle: LegalCaseLifecycleSignal | None = None
+    case_duration_days: int | None = None
+    hearing_count: int | None = None
+    order_count: int | None = None
+    district: str | None = None
+    state: str | None = None
+    judges: list[str] = Field(default_factory=list)
 
     is_active: bool
     created_at: datetime
@@ -829,6 +908,7 @@ class LegalMatterImportDraft(BaseModel):
     registration_number: str | None = Field(default=None, max_length=120)
     status: str | None = Field(default=None, max_length=120)
     stage: str | None = Field(default=None, max_length=180)
+    current_purpose: str | None = Field(default=None, max_length=180)
     title: str | None = Field(default=None, max_length=300)
     petitioners: list[str] = Field(default_factory=list)
     respondents: list[str] = Field(default_factory=list)
@@ -840,6 +920,9 @@ class LegalMatterImportDraft(BaseModel):
     registration_date: str | None = Field(default=None, max_length=40)
     decision_date: str | None = Field(default=None, max_length=40, description="Date of final decision/disposal")
     first_hearing_date: str | None = Field(default=None, max_length=40)
+    last_hearing_date: str | None = Field(default=None, max_length=40)
+    last_business_text: str | None = Field(default=None, max_length=2000)
+    provider_data_modified_at: datetime | None = None
     # Rich metadata from provider
     disposal_type: str | None = Field(default=None, max_length=200, description="How the case was disposed, e.g. 'DISMISSED FOR DEFAULT'")
     contested_status: str | None = Field(default=None, max_length=80, description="CONTESTED or UNCONTESTED")
@@ -862,6 +945,9 @@ class LegalTimelineEventDraft(BaseModel):
     event_date: str | None = Field(default=None, max_length=40)
     title: str = Field(min_length=1, max_length=240)
     description: str | None = Field(default=None, max_length=2000)
+    business_text: str | None = Field(default=None, max_length=2000, description="Raw court business/proceeding text for this date")
+    court_officer: str | None = Field(default=None, max_length=240, description="Judge/court officer shown for this proceeding row")
+    next_purpose: str | None = Field(default=None, max_length=180)
     next_hearing_date: str | None = Field(default=None, max_length=40, description="Next date given at this hearing")
     source_type: str = Field(default="court_data", max_length=80)
     source_ref: str | None = Field(default=None, max_length=240)
@@ -1351,6 +1437,10 @@ class LegalTimelineEventResponse(BaseModel):
     event_date: str | None = None
     title: str
     description: str | None = None
+    business_text: str | None = None
+    court_officer: str | None = None
+    next_purpose: str | None = None
+    next_hearing_date: str | None = None
     source_type: str
     source_ref: str | None = None
     source_order_id: str | None = None

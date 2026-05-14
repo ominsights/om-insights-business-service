@@ -83,7 +83,7 @@ class CustomToolCompiler:
 		analytics: Optional[Dict[str, Any]],
 	) -> Dict[str, Any]:
 		now = datetime.now(timezone.utc)
-		use_document_context = bool(payload.get("use_document_context", True))
+		use_document_context = bool(payload.get("use_document_context", False))
 		category = (payload.get("category") or "analysis").strip().lower()
 		prompt_template = self._assemble_prompt_template(payload, use_document_context)
 		context_fields = self._context_contract(use_document_context)
@@ -229,6 +229,9 @@ class CustomToolCompiler:
 				"accepted_context": {
 					"evidence_chunks": {
 						"target_arg": "evidence_chunks",
+						"mode": "required",
+						"scope_required": True,
+						"accepted_scopes": ["document", "project"],
 						"max_tokens": 6000,
 						"max_items": 8,
 						"prefer": "query_ranked",

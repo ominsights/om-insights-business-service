@@ -119,12 +119,16 @@ def get_business_mode_bundle() -> BusinessModeBundle:
         subscription_repo=sub_repo,
         grant_repo=grant_repo,
         business_repo=container.business_repo,
+        context_engine_adapter=container.context_engine_adapter,
+        mcp_server_adapter=container.mcp_server_adapter,
     )
     subscription_service = SubscriptionService(
         subscription_repo=sub_repo,
         grant_repo=grant_repo,
         usage_repo=usage_repo,
         plan_service=plan_service,
+        context_engine_adapter=container.context_engine_adapter,
+        mcp_server_adapter=container.mcp_server_adapter,
     )
     # Keep real Razorpay wired in every runtime. Tests may inject fakes, but
     # production/test-mode behavior should differ only by credentials and the

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timezone
 from typing import Any
 
@@ -32,6 +33,13 @@ def _action_key_value(value: Any) -> str:
             if name.lower() == action.name.lower():
                 return action.value
     return raw
+
+
+def _stable_idempotency_hash(value: Any) -> str | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _safe_create_index(collection: Collection, keys: list[tuple[str, Any]] | str, **kwargs: Any) -> None:
@@ -167,6 +175,12 @@ class UsageRepository:
             return
         _safe_create_index(self._events, [("business_id", 1), ("action_key", 1), ("cycle_key", 1)])
         _safe_create_index(self._events, [("business_id", 1), ("occurred_at", -1)])
+        _safe_create_index(
+            self._events,
+            [("usage_idempotency_key", 1)],
+            unique=True,
+            partialFilterExpression={"usage_idempotency_key": {"$exists": True}},
+        )
         _safe_create_index(self._summaries, [("business_id", 1), ("cycle_key", 1)], unique=True)
         _safe_create_index(self._resource_counts, [("business_id", 1), ("resource", 1)], unique=True)
         _safe_create_index(self._resource_counts, [("expires_at", 1)])
@@ -174,7 +188,18 @@ class UsageRepository:
         _safe_create_index(self._resource_events, [("business_id", 1), ("resource", 1), ("created_at", -1)])
 
     def insert_event_and_increment(self, event: dict[str, Any]) -> dict[str, Any]:
-        self._events.insert_one(event)
+        try:
+            self._events.insert_one(event)
+        except DuplicateKeyError:
+            if not event.get("usage_idempotency_key"):
+                raise
+            logger.info(
+                "Usage event replay ignored by idempotency key",
+                business_id=event.get("business_id"),
+                action_key=_action_key_value(event.get("action_key")),
+                cycle_key=event.get("cycle_key"),
+            )
+            return self.get_summary(event["business_id"], event["cycle_key"]) or {}
         now = _now()
         action = _action_key_value(event["action_key"])
         return self._summaries.find_one_and_update(
@@ -258,22 +283,25 @@ class UsageRepository:
 
     def count_kb_entries(self, business_id: str) -> int:
         return self._mongodb.db["knowledge_base_entries"].count_documents(
-            {"business_id": business_id, "is_active": {"$ne": False}}
+            {"business_id": business_id, "status": "active", "is_active": {"$ne": False}}
         )
 
     def count_custom_tools(self, business_id: str) -> int:
         count = self.get_resource_count(business_id, "custom_tools")
-        if count is not None:
+        repaired = self._direct_custom_tool_count(business_id)
+        if count == repaired:
             return count
-
-        count = self._mongodb.client["mcp-server"]["tools"].count_documents(
-            {"business_id": business_id, "created_by": {"$ne": "system"}}
-        )
         self.set_resource_count(
             business_id=business_id,
             resource="custom_tools",
-            count=int(count),
+            count=repaired,
             source="repair_direct_custom_tool_count",
+        )
+        return repaired
+
+    def _direct_custom_tool_count(self, business_id: str) -> int:
+        count = self._mongodb.client["mcp-server"]["tools"].count_documents(
+            {"business_id": business_id, "created_by": {"$ne": "system"}}
         )
         return int(count)
 
@@ -383,10 +411,25 @@ class UsageRepository:
                 source="mark_over_limit_matters",
             )
             return 0
-        result = collection.update_many(
-            {"business_id": business_id, "matter_id": {"$in": matter_ids}},
-            {"$set": {"status": "inactive_over_limit", "updated_at": _now()}},
-        )
+        modified_count = 0
+        now = _now()
+        for matter_status in sorted(ACTIVE_MATTER_LIMIT_STATUSES):
+            result = collection.update_many(
+                {
+                    "business_id": business_id,
+                    "matter_id": {"$in": matter_ids},
+                    "status": matter_status,
+                },
+                {
+                    "$set": {
+                        "status": "inactive_over_limit",
+                        "plan_locked_from_status": matter_status,
+                        "plan_locked_at": now,
+                        "updated_at": now,
+                    }
+                },
+            )
+            modified_count += int(result.modified_count)
         active_count = collection.count_documents(
             {
                 "business_id": business_id,
@@ -400,7 +443,7 @@ class UsageRepository:
             count=active_count,
             source="mark_over_limit_matters",
         )
-        return result.modified_count
+        return modified_count
 
     def restore_over_limit_matters(self, business_id: str, target_limit: int) -> int:
         collection = self._mongodb.db["vertical_legal_matters"]
@@ -443,22 +486,47 @@ class UsageRepository:
                 source="restore_over_limit_matters",
             )
             return 0
-        result = collection.update_many(
-            {"business_id": business_id, "matter_id": {"$in": matter_ids}, "status": "inactive_over_limit"},
-            {"$set": {"status": "active", "updated_at": _now()}},
+        now = _now()
+        stayed_result = collection.update_many(
+            {
+                "business_id": business_id,
+                "matter_id": {"$in": matter_ids},
+                "status": "inactive_over_limit",
+                "plan_locked_from_status": "stayed",
+            },
+            {
+                "$set": {"status": "stayed", "updated_at": now},
+                "$unset": {"plan_locked_from_status": "", "plan_locked_at": ""},
+            },
         )
+        active_result = collection.update_many(
+            {
+                "business_id": business_id,
+                "matter_id": {"$in": matter_ids},
+                "status": "inactive_over_limit",
+                "plan_locked_from_status": {"$ne": "stayed"},
+            },
+            {
+                "$set": {"status": "active", "updated_at": now},
+                "$unset": {"plan_locked_from_status": "", "plan_locked_at": ""},
+            },
+        )
+        restored_count = int(stayed_result.modified_count) + int(active_result.modified_count)
         self.set_resource_count(
             business_id=business_id,
             resource="active_matters",
-            count=int(active_count) + int(result.modified_count),
+            count=int(active_count) + restored_count,
             source="restore_over_limit_matters",
         )
-        return result.modified_count
+        return restored_count
 
     def deactivate_over_limit_kb_entries(self, business_id: str, keep_limit: int) -> int:
         collection = self._mongodb.db["knowledge_base_entries"]
         cursor = (
-            collection.find({"business_id": business_id, "is_active": {"$ne": False}}, {"entry_id": 1})
+            collection.find(
+                {"business_id": business_id, "status": "active", "is_active": {"$ne": False}},
+                {"entry_id": 1},
+            )
             .sort([("updated_at", -1)])
             .skip(max(keep_limit, 0))
         )
@@ -467,20 +535,32 @@ class UsageRepository:
             return 0
         result = collection.update_many(
             {"business_id": business_id, "entry_id": {"$in": entry_ids}},
-            {"$set": {"is_active": False, "updated_at": _now()}},
+            {
+                "$set": {
+                    "is_active": False,
+                    "status": "archived",
+                    "disabled_by_plan": True,
+                    "updated_at": _now(),
+                }
+            },
         )
         return result.modified_count
 
     def restore_over_limit_kb_entries(self, business_id: str, target_limit: int) -> int:
         collection = self._mongodb.db["knowledge_base_entries"]
-        active_count = collection.count_documents({"business_id": business_id, "is_active": {"$ne": False}})
+        active_count = collection.count_documents(
+            {"business_id": business_id, "status": "active", "is_active": {"$ne": False}}
+        )
         if target_limit != -1:
             slots = max(int(target_limit) - int(active_count), 0)
             if slots == 0:
                 return 0
         else:
             slots = None
-        cursor = collection.find({"business_id": business_id, "is_active": False}, {"entry_id": 1}).sort(
+        cursor = collection.find(
+            {"business_id": business_id, "is_active": False, "disabled_by_plan": True},
+            {"entry_id": 1},
+        ).sort(
             [("updated_at", -1)]
         )
         if slots is not None:
@@ -489,8 +569,96 @@ class UsageRepository:
         if not entry_ids:
             return 0
         result = collection.update_many(
-            {"business_id": business_id, "entry_id": {"$in": entry_ids}, "is_active": False},
-            {"$set": {"is_active": True, "updated_at": _now()}},
+            {
+                "business_id": business_id,
+                "entry_id": {"$in": entry_ids},
+                "is_active": False,
+                "disabled_by_plan": True,
+            },
+            {
+                "$set": {"is_active": True, "status": "active", "updated_at": _now()},
+                "$unset": {"disabled_by_plan": ""},
+            },
+        )
+        return result.modified_count
+
+    def deactivate_over_limit_custom_tools(self, business_id: str, keep_limit: int) -> int:
+        collection = self._mongodb.client["mcp-server"]["tools"]
+        cursor = (
+            collection.find(
+                {"business_id": business_id, "created_by": {"$ne": "system"}, "enabled": {"$ne": False}},
+                {"_id": 1},
+            )
+            .sort([("updated_at", -1), ("created_at", -1)])
+            .skip(max(keep_limit, 0))
+        )
+        tool_ids = [doc["_id"] for doc in cursor if doc.get("_id")]
+        if not tool_ids:
+            self.set_resource_count(
+                business_id=business_id,
+                resource="custom_tools",
+                count=self._direct_custom_tool_count(business_id),
+                source="deactivate_over_limit_custom_tools",
+            )
+            return 0
+        result = collection.update_many(
+            {"business_id": business_id, "_id": {"$in": tool_ids}, "created_by": {"$ne": "system"}},
+            {
+                "$set": {
+                    "enabled": False,
+                    "disabled_by_plan": True,
+                    "updated_at": _now(),
+                }
+            },
+        )
+        self.set_resource_count(
+            business_id=business_id,
+            resource="custom_tools",
+            count=self._direct_custom_tool_count(business_id),
+            source="deactivate_over_limit_custom_tools",
+        )
+        return result.modified_count
+
+    def restore_over_limit_custom_tools(self, business_id: str, target_limit: int) -> int:
+        collection = self._mongodb.client["mcp-server"]["tools"]
+        if target_limit == -1:
+            slots = None
+        else:
+            enabled_count = collection.count_documents(
+                {"business_id": business_id, "created_by": {"$ne": "system"}, "enabled": {"$ne": False}}
+            )
+            slots = max(int(target_limit) - int(enabled_count), 0)
+            if slots == 0:
+                return 0
+        cursor = collection.find(
+            {
+                "business_id": business_id,
+                "created_by": {"$ne": "system"},
+                "enabled": False,
+                "disabled_by_plan": True,
+            },
+            {"_id": 1},
+        ).sort([("updated_at", -1), ("created_at", -1)])
+        if slots is not None:
+            cursor = cursor.limit(slots)
+        tool_ids = [doc["_id"] for doc in cursor if doc.get("_id")]
+        if not tool_ids:
+            return 0
+        result = collection.update_many(
+            {"business_id": business_id, "_id": {"$in": tool_ids}, "created_by": {"$ne": "system"}},
+            {
+                "$set": {
+                    "enabled": True,
+                    "updated_at": _now(),
+                },
+                "$unset": {"disabled_by_plan": ""},
+            },
+        )
+        self.set_resource_count(
+            business_id=business_id,
+            resource="custom_tools",
+            count=self._direct_custom_tool_count(business_id),
+            source="restore_over_limit_custom_tools",
         )
         return result.modified_count
 
@@ -519,22 +687,40 @@ class RateLimitRepository:
         scope: str,
         window_start: datetime,
         expires_at: datetime,
+        idempotency_key: str | None = None,
     ) -> int:
-        doc = self._collection.find_one_and_update(
-            {"window_key": window_key},
-            {
-                "$inc": {"count": 1},
-                "$set": {"updated_at": _now()},
-                "$setOnInsert": {
-                    "business_id": business_id,
-                    "user_id": user_id,
-                    "scope": scope,
-                    "window_start": window_start,
-                    "expires_at": expires_at,
-                    "created_at": _now(),
-                },
+        idempotency_hash = _stable_idempotency_hash(idempotency_key)
+        update = {
+            "$inc": {"count": 1},
+            "$set": {"updated_at": _now()},
+            "$setOnInsert": {
+                "business_id": business_id,
+                "user_id": user_id,
+                "scope": scope,
+                "window_start": window_start,
+                "expires_at": expires_at,
+                "created_at": _now(),
             },
-            upsert=True,
-            return_document=ReturnDocument.AFTER,
-        )
+        }
+        query: dict[str, Any] = {"window_key": window_key}
+        if idempotency_hash:
+            query["idempotency_keys"] = {"$ne": idempotency_hash}
+            update["$addToSet"] = {"idempotency_keys": idempotency_hash}
+        try:
+            doc = self._collection.find_one_and_update(
+                query,
+                update,
+                upsert=True,
+                return_document=ReturnDocument.AFTER,
+            )
+        except DuplicateKeyError:
+            doc = self._collection.find_one_and_update(
+                query,
+                update,
+                upsert=False,
+                return_document=ReturnDocument.AFTER,
+            )
+        if doc is None:
+            existing = self._collection.find_one({"window_key": window_key}, {"count": 1})
+            return int((existing or {}).get("count") or 0)
         return int(doc.get("count") or 0)

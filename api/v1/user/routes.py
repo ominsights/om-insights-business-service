@@ -90,7 +90,7 @@ async def register_business(request: RegisterBusinessRequest, current_user: dict
 
 	try:
 		response=await service.register(request)
-		
+
 		# Link business to user
 		container=get_auth_container()
 		container.user_repo.link_business(current_user["sub"], response.business_id)
@@ -111,7 +111,7 @@ async def register_business(request: RegisterBusinessRequest, current_user: dict
 		access_token=container.auth_service._create_access_token(updated_user)
 		refresh_token, _=container.auth_service._create_refresh_token(updated_user)
 		
-		return {"success": True, "message": f"Welcome! Your business is ready. Start using AI tools now.",
+		return {"success": True, "message": "Welcome! Your business is ready. Start using AI tools now.",
 				"data": {"business_id": response.business_id, "status": "active",  # Always active in simplified flow
 						 "next_step": "dashboard",  # Go straight to dashboard
 						 # Include new tokens with business_id
@@ -769,8 +769,28 @@ async def toggle_custom_tool(tool_id: str, current_user: dict = Depends(get_curr
 	
 	_ensure_custom_tool_authoring_enabled("toggle_custom_tool", current_user)
 	
+	current_tool=service.get_tool(tool_id, business_id)
+	if not current_tool:
+		raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Tool not found"})
+	allow_plan_disabled_enable=False
+	if not current_tool.get("enabled") and current_tool.get("disabled_by_plan"):
+		snapshot=get_business_mode_bundle().entitlement_service.get_snapshot(
+			business_id=business_id,
+			user_id=current_user.get("sub"),
+		)
+		custom_tools=snapshot.usage.get("custom_tools")
+		if custom_tools and (custom_tools.limit == -1 or custom_tools.used < custom_tools.limit):
+			allow_plan_disabled_enable=True
+		else:
+			raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+								detail={"code": "CUSTOM_TOOL_PLAN_DISABLED",
+										"message": "This custom tool is disabled by your current plan. Delete other custom tools or upgrade to enable it."})
+
 	try:
-		result=service.toggle_tool(tool_id, business_id)
+		result=service.toggle_tool(tool_id, business_id, allow_plan_disabled_enable=allow_plan_disabled_enable)
+	except PermissionError as e:
+		raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+							detail={"code": "CUSTOM_TOOL_PLAN_DISABLED", "message": str(e)})
 	except CustomToolValidationFailed as e:
 		raise HTTPException(status_code=400, detail={"code": "CUSTOM_TOOL_VALIDATION_FAILED",
 													 "message": str(e), "validation": e.validation.model_dump()})

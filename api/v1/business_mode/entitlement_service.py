@@ -48,6 +48,8 @@ class EntitlementService:
         subscription_repo: SubscriptionRepository,
         grant_repo: AccessGrantRepository,
         business_repo: Any | None = None,
+        context_engine_adapter: Any | None = None,
+        mcp_server_adapter: Any | None = None,
     ):
         self._plan_service = plan_service
         self._usage_service = usage_service
@@ -55,6 +57,8 @@ class EntitlementService:
         self._subscription_repo = subscription_repo
         self._grant_repo = grant_repo
         self._business_repo = business_repo
+        self._context_engine_adapter = context_engine_adapter
+        self._mcp_server_adapter = mcp_server_adapter
         self._legacy_plan_cache: dict[str, tuple[float, str | None]] = {}
 
     def resolve_effective_plan(
@@ -95,13 +99,19 @@ class EntitlementService:
 
         fallback = legacy_plan if legacy_plan is not None else legacy_future.result() if legacy_future else None
         fallback_code = self._plan_service.normalize_plan_code(fallback)
-        if fallback_code in {PlanCode.PROFESSIONAL, PlanCode.CHAMBERS, PlanCode.ENTERPRISE}:
+        if subscription is None and fallback_code in {PlanCode.PROFESSIONAL, PlanCode.CHAMBERS, PlanCode.ENTERPRISE}:
             candidates.append((fallback_code, SubscriptionStatus.ACTIVE, 0, "legacy"))
 
         plan_code, status, _, source = max(
             candidates,
             key=lambda item: (PLAN_ORDER[item[0].value], item[2]),
         )
+        if subscription and not subscription.is_usable(current):
+            self._enforce_effective_capacity_after_access_drop(
+                business_id=business_id,
+                effective_plan_code=plan_code,
+                previous_plan_code=subscription.plan_code,
+            )
         selected_grant = best_grant if best_grant and source == "grant" else (best_grant if best_grant else None)
         return plan_code, status, subscription, selected_grant
 
@@ -345,6 +355,60 @@ class EntitlementService:
             reset_label=self._reset_label(cycle_scope),
             is_exceeded=False if limit == -1 else used >= limit,
         )
+
+    def _enforce_effective_capacity_after_access_drop(
+        self,
+        *,
+        business_id: str,
+        effective_plan_code: PlanCode,
+        previous_plan_code: PlanCode,
+    ) -> None:
+        if self._plan_service.plan_rank(effective_plan_code) >= self._plan_service.plan_rank(previous_plan_code):
+            return
+        plan = self._plan_service.get_plan(effective_plan_code)
+        matter_limit = int(plan.limits.get("active_matters", 0))
+        kb_limit = int(plan.limits.get("kb_entries", 0))
+        custom_tool_limit = int(plan.limits.get("custom_tools", 0))
+        matters_marked = (
+            0 if matter_limit == -1 else self._usage_repo.mark_over_limit_matters(business_id, matter_limit)
+        )
+        kb_deactivated = (
+            0 if kb_limit == -1 else self._usage_repo.deactivate_over_limit_kb_entries(business_id, kb_limit)
+        )
+        custom_tools_disabled = (
+            0
+            if custom_tool_limit == -1
+            else self._usage_repo.deactivate_over_limit_custom_tools(business_id, custom_tool_limit)
+        )
+        if matters_marked or kb_deactivated or custom_tools_disabled:
+            self._invalidate_capacity_caches(
+                business_id,
+                kb_changed=kb_deactivated > 0,
+                tools_changed=custom_tools_disabled > 0,
+                source="EntitlementService.access_drop",
+            )
+            logger.warning(
+                "Business Mode capacity enforced after access drop",
+                business_id=business_id,
+                previous_plan=previous_plan_code.value,
+                effective_plan=effective_plan_code.value,
+                matters_marked_inactive=matters_marked,
+                kb_entries_deactivated=kb_deactivated,
+                custom_tools_disabled=custom_tools_disabled,
+            )
+
+    def _invalidate_capacity_caches(
+        self,
+        business_id: str,
+        *,
+        kb_changed: bool,
+        tools_changed: bool,
+        source: str,
+    ) -> None:
+        if kb_changed and self._context_engine_adapter:
+            self._context_engine_adapter.invalidate_cache(business_id, source=source)
+        if tools_changed and self._mcp_server_adapter:
+            self._mcp_server_adapter.invalidate_tool_cache(business_id, action=source)
 
     def _cycle_scope(self, cycle_key: str | None) -> str:
         if not cycle_key:

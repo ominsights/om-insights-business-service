@@ -269,9 +269,11 @@ class KnowledgeBaseService:
 		is_currently_active=existing.get("is_active", existing.get("status")=="active")
 		new_active=not is_currently_active
 		new_status="active" if new_active else "archived"
+		update_fields={"is_active": new_active, "status": new_status, "updated_at": datetime.now(timezone.utc), }
+		if new_active:
+			update_fields["disabled_by_plan"]=False
 		
-		self._repo.update_fields(entry_id, business_id, {"is_active": new_active, "status": new_status,
-			"updated_at": datetime.now(timezone.utc), })
+		self._repo.update_fields(entry_id, business_id, update_fields)
 		
 		self._invalidate_context_cache(business_id)
 		
@@ -408,7 +410,8 @@ class KnowledgeBaseService:
 			"description": doc.get("description", ""), "scope": doc.get("scope", "business"),
 			"scope_ref": doc.get("scope_ref"), "content_preview": doc.get("content_preview", ""),
 			"token_count": doc.get("token_count", 0), "content_format": doc.get("content_format", "markdown"),
-			"priority": doc.get("priority", 50), "is_active": doc.get("is_active", True),
+			"priority": doc.get("priority", 50), "status": doc.get("status", "active"),
+			"is_active": doc.get("is_active", True), "disabled_by_plan": doc.get("disabled_by_plan", False),
 			"auto_apply": doc.get("auto_apply", True), "applicable_tools": doc.get("applicable_tools", []),
 			"tags": doc.get("tags", []), "source_filename": doc.get("source_filename"),
 			"version": doc.get("version", 1), "usage_count": doc.get("usage_count", 0),

@@ -473,13 +473,35 @@ class LegalMatterRepository:
         if snapshot_id:
             updates["last_refresh_snapshot_id"] = snapshot_id
         if provider_state:
-            if "status" in provider_state:
-                updates["status"] = provider_state["status"]
-            if "next_date" in provider_state:
-                updates["next_date"] = provider_state["next_date"]
-                updates["next_date_sort"] = self._next_date_sort_value(provider_state.get("next_date"))
-            if "next_date_source" in provider_state:
-                updates["next_date_source"] = provider_state["next_date_source"]
+            allowed_provider_fields = {
+                "status",
+                "next_date",
+                "next_date_source",
+                "case_type_full",
+                "registration_number",
+                "court_stage",
+                "current_purpose",
+                "last_hearing_date",
+                "last_business_text",
+                "provider_data_modified_at",
+                "registration_date",
+                "decision_date",
+                "first_hearing_date",
+                "case_duration_days",
+                "hearing_count",
+                "order_count",
+                "district",
+                "state",
+                "judges",
+                "advocates",
+                "respondent_advocates",
+                "acts_sections",
+            }
+            for key in allowed_provider_fields:
+                if key in provider_state:
+                    updates[key] = provider_state[key]
+            if "next_date" in updates:
+                updates["next_date_sort"] = self._next_date_sort_value(updates.get("next_date"))
 
         result = self.collection.find_one_and_update(
             {"business_id": business_id, "matter_id": matter_id, "is_active": True},
@@ -572,8 +594,14 @@ class LegalMatterRepository:
             {"opponent_name": regex},
             {"case_number": regex},
             {"cnr_number": regex},
+            {"filing_number": regex},
+            {"registration_number": regex},
             {"case_type": regex},
             {"court_name": regex},
+            {"petitioners": regex},
+            {"respondents": regex},
+            {"advocates": regex},
+            {"respondent_advocates": regex},
         ]
 
     def _next_date_sort_value(self, next_date: str | None) -> str:

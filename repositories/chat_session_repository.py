@@ -9,6 +9,7 @@ import re
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
 
+from pymongo.errors import DuplicateKeyError
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.logging import StructuredLogger
 
@@ -42,6 +43,12 @@ class ChatSessionRepository:
             col.create_index(
                 [("business_id", 1), ("user_id", 1), ("session_id", 1)],
                 name="idx_chat_sessions_owner_session",
+                unique=True,
+                partialFilterExpression={
+                    "business_id": {"$exists": True},
+                    "user_id": {"$exists": True},
+                    "session_id": {"$exists": True},
+                },
                 background=True,
             )
             col.create_index(
@@ -80,7 +87,7 @@ class ChatSessionRepository:
         if document_id:
             query_filter["document_id"] = document_id
         else:
-            query_filter["session_id"] = {"$not": {"$regex": "^doc_chat_"}}
+            query_filter["session_id"] = {"$not": {"$regex": "^(doc_chat_|matter_chat_|project_chat_)"}}
 
         total = col.count_documents(query_filter)
 
@@ -141,11 +148,12 @@ class ChatSessionRepository:
     ) -> None:
         """Upsert a session — create if missing, update if exists."""
         col = self._mongodb.db[self._collection_name]
-        col.update_one(
-            {"session_id": session_id, "business_id": business_id, "user_id": user_id},
-            {"$set": set_fields, "$setOnInsert": set_on_insert},
-            upsert=True,
-        )
+        query = {"session_id": session_id, "business_id": business_id, "user_id": user_id}
+        update = {"$set": set_fields, "$setOnInsert": set_on_insert}
+        try:
+            col.update_one(query, update, upsert=True)
+        except DuplicateKeyError:
+            col.update_one(query, update, upsert=False)
 
     def append_messages_once(
         self,
@@ -208,15 +216,16 @@ class ChatSessionRepository:
         if document_id:
             set_stage["document_id"] = {"$ifNull": ["$document_id", document_id]}
 
-        col.update_one(
-            {"session_id": session_id, "business_id": business_id, "user_id": user_id},
-            [
-                {"$set": {"_query_turn_already_recorded": duplicate_expr}},
-                {"$set": set_stage},
-                {"$unset": "_query_turn_already_recorded"},
-            ],
-            upsert=True,
-        )
+        query = {"session_id": session_id, "business_id": business_id, "user_id": user_id}
+        update_pipeline = [
+            {"$set": {"_query_turn_already_recorded": duplicate_expr}},
+            {"$set": set_stage},
+            {"$unset": "_query_turn_already_recorded"},
+        ]
+        try:
+            col.update_one(query, update_pipeline, upsert=True)
+        except DuplicateKeyError:
+            col.update_one(query, update_pipeline, upsert=False)
 
     def delete(self, session_id: str, business_id: str, user_id: str) -> bool:
         """Delete a session. Returns True if a document was removed."""

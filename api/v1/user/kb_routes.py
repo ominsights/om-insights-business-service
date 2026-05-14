@@ -52,6 +52,10 @@ def _business_mode_scope(current_user: dict, business_id: str) -> BusinessModeSc
 	return BusinessModeScope.from_user(current_user, business_id=business_id)
 
 
+def _kb_entry_is_active(entry: dict | None) -> bool:
+	return bool(entry and entry.get("status")=="active" and entry.get("is_active", True) is not False)
+
+
 @user_kb_router.post("/me/knowledge-base", status_code=status.HTTP_201_CREATED, summary="Create KB entry",
 					 description="Create a Knowledge Base entry (template, style guide, instructions, etc.).")
 @api_handler()
@@ -69,7 +73,7 @@ async def create_kb_entry(request: CreateKBEntryRequest, current_user: dict = De
 	
 	try:
 		result=service.create_entry(business_id=business_id, user_id=user_id, data=request.model_dump(), )
-		
+
 		logger.info("KB entry created via API", user_id=user_id, business_id=business_id,
 					entry_id=result.get("entry_id"))
 		record_entitled_usage(action_key=ActionKey.CREATE_KB_ENTRY.value, scope=business_mode_scope)
@@ -222,8 +226,15 @@ async def toggle_kb_entry(entry_id: str, current_user: dict = Depends(get_curren
 		raise HTTPException(status_code=404,
 							detail={"code": "NO_BUSINESS", "message": "You need to register a business first"})
 	
+	existing=service.get_entry(entry_id, business_id)
+	if not existing:
+		raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Knowledge base entry not found"})
+	if not _kb_entry_is_active(existing):
+		business_mode_scope=_business_mode_scope(current_user, business_id)
+		check_entitlement(action_key=ActionKey.CREATE_KB_ENTRY.value, scope=business_mode_scope)
+
 	result=service.toggle_entry(entry_id, business_id)
-	
+
 	if not result:
 		raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Knowledge base entry not found"})
 	

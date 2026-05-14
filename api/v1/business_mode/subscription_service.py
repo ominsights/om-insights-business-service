@@ -29,11 +29,15 @@ class SubscriptionService:
         grant_repo: AccessGrantRepository,
         usage_repo: UsageRepository,
         plan_service: PlanService,
+        context_engine_adapter: Any | None = None,
+        mcp_server_adapter: Any | None = None,
     ):
         self._subscription_repo = subscription_repo
         self._grant_repo = grant_repo
         self._usage_repo = usage_repo
         self._plan_service = plan_service
+        self._context_engine_adapter = context_engine_adapter
+        self._mcp_server_adapter = mcp_server_adapter
 
     def get_subscription(self, business_id: str) -> SubscriptionRecord:
         doc = self._subscription_repo.find_by_business(business_id)
@@ -123,6 +127,7 @@ class SubscriptionService:
         plan = self._plan_service.get_plan(target_plan)
         matter_limit = int(plan.limits.get("active_matters", 0))
         kb_limit = int(plan.limits.get("kb_entries", 0))
+        custom_tool_limit = int(plan.limits.get("custom_tools", 0))
         matters_marked = (
             0
             if matter_limit == -1
@@ -132,7 +137,22 @@ class SubscriptionService:
             business_id,
             kb_limit,
         )
-        return {"matters_marked_inactive": matters_marked, "kb_entries_deactivated": kb_deactivated}
+        custom_tools_disabled = (
+            0
+            if custom_tool_limit == -1
+            else self._usage_repo.deactivate_over_limit_custom_tools(business_id, custom_tool_limit)
+        )
+        self._invalidate_capacity_caches(
+            business_id,
+            kb_changed=kb_deactivated > 0,
+            tools_changed=custom_tools_disabled > 0,
+            source="SubscriptionService.handle_downgrade",
+        )
+        return {
+            "matters_marked_inactive": matters_marked,
+            "kb_entries_deactivated": kb_deactivated,
+            "custom_tools_disabled": custom_tools_disabled,
+        }
 
     def handle_paid_activation(self, business_id: str, target_plan: str | PlanCode) -> dict[str, int]:
         """Restore system-inactivated resources that now fit under a paid plan.
@@ -143,6 +163,31 @@ class SubscriptionService:
         plan = self._plan_service.get_plan(target_plan)
         matter_limit = int(plan.limits.get("active_matters", 0))
         kb_limit = int(plan.limits.get("kb_entries", 0))
+        custom_tool_limit = int(plan.limits.get("custom_tools", 0))
         matters_restored = self._usage_repo.restore_over_limit_matters(business_id, matter_limit)
         kb_restored = self._usage_repo.restore_over_limit_kb_entries(business_id, kb_limit)
-        return {"matters_restored": matters_restored, "kb_entries_restored": kb_restored}
+        custom_tools_restored = self._usage_repo.restore_over_limit_custom_tools(business_id, custom_tool_limit)
+        self._invalidate_capacity_caches(
+            business_id,
+            kb_changed=kb_restored > 0,
+            tools_changed=custom_tools_restored > 0,
+            source="SubscriptionService.handle_paid_activation",
+        )
+        return {
+            "matters_restored": matters_restored,
+            "kb_entries_restored": kb_restored,
+            "custom_tools_restored": custom_tools_restored,
+	        }
+
+    def _invalidate_capacity_caches(
+        self,
+        business_id: str,
+        *,
+        kb_changed: bool,
+        tools_changed: bool,
+        source: str,
+    ) -> None:
+        if kb_changed and self._context_engine_adapter:
+            self._context_engine_adapter.invalidate_cache(business_id, source=source)
+        if tools_changed and self._mcp_server_adapter:
+            self._mcp_server_adapter.invalidate_tool_cache(business_id, action=source)

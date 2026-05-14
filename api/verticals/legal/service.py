@@ -23,6 +23,7 @@ from repositories.project_repository import ProjectRepository
 
 from .change_signal_policy import reviewable_change_signals_for_matter
 from .case_lifecycle import build_case_lifecycle_signal
+from .court_practitioner_signals import status_text_as_proceeding_stage
 from .adapters.contracts import LegalCourtDataProvider, LegalResearchProvider
 from .adapters.exceptions import LegalProviderError
 from .extraction_validator import LegalAIExtractionValidator, ValidationOutcome
@@ -237,7 +238,7 @@ class LegalMatterService:
 
     def delete_matter(self, business_id: str, matter_id: str) -> bool:
         """Hard-delete a matter and all its associated data."""
-        self._ensure_matter_editable(business_id, matter_id)
+        self._ensure_matter_exists(business_id, matter_id)
         current_matter = self.repository.find_by_id(business_id, matter_id)
         matter = self.repository.hard_delete(business_id, matter_id)
         if not matter:
@@ -321,6 +322,7 @@ class LegalMatterService:
         business_id: str,
         matter_id: str,
     ):
+        self._ensure_matter_editable(business_id, matter_id)
         result = await self.sync_service.check_for_updates(
             business_id=business_id,
             matter_id=matter_id,
@@ -714,7 +716,7 @@ class LegalMatterService:
         *,
         reviewed_by: str,
     ) -> dict[str, Any]:
-        self._ensure_matter_exists(business_id, matter_id)
+        self._ensure_matter_editable(business_id, matter_id)
         action = self.action_repository.review_action(
             business_id=business_id,
             matter_id=matter_id,
@@ -754,7 +756,7 @@ class LegalMatterService:
         *,
         restored_by: str,
     ) -> dict[str, Any]:
-        self._ensure_matter_exists(business_id, matter_id)
+        self._ensure_matter_editable(business_id, matter_id)
         action = self.action_repository.restore_dismissed_action(
             business_id=business_id,
             matter_id=matter_id,
@@ -779,6 +781,7 @@ class LegalMatterService:
         *,
         reviewed_by: str,
     ) -> dict[str, Any]:
+        self._ensure_matter_editable(business_id, matter_id)
         matter = self._get_matter_or_raise(business_id, matter_id)
         linked_document_ids = set(matter.get("linked_document_ids") or [])
         proof_document_ids = payload.proof_document_ids
@@ -821,7 +824,7 @@ class LegalMatterService:
         *,
         reviewed_by: str,
     ) -> dict[str, Any]:
-        self._get_matter_or_raise(business_id, matter_id)
+        self._ensure_matter_editable(business_id, matter_id)
         obligations = self.action_repository.list_by_matter(
             business_id=business_id,
             matter_id=matter_id,
@@ -867,6 +870,7 @@ class LegalMatterService:
         *,
         created_by: str,
     ) -> LegalHearingOutcomeResponse:
+        self._ensure_matter_editable(business_id, matter_id)
         matter = self._get_matter_or_raise(business_id, matter_id)
         if payload.document_ids:
             self._validate_documents_for_matter_link(business_id, payload.document_ids)
@@ -983,7 +987,7 @@ class LegalMatterService:
         *,
         reviewed_by: str,
     ) -> dict[str, Any]:
-        self._ensure_matter_exists(business_id, matter_id)
+        self._ensure_matter_editable(business_id, matter_id)
         signal = self.change_signal_repository.review_signal(
             business_id=business_id,
             matter_id=matter_id,
@@ -1162,6 +1166,79 @@ class LegalMatterService:
 
         matter = self._get_matter_or_raise(business_id, matter_id)
         return list(matter.get("linked_document_ids") or [])
+
+    def build_matter_record_ask_context(self, business_id: str, matter_id: str) -> dict[str, Any]:
+        """Return the bounded, prompt-visible context for Matter Record Ask V1."""
+
+        matter = self._get_matter_or_raise(business_id, matter_id)
+        timeline = self.timeline_repository.list_by_matter(
+            business_id=business_id,
+            matter_id=matter_id,
+        )
+        obligations = self.action_repository.list_by_matter(
+            business_id=business_id,
+            matter_id=matter_id,
+        )
+        lifecycle = build_case_lifecycle_signal(
+            matter,
+            timeline=timeline,
+            obligations=obligations,
+        )
+        all_document_ids = list(matter.get("linked_document_ids") or [])
+        document_ids, skipped_document_ids = self._ready_document_ids_for_extraction(
+            business_id=business_id,
+            document_ids=all_document_ids,
+        )
+        recent_events = self._matter_ask_recent_events(timeline)
+        verified_obligations = self._matter_ask_verified_obligations(obligations)
+        source_coverage = {
+            "linked_document_count": len(document_ids),
+            "skipped_unready_document_count": len(skipped_document_ids),
+            "timeline_event_count": len(timeline),
+            "verified_obligation_count": len(verified_obligations),
+        }
+
+        prompt_lines = [
+            "Matter record context for this question. Use only this matter context and linked matter document search results.",
+            f"Matter: {matter.get('title') or 'Untitled matter'}",
+            f"Court: {matter.get('court_name') or 'Not set'}",
+            f"Your client: {matter.get('client_name') or 'Not set'} ({matter.get('client_role') or 'role not set'})",
+            f"Opponent: {matter.get('opponent_name') or 'Not set'}",
+            f"Status: {lifecycle.state}; next action: {lifecycle.next_action}",
+            f"Next date: {matter.get('next_date') or 'No next date found'}",
+        ]
+        if recent_events:
+            prompt_lines.append("Recent court timeline:")
+            prompt_lines.extend(
+                f"- {event['event_date'] or 'Date not set'}: {event['summary']}"
+                for event in recent_events
+            )
+        if verified_obligations:
+            prompt_lines.append("Verified directions:")
+            prompt_lines.extend(
+                f"- {obligation['summary']}"
+                for obligation in verified_obligations
+            )
+        prompt_lines.extend([
+            "If the answer is not found in these matter sources, say: Not found in the linked matter sources.",
+            "Do not use legal research, strategy advice, drafting, or other business documents for this matter-scoped answer.",
+        ])
+
+        return {
+            "matter_id": matter_id,
+            "document_ids": document_ids,
+            "prompt_context": "\n".join(prompt_lines),
+            "source_coverage": source_coverage,
+            "matter": {
+                "title": matter.get("title"),
+                "court_name": matter.get("court_name"),
+                "client_role": matter.get("client_role"),
+                "client_name": matter.get("client_name"),
+                "opponent_name": matter.get("opponent_name"),
+                "next_date": matter.get("next_date"),
+                "case_lifecycle": lifecycle.model_dump(mode="json"),
+            },
+        }
 
     def derive_token_budget(self, plan_code: PlanCode | str, action: str) -> int:
         plan_value = plan_code.value if isinstance(plan_code, PlanCode) else str(plan_code or "").lower()
@@ -2480,6 +2557,56 @@ class LegalMatterService:
             return "medium"
         return "cannot_determine"
 
+    def _matter_ask_recent_events(self, timeline: list[dict[str, Any]]) -> list[dict[str, str | None]]:
+        ordered = sorted(
+            timeline,
+            key=lambda event: (str(event.get("event_date") or ""), str(event.get("created_at") or "")),
+            reverse=True,
+        )
+        events: list[dict[str, str | None]] = []
+        for event in ordered[:3]:
+            summary = self._truncate_text(
+                event.get("hearing_note")
+                or event.get("description")
+                or event.get("business")
+                or event.get("title")
+                or event.get("event_type"),
+                100,
+            )
+            if not summary:
+                continue
+            title = self._truncate_text(event.get("title") or event.get("event_type"), 32)
+            events.append({
+                "event_date": event.get("event_date"),
+                "summary": f"{title}: {summary}" if title and title != summary else summary,
+            })
+        return events
+
+    def _matter_ask_verified_obligations(self, obligations: list[dict[str, Any]]) -> list[dict[str, str | None]]:
+        verified = [
+            obligation for obligation in obligations
+            if obligation.get("review_status") in {"verified", "edited"}
+            and obligation.get("is_active", True)
+            and obligation.get("lifecycle_status", "open") in {"open", "in_progress"}
+        ]
+        ordered = sorted(
+            verified,
+            key=lambda obligation: (str(obligation.get("due_date") or "9999-12-31"), str(obligation.get("created_at") or "")),
+        )
+        results: list[dict[str, str | None]] = []
+        for obligation in ordered[:5]:
+            text = self._truncate_text(
+                obligation.get("lawyer_action") or obligation.get("description"),
+                80,
+            )
+            if not text:
+                continue
+            due_date = obligation.get("due_date")
+            results.append({
+                "summary": f"{text} (due {due_date})" if due_date else text,
+            })
+        return results
+
     def _truncate_text(self, value: Any, max_length: int) -> str | None:
         text = str(value or "").strip()
         if not text:
@@ -3469,6 +3596,9 @@ class LegalMatterService:
         petitioner = draft.petitioners[0] if draft.petitioners else "Client"
         respondent = draft.respondents[0] if draft.respondents else None
         status = self._matter_status_from_import(draft.status)
+        status_stage = status_text_as_proceeding_stage(draft.status)
+        court_stage = draft.stage or status_stage
+        current_purpose = draft.current_purpose or draft.stage or status_stage
         return CreateLegalMatterRequest(
             title=self._clip(draft.title or self._fallback_title(draft), 240),
             matter_type="litigation",
@@ -3476,22 +3606,41 @@ class LegalMatterService:
             court_type=draft.court_type,
             court_name=self._clip(draft.court_name or "Court not available", 240),
             case_type=draft.case_type,
+            case_type_full=draft.case_type_full,
             case_number=draft.case_number or draft.registration_number,
             cnr_number=draft.cnr_number,
             filing_number=draft.filing_number,
+            registration_number=draft.registration_number,
+            court_stage=court_stage,
+            current_purpose=current_purpose,
             client_name=self._clip(petitioner, 200),
             client_role="petitioner",
             opponent_name=self._clip(respondent, 200) if respondent else None,
             petitioners=draft.petitioners,
             respondents=draft.respondents,
-            next_date=None if status == "disposed" else self._safe_date(draft.next_date),
+            advocates=draft.advocates,
+            respondent_advocates=draft.respondent_advocates,
+            acts_sections=draft.acts_sections,
+            next_date=self._safe_date(draft.next_date),
             filing_date=self._safe_date(draft.filing_date),
+            registration_date=self._safe_date(draft.registration_date),
+            decision_date=self._safe_date(draft.decision_date),
+            first_hearing_date=self._safe_date(draft.first_hearing_date),
+            last_hearing_date=self._safe_date(draft.last_hearing_date),
+            last_business_text=draft.last_business_text,
+            provider_data_modified_at=draft.provider_data_modified_at,
             limitation_date=None,
             linked_project_id=None,
             linked_document_ids=[],
             practice_area=draft.case_type,
             notes="Imported from court data. Review all imported fields before relying on them.",
             tags=["imported", "ecourts"],
+            case_duration_days=draft.case_duration_days,
+            hearing_count=draft.hearing_count,
+            order_count=draft.order_count,
+            district=draft.district,
+            state=draft.state,
+            judges=draft.judges,
         )
 
     def _matter_status_from_import(self, status: str | None) -> str:

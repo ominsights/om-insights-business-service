@@ -841,15 +841,33 @@ def test_downgrade_marks_over_limit_resources_and_paid_renewal_restores_without_
     downgraded = stack.subscription_service.handle_downgrade(BIZ, PlanCode.FREE)
     restored = stack.subscription_service.handle_paid_activation(BIZ, PlanCode.PROFESSIONAL)
 
-    assert downgraded == {"matters_marked_inactive": 24, "kb_entries_deactivated": 47}
-    assert restored == {"matters_restored": 0, "kb_entries_restored": 0}
+    assert downgraded == {"matters_marked_inactive": 24, "kb_entries_deactivated": 47, "custom_tools_disabled": 0}
+    assert restored == {"matters_restored": 0, "kb_entries_restored": 0, "custom_tools_restored": 0}
     assert stack.usage_repo.marked == 24
     assert stack.usage_repo.kb_deactivated == 47
 
     stack.usage_repo.active_matters = 1
     stack.usage_repo.kb_entries = 3
     restored_after_slots_open = stack.subscription_service.handle_paid_activation(BIZ, PlanCode.PROFESSIONAL)
-    assert restored_after_slots_open == {"matters_restored": 24, "kb_entries_restored": 47}
+    assert restored_after_slots_open == {
+        "matters_restored": 24,
+        "kb_entries_restored": 47,
+        "custom_tools_restored": 0,
+    }
+
+
+def test_downgrade_disables_custom_tools_and_paid_activation_restores_available_slots():
+    stack = make_entitlement_stack(plan_code=PlanCode.CHAMBERS)
+    stack.usage_repo.custom_tools = 5
+    stack.usage_repo.custom_tools_enabled = 5
+
+    downgraded = stack.subscription_service.handle_downgrade(BIZ, PlanCode.FREE)
+    restored = stack.subscription_service.handle_paid_activation(BIZ, PlanCode.PROFESSIONAL)
+
+    assert downgraded["custom_tools_disabled"] == 5
+    assert restored["custom_tools_restored"] == 3
+    assert stack.usage_repo.custom_tools_enabled == 3
+    assert stack.usage_repo.custom_tools_disabled == 2
 
 
 def test_cancelled_subscription_preserves_access_until_period_end_then_falls_back_to_free():
@@ -869,6 +887,30 @@ def test_cancelled_subscription_preserves_access_until_period_end_then_falls_bac
     assert before_status == SubscriptionStatus.CANCELLED
     assert after == PlanCode.FREE
     assert after_status == SubscriptionStatus.FREE
+
+
+def test_expired_paid_access_lazily_enforces_effective_plan_capacity():
+    usage_repo = FakeUsageRepo()
+    usage_repo.active_matters = 5
+    usage_repo.kb_entries = 6
+    usage_repo.custom_tools = 4
+    usage_repo.custom_tools_enabled = 4
+    stack = make_entitlement_stack(
+        subscription=subscription_doc(
+            PlanCode.PROFESSIONAL,
+            status=SubscriptionStatus.ACTIVE,
+            period_end=NOW - timedelta(seconds=1),
+        ),
+        usage_repo=usage_repo,
+    )
+
+    plan_code, _, _, _ = stack.entitlement_service.resolve_effective_plan(BIZ, user_id=USER, now=NOW)
+
+    assert plan_code == PlanCode.FREE
+    assert usage_repo.marked == 4
+    assert usage_repo.kb_deactivated == 3
+    assert usage_repo.custom_tools_disabled == 4
+    assert usage_repo.custom_tools_enabled == 0
 
 
 def test_resource_counter_delta_is_idempotent_and_clamped():

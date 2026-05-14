@@ -42,6 +42,20 @@ class _FakeUnavailableLegalService:
 
 
 class _FakeDocumentRepo:
+    def find_by_id(self, document_id, business_id):
+        del business_id
+        if document_id in {"doc-selected", "doc-extra"}:
+            return {"document_id": document_id, "filename": f"{document_id}.pdf"}
+        return None
+
+    def find_by_ids(self, business_id, document_ids):
+        del business_id
+        return [
+            {"document_id": document_id, "filename": f"{document_id}.pdf"}
+            for document_id in document_ids
+            if document_id in {"doc-selected", "doc-extra"}
+        ]
+
     def search_by_filename(self, business_id, filename, limit=5):
         del business_id, limit
         if filename == "selected.pdf":
@@ -168,6 +182,57 @@ def test_matter_scope_overrides_explicit_session_to_prevent_memory_bleed():
     assert ce_body["session_id"] == "matter_chat_matter-a"
 
 
+def test_matter_scope_preserves_selected_tools_and_explicit_document_context():
+    request = QueryProxyRequest(
+        query="Review this with a risk tool",
+        matter_id="matter-a",
+        active_tools=["risk_review", "document_search", "risk_review"],
+        filters={"document_id": "doc-extra"},
+        metadata={"document_scope_origin": "selected_document"},
+        document_filenames=["doc-extra.pdf"],
+    )
+    ce_body = request.model_dump(exclude_none=True)
+
+    result = _apply_matter_record_scope(
+        business_id="biz-1",
+        request=request,
+        ce_body=ce_body,
+        container=_FakeContainer(),
+        scope_context_builder=_matter_scope_builder(["doc-a"]),
+    )
+
+    assert result["document_ids"] == ["doc-a", "doc-extra"]
+    assert ce_body["filters"] == {"document_ids": ["doc-a", "doc-extra"]}
+    assert ce_body["active_tools"] == ["document_search", "risk_review"]
+    assert "document_filenames" not in ce_body
+    assert ce_body["metadata"]["explicit_document_ids"] == ["doc-extra"]
+    assert "Additional explicitly selected documents" in ce_body["query"]
+
+
+def test_matter_scope_rejects_unowned_explicit_document_context():
+    request = QueryProxyRequest(
+        query="Review this with another doc",
+        matter_id="matter-a",
+        active_tools=["risk_review"],
+        filters={"document_id": "doc-outside"},
+        metadata={"document_scope_origin": "selected_document"},
+    )
+    ce_body = request.model_dump(exclude_none=True)
+
+    result = _apply_matter_record_scope(
+        business_id="biz-1",
+        request=request,
+        ce_body=ce_body,
+        container=_FakeContainer(),
+        scope_context_builder=_matter_scope_builder(["doc-a"]),
+    )
+
+    assert result["document_ids"] == ["doc-a"]
+    assert ce_body["filters"] == {"document_ids": ["doc-a"]}
+    assert ce_body["active_tools"] == ["document_search", "risk_review"]
+    assert "explicit_document_ids" not in ce_body["metadata"]
+
+
 def test_matter_scope_with_no_linked_documents_returns_safe_payload():
     request = QueryProxyRequest(query="What happened?", matter_id="matter-empty")
     ce_body = request.model_dump(exclude_none=True)
@@ -281,6 +346,32 @@ def test_project_scope_with_no_documents_returns_safe_payload():
     assert payload["data"]["tools_used"] == []
     assert payload["data"]["structured_data"]["project_scope"]["linked_document_count"] == 0
     assert "Add documents to this project" in payload["data"]["response"]
+
+
+def test_project_scope_preserves_selected_tools_and_explicit_document_context():
+    request = QueryProxyRequest(
+        query="Compare project and selected document",
+        project_id="project-a",
+        active_tools=["risk_review", "document_search"],
+        filters={"document_id": "doc-extra"},
+        metadata={"document_scope_origin": "selected_document"},
+        document_filenames=["doc-extra.pdf"],
+    )
+    ce_body = request.model_dump(exclude_none=True)
+
+    result = _apply_project_record_scope(
+        business_id="biz-1",
+        request=request,
+        ce_body=ce_body,
+        container=_FakeContainer(),
+    )
+
+    assert result["document_ids"] == ["doc-a", "doc-b", "doc-extra"]
+    assert ce_body["filters"] == {"document_ids": ["doc-a", "doc-b", "doc-extra"]}
+    assert ce_body["active_tools"] == ["document_search", "risk_review"]
+    assert "document_filenames" not in ce_body
+    assert ce_body["metadata"]["explicit_document_ids"] == ["doc-extra"]
+    assert "Additional explicitly selected documents" in ce_body["query"]
 
 
 def test_project_scope_unknown_project_is_404():

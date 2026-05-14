@@ -98,11 +98,74 @@ def _project_chat_session_id(project_id: str) -> str:
     return f"{PROJECT_CHAT_SESSION_PREFIX}{project_id}"
 
 
-def _normalize_document_ids(values: Any) -> list[str]:
+def _normalize_string_values(values: Any) -> list[str]:
+    if values is None:
+        return []
+    if isinstance(values, str):
+        raw_values = [values]
+    else:
+        try:
+            raw_values = list(values)
+        except TypeError:
+            raw_values = [values]
     return [
         value
-        for value in dict.fromkeys(str(item).strip() for item in (values or []) if str(item).strip())
+        for value in dict.fromkeys(str(item).strip() for item in raw_values if item is not None and str(item).strip())
     ]
+
+
+def _normalize_document_ids(values: Any) -> list[str]:
+    return _normalize_string_values(values)
+
+
+def _record_scope_active_tools(values: Any) -> list[str]:
+    selected_tools = _normalize_string_values(values)
+    return ["document_search", *[tool for tool in selected_tools if tool != "document_search"]]
+
+
+def _trusted_explicit_document_ids(container: Any | None, business_id: str, ce_body: Dict[str, Any]) -> list[str]:
+    metadata = ce_body.get("metadata") if isinstance(ce_body.get("metadata"), dict) else {}
+    origin = str(metadata.get("document_scope_origin") or "").strip().lower()
+    if origin not in EXPLICIT_DOCUMENT_SCOPE_ORIGINS:
+        return []
+
+    filters = ce_body.get("filters") if isinstance(ce_body.get("filters"), dict) else {}
+    candidate_ids = _normalize_document_ids(
+        [
+            filters.get("document_id"),
+            *(filters.get("document_ids") if isinstance(filters.get("document_ids"), list) else []),
+        ]
+    )
+    if not candidate_ids:
+        return []
+
+    container_for_docs = container or get_container()
+    document_repo = getattr(container_for_docs, "document_repo", None)
+    if document_repo is None:
+        return []
+
+    try:
+        if hasattr(document_repo, "find_by_ids"):
+            owned_documents = document_repo.find_by_ids(business_id, candidate_ids)
+        else:
+            owned_documents = [
+                document_repo.find_by_id(document_id, business_id)
+                for document_id in candidate_ids
+            ]
+    except Exception as exc:
+        logger.warning(
+            "explicit_document_scope_validation_failed",
+            business_id=business_id,
+            error=str(exc),
+        )
+        return []
+
+    owned_ids = {
+        str(document.get("document_id") or document.get("_id") or "").strip()
+        for document in owned_documents or []
+        if isinstance(document, dict) and str(document.get("document_id") or document.get("_id") or "").strip()
+    }
+    return [document_id for document_id in candidate_ids if document_id in owned_ids]
 
 
 def _retrieval_ready_documents(documents: list[dict]) -> list[dict]:
@@ -274,6 +337,7 @@ def _apply_matter_record_scope(
     business_id: str,
     request: "QueryProxyRequest",
     ce_body: Dict[str, Any],
+    container: Any | None = None,
     scope_context_builder: Any | None = None,
 ) -> Dict[str, Any] | None:
     """Constrain a query to one Legal matter's linked record when matter_id is present."""
@@ -289,7 +353,11 @@ def _apply_matter_record_scope(
             status_code=exc.status_code,
             detail={"code": exc.code, "message": exc.message, "status": exc.status},
         ) from exc
-    document_ids = _normalize_document_ids(scope_context.get("document_ids"))
+    explicit_document_ids = _trusted_explicit_document_ids(container, business_id, ce_body)
+    document_ids = _normalize_document_ids([
+        *(_normalize_document_ids(scope_context.get("document_ids"))),
+        *explicit_document_ids,
+    ])
     matter_scope = _matter_scope_metadata(scope_context)
 
     filters = dict(ce_body.get("filters") or {})
@@ -300,7 +368,7 @@ def _apply_matter_record_scope(
     filters["document_ids"] = document_ids
     ce_body["filters"] = filters
     ce_body.pop("document_filenames", None)
-    ce_body["active_tools"] = ["document_search"]
+    ce_body["active_tools"] = _record_scope_active_tools(request.active_tools or ce_body.get("active_tools"))
     ce_body["session_id"] = _matter_chat_session_id(matter_id)
 
     _strip_client_scope_metadata(ce_body)
@@ -311,6 +379,8 @@ def _apply_matter_record_scope(
         "matter_scope": matter_scope,
         "retrieval_query": request.query.strip(),
     })
+    if explicit_document_ids:
+        metadata["explicit_document_ids"] = explicit_document_ids
     ce_body["metadata"] = metadata
 
     if not document_ids:
@@ -325,6 +395,11 @@ def _apply_matter_record_scope(
 
     prompt_context = str(scope_context.get("prompt_context") or "").strip()
     if prompt_context:
+        if explicit_document_ids:
+            prompt_context = (
+                f"{prompt_context}\n"
+                "Additional explicitly selected documents are also allowed for this question."
+            )
         ce_body["query"] = f"{prompt_context}\n\nLawyer question:\n{request.query.strip()}"
 
     return {
@@ -346,7 +421,11 @@ def _apply_project_record_scope(
         return None
 
     scope_context = _build_project_record_ask_context(container or get_container(), business_id, project_id)
-    document_ids = _normalize_document_ids(scope_context.get("document_ids"))
+    explicit_document_ids = _trusted_explicit_document_ids(container, business_id, ce_body)
+    document_ids = _normalize_document_ids([
+        *(_normalize_document_ids(scope_context.get("document_ids"))),
+        *explicit_document_ids,
+    ])
     project_scope = _project_scope_metadata(scope_context)
 
     filters = dict(ce_body.get("filters") or {})
@@ -357,7 +436,7 @@ def _apply_project_record_scope(
     filters["document_ids"] = document_ids
     ce_body["filters"] = filters
     ce_body.pop("document_filenames", None)
-    ce_body["active_tools"] = ["document_search"]
+    ce_body["active_tools"] = _record_scope_active_tools(request.active_tools or ce_body.get("active_tools"))
     ce_body["session_id"] = _project_chat_session_id(project_id)
 
     _strip_client_scope_metadata(ce_body)
@@ -368,6 +447,8 @@ def _apply_project_record_scope(
         "project_scope": project_scope,
         "retrieval_query": request.query.strip(),
     })
+    if explicit_document_ids:
+        metadata["explicit_document_ids"] = explicit_document_ids
     ce_body["metadata"] = metadata
 
     if not document_ids:
@@ -382,6 +463,11 @@ def _apply_project_record_scope(
 
     prompt_context = str(scope_context.get("prompt_context") or "").strip()
     if prompt_context:
+        if explicit_document_ids:
+            prompt_context = (
+                f"{prompt_context}\n"
+                "Additional explicitly selected documents are also allowed for this question."
+            )
         ce_body["query"] = f"{prompt_context}\n\nUser question:\n{request.query.strip()}"
 
     return {
@@ -533,6 +619,7 @@ async def execute_query(
         business_id=business_id,
         request=request,
         ce_body=ce_body,
+        container=container,
     )
     project_scope_result = _apply_project_record_scope(
         business_id=business_id,

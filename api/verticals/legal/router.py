@@ -93,7 +93,7 @@ def _activates_matter_capacity(
 def list_matters(
     status_filter: MatterStatus | None = Query(default=None, alias="status"),
     q: str | None = Query(default=None, min_length=1, max_length=120),
-    date_filter: Literal["today", "week"] | None = Query(default=None, alias="date"),
+    date_filter: Literal["today", "week", "this_month", "next_month"] | None = Query(default=None, alias="date"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
     scope: LegalScope = Depends(get_legal_scope),

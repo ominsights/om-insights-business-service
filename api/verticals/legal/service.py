@@ -193,16 +193,34 @@ class LegalMatterService:
         matters = self._with_change_signal_counts(business_id, matters)
         return self._with_case_lifecycle_signals(business_id, matters, include_matter_graph=False), total
 
-    def _matter_list_next_date_range(self, date_filter: str | None) -> tuple[str | None, str | None]:
+    def _matter_list_next_date_range(
+        self,
+        date_filter: str | None,
+        *,
+        today: date | None = None,
+    ) -> tuple[str | None, str | None]:
         if not date_filter:
             return None, None
-        today = datetime.now(timezone.utc).date()
+        today = today or datetime.now(timezone.utc).date()
         if date_filter == "today":
             today_iso = today.isoformat()
             return today_iso, today_iso
         if date_filter == "week":
             return today.isoformat(), (today + timedelta(days=7)).isoformat()
+        if date_filter == "this_month":
+            return today.isoformat(), self._month_end(today).isoformat()
+        if date_filter == "next_month":
+            next_month_start = self._next_month_start(today)
+            return next_month_start.isoformat(), self._month_end(next_month_start).isoformat()
         return None, None
+
+    def _next_month_start(self, day: date) -> date:
+        if day.month == 12:
+            return date(day.year + 1, 1, 1)
+        return date(day.year, day.month + 1, 1)
+
+    def _month_end(self, day: date) -> date:
+        return self._next_month_start(day) - timedelta(days=1)
 
     def create_matter(self, business_id: str, payload: CreateLegalMatterRequest) -> dict[str, Any]:
         self._validate_links(

@@ -139,6 +139,8 @@ class Settings(BaseSettings):
     # Browser AI queries go through the Business Service proxy. Deployment stacks
     # may override this to stay below the active API Gateway/ALB edge deadline.
     context_engine_query_timeout_seconds: float = 55.0
+    context_engine_query_edge_timeout_seconds: float = 30.0
+    context_engine_query_timeout_safety_margin_seconds: float = 5.0
     context_engine_session_summary_timeout_seconds: float = 10.0
 
     # MCP Server (for cache invalidation on tool changes)
@@ -205,6 +207,26 @@ class Settings(BaseSettings):
         if not self.context_engine_api_key:
             return {}
         return {"X-API-Key": self.context_engine_api_key}
+
+    @property
+    def effective_context_engine_query_timeout_seconds(self) -> float:
+        """
+        Runtime timeout budget for synchronous browser-visible CE queries.
+
+        Stage/prod currently sit behind API Gateway HTTP API, whose Lambda
+        integration cannot outwait the public edge deadline. Clamp the outbound
+        CE wait below that deadline so users get a typed CE_TIMEOUT response
+        from Business Service instead of an opaque Gateway timeout.
+        """
+        configured = max(float(self.context_engine_query_timeout_seconds or 0), 1.0)
+        if not self.is_strict_environment:
+            return configured
+        edge_budget = max(
+            float(self.context_engine_query_edge_timeout_seconds or 30.0)
+            - float(self.context_engine_query_timeout_safety_margin_seconds or 0.0),
+            1.0,
+        )
+        return min(configured, edge_budget)
 
     @property
     def is_legal_provider_proof_enabled(self) -> bool:

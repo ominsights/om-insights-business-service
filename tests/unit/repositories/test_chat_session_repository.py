@@ -1,3 +1,5 @@
+from pymongo.errors import DuplicateKeyError
+
 from repositories.chat_session_repository import ChatSessionRepository
 from tests.unit.fakes.mongo import FakeMongo, FakeMongoCollection
 
@@ -20,6 +22,9 @@ def test_ensure_indexes_called_during_init():
 		"idx_chat_sessions_owner_document_updated",
 		"idx_chat_sessions_cleanup_eligibility",
 	}
+	owner_session_call = next(call for call in index_calls if call[2].get("name") == "idx_chat_sessions_owner_session")
+	assert owner_session_call[2]["unique"] is True
+	assert owner_session_call[2]["partialFilterExpression"]["session_id"] == {"$exists": True}
 
 
 def test_list_lightweight_includes_document_filter_when_present():
@@ -38,7 +43,7 @@ def test_list_lightweight_includes_document_filter_when_present():
 	assert find_call[1]["document_id"] == "doc_1"
 
 
-def test_list_lightweight_without_document_filters_doc_chat_sessions():
+def test_list_lightweight_without_document_filters_scoped_chat_sessions():
 	client, collection = _mongo(rows=[{"session_id": "s2", "title": "Other", "business_id": "biz", "user_id": "u"}])
 	repo = ChatSessionRepository(client)
 	repo.list_lightweight("biz", "u", document_id=None, limit=10, skip=0)
@@ -47,7 +52,7 @@ def test_list_lightweight_without_document_filters_doc_chat_sessions():
 	assert last_call[0] == "aggregate"
 	pipeline = last_call[1]
 	match_stage = next(stage for stage in pipeline if "$match" in stage)
-	assert match_stage["$match"]["session_id"] == {"$not": {"$regex": "^doc_chat_"}}
+	assert match_stage["$match"]["session_id"] == {"$not": {"$regex": "^(doc_chat_|matter_chat_|project_chat_)"}}
 
 
 def test_get_by_id_delegates_to_find_one():
@@ -102,6 +107,33 @@ def test_append_messages_once_updates_session_when_messages_present():
 	update_payload = collection.calls[-1][1]
 	assert update_payload["session_id"] == "s1"
 	assert update_payload["business_id"] == "biz"
+
+
+def test_append_messages_once_retries_without_upsert_on_duplicate_session_race():
+	class RaceCollection(FakeMongoCollection):
+		def __init__(self):
+			super().__init__()
+			self.raised = False
+
+		def update_one(self, filter_, update, upsert=False):
+			if upsert and not self.raised:
+				self.raised = True
+				self.calls.append(("update_one", filter_, update, upsert))
+				raise DuplicateKeyError("duplicate session")
+			return super().update_one(filter_, update, upsert=upsert)
+
+	collection = RaceCollection()
+	client = FakeMongo(collection_name="chat_sessions", collection=collection)
+	repo = ChatSessionRepository(client)
+
+	repo.append_messages_once(
+		session_id="s1", business_id="biz", user_id="u", messages=[{"id": "m1"}],
+		dedupe_key="d", title_on_insert="T", created_at="c", updated_at="u", last_message_preview="r",
+	)
+
+	update_calls = [call for call in collection.calls if call[0] == "update_one"]
+	assert update_calls[0][3] is True
+	assert update_calls[1][3] is False
 
 
 def test_delete_returns_bool_based_on_delete_count():

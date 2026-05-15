@@ -13,6 +13,15 @@ from repositories.document_repository import DocumentRepository
 from .adapters.exceptions import LegalProviderError
 from .change_signal_policy import reviewable_change_signals_for_matter
 from .case_lifecycle import build_case_lifecycle_signal
+from .court_practitioner_signals import (
+    court_signal_text,
+    has_compliance_signal,
+    has_exparte_signal,
+    has_part_heard_signal,
+    has_reopened_or_set_aside_signal,
+    has_reserved_signal,
+    has_sine_die_signal,
+)
 from .models import (
     AIReadinessAugmentationResult,
     AIReadinessSectionCandidate,
@@ -1067,6 +1076,10 @@ class LegalReadinessService:
             "event_date": event.get("event_date"),
             "title": event.get("title") or event.get("event_type"),
             "description": event.get("description"),
+            "business_text": event.get("business_text"),
+            "court_officer": event.get("court_officer"),
+            "next_purpose": event.get("next_purpose"),
+            "next_hearing_date": event.get("next_hearing_date"),
             "hearing_note": event.get("hearing_note"),
             "note_directions": event.get("note_directions") or [],
             "linked_document_ids": event.get("linked_document_ids") or [],
@@ -1313,6 +1326,10 @@ class LegalReadinessService:
         terminal_lifecycle = lifecycle_state in {"disposed", "abated", "transferred"}
         if not matter.get("next_date") and not terminal_lifecycle:
             warnings.append("Matter has no next hearing date.")
+        elif matter.get("next_date") and terminal_lifecycle:
+            warnings.append(
+                "Case is marked disposed but court data still reports a listed date. Verify any pending IA/application before treating the file as closed."
+            )
         elif (
             normalize_court_status(matter.get("status")) == "active"
             and next_date
@@ -1357,7 +1374,104 @@ class LegalReadinessService:
             warnings.append("Matter source snapshot retention has expired.")
         if source_coverage and source_coverage.get("latest_hearing_missing_source"):
             warnings.append("Latest hearing has no order or note. Readiness may be incomplete.")
+        warnings.extend(self._practitioner_readiness_warnings(matter, timeline))
+        return list(dict.fromkeys(warnings))
+
+    def _practitioner_readiness_warnings(
+        self,
+        matter: dict[str, Any],
+        timeline: list[dict[str, Any]],
+    ) -> list[str]:
+        text = court_signal_text(
+            matter.get("status"),
+            matter.get("court_stage"),
+            matter.get("current_purpose"),
+            matter.get("last_business_text"),
+        )
+        next_date = self._parse_date(matter.get("next_date"))
+        next_date_text = next_date.isoformat() if next_date else None
+        warnings: list[str] = []
+
+        if has_compliance_signal(text):
+            if next_date_text:
+                warnings.append(
+                    f"Compliance listing on {next_date_text}. Verify the court direction, proof filed, and documents before the date."
+                )
+            else:
+                warnings.append(
+                    "Court record shows compliance stage. Verify the direction and proof even though no next date is reported."
+                )
+        if has_part_heard_signal(text):
+            if next_date_text:
+                warnings.append(
+                    f"Part-heard matter listed on {next_date_text}. Prepare continuation from the last argument or hearing point."
+                )
+            else:
+                warnings.append(
+                    "Part-heard matter has no next listing. Monitor the cause list and prepare immediately."
+                )
+        if has_reserved_signal(text) and not next_date_text:
+            warnings.append(
+                "Judgment/order is reserved. No preparation hearing is listed; monitor pronouncement and cause-list updates."
+            )
+        if has_sine_die_signal(text):
+            warnings.append(
+                "Matter is adjourned sine die. Verify what application or filing is needed to revive it."
+            )
+
+        exparte_event = self._latest_timeline_event_with_signal(timeline, has_exparte_signal)
+        if exparte_event and self._has_later_timeline_signal(
+            timeline,
+            after_event=exparte_event,
+            predicate=has_reopened_or_set_aside_signal,
+        ):
+            exparte_event = None
+        if exparte_event:
+            event_date = exparte_event.get("event_date")
+            date_text = f" on {event_date}" if event_date else ""
+            warnings.append(
+                f"Ex-parte event recorded{date_text}. If representing the absent side, review restoration or set-aside steps urgently."
+            )
         return warnings
+
+    def _latest_timeline_event_with_signal(
+        self,
+        timeline: list[dict[str, Any]],
+        predicate: Callable[[Any], bool],
+    ) -> dict[str, Any] | None:
+        matches = [
+            event
+            for event in timeline
+            if predicate(self._timeline_event_signal_text(event))
+        ]
+        if not matches:
+            return None
+        return max(matches, key=lambda event: event.get("event_date") or "")
+
+    def _has_later_timeline_signal(
+        self,
+        timeline: list[dict[str, Any]],
+        *,
+        after_event: dict[str, Any],
+        predicate: Callable[[Any], bool],
+    ) -> bool:
+        event_date = str(after_event.get("event_date") or "")
+        if not event_date:
+            return False
+        return any(
+            str(candidate.get("event_date") or "") > event_date
+            and predicate(self._timeline_event_signal_text(candidate))
+            for candidate in timeline
+        )
+
+    def _timeline_event_signal_text(self, event: dict[str, Any]) -> str:
+        return court_signal_text(
+            event.get("title"),
+            event.get("description"),
+            event.get("business_text"),
+            event.get("hearing_note"),
+            event.get("note_directions") or [],
+        )
 
     def _case_lifecycle_state(self, matter: dict[str, Any]) -> str:
         lifecycle = matter.get("case_lifecycle") or {}

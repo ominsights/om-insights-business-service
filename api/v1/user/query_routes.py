@@ -23,12 +23,22 @@ from api.v1.auth.dependencies import get_current_user
 from api.v1.business_mode.dependencies import BusinessModeScope, get_business_mode_bundle
 from api.v1.business_mode.enums import ActionKey
 from api.v1.business_mode.guards import check_entitlement, record_entitled_usage
+from api.verticals.record_scope_resolvers import RecordScopeResolutionError, build_record_scope_context
 from config.settings import get_settings
 from container import get_container
 
 logger = StructuredLogger.get_logger("business-service.query-proxy")
 
 router = APIRouter(prefix="/query", tags=["ai-query"])
+
+MATTER_CHAT_SESSION_PREFIX = "matter_chat_"
+PROJECT_CHAT_SESSION_PREFIX = "project_chat_"
+EXPLICIT_DOCUMENT_SCOPE_ORIGINS = {
+    "selected_document",
+    "document_chat",
+    "explicit_user_selection",
+    "explicit_document",
+}
 
 
 def _ce_tier_from_plan(plan: Optional[str]) -> str:
@@ -48,13 +58,17 @@ def _proxy_trace_headers(source_headers: Any) -> Dict[str, str]:
 
 def _resolve_single_document_scope(container, business_id: str, ce_body: Dict[str, Any]) -> None:
     """
-    Translate a single UI-selected filename into a strict document_id filter.
+    Translate a single explicitly selected filename into a strict document_id filter.
 
-    The frontend often knows the filename but not the canonical document_id. We
-    resolve that once at the Business Service boundary so CE/MCP retrieval stays
-    document-scoped without guessing.
+    Passive uploaded-document inventories must never become scope. A filename is
+    trusted only when the caller marks the origin as an explicit document choice.
     """
     if (ce_body.get("filters") or {}).get("document_id"):
+        return
+    metadata = ce_body.get("metadata") if isinstance(ce_body.get("metadata"), dict) else {}
+    origin = str(metadata.get("document_scope_origin") or "").strip().lower()
+    if origin not in EXPLICIT_DOCUMENT_SCOPE_ORIGINS:
+        ce_body.pop("document_filenames", None)
         return
     document_filenames = ce_body.get("document_filenames") or []
     unique_filenames = [
@@ -74,6 +88,392 @@ def _resolve_single_document_scope(container, business_id: str, ce_body: Dict[st
     filters = dict(ce_body.get("filters") or {})
     filters["document_id"] = str(document_id)
     ce_body["filters"] = filters
+
+
+def _matter_chat_session_id(matter_id: str) -> str:
+    return f"{MATTER_CHAT_SESSION_PREFIX}{matter_id}"
+
+
+def _project_chat_session_id(project_id: str) -> str:
+    return f"{PROJECT_CHAT_SESSION_PREFIX}{project_id}"
+
+
+def _normalize_string_values(values: Any) -> list[str]:
+    if values is None:
+        return []
+    if isinstance(values, str):
+        raw_values = [values]
+    else:
+        try:
+            raw_values = list(values)
+        except TypeError:
+            raw_values = [values]
+    return [
+        value
+        for value in dict.fromkeys(str(item).strip() for item in raw_values if item is not None and str(item).strip())
+    ]
+
+
+def _normalize_document_ids(values: Any) -> list[str]:
+    return _normalize_string_values(values)
+
+
+def _record_scope_active_tools(values: Any) -> list[str]:
+    selected_tools = _normalize_string_values(values)
+    return ["document_search", *[tool for tool in selected_tools if tool != "document_search"]]
+
+
+def _trusted_explicit_document_ids(container: Any | None, business_id: str, ce_body: Dict[str, Any]) -> list[str]:
+    metadata = ce_body.get("metadata") if isinstance(ce_body.get("metadata"), dict) else {}
+    origin = str(metadata.get("document_scope_origin") or "").strip().lower()
+    if origin not in EXPLICIT_DOCUMENT_SCOPE_ORIGINS:
+        return []
+
+    filters = ce_body.get("filters") if isinstance(ce_body.get("filters"), dict) else {}
+    candidate_ids = _normalize_document_ids(
+        [
+            filters.get("document_id"),
+            *(filters.get("document_ids") if isinstance(filters.get("document_ids"), list) else []),
+        ]
+    )
+    if not candidate_ids:
+        return []
+
+    container_for_docs = container or get_container()
+    document_repo = getattr(container_for_docs, "document_repo", None)
+    if document_repo is None:
+        return []
+
+    try:
+        if hasattr(document_repo, "find_by_ids"):
+            owned_documents = document_repo.find_by_ids(business_id, candidate_ids)
+        else:
+            owned_documents = [
+                document_repo.find_by_id(document_id, business_id)
+                for document_id in candidate_ids
+            ]
+    except Exception as exc:
+        logger.warning(
+            "explicit_document_scope_validation_failed",
+            business_id=business_id,
+            error=str(exc),
+        )
+        return []
+
+    owned_ids = {
+        str(document.get("document_id") or document.get("_id") or "").strip()
+        for document in owned_documents or []
+        if isinstance(document, dict) and str(document.get("document_id") or document.get("_id") or "").strip()
+    }
+    return [document_id for document_id in candidate_ids if document_id in owned_ids]
+
+
+def _retrieval_ready_documents(documents: list[dict]) -> list[dict]:
+    return [
+        document
+        for document in documents
+        if str(document.get("status") or "").lower() in {"processed", "completed"}
+    ]
+
+
+def _matter_scope_metadata(scope_context: Dict[str, Any]) -> Dict[str, Any]:
+    coverage = scope_context.get("source_coverage") if isinstance(scope_context.get("source_coverage"), dict) else {}
+    return {
+        "matter_id": scope_context.get("matter_id"),
+        "linked_document_count": int(coverage.get("linked_document_count") or 0),
+        "skipped_unready_document_count": int(coverage.get("skipped_unready_document_count") or 0),
+        "timeline_event_count": int(coverage.get("timeline_event_count") or 0),
+        "verified_obligation_count": int(coverage.get("verified_obligation_count") or 0),
+    }
+
+
+def _append_matter_scope_metadata(payload: Dict[str, Any], matter_scope: Dict[str, Any]) -> None:
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return
+    structured_data = data.get("structured_data")
+    if not isinstance(structured_data, dict):
+        structured_data = {}
+    structured_data["matter_scope"] = matter_scope
+    data["structured_data"] = structured_data
+
+
+def _append_project_scope_metadata(payload: Dict[str, Any], project_scope: Dict[str, Any]) -> None:
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return
+    structured_data = data.get("structured_data")
+    if not isinstance(structured_data, dict):
+        structured_data = {}
+    structured_data["project_scope"] = project_scope
+    data["structured_data"] = structured_data
+
+
+def _matter_no_linked_documents_payload(*, request_id: str, matter_scope: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "success": True,
+        "data": {
+            "request_id": request_id,
+            "response": (
+                "Link documents to this matter before asking questions about it. "
+                "Add the latest order PDF or case file, then ask again from this matter page."
+            ),
+            "response_mode": "auto",
+            "tools_used": [],
+            "sources": [],
+            "execution_warnings": [{
+                "code": "MATTER_NO_LINKED_DOCUMENTS",
+                "message": "No linked matter documents were available for this matter-scoped question.",
+            }],
+            "structured_data": {"matter_scope": matter_scope},
+        },
+    }
+
+
+def _project_no_linked_documents_payload(*, request_id: str, project_scope: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "success": True,
+        "data": {
+            "request_id": request_id,
+            "response": (
+                "Add documents to this project before asking questions about it. "
+                "Upload or move files into the project, then ask again from this scoped chat."
+            ),
+            "response_mode": "auto",
+            "tools_used": [],
+            "sources": [],
+            "execution_warnings": [{
+                "code": "PROJECT_NO_LINKED_DOCUMENTS",
+                "message": "No project documents were available for this project-scoped question.",
+            }],
+            "structured_data": {"project_scope": project_scope},
+        },
+    }
+
+
+def _strip_client_scope_metadata(ce_body: Dict[str, Any]) -> None:
+    metadata = dict(ce_body.get("metadata") or {})
+    for key in (
+        "kb_entry_ids",
+        "knowledge_base_entry_ids",
+        "document_id",
+        "document_ids",
+        "retrieval_query",
+        "matter_id",
+        "matter_scope",
+        "project_id",
+        "project_scope",
+    ):
+        metadata.pop(key, None)
+    ce_body["metadata"] = metadata
+
+
+def _build_project_record_ask_context(container: Any, business_id: str, project_id: str) -> Dict[str, Any]:
+    project = container.project_repo.find_by_id(project_id, business_id)
+    if not project:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "PROJECT_NOT_FOUND",
+                "message": "This project is not available for this workspace.",
+            },
+        )
+
+    all_documents = container.document_repo.find_by_project(project_id, business_id)
+    documents = _retrieval_ready_documents(all_documents)
+    document_ids = _normalize_document_ids(
+        document.get("document_id") or document.get("_id")
+        for document in documents
+    )
+    filenames = [
+        str(document.get("filename")).strip()
+        for document in documents[:8]
+        if str(document.get("filename") or "").strip()
+    ]
+    project_name = project.get("name") or "Untitled project"
+    description = str(project.get("description") or "").strip()
+    prompt_lines = [
+        "Project record context for this question. Use only linked project document search results.",
+        f"Project: {project_name}",
+    ]
+    if description:
+        prompt_lines.append(f"Description: {description[:300]}")
+    if filenames:
+        prompt_lines.append("Project documents:")
+        prompt_lines.extend(f"- {filename[:120]}" for filename in filenames)
+    prompt_lines.extend([
+        "If the answer is not found in these project documents, say: Not found in the linked project sources.",
+        "Do not use other business documents unless they are linked to this project scope.",
+    ])
+
+    return {
+        "project_id": project_id,
+        "document_ids": document_ids,
+        "prompt_context": "\n".join(prompt_lines),
+        "source_coverage": {
+            "linked_document_count": len(document_ids),
+            "skipped_unready_document_count": max(len(all_documents) - len(documents), 0),
+        },
+        "project": {
+            "title": project_name,
+            "description": description or None,
+        },
+    }
+
+
+def _project_scope_metadata(scope_context: Dict[str, Any]) -> Dict[str, Any]:
+    coverage = scope_context.get("source_coverage") if isinstance(scope_context.get("source_coverage"), dict) else {}
+    project = scope_context.get("project") if isinstance(scope_context.get("project"), dict) else {}
+    return {
+        "project_id": scope_context.get("project_id"),
+        "title": project.get("title"),
+        "linked_document_count": int(coverage.get("linked_document_count") or 0),
+        "skipped_unready_document_count": int(coverage.get("skipped_unready_document_count") or 0),
+    }
+
+
+def _apply_matter_record_scope(
+    *,
+    business_id: str,
+    request: "QueryProxyRequest",
+    ce_body: Dict[str, Any],
+    container: Any | None = None,
+    scope_context_builder: Any | None = None,
+) -> Dict[str, Any] | None:
+    """Constrain a query to one Legal matter's linked record when matter_id is present."""
+    matter_id = str(request.matter_id or "").strip()
+    if not matter_id:
+        return None
+
+    builder = scope_context_builder or build_record_scope_context
+    try:
+        scope_context = builder(scope_type="matter", business_id=business_id, record_id=matter_id)
+    except RecordScopeResolutionError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message, "status": exc.status},
+        ) from exc
+    explicit_document_ids = _trusted_explicit_document_ids(container, business_id, ce_body)
+    document_ids = _normalize_document_ids([
+        *(_normalize_document_ids(scope_context.get("document_ids"))),
+        *explicit_document_ids,
+    ])
+    matter_scope = _matter_scope_metadata(scope_context)
+
+    filters = dict(ce_body.get("filters") or {})
+    filters.pop("document_id", None)
+    filters.pop("document_ids", None)
+    filters.pop("matter_id", None)
+    filters.pop("project_id", None)
+    filters["document_ids"] = document_ids
+    ce_body["filters"] = filters
+    ce_body.pop("document_filenames", None)
+    ce_body["active_tools"] = _record_scope_active_tools(request.active_tools or ce_body.get("active_tools"))
+    ce_body["session_id"] = _matter_chat_session_id(matter_id)
+
+    _strip_client_scope_metadata(ce_body)
+    metadata = ce_body["metadata"]
+    metadata.update({
+        "matter_record_ask": True,
+        "matter_id": matter_id,
+        "matter_scope": matter_scope,
+        "retrieval_query": request.query.strip(),
+    })
+    if explicit_document_ids:
+        metadata["explicit_document_ids"] = explicit_document_ids
+    ce_body["metadata"] = metadata
+
+    if not document_ids:
+        return {
+            "document_ids": document_ids,
+            "matter_scope": matter_scope,
+            "empty_payload": _matter_no_linked_documents_payload(
+                request_id=str(ce_body.get("request_id") or ""),
+                matter_scope=matter_scope,
+            ),
+        }
+
+    prompt_context = str(scope_context.get("prompt_context") or "").strip()
+    if prompt_context:
+        if explicit_document_ids:
+            prompt_context = (
+                f"{prompt_context}\n"
+                "Additional explicitly selected documents are also allowed for this question."
+            )
+        ce_body["query"] = f"{prompt_context}\n\nLawyer question:\n{request.query.strip()}"
+
+    return {
+        "document_ids": document_ids,
+        "matter_scope": matter_scope,
+    }
+
+
+def _apply_project_record_scope(
+    *,
+    business_id: str,
+    request: "QueryProxyRequest",
+    ce_body: Dict[str, Any],
+    container: Any | None = None,
+) -> Dict[str, Any] | None:
+    """Constrain a query to one workspace project's linked document record."""
+    project_id = str(request.project_id or "").strip()
+    if not project_id or request.matter_id:
+        return None
+
+    scope_context = _build_project_record_ask_context(container or get_container(), business_id, project_id)
+    explicit_document_ids = _trusted_explicit_document_ids(container, business_id, ce_body)
+    document_ids = _normalize_document_ids([
+        *(_normalize_document_ids(scope_context.get("document_ids"))),
+        *explicit_document_ids,
+    ])
+    project_scope = _project_scope_metadata(scope_context)
+
+    filters = dict(ce_body.get("filters") or {})
+    filters.pop("document_id", None)
+    filters.pop("document_ids", None)
+    filters.pop("matter_id", None)
+    filters.pop("project_id", None)
+    filters["document_ids"] = document_ids
+    ce_body["filters"] = filters
+    ce_body.pop("document_filenames", None)
+    ce_body["active_tools"] = _record_scope_active_tools(request.active_tools or ce_body.get("active_tools"))
+    ce_body["session_id"] = _project_chat_session_id(project_id)
+
+    _strip_client_scope_metadata(ce_body)
+    metadata = ce_body["metadata"]
+    metadata.update({
+        "project_record_ask": True,
+        "project_id": project_id,
+        "project_scope": project_scope,
+        "retrieval_query": request.query.strip(),
+    })
+    if explicit_document_ids:
+        metadata["explicit_document_ids"] = explicit_document_ids
+    ce_body["metadata"] = metadata
+
+    if not document_ids:
+        return {
+            "document_ids": document_ids,
+            "project_scope": project_scope,
+            "empty_payload": _project_no_linked_documents_payload(
+                request_id=str(ce_body.get("request_id") or ""),
+                project_scope=project_scope,
+            ),
+        }
+
+    prompt_context = str(scope_context.get("prompt_context") or "").strip()
+    if prompt_context:
+        if explicit_document_ids:
+            prompt_context = (
+                f"{prompt_context}\n"
+                "Additional explicitly selected documents are also allowed for this question."
+            )
+        ce_body["query"] = f"{prompt_context}\n\nUser question:\n{request.query.strip()}"
+
+    return {
+        "document_ids": document_ids,
+        "project_scope": project_scope,
+    }
 
 
 def _safe_ce_error_code(payload: Any) -> str:
@@ -122,7 +522,7 @@ def _persist_successful_query_turn(
     filters = ce_body.get("filters") if isinstance(ce_body.get("filters"), dict) else {}
     try:
         outcome = service.record_query_turn(
-            session_id=request.session_id,
+            session_id=ce_body.get("session_id") or request.session_id,
             business_id=business_id,
             user_id=user_id,
             query=request.query,
@@ -137,7 +537,7 @@ def _persist_successful_query_turn(
             "Query turn persistence outcome",
             business_id=business_id,
             user_id=user_id,
-            session_id=request.session_id,
+            session_id=ce_body.get("session_id") or request.session_id,
             request_id=ce_body.get("request_id"),
             persisted=outcome.get("persisted"),
             reason=outcome.get("reason"),
@@ -147,7 +547,7 @@ def _persist_successful_query_turn(
             "Query turn persistence failed",
             business_id=business_id,
             user_id=user_id,
-            session_id=request.session_id,
+            session_id=ce_body.get("session_id") or request.session_id,
             request_id=ce_body.get("request_id"),
             error_type=type(exc).__name__,
         )
@@ -159,6 +559,8 @@ class QueryProxyRequest(BaseModel):
     request_id: Optional[str] = None
     query: str = Field(..., min_length=1, description="User query")
     session_id: Optional[str] = None
+    matter_id: Optional[str] = None
+    project_id: Optional[str] = None
     domain: Optional[str] = None
     tier: Optional[str] = None
     active_tools: Optional[list] = None
@@ -188,7 +590,8 @@ async def execute_query(
     settings = get_settings()
     container = get_container()
     business_mode_scope = BusinessModeScope.from_user(current_user, business_id=business_id)
-    check_entitlement(action_key=ActionKey.QUERY.value, scope=business_mode_scope)
+    query_usage_metadata = {"idempotency_key": request.idempotency_key} if request.idempotency_key else None
+    check_entitlement(action_key=ActionKey.QUERY.value, scope=business_mode_scope, metadata=query_usage_metadata)
     ce_url = f"{settings.context_engine_url}/v1/context-engine"
 
     # Build CE request — inject auth context, don't trust client
@@ -201,7 +604,6 @@ async def execute_query(
     ce_body["business_id"] = business_id
     user_id = current_user.get("id") or current_user.get("sub")
     ce_body["user_id"] = user_id
-    ce_body["request_id"] = request.request_id or f"proxy_{business_id}_{request.session_id or 'nosess'}"
     business = container.business_repo.get_by_id(business_id)
     if business and getattr(business, "domain", None):
         ce_body["domain"] = business.domain
@@ -213,11 +615,52 @@ async def execute_query(
         )
         ce_body["tier"] = _ce_tier_from_plan(plan_code.value)
     _resolve_single_document_scope(container, business_id, ce_body)
-    document_scoped = bool((ce_body.get("filters") or {}).get("document_id") or ce_body.get("document_filenames"))
+    matter_scope_result = _apply_matter_record_scope(
+        business_id=business_id,
+        request=request,
+        ce_body=ce_body,
+        container=container,
+    )
+    project_scope_result = _apply_project_record_scope(
+        business_id=business_id,
+        request=request,
+        ce_body=ce_body,
+        container=container,
+    ) if not matter_scope_result else None
+    scoped_record_result = matter_scope_result or project_scope_result
+    ce_body["request_id"] = request.request_id or f"proxy_{business_id}_{ce_body.get('session_id') or request.session_id or 'nosess'}"
+    if scoped_record_result and scoped_record_result.get("empty_payload"):
+        empty_payload = scoped_record_result["empty_payload"]
+        empty_payload["data"]["request_id"] = ce_body["request_id"]
+        _persist_successful_query_turn(
+            container=container,
+            request=request,
+            ce_body=ce_body,
+            payload=empty_payload,
+            business_id=business_id,
+            user_id=user_id,
+        )
+        record_entitled_usage(
+            action_key=ActionKey.QUERY.value,
+            scope=business_mode_scope,
+            metadata={
+                **({"idempotency_key": request.idempotency_key} if request.idempotency_key else {}),
+                "request_id": ce_body.get("request_id"),
+                "session_id": ce_body.get("session_id") or request.session_id,
+                "matter_scoped": bool(matter_scope_result),
+                "project_scoped": bool(project_scope_result),
+                "document_scoped": True,
+                "linked_document_count": 0,
+            },
+        )
+        return JSONResponse(status_code=200, content=empty_payload)
+    filters = ce_body.get("filters") or {}
+    document_scoped = bool(filters.get("document_id") or filters.get("document_ids") or ce_body.get("document_filenames"))
     request_started = time.perf_counter()
 
     try:
-        async with httpx.AsyncClient(timeout=settings.context_engine_query_timeout_seconds) as client:
+        ce_timeout_seconds = settings.effective_context_engine_query_timeout_seconds
+        async with httpx.AsyncClient(timeout=ce_timeout_seconds) as client:
             resp = await client.post(ce_url, json=ce_body, headers=settings.context_engine_auth_headers)
             duration_ms = round((time.perf_counter() - request_started) * 1000, 2)
             headers = _proxy_trace_headers(resp.headers)
@@ -241,11 +684,21 @@ async def execute_query(
                         **counts,
                     )
                 else:
+                    if matter_scope_result:
+                        _append_matter_scope_metadata(
+                            payload,
+                            matter_scope_result.get("matter_scope") or {},
+                        )
+                    if project_scope_result:
+                        _append_project_scope_metadata(
+                            payload,
+                            project_scope_result.get("project_scope") or {},
+                        )
                     logger.info(
                         "Context Engine query completed",
                         status=resp.status_code,
                         business_id=business_id,
-                        session_id=request.session_id,
+                        session_id=ce_body.get("session_id") or request.session_id,
                         request_id=ce_body.get("request_id"),
                         duration_ms=duration_ms,
                         document_scoped=document_scoped,
@@ -255,7 +708,7 @@ async def execute_query(
                         logger.warning(
                             "Context Engine document-scoped response missing source refs",
                             business_id=business_id,
-                            session_id=request.session_id,
+                            session_id=ce_body.get("session_id") or request.session_id,
                             request_id=ce_body.get("request_id"),
                             duration_ms=duration_ms,
                             document_scoped=True,
@@ -273,9 +726,12 @@ async def execute_query(
                         action_key=ActionKey.QUERY.value,
                         scope=business_mode_scope,
                         metadata={
+                            **({"idempotency_key": request.idempotency_key} if request.idempotency_key else {}),
                             "request_id": ce_body.get("request_id"),
-                            "session_id": request.session_id,
+                            "session_id": ce_body.get("session_id") or request.session_id,
                             "document_scoped": document_scoped,
+                            "matter_scoped": bool(matter_scope_result),
+                            "project_scoped": bool(project_scope_result),
                         },
                     )
                 return JSONResponse(status_code=resp.status_code, content=payload, headers=headers)
@@ -299,7 +755,7 @@ async def execute_query(
             business_id=business_id,
             session_id=request.session_id,
             request_id=ce_body.get("request_id"),
-            timeout_seconds=settings.context_engine_query_timeout_seconds,
+            timeout_seconds=settings.effective_context_engine_query_timeout_seconds,
             duration_ms=duration_ms,
             document_scoped=document_scoped,
         )

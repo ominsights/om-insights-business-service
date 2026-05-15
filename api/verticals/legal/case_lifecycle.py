@@ -6,6 +6,14 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone, timedelta
 from typing import Any
 
+from .court_practitioner_signals import (
+    court_signal_text,
+    has_compliance_signal,
+    has_exparte_signal,
+    has_part_heard_signal,
+    has_reserved_signal,
+    has_sine_die_signal,
+)
 from .models import LegalCaseLifecycleSignal, normalize_court_status
 
 RESTORATION_REVIEW_DAYS = 30
@@ -21,6 +29,11 @@ _RESTORED_PATTERNS = (
     "re-listed",
     "revived",
     "reopened",
+    "set aside",
+    "recall allowed",
+    "order recalled",
+    "exparte set aside",
+    "ex parte set aside",
 )
 _STAY_REOPENED_PATTERNS = (
     "stay vacated",
@@ -54,9 +67,30 @@ _MERITS_DISMISSAL_SUBJECT_PATTERNS = (
     "petition dismissed",
     "complaint dismissed",
 )
+_COMPROMISE_PATTERNS = (
+    "case compromised",
+    "suit compromised",
+    "matter compromised",
+    "compromised between parties",
+    "compromise decree",
+    "compromise memo",
+    "compromise recorded",
+    "compromise accepted",
+    "compromise petition allowed",
+    "settled between parties",
+    "matter settled",
+    "case settled",
+    "suit settled",
+    "settlement recorded",
+    "settlement arrived",
+    "settled before lok adalat",
+    "settled in lok adalat",
+    "lok adalat award",
+    "award passed by lok adalat",
+)
 _DISPOSITION_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("default_dismissal", _DEFAULT_DISMISSAL_PATTERNS),
-    ("compromised", ("compromised", "compromise decree", "settled", "settlement", "lok adalat")),
+    ("compromised", _COMPROMISE_PATTERNS),
     ("withdrawn", ("withdrawn", "dismissed as withdrawn")),
     ("abated", ("abated", "abatement")),
     ("transferred", ("transferred", "transfer to")),
@@ -113,37 +147,18 @@ def build_case_lifecycle_signal(
 ) -> LegalCaseLifecycleSignal:
     """Derive the lawyer-facing lifecycle state from source-backed matter evidence.
 
-    Priority is intentional: analyzed order/proof text wins, timeline/source
-    rows come next, and the provider status field is only a fallback.
+    Current matter/provider status is the primitive. Source-backed order,
+    obligation, and timeline text can refine terminal details only after the
+    current status is already terminal.
     """
 
     timeline = timeline or []
     obligations = obligations or []
     today = today or datetime.now(timezone.utc).date()
 
-    order_evidence = _order_evidence(obligations, timeline)
-    timeline_evidence = _timeline_evidence(timeline)
-    provider_evidence = _provider_evidence(matter)
-    evidence = sorted(
-        [*order_evidence, *timeline_evidence, *provider_evidence],
-        key=lambda item: (item.priority, -_date_rank(item.event_date)),
-    )
-    terminal_evidence = next((item for item in evidence if item.kind), None)
+    status = normalize_court_status(matter.get("status"))
     reopened_date = _latest_reopened_date(timeline)
 
-    if terminal_evidence and reopened_date and _is_after(reopened_date, terminal_evidence.event_date):
-        return LegalCaseLifecycleSignal(
-            state="active",
-            next_action="Case appears restored, relisted, or stay-vacated. Prepare from the latest court listing.",
-            urgency="normal",
-            confidence="medium",
-            source_refs=_dedupe_refs([f"Court timeline, {reopened_date}"]),
-        )
-
-    if terminal_evidence:
-        return _terminal_signal(terminal_evidence, today=today)
-
-    status = normalize_court_status(matter.get("status"))
     if status == "stayed":
         if reopened_date:
             return LegalCaseLifecycleSignal(
@@ -161,14 +176,34 @@ def build_case_lifecycle_signal(
             source_refs=_dedupe_refs([_provider_status_ref(matter)]),
         )
     if status == "disposed":
-        return LegalCaseLifecycleSignal(
-            state="disposed",
-            disposition_kind="other",
-            next_action="Case is disposed. Check the order to confirm closure or further remedy.",
-            urgency="watch",
-            confidence="cannot_determine",
-            source_refs=_dedupe_refs([_provider_status_ref(matter)]),
+        order_evidence = _order_evidence(obligations, timeline)
+        timeline_evidence = _timeline_evidence(timeline)
+        provider_evidence = _provider_evidence(matter)
+        evidence = sorted(
+            [*order_evidence, *timeline_evidence, *provider_evidence],
+            key=lambda item: (item.priority, -_date_rank(item.event_date)),
         )
+        terminal_evidence = next((item for item in evidence if item.kind), None)
+        if terminal_evidence:
+            return _terminal_signal_with_listing_context(
+                _terminal_signal(terminal_evidence, today=today),
+                matter,
+            )
+        return _terminal_signal_with_listing_context(
+            LegalCaseLifecycleSignal(
+                state="disposed",
+                disposition_kind="other",
+                next_action="Case is disposed. Check the order to confirm closure or further remedy.",
+                urgency="watch",
+                confidence="cannot_determine",
+                source_refs=_dedupe_refs([_provider_status_ref(matter)]),
+            ),
+            matter,
+        )
+
+    practitioner_signal = _active_practitioner_signal(matter, timeline)
+    if practitioner_signal:
+        return practitioner_signal
 
     if matter.get("next_date"):
         return LegalCaseLifecycleSignal(
@@ -185,17 +220,6 @@ def build_case_lifecycle_signal(
         confidence="medium",
         source_refs=_dedupe_refs([_provider_status_ref(matter)]),
     )
-
-
-def storage_status_for_lifecycle(signal: LegalCaseLifecycleSignal) -> str:
-    """Map the richer lifecycle signal back to the stored MatterStatus enum."""
-
-    if signal.state in {"disposed", "abated", "transferred"}:
-        return "disposed"
-    if signal.state == "stayed":
-        return "stayed"
-    return "active"
-
 
 def classify_disposition_kind(text: Any) -> str | None:
     """Return a terminal disposition kind when text describes the case result."""
@@ -318,6 +342,140 @@ def _terminal_signal(evidence: _LifecycleEvidence, *, today: date) -> LegalCaseL
         confidence=evidence.confidence,  # type: ignore[arg-type]
         source_refs=_dedupe_refs([evidence.source_ref]),
     )
+
+
+def _terminal_signal_with_listing_context(
+    signal: LegalCaseLifecycleSignal,
+    matter: dict[str, Any],
+) -> LegalCaseLifecycleSignal:
+    next_date = _safe_date_string(matter.get("next_date"))
+    if not next_date:
+        return signal
+    suffix = f"Court still shows a listed date ({next_date}); verify any pending IA/application and prepare for that listing."
+    if suffix in signal.next_action:
+        return signal
+    next_action = f"{signal.next_action} {suffix}"
+    if len(next_action) > 300:
+        next_action = suffix[:300]
+    return signal.model_copy(update={"next_action": next_action})
+
+
+def _active_practitioner_signal(
+    matter: dict[str, Any],
+    timeline: list[dict[str, Any]],
+) -> LegalCaseLifecycleSignal | None:
+    text = court_signal_text(
+        matter.get("status"),
+        matter.get("court_stage"),
+        matter.get("current_purpose"),
+        matter.get("last_business_text"),
+    )
+    next_date = _safe_date_string(matter.get("next_date"))
+    provider_ref = _provider_status_ref(matter)
+
+    if has_compliance_signal(text):
+        if next_date:
+            next_action = (
+                f"Compliance listing on {next_date}. Verify the court direction, proof of compliance, "
+                "and filed documents before the date."
+            )
+        else:
+            next_action = "Court record shows compliance stage. Verify the direction and proof before relying on readiness."
+        return LegalCaseLifecycleSignal(
+            state="active",
+            next_action=next_action,
+            urgency="critical",
+            confidence="medium",
+            source_refs=_dedupe_refs([provider_ref]),
+        )
+
+    if has_part_heard_signal(text):
+        if next_date:
+            next_action = f"Part-heard matter is listed on {next_date}. Prepare continuation from the last argument or hearing point."
+        else:
+            next_action = (
+                "Part-heard matter has no next listing. Monitor the cause list and prepare continuation immediately; "
+                "some courts may take it up without much advance notice."
+            )
+        return LegalCaseLifecycleSignal(
+            state="active",
+            next_action=next_action,
+            urgency="critical",
+            confidence="medium",
+            source_refs=_dedupe_refs([provider_ref]),
+        )
+
+    exparte_event = _latest_event_with_signal(timeline, has_exparte_signal)
+    if exparte_event:
+        event_date = _safe_date_string(exparte_event.get("event_date"))
+        reopened_after_exparte = _latest_reopened_date(timeline)
+        if event_date and reopened_after_exparte and _is_after(reopened_after_exparte, event_date):
+            exparte_event = None
+    if exparte_event:
+        event_date = _safe_date_string(exparte_event.get("event_date"))
+        next_action = (
+            f"Ex-parte event recorded on {event_date}. "
+            if event_date else "Ex-parte event recorded. "
+        )
+        next_action += (
+            "If representing the absent side, review restoration or set-aside steps urgently; "
+            "otherwise prepare ex-parte evidence or proof."
+        )
+        return LegalCaseLifecycleSignal(
+            state="active",
+            event_date=event_date,
+            next_action=next_action,
+            urgency="critical",
+            confidence="medium",
+            source_refs=_dedupe_refs([_timeline_source_ref(exparte_event)]),
+        )
+
+    if has_reserved_signal(text):
+        next_action = (
+            "Judgment/order is reserved. No preparation hearing is listed; monitor pronouncement and cause-list updates."
+            if not next_date
+            else f"Judgment/order is reserved, but the court record also lists {next_date}. Verify the listing purpose."
+        )
+        return LegalCaseLifecycleSignal(
+            state="active",
+            next_action=next_action,
+            urgency="watch",
+            confidence="medium",
+            source_refs=_dedupe_refs([provider_ref]),
+        )
+
+    if has_sine_die_signal(text):
+        next_action = (
+            f"Matter is marked adjourned sine die, but the court record also lists {next_date}. Verify the revival or listing basis."
+            if next_date
+            else (
+                "Matter is adjourned sine die. No active hearing date is listed; "
+                "verify what application or filing is needed to revive it."
+            )
+        )
+        return LegalCaseLifecycleSignal(
+            state="active",
+            next_action=next_action,
+            urgency="watch",
+            confidence="medium",
+            source_refs=_dedupe_refs([provider_ref]),
+        )
+
+    return None
+
+
+def _latest_event_with_signal(
+    timeline: list[dict[str, Any]],
+    predicate: Any,
+) -> dict[str, Any] | None:
+    matches = [
+        event
+        for event in timeline
+        if predicate(_event_text(event))
+    ]
+    if not matches:
+        return None
+    return max(matches, key=lambda event: _date_sort_value(_safe_date_string(event.get("event_date"))))
 
 
 def _next_action_for_kind(kind: str) -> str:

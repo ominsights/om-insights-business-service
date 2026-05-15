@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timezone
 from typing import Any
 
@@ -17,6 +18,17 @@ ACTION_WEIGHT_KEY = {
     ActionKey.EXPORT_MATTER_PACKET.value: "export",
     ActionKey.UPLOAD_DOCUMENT.value: "ocr_upload",
 }
+
+
+def _usage_idempotency_key(
+    *,
+    business_id: str,
+    user_id: str | None,
+    action_key: str,
+    idempotency_key: str,
+) -> str:
+    raw = "|".join([business_id, user_id or "", action_key, idempotency_key.strip()])
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 class UsageService:
@@ -69,6 +81,14 @@ class UsageService:
         )
         event_payload = event.model_dump(mode="python")
         event_payload["action_key"] = action.value
+        raw_idempotency_key = str((metadata or {}).get("idempotency_key") or "").strip()
+        if raw_idempotency_key:
+            event_payload["usage_idempotency_key"] = _usage_idempotency_key(
+                business_id=business_id,
+                user_id=user_id,
+                action_key=action.value,
+                idempotency_key=raw_idempotency_key,
+            )
         self._repo.insert_event_and_increment(event_payload)
         return event
 

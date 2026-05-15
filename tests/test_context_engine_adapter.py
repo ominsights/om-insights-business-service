@@ -11,6 +11,10 @@ class FakeSettings:
 	context_engine_query_timeout_seconds = 30.0
 
 	@property
+	def effective_context_engine_query_timeout_seconds(self):
+		return self.context_engine_query_timeout_seconds
+
+	@property
 	def context_engine_auth_headers(self):
 		return {"X-API-Key": "test-key"}
 
@@ -25,6 +29,7 @@ def test_extract_style_returns_data_payload(monkeypatch):
 	def fake_post(*args, **kwargs):
 		assert args[0] == "http://context-engine.local/v1/context-engine/extract-style"
 		assert kwargs["headers"]["X-API-Key"] == "test-key"
+		assert kwargs["timeout"] == 30.0
 		return OkResponse()
 
 	monkeypatch.setattr(httpx, "post", fake_post)

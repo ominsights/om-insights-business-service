@@ -48,5 +48,4 @@ def test_handle_downgrade_marks_over_limit_without_delete():
 
     result = service.handle_downgrade("biz_1", "free")
 
-    assert result == {"matters_marked_inactive": 3, "kb_entries_deactivated": 3}
-
+    assert result == {"matters_marked_inactive": 3, "kb_entries_deactivated": 3, "custom_tools_disabled": 0}

@@ -225,7 +225,7 @@ class ToolCatalogService:
 		payload.update({
 			"input_schema": tool.get("input_schema", {}),
 			"output_schema": tool.get("output_schema", {}),
-			"use_document_context": tool.get("use_document_context", bool(tool.get("requires"))),
+			"use_document_context": tool.get("use_document_context", self._requires_document(tool)),
 			"input_contract": tool.get("input_contract", {}),
 			"requires": tool.get("requires", []),
 			"provides": tool.get("provides", []),
@@ -243,4 +243,14 @@ class ToolCatalogService:
 		if "requires_document" in tool:
 			return bool(tool.get("requires_document"))
 		requires=tool.get("requires") or []
-		return bool(tool.get("use_document_context")) or "evidence_chunks" in requires
+		provides=tool.get("provides") or []
+		if bool(tool.get("use_document_context")) or "evidence_chunks" in requires:
+			return True
+		if "evidence_chunks" in provides:
+			return True
+		accepted_context=((tool.get("input_contract") or {}).get("accepted_context") or {})
+		evidence_contract=accepted_context.get("evidence_chunks") if isinstance(accepted_context, dict) else None
+		if isinstance(evidence_contract, dict):
+			mode=str(evidence_contract.get("mode") or evidence_contract.get("requirement") or "").lower()
+			return mode in {"required", "always_required"}
+		return False

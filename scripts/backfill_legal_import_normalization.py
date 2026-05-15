@@ -28,7 +28,7 @@ from api.verticals.legal.adapters.ecourts_india_adapter import EcourtsIndiaCourt
 from api.verticals.legal.models import LegalProviderTrustState
 from config.settings import get_settings
 
-NORMALIZER_VERSION = "legal_timeline_working_memory_2026_05_11"
+NORMALIZER_VERSION = "legal_provider_facts_2026_05_14"
 
 
 def main() -> None:
@@ -53,7 +53,7 @@ def main() -> None:
         "request_kind": {"$in": ["import_cnr_preview", "case_refresh"]},
     }
 
-    scanned = updated = skipped = timeline_rows = action_rows = 0
+    scanned = updated = skipped = matter_rows = timeline_rows = action_rows = 0
     for snapshot in snapshots.find(query).sort("created_at", 1):
         scanned += 1
         try:
@@ -95,10 +95,20 @@ def main() -> None:
                     },
                 )
 
-        if args.sync_matter_rows and snapshot.get("matter_id"):
+        matter_id = _matter_id_for_snapshot(db, snapshot)
+        if args.sync_matter_rows and matter_id:
+            if _sync_matter_row(
+                db,
+                snapshot=snapshot,
+                matter_id=matter_id,
+                normalized=normalized,
+                apply=args.apply,
+            ):
+                matter_rows += 1
             row_counts = _sync_confirmed_rows(
                 db,
                 snapshot=snapshot,
+                matter_id=matter_id,
                 normalized=normalized,
                 apply=args.apply,
             )
@@ -112,6 +122,7 @@ def main() -> None:
             "scanned": scanned,
             "snapshot_updates": updated,
             "skipped": skipped,
+            "matter_rows": matter_rows,
             "timeline_rows": timeline_rows,
             "action_rows": action_rows,
         },
@@ -146,11 +157,11 @@ def _sync_confirmed_rows(
     db: Any,
     *,
     snapshot: dict[str, Any],
+    matter_id: str,
     normalized: dict[str, Any],
     apply: bool,
 ) -> dict[str, int]:
     business_id = snapshot["business_id"]
-    matter_id = snapshot["matter_id"]
     snapshot_id = snapshot["snapshot_id"]
     timeline_updates = 0
     action_updates = 0
@@ -208,12 +219,88 @@ def _sync_confirmed_rows(
     return {"timeline": timeline_updates, "actions": action_updates}
 
 
+def _matter_id_for_snapshot(db: Any, snapshot: dict[str, Any]) -> str | None:
+    matter_id = snapshot.get("matter_id")
+    if matter_id:
+        return str(matter_id)
+    matter = db["vertical_legal_matters"].find_one(
+        {
+            "business_id": snapshot.get("business_id"),
+            "$or": [
+                {"import_snapshot_id": snapshot.get("snapshot_id")},
+                {"last_refresh_snapshot_id": snapshot.get("snapshot_id")},
+            ],
+            "is_active": True,
+        },
+        {"matter_id": 1},
+    )
+    return str(matter["matter_id"]) if matter and matter.get("matter_id") else None
+
+
+def _sync_matter_row(
+    db: Any,
+    *,
+    snapshot: dict[str, Any],
+    matter_id: str,
+    normalized: dict[str, Any],
+    apply: bool,
+) -> bool:
+    updates = _matter_backfill_fields(normalized.get("matter") or {})
+    if not updates:
+        return False
+    current = db["vertical_legal_matters"].find_one(
+        {
+            "business_id": snapshot["business_id"],
+            "matter_id": matter_id,
+            "is_active": True,
+        }
+    )
+    if not current:
+        return False
+    if not any(current.get(key) != value for key, value in updates.items()):
+        return False
+    if apply:
+        db["vertical_legal_matters"].update_one(
+            {"_id": current["_id"]},
+            {"$set": {**updates, "provider_facts_backfilled_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}},
+        )
+    return True
+
+
+def _matter_backfill_fields(matter: dict[str, Any]) -> dict[str, Any]:
+    mapping = {
+        "case_type_full": matter.get("case_type_full"),
+        "registration_number": matter.get("registration_number"),
+        "court_stage": matter.get("stage"),
+        "current_purpose": matter.get("current_purpose") or matter.get("stage"),
+        "last_hearing_date": matter.get("last_hearing_date"),
+        "last_business_text": matter.get("last_business_text"),
+        "provider_data_modified_at": _parse_datetime(matter.get("provider_data_modified_at")),
+        "registration_date": matter.get("registration_date"),
+        "decision_date": matter.get("decision_date"),
+        "first_hearing_date": matter.get("first_hearing_date"),
+        "case_duration_days": matter.get("case_duration_days"),
+        "hearing_count": matter.get("hearing_count"),
+        "order_count": matter.get("order_count"),
+        "district": matter.get("district"),
+        "state": matter.get("state"),
+        "judges": matter.get("judges") or [],
+        "advocates": matter.get("advocates") or [],
+        "respondent_advocates": matter.get("respondent_advocates") or [],
+        "acts_sections": matter.get("acts_sections") or [],
+    }
+    return {key: value for key, value in mapping.items() if value not in (None, "", [])}
+
+
 def _timeline_backfill_fields(event: dict[str, Any]) -> dict[str, Any]:
     return {
         "event_type": event.get("event_type"),
         "event_date": event.get("event_date"),
         "title": event.get("title"),
         "description": event.get("description"),
+        "business_text": event.get("business_text"),
+        "court_officer": event.get("court_officer"),
+        "next_purpose": event.get("next_purpose"),
         "next_hearing_date": event.get("next_hearing_date"),
         "source_order_id": event.get("source_order_id"),
         "source_order_ids": event.get("source_order_ids") or [],
@@ -222,6 +309,20 @@ def _timeline_backfill_fields(event: dict[str, Any]) -> dict[str, Any]:
         "confidence": event.get("confidence"),
         "trust_state": event.get("trust_state"),
     }
+
+
+def _parse_datetime(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
 
 
 def _action_backfill_fields(action: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:

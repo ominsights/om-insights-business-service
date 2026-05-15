@@ -26,6 +26,7 @@ class RateLimitService:
         user_id: str | None,
         action_key: str | ActionKey,
         plan_code: str | PlanCode,
+        idempotency_key: str | None = None,
         now: datetime | None = None,
     ) -> RateLimitDecision:
         current = now or datetime.now(timezone.utc)
@@ -55,6 +56,7 @@ class RateLimitService:
             scope=scope,
             window_start=window_start,
             expires_at=expires_at,
+            idempotency_key=idempotency_key,
         )
         retry_after = max(self.WINDOW_SECONDS - current.second, 1)
         return RateLimitDecision(

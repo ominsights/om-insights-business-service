@@ -32,7 +32,7 @@ class CustomToolAuthoringPayload(BaseModel):
 	similar_tools_note: Optional[str] = Field(None, max_length=300)
 	output_format_hint: str = "auto"
 	success_criteria: Optional[str] = Field(None, max_length=300)
-	use_document_context: bool = True
+	use_document_context: bool = False
 	system_prompt: Optional[str] = Field(None, max_length=1000)
 	model: str = "gpt-4.1-mini"
 	temperature: float = Field(default=0.3, ge=0.0, le=1.0)

@@ -71,6 +71,15 @@ class FakeLegalMatterCollection:
                 if matter.get(key) == value["$ne"]:
                     return False
                 continue
+            if isinstance(value, dict) and ("$gte" in value or "$lte" in value):
+                candidate = matter.get(key)
+                if candidate is None:
+                    return False
+                if "$gte" in value and candidate < value["$gte"]:
+                    return False
+                if "$lte" in value and candidate > value["$lte"]:
+                    return False
+                continue
             if matter.get(key) != value:
                 return False
         return True
@@ -268,6 +277,75 @@ def test_list_status_filters_keep_legacy_inactive_records_out_of_active_views():
     assert legacy_archived[0]["matter_id"] == "archived-matter"
     assert legacy_archived[0]["status"] == "archived"
     assert legacy_archived[0]["is_active"] is False
+
+
+def test_list_search_matches_all_court_number_fields_and_parties():
+    now = datetime.now(timezone.utc)
+    first = _matter_doc("target-matter", now, status="active", is_active=True)
+    first.update({
+        "case_number": "OS 459/2025",
+        "filing_number": "FILING-7894-2025",
+        "registration_number": "REG-459-2025",
+        "cnr_number": "APGU1E0015662025",
+        "petitioners": ["Alpha Petitioner"],
+        "respondents": ["Beta Respondent"],
+    })
+    second = _matter_doc("other-matter", now, status="active", is_active=True)
+    repository = LegalMatterRepository(FakeMongoDB(FakeLegalMatterCollection([first, second])))
+
+    by_filing, filing_total = repository.list(
+        "business-1",
+        status=None,
+        query_text="7894",
+        page=1,
+        page_size=25,
+    )
+    by_registration, registration_total = repository.list(
+        "business-1",
+        status=None,
+        query_text="REG",
+        page=1,
+        page_size=25,
+    )
+    by_party, party_total = repository.list(
+        "business-1",
+        status=None,
+        query_text="Respondent",
+        page=1,
+        page_size=25,
+    )
+
+    assert filing_total == 1
+    assert by_filing[0]["matter_id"] == "target-matter"
+    assert registration_total == 1
+    assert by_registration[0]["matter_id"] == "target-matter"
+    assert party_total == 1
+    assert by_party[0]["matter_id"] == "target-matter"
+
+
+def test_list_filters_by_next_hearing_date_range():
+    now = datetime.now(timezone.utc)
+    today = _matter_doc("today-matter", now, status="active", is_active=True)
+    today.update({"next_date": "2026-05-14", "next_date_sort": "2026-05-14"})
+    week = _matter_doc("week-matter", now, status="active", is_active=True)
+    week.update({"next_date": "2026-05-18", "next_date_sort": "2026-05-18"})
+    later = _matter_doc("later-matter", now, status="active", is_active=True)
+    later.update({"next_date": "2026-06-01", "next_date_sort": "2026-06-01"})
+    no_date = _matter_doc("no-date-matter", now, status="active", is_active=True)
+    repository = LegalMatterRepository(FakeMongoDB(FakeLegalMatterCollection([later, no_date, week, today])))
+
+    listed, total = repository.list(
+        "business-1",
+        status=None,
+        query_text=None,
+        page=1,
+        page_size=25,
+        next_date_from="2026-05-14",
+        next_date_to="2026-05-21",
+    )
+
+    assert total == 2
+    assert [matter["matter_id"] for matter in listed] == ["today-matter", "week-matter"]
 
 
 def test_hard_delete_removes_matter_without_leaving_inactive_ghost():

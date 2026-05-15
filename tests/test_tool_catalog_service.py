@@ -133,3 +133,60 @@ def test_business_tool_details_are_formatted_inside_service():
     assert tool["available"] is True
     assert tool["requires_document"] is True
     assert tool["input_schema"] == {"type": "object"}
+
+
+def test_optional_scoped_evidence_tool_does_not_require_document_in_catalog():
+    service = ToolCatalogService(FakeDb([
+        {
+            "_id": "research",
+            "slug": "research",
+            "name": "Research",
+            "created_by": "system",
+            "vertical": "legal",
+            "tier": "free",
+            "enabled": True,
+            "requires": ["request_context"],
+            "input_contract": {
+                "accepted_context": {
+                    "evidence_chunks": {"mode": "optional_when_scoped"}
+                }
+            },
+        },
+    ]))
+
+    tool = service.get_business_tool(
+        tool_slug="research",
+        business_id="biz_1",
+        user_tier="free",
+        business_domain="legal",
+    )
+
+    assert tool is not None
+    assert tool["requires_document"] is False
+    assert tool["use_document_context"] is False
+
+
+def test_evidence_provider_requires_document_scope_in_catalog():
+    service = ToolCatalogService(FakeDb([
+        {
+            "_id": "document_search",
+            "slug": "document_search",
+            "name": "Document Search",
+            "created_by": "system",
+            "vertical": "all",
+            "tier": "free",
+            "enabled": True,
+            "requires": [],
+            "provides": ["evidence_chunks"],
+        },
+    ]))
+
+    tool = service.get_business_tool(
+        tool_slug="document_search",
+        business_id="biz_1",
+        user_tier="free",
+        business_domain="legal",
+    )
+
+    assert tool is not None
+    assert tool["requires_document"] is True

@@ -4,6 +4,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .court_practitioner_signals import (
+    court_signal_text,
+    has_compliance_signal,
+    has_exparte_signal,
+    has_interlocutory_application_signal,
+    has_part_heard_signal,
+    has_reserved_signal,
+    has_sine_die_signal,
+)
 from .models import LegalTimelineImportance
 
 
@@ -62,15 +71,39 @@ def classify_timeline_context(
     cases. The UI can use this as a prompt, not as an authoritative fact.
     """
 
-    haystack = f"{title or ''} {description or ''}".lower()
+    haystack = court_signal_text(title, description)
     reasons: list[str] = []
     importance = LegalTimelineImportance.normal
 
+    if has_compliance_signal(haystack):
+        reasons.append("compliance_deadline")
+    if has_part_heard_signal(haystack):
+        reasons.append("part_heard_continuation")
+    if has_exparte_signal(haystack):
+        reasons.append("ex_parte_event")
+    if has_reserved_signal(haystack):
+        reasons.append("reserved_for_order_or_judgment")
+    if has_sine_die_signal(haystack):
+        reasons.append("sine_die_indefinite")
+    if has_interlocutory_application_signal(haystack):
+        reasons.append("interlocutory_application")
+
     for reason, patterns in CRITICAL_CONTEXT_PATTERNS:
+        if reason == "case_disposal_or_dismissal" and has_reserved_signal(haystack):
+            continue
         if any(pattern in haystack for pattern in patterns):
             reasons.append(reason)
+
+    practitioner_critical_reasons = {
+        "compliance_deadline",
+        "part_heard_continuation",
+        "ex_parte_event",
+    }
     if reasons:
-        importance = LegalTimelineImportance.critical
+        if practitioner_critical_reasons.intersection(reasons):
+            importance = LegalTimelineImportance.critical
+        elif any(reason in reasons for reason, _patterns in CRITICAL_CONTEXT_PATTERNS):
+            importance = LegalTimelineImportance.critical
 
     for reason, patterns in IMPORTANT_CONTEXT_PATTERNS:
         if any(pattern in haystack for pattern in patterns):
@@ -87,6 +120,15 @@ def classify_timeline_context(
         for reason, _patterns in IMPORTANT_CONTEXT_PATTERNS
         if reason in reasons
     }
+    important_reasons.update({
+        reason
+        for reason in {
+            "reserved_for_order_or_judgment",
+            "sine_die_indefinite",
+            "interlocutory_application",
+        }
+        if reason in reasons
+    })
     if important_reasons and importance == LegalTimelineImportance.normal:
         importance = LegalTimelineImportance.important
 

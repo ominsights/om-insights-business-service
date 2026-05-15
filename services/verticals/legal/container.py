@@ -1,0 +1,131 @@
+"""Legal vertical dependency graph.
+
+This container composes Legal repositories, services, and provider adapters
+from core Business Service dependencies. FastAPI dependencies, Lambda workers,
+and service registries import this factory instead of rebuilding Legal wiring.
+"""
+
+from functools import cached_property, lru_cache
+
+from adapters.verticals.legal.ecourts_india_adapter import EcourtsIndiaCourtDataAdapter
+from config.settings import get_settings
+from container import get_container
+from repositories.verticals.legal.extraction_repository import (
+    LegalAIExtractionRunRepository,
+)
+from repositories.verticals.legal.readiness_repository import (
+    LegalReadinessPacketRepository,
+)
+from repositories.verticals.legal.repositories import (
+    LegalActionLedgerRepository,
+    LegalChangeSignalRepository,
+    LegalCourtImportRepository,
+    LegalMatterRepository,
+    LegalTimelineRepository,
+)
+from services.verticals.legal.matter_service import LegalMatterService
+from services.verticals.legal.order_pdf_service import LegalOrderPdfDownloadService
+from services.verticals.legal.readiness_service import LegalReadinessService
+from services.verticals.legal.sync_service import LegalMatterSyncService
+
+
+class LegalVerticalContainer:
+    """Small vertical-local container backed by core Business Service adapters."""
+
+    def __init__(self):
+        self._core = get_container()
+        self._settings = get_settings()
+
+    @cached_property
+    def repository(self) -> LegalMatterRepository:
+        return LegalMatterRepository(self._core.mongodb)
+
+    @cached_property
+    def import_repository(self) -> LegalCourtImportRepository:
+        return LegalCourtImportRepository(self._core.mongodb)
+
+    @cached_property
+    def timeline_repository(self) -> LegalTimelineRepository:
+        return LegalTimelineRepository(self._core.mongodb)
+
+    @cached_property
+    def action_repository(self) -> LegalActionLedgerRepository:
+        return LegalActionLedgerRepository(self._core.mongodb)
+
+    @cached_property
+    def change_signal_repository(self) -> LegalChangeSignalRepository:
+        return LegalChangeSignalRepository(self._core.mongodb)
+
+    @cached_property
+    def readiness_repository(self) -> LegalReadinessPacketRepository:
+        return LegalReadinessPacketRepository(self._core.mongodb)
+
+    @cached_property
+    def extraction_run_repository(self) -> LegalAIExtractionRunRepository:
+        return LegalAIExtractionRunRepository(self._core.mongodb)
+
+    @cached_property
+    def court_data_provider(self) -> EcourtsIndiaCourtDataAdapter:
+        return EcourtsIndiaCourtDataAdapter(self._settings)
+
+    @cached_property
+    def readiness_service(self) -> LegalReadinessService:
+        return LegalReadinessService(
+            self.repository,
+            self.import_repository,
+            self.timeline_repository,
+            self.action_repository,
+            self.change_signal_repository,
+            self.readiness_repository,
+            self._core.document_repo,
+        )
+
+    @cached_property
+    def sync_service(self) -> LegalMatterSyncService:
+        return LegalMatterSyncService(
+            self.repository,
+            self.import_repository,
+            self.timeline_repository,
+            self.action_repository,
+            self.change_signal_repository,
+            self.court_data_provider,
+        )
+
+    @cached_property
+    def order_pdf_service(self) -> LegalOrderPdfDownloadService:
+        return LegalOrderPdfDownloadService(
+            settings=self._settings,
+            document_service=self._core.document_service,
+            matter_repository=self.repository,
+            timeline_repository=self.timeline_repository,
+            action_repository=self.action_repository,
+        )
+
+    @cached_property
+    def service(self) -> LegalMatterService:
+        return LegalMatterService(
+            self.repository,
+            self.import_repository,
+            self.timeline_repository,
+            self.action_repository,
+            self.change_signal_repository,
+            self.readiness_repository,
+            self._core.document_repo,
+            self._core.project_repo,
+            self._settings,
+            self.court_data_provider,
+            self.readiness_service,
+            self.sync_service,
+            get_container().business_mode_resource_counter_service,
+            self.extraction_run_repository,
+            self._core.project_service,
+            self._core.document_service,
+            self.order_pdf_service,
+            self._core.context_engine_adapter,
+        )
+
+
+@lru_cache
+def get_legal_container() -> LegalVerticalContainer:
+    """Return the warm-reusable Legal vertical container."""
+    return LegalVerticalContainer()

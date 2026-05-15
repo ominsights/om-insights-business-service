@@ -2,20 +2,23 @@ from datetime import datetime, timezone
 
 import pytest
 
-from api.v1.business_mode.plan_service import PlanService
-from api.v1.business_mode.subscription_service import SubscriptionService
+from services.business_mode.plan_service import PlanService
+from services.business_mode.subscription_service import SubscriptionService
 
 from .fakes import FakeGrantRepo, FakeSubscriptionRepo, FakeUsageRepo
 
 
 def make_service(repo=None, grants=None):
     usage = repo or FakeUsageRepo()
-    return SubscriptionService(
-        subscription_repo=FakeSubscriptionRepo(),
-        grant_repo=FakeGrantRepo(grants),
-        usage_repo=usage,
-        plan_service=PlanService(),
-    ), usage
+    return (
+        SubscriptionService(
+            subscription_repo=FakeSubscriptionRepo(),
+            grant_repo=FakeGrantRepo(grants),
+            usage_repo=usage,
+            plan_service=PlanService(),
+        ),
+        usage,
+    )
 
 
 def test_create_access_grant_sets_expiry():
@@ -48,4 +51,8 @@ def test_handle_downgrade_marks_over_limit_without_delete():
 
     result = service.handle_downgrade("biz_1", "free")
 
-    assert result == {"matters_marked_inactive": 3, "kb_entries_deactivated": 3, "custom_tools_disabled": 0}
+    assert result == {
+        "matters_marked_inactive": 3,
+        "kb_entries_deactivated": 3,
+        "custom_tools_disabled": 0,
+    }

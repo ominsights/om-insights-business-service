@@ -84,10 +84,6 @@ class Settings(BaseSettings):
     document_processing_input_queue_url: Optional[str] = None
     legal_order_pdf_download_queue_url: Optional[str] = None
 
-    # OpenAI Configuration (for AI enrichment)
-    openai_api_key: Optional[str] = None
-    openai_model: str = "gpt-4o-mini"
-
     # Frontend / public ingress configuration
     frontend_url: Optional[str] = None
 
@@ -107,9 +103,13 @@ class Settings(BaseSettings):
     annual_renewal_reminder_offsets_days: str = "30,14,7,1"
     ominsights_gst_state_code: str = "29"
 
-    # Enrichment Configuration
-    enrichment_timeout_seconds: int = 300
-    max_pages_to_crawl: int = 5
+    # Legal order PDF conversion/download timeout for the dedicated SQS worker.
+    # Keep this name explicit so the old enrichment/crawling product language
+    # does not leak back into runtime configuration.
+    legal_order_pdf_conversion_timeout_seconds: int = Field(
+        default=300,
+        validation_alias="LEGAL_ORDER_PDF_CONVERSION_TIMEOUT_SECONDS",
+    )
     max_file_size_mb: int = 10
     max_files_per_business: int = 5
     custom_tool_limit_free: int = 3
@@ -133,7 +133,9 @@ class Settings(BaseSettings):
     context_engine_api_key_secret_name: Optional[str] = None
     internal_service_api_key: Optional[str] = Field(
         default=None,
-        validation_alias=AliasChoices("INTERNAL_SERVICE_API_KEY", "BS_INTERNAL_API_KEY"),
+        validation_alias=AliasChoices(
+            "INTERNAL_SERVICE_API_KEY", "BS_INTERNAL_API_KEY"
+        ),
     )
     internal_service_api_key_secret_name: Optional[str] = None
     # Browser AI queries go through the Business Service proxy. Deployment stacks
@@ -157,7 +159,6 @@ class Settings(BaseSettings):
     legal_indian_kanoon_api_token: Optional[str] = None
     legal_indian_kanoon_api_token_secret_name: Optional[str] = None
     legal_indian_kanoon_timeout_seconds: float = 15.0
-    legal_provider_proof_enabled: Optional[bool] = None
 
     @property
     def is_production(self) -> bool:
@@ -172,7 +173,13 @@ class Settings(BaseSettings):
     @property
     def is_local_development(self) -> bool:
         """Check if local-dev conveniences such as wildcard CORS are allowed."""
-        return self.environment.lower() in {"local", "dev", "development", "test", "testing"}
+        return self.environment.lower() in {
+            "local",
+            "dev",
+            "development",
+            "test",
+            "testing",
+        }
 
     @property
     def is_custom_tool_authoring_enabled(self) -> bool:
@@ -228,13 +235,6 @@ class Settings(BaseSettings):
         )
         return min(configured, edge_budget)
 
-    @property
-    def is_legal_provider_proof_enabled(self) -> bool:
-        """Whether legal provider proof endpoints may call external APIs."""
-        if self.legal_provider_proof_enabled is not None:
-            return self.legal_provider_proof_enabled
-        return self.environment.lower() in {"local", "dev", "development"}
-
     def custom_tool_limit_for_plan(self, plan: Optional[str]) -> Optional[int]:
         """Return the configured custom-tool limit for a business plan."""
         normalized = (plan or "").strip().lower()
@@ -253,10 +253,18 @@ def get_settings() -> Settings:
     Uses lru_cache to ensure settings are only loaded once.
     """
     settings = Settings()
-    if settings.is_local_development and settings.file_storage_type == "s3" and not os.getenv("FILE_STORAGE_TYPE"):
+    if (
+        settings.is_local_development
+        and settings.file_storage_type == "s3"
+        and not os.getenv("FILE_STORAGE_TYPE")
+    ):
         settings.file_storage_type = "local"
-    settings.mongodb_uri = settings.mongodb_uri or _resolve_secret_env_value(settings.mongodb_secret_name)
-    settings.jwt_secret_key = settings.jwt_secret_key or _resolve_secret_env_value(settings.jwt_secret_name)
+    settings.mongodb_uri = settings.mongodb_uri or _resolve_secret_env_value(
+        settings.mongodb_secret_name
+    )
+    settings.jwt_secret_key = settings.jwt_secret_key or _resolve_secret_env_value(
+        settings.jwt_secret_name
+    )
     settings.context_engine_api_key = (
         settings.context_engine_api_key
         or _resolve_secret_env_value(settings.context_engine_api_key_secret_name)
@@ -267,17 +275,21 @@ def get_settings() -> Settings:
         or _resolve_secret_env_value(settings.internal_service_api_key_secret_name)
         or os.getenv("INTERNAL_SERVICE_API_KEY")
     )
-    settings.legal_ecourts_india_api_token = settings.legal_ecourts_india_api_token or _resolve_secret_env_value(
-        settings.legal_ecourts_india_api_token_secret_name
+    settings.legal_ecourts_india_api_token = (
+        settings.legal_ecourts_india_api_token
+        or _resolve_secret_env_value(settings.legal_ecourts_india_api_token_secret_name)
     )
-    settings.legal_indian_kanoon_api_token = settings.legal_indian_kanoon_api_token or _resolve_secret_env_value(
-        settings.legal_indian_kanoon_api_token_secret_name
+    settings.legal_indian_kanoon_api_token = (
+        settings.legal_indian_kanoon_api_token
+        or _resolve_secret_env_value(settings.legal_indian_kanoon_api_token_secret_name)
     )
-    settings.razorpay_key_secret = settings.razorpay_key_secret or _resolve_secret_env_value(
-        settings.razorpay_key_secret_name
+    settings.razorpay_key_secret = (
+        settings.razorpay_key_secret
+        or _resolve_secret_env_value(settings.razorpay_key_secret_name)
     )
-    settings.razorpay_webhook_secret = settings.razorpay_webhook_secret or _resolve_secret_env_value(
-        settings.razorpay_webhook_secret_name
+    settings.razorpay_webhook_secret = (
+        settings.razorpay_webhook_secret
+        or _resolve_secret_env_value(settings.razorpay_webhook_secret_name)
     )
     _validate_runtime_settings(settings)
     return settings
@@ -309,7 +321,14 @@ def _validate_runtime_settings(settings: Settings) -> None:
     if not settings.context_engine_api_key:
         missing.append("CONTEXT_ENGINE_API_KEY or CONTEXT_ENGINE_API_KEY_SECRET_NAME")
     if not settings.internal_service_api_key:
-        missing.append("INTERNAL_SERVICE_API_KEY or INTERNAL_SERVICE_API_KEY_SECRET_NAME")
+        missing.append(
+            "INTERNAL_SERVICE_API_KEY or INTERNAL_SERVICE_API_KEY_SECRET_NAME"
+        )
+
+    if not settings.legal_ecourts_india_api_token:
+        missing.append(
+            "LEGAL_ECOURTS_INDIA_API_TOKEN or LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME"
+        )
 
     if settings.file_storage_type.lower() == "s3" and not settings.s3_bucket_name:
         missing.append("S3_BUCKET_NAME")
@@ -321,9 +340,6 @@ def _validate_runtime_settings(settings: Settings) -> None:
             missing.append("RAZORPAY_KEY_SECRET or RAZORPAY_KEY_SECRET_NAME")
         if not settings.razorpay_webhook_secret:
             missing.append("RAZORPAY_WEBHOOK_SECRET or RAZORPAY_WEBHOOK_SECRET_NAME")
-
-    if settings.is_legal_provider_proof_enabled and not settings.legal_ecourts_india_api_token:
-        missing.append("LEGAL_ECOURTS_INDIA_API_TOKEN or LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME")
 
     if missing:
         keys = ", ".join(dict.fromkeys(missing))

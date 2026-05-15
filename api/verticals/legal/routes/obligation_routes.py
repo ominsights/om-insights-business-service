@@ -1,0 +1,189 @@
+"""Legal obligation review and extraction routes."""
+
+from fastapi import APIRouter, Depends, Query
+from shared_layer.exceptions import api_handler
+
+from adapters.verticals.legal.exceptions import LegalProviderError
+from api.v1.billing.dependencies import check_entitlement, record_entitled_usage
+from api.verticals.legal.dependencies import (
+    LegalScope,
+    LegalVerticalContainer,
+    get_legal_container,
+    get_legal_scope,
+)
+from api.verticals.legal.routes.common import (
+    ActionId,
+    DocumentId,
+    MatterId,
+    business_mode_scope,
+    provider_http_exception,
+)
+from models.business_mode.enums import ActionKey
+from models.verticals.legal import (
+    ExtractLegalObligationsRequest,
+    LinkLegalObligationProofDocumentsRequest,
+    ReviewLegalObligationRequest,
+)
+
+router = APIRouter()
+
+
+@router.get("/matters/{matter_id}/obligations")
+@api_handler()
+def list_matter_obligations(
+    matter_id: MatterId,
+    include_dismissed: bool = Query(
+        False,
+        description="Include dismissed/restorable obligation candidates for audit views.",
+    ),
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        obligations = container.service.list_obligations(
+            scope.business_id,
+            matter_id,
+            include_dismissed=include_dismissed,
+        )
+    except LegalProviderError as exc:
+        raise provider_http_exception(exc) from exc
+    return {"success": True, "data": {"obligations": obligations}}
+
+
+@router.post("/matters/{matter_id}/obligations/extract")
+@api_handler()
+def extract_matter_obligations(
+    matter_id: MatterId,
+    request: ExtractLegalObligationsRequest,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    entitlement_scope = business_mode_scope(scope)
+    decision = check_entitlement(
+        action_key=ActionKey.EXTRACT_LEGAL_OBLIGATIONS.value, scope=entitlement_scope
+    )
+    try:
+        result = container.service.extract_obligations_from_orders(
+            scope.business_id,
+            matter_id,
+            request,
+            requested_by=scope.user_id,
+            plan_code=decision.current_plan,
+        )
+    except LegalProviderError as exc:
+        raise provider_http_exception(exc) from exc
+    record_entitled_usage(
+        action_key=ActionKey.EXTRACT_LEGAL_OBLIGATIONS.value,
+        scope=entitlement_scope,
+    )
+    return {"success": True, "data": {"extraction_run": result.model_dump(mode="json")}}
+
+
+@router.post("/matters/{matter_id}/obligations/{action_id}/review")
+@api_handler()
+def review_matter_obligation(
+    matter_id: MatterId,
+    action_id: ActionId,
+    request: ReviewLegalObligationRequest,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        obligation = container.service.review_obligation(
+            scope.business_id,
+            matter_id,
+            action_id,
+            request,
+            reviewed_by=scope.user_id,
+        )
+    except LegalProviderError as exc:
+        raise provider_http_exception(exc) from exc
+    return {"success": True, "data": {"obligation": obligation}}
+
+
+@router.patch("/matters/{matter_id}/obligations/{action_id}")
+@api_handler()
+def patch_matter_obligation(
+    matter_id: MatterId,
+    action_id: ActionId,
+    request: ReviewLegalObligationRequest,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        obligation = container.service.review_obligation(
+            scope.business_id,
+            matter_id,
+            action_id,
+            request,
+            reviewed_by=scope.user_id,
+        )
+    except LegalProviderError as exc:
+        raise provider_http_exception(exc) from exc
+    return {"success": True, "data": {"obligation": obligation}}
+
+
+@router.post("/matters/{matter_id}/obligations/{action_id}/restore")
+@api_handler()
+def restore_matter_obligation(
+    matter_id: MatterId,
+    action_id: ActionId,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        obligation = container.service.restore_obligation(
+            scope.business_id,
+            matter_id,
+            action_id,
+            restored_by=scope.user_id,
+        )
+    except LegalProviderError as exc:
+        raise provider_http_exception(exc) from exc
+    return {"success": True, "data": {"obligation": obligation}}
+
+
+@router.post("/matters/{matter_id}/obligations/{action_id}/proof-documents")
+@api_handler()
+def link_matter_obligation_proof_documents(
+    matter_id: MatterId,
+    action_id: ActionId,
+    request: LinkLegalObligationProofDocumentsRequest,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        obligation = container.service.link_obligation_proof_documents(
+            scope.business_id,
+            matter_id,
+            action_id,
+            request,
+            reviewed_by=scope.user_id,
+        )
+    except LegalProviderError as exc:
+        raise provider_http_exception(exc) from exc
+    return {"success": True, "data": {"obligation": obligation}}
+
+
+@router.delete(
+    "/matters/{matter_id}/obligations/{action_id}/proof-documents/{document_id}"
+)
+@api_handler()
+def unlink_matter_obligation_proof_document(
+    matter_id: MatterId,
+    action_id: ActionId,
+    document_id: DocumentId,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        obligation = container.service.unlink_obligation_proof_document(
+            scope.business_id,
+            matter_id,
+            action_id,
+            document_id,
+            reviewed_by=scope.user_id,
+        )
+    except LegalProviderError as exc:
+        raise provider_http_exception(exc) from exc
+    return {"success": True, "data": {"obligation": obligation}}

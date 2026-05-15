@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import threading
 import json
 import re
+import threading
 from base64 import b64encode
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -11,13 +11,16 @@ import httpx
 import pytest
 
 from adapters.context_engine_adapter import ContextEngineUnavailableError
-from api.v1.business_mode.enums import PlanCode
-from api.verticals.legal.adapters.exceptions import LegalProviderError
-from api.verticals.legal.extraction_validator import (
-    LegalAIExtractionValidator,
-    ValidationOutcome,
-)
-from api.verticals.legal.models import (
+from adapters.verticals.legal.exceptions import LegalProviderError
+from config.settings import Settings
+from models.business_mode.enums import PlanCode
+from models.verticals.legal import (
+    READINESS_CHANGE_SIGNAL_LIMIT,
+    READINESS_HEARING_NOTE_LIMIT,
+    READINESS_LINKED_DOCUMENT_LIMIT,
+    READINESS_MISSING_INPUT_LIMIT,
+    READINESS_TIMELINE_HIGHLIGHT_LIMIT,
+    READINESS_VERIFIED_OBLIGATION_LIMIT,
     AugmentLegalReadinessRequest,
     ConfirmLegalMatterImportRequest,
     CreateLegalMatterRequest,
@@ -30,25 +33,22 @@ from api.verticals.legal.models import (
     LegalProviderTrustState,
     LegalProviderWarning,
     LegalTimelineEventDraft,
-    MatterReadinessContext,
-    READINESS_CHANGE_SIGNAL_LIMIT,
-    READINESS_HEARING_NOTE_LIMIT,
-    READINESS_LINKED_DOCUMENT_LIMIT,
-    READINESS_MISSING_INPUT_LIMIT,
-    READINESS_TIMELINE_HIGHLIGHT_LIMIT,
-    READINESS_VERIFIED_OBLIGATION_LIMIT,
     LinkLegalMatterDocumentsRequest,
     LinkLegalObligationProofDocumentsRequest,
     LinkLegalTimelineDocumentRequest,
     LogLegalHearingOutcomeRequest,
+    MatterReadinessContext,
     ReviewLegalObligationRequest,
     ReviewState,
     UpdateLegalMatterRequest,
     normalize_court_status,
 )
-from api.verticals.legal.order_pdf_service import LegalOrderPdfDownloadService
-from api.verticals.legal.service import LegalMatterService
-from config.settings import Settings
+from services.verticals.legal.extraction_validator import (
+    LegalAIExtractionValidator,
+    ValidationOutcome,
+)
+from services.verticals.legal.matter_service import LegalMatterService
+from services.verticals.legal.order_pdf_service import LegalOrderPdfDownloadService
 
 BASELINE_SIGNAL_KINDS = {"next_date_seen", "orders_seen", "provider_warnings"}
 
@@ -194,7 +194,10 @@ class FakeCourtProvider:
                 provider_request_id="provider-refresh-request-1",
                 request_kind="case_refresh_request",
                 request_hash="hash-refresh-request-1",
-                normalized_payload={"status": "refresh_requested", "cnr_number": cnr_number},
+                normalized_payload={
+                    "status": "refresh_requested",
+                    "cnr_number": cnr_number,
+                },
                 raw_payload={"refresh": {"cnr": cnr_number}},
                 warnings=[],
                 created_at=now,
@@ -202,7 +205,9 @@ class FakeCourtProvider:
             ),
         }
 
-    def normalize_cached_case_detail(self, raw: dict, *, request_kind: str = "cached_case_detail"):
+    def normalize_cached_case_detail(
+        self, raw: dict, *, request_kind: str = "cached_case_detail"
+    ):
         cnr_number = (raw.get("case") or {}).get("cnr") or "DLHC010001232026"
         now = datetime.now(timezone.utc)
         return {
@@ -243,7 +248,11 @@ class FakeCourtProvider:
                     order_id="order-1",
                     order_date="2026-04-01",
                     title="Order dated 01 Apr 2026",
-                    filename=None if (raw.get("case") or {}).get("no_order_filename") else "order-1.pdf",
+                    filename=(
+                        None
+                        if (raw.get("case") or {}).get("no_order_filename")
+                        else "order-1.pdf"
+                    ),
                     order_url=(raw.get("case") or {}).get("order_url"),
                     text_available=False,
                     markdown_available=False,
@@ -268,7 +277,9 @@ class FakeCourtProvider:
 
     async def fetch_order_text(self, *args, **kwargs):
         self.order_text_fetch_count += 1
-        raise AssertionError("Default legal matter flows must not call provider Order + AI")
+        raise AssertionError(
+            "Default legal matter flows must not call provider Order + AI"
+        )
 
 
 class MissingCourtProvider(FakeCourtProvider):
@@ -301,7 +312,9 @@ class FakeImportRepository:
         self.snapshots[snapshot_id] = snapshot
         return snapshot
 
-    def find_by_id(self, business_id: str, snapshot_id: str, *, include_expired: bool = False):
+    def find_by_id(
+        self, business_id: str, snapshot_id: str, *, include_expired: bool = False
+    ):
         snapshot = self.snapshots.get(snapshot_id)
         if snapshot and snapshot["business_id"] == business_id:
             return snapshot
@@ -330,8 +343,10 @@ class FakeImportRepository:
 
     def hard_delete_by_matter(self, business_id: str, matter_id: str):
         matching = [
-            snapshot_id for snapshot_id, snapshot in self.snapshots.items()
-            if snapshot["business_id"] == business_id and snapshot.get("matter_id") == matter_id
+            snapshot_id
+            for snapshot_id, snapshot in self.snapshots.items()
+            if snapshot["business_id"] == business_id
+            and snapshot.get("matter_id") == matter_id
         ]
         for snapshot_id in matching:
             self.snapshots.pop(snapshot_id, None)
@@ -385,7 +400,10 @@ class FakeMatterRepository:
                 matter
                 for matter in sorted(
                     self.matters.values(),
-                    key=lambda item: (bool(item.get("is_active")), item.get("updated_at")),
+                    key=lambda item: (
+                        bool(item.get("is_active")),
+                        item.get("updated_at"),
+                    ),
                     reverse=True,
                 )
                 if matter["business_id"] == business_id
@@ -513,12 +531,16 @@ class FakeMatterRepository:
             return None
         links = list(matter.get("linked_document_links") or [])
         if not any(item.get("document_id") == link.document_id for item in links):
-            links.append({"document_id": link.document_id, "role": getattr(link.role, "value", link.role)})
+            links.append(
+                {
+                    "document_id": link.document_id,
+                    "role": getattr(link.role, "value", link.role),
+                }
+            )
         matter["linked_document_links"] = links
         matter["linked_document_ids"] = [item["document_id"] for item in links]
         matter["updated_at"] = datetime.now(timezone.utc)
         return matter
-
 
     def mark_checked(
         self,
@@ -540,7 +562,9 @@ class FakeMatterRepository:
         matter["updated_at"] = datetime.now(timezone.utc)
         return matter
 
-    def update_next_date_from_hearing_note(self, business_id: str, matter_id: str, *, next_date: str):
+    def update_next_date_from_hearing_note(
+        self, business_id: str, matter_id: str, *, next_date: str
+    ):
         matter = self.find_by_id(business_id, matter_id)
         if not matter:
             return None
@@ -564,7 +588,11 @@ class FakeMatterRepository:
 
     def find_deleted_by_cnr(self, business_id: str, cnr_number: str):
         tombstone = getattr(self, "deleted_tombstone", None)
-        if tombstone and tombstone["business_id"] == business_id and tombstone.get("cnr_number") == cnr_number:
+        if (
+            tombstone
+            and tombstone["business_id"] == business_id
+            and tombstone.get("cnr_number") == cnr_number
+        ):
             return tombstone
         return None
 
@@ -572,8 +600,16 @@ class FakeMatterRepository:
 class FakeDocumentRepository:
     def __init__(self):
         self.documents = {
-            "doc-1": {"document_id": "doc-1", "business_id": "business-1", "status": "processed"},
-            "doc-2": {"document_id": "doc-2", "business_id": "business-1", "status": "processed"},
+            "doc-1": {
+                "document_id": "doc-1",
+                "business_id": "business-1",
+                "status": "processed",
+            },
+            "doc-2": {
+                "document_id": "doc-2",
+                "business_id": "business-1",
+                "status": "processed",
+            },
         }
 
     def find_by_id(self, document_id: str, business_id: str):
@@ -586,7 +622,8 @@ class FakeDocumentRepository:
         return [
             document
             for document_id in dict.fromkeys(document_ids)
-            if (document := self.documents.get(document_id)) and document["business_id"] == business_id
+            if (document := self.documents.get(document_id))
+            and document["business_id"] == business_id
         ]
 
 
@@ -595,9 +632,13 @@ class FakeWorkflowRepository:
         self.id_key = id_key
         self.rows = []
 
-    def create_many(self, *, business_id: str, matter_id: str, snapshot_id: str, **kwargs):
+    def create_many(
+        self, *, business_id: str, matter_id: str, snapshot_id: str, **kwargs
+    ):
         now = datetime.now(timezone.utc)
-        source = kwargs.get("events") or kwargs.get("actions") or kwargs.get("changes") or []
+        source = (
+            kwargs.get("events") or kwargs.get("actions") or kwargs.get("changes") or []
+        )
         created = []
         for row in source:
             item_id = str(uuid4())
@@ -606,9 +647,17 @@ class FakeWorkflowRepository:
                 source_type = "provider_import" if snapshot_id else "user_manual"
             provenance = row.get("provenance") or {
                 "source_type": source_type,
-                "confidence": "cannot_determine" if row.get("trust_state") == "cannot_determine" else None,
+                "confidence": (
+                    "cannot_determine"
+                    if row.get("trust_state") == "cannot_determine"
+                    else None
+                ),
                 "source_snapshot_id": snapshot_id,
-                "source_document_ids": [row["source_document_id"]] if row.get("source_document_id") else None,
+                "source_document_ids": (
+                    [row["source_document_id"]]
+                    if row.get("source_document_id")
+                    else None
+                ),
                 "source_refs": [row["source_ref"]] if row.get("source_ref") else None,
                 "extraction_run_id": row.get("extraction_run_id"),
                 "tool_slug": row.get("tool_slug"),
@@ -638,7 +687,9 @@ class FakeWorkflowRepository:
             self.rows.append(item)
         return created
 
-    def create_one(self, *, business_id: str, matter_id: str, snapshot_id: str | None, event: dict):
+    def create_one(
+        self, *, business_id: str, matter_id: str, snapshot_id: str | None, event: dict
+    ):
         return self.create_many(
             business_id=business_id,
             matter_id=matter_id,
@@ -646,7 +697,9 @@ class FakeWorkflowRepository:
             events=[event],
         )[0]
 
-    def list_by_matter(self, *, business_id: str, matter_id: str, include_dismissed: bool = False):
+    def list_by_matter(
+        self, *, business_id: str, matter_id: str, include_dismissed: bool = False
+    ):
         return [
             row
             for row in self.rows
@@ -658,7 +711,13 @@ class FakeWorkflowRepository:
             and (include_dismissed or row.get("review_status") != "dismissed")
         ]
 
-    def list_by_matters(self, *, business_id: str, matter_ids: list[str], include_dismissed: bool = False):
+    def list_by_matters(
+        self,
+        *,
+        business_id: str,
+        matter_ids: list[str],
+        include_dismissed: bool = False,
+    ):
         matter_id_set = set(matter_ids)
         return [
             row
@@ -678,7 +737,9 @@ class FakeWorkflowRepository:
             if row.get("source_order_id")
         ]
 
-    def link_document_by_event_id(self, *, business_id: str, matter_id: str, event_id: str, document_id: str):
+    def link_document_by_event_id(
+        self, *, business_id: str, matter_id: str, event_id: str, document_id: str
+    ):
         for row in self.rows:
             if (
                 row["business_id"] == business_id
@@ -687,15 +748,21 @@ class FakeWorkflowRepository:
                 and row["is_active"]
             ):
                 row["linked_document_id"] = row.get("linked_document_id") or document_id
-                row["linked_document_ids"] = list(dict.fromkeys([
-                    *(row.get("linked_document_ids") or []),
-                    document_id,
-                ]))
+                row["linked_document_ids"] = list(
+                    dict.fromkeys(
+                        [
+                            *(row.get("linked_document_ids") or []),
+                            document_id,
+                        ]
+                    )
+                )
                 row["updated_at"] = datetime.now(timezone.utc)
                 return row
         return None
 
-    def unlink_document_by_event_id(self, *, business_id: str, matter_id: str, event_id: str, document_id: str):
+    def unlink_document_by_event_id(
+        self, *, business_id: str, matter_id: str, event_id: str, document_id: str
+    ):
         for row in self.rows:
             if (
                 row["business_id"] == business_id
@@ -715,7 +782,9 @@ class FakeWorkflowRepository:
                 ]
                 row["linked_document_ids"] = linked_document_ids
                 row["note_document_ids"] = note_document_ids
-                row["linked_document_id"] = linked_document_ids[0] if linked_document_ids else None
+                row["linked_document_id"] = (
+                    linked_document_ids[0] if linked_document_ids else None
+                )
                 row["updated_at"] = datetime.now(timezone.utc)
                 return row
         return None
@@ -733,14 +802,21 @@ class FakeWorkflowRepository:
             if (
                 row["business_id"] == business_id
                 and row["matter_id"] == matter_id
-                and (row.get("source_order_id") == order_id or order_id in (row.get("source_order_ids") or []))
+                and (
+                    row.get("source_order_id") == order_id
+                    or order_id in (row.get("source_order_ids") or [])
+                )
                 and row["is_active"]
             ):
                 row["linked_document_id"] = row.get("linked_document_id") or document_id
-                row["linked_document_ids"] = list(dict.fromkeys([
-                    *(row.get("linked_document_ids") or []),
-                    document_id,
-                ]))
+                row["linked_document_ids"] = list(
+                    dict.fromkeys(
+                        [
+                            *(row.get("linked_document_ids") or []),
+                            document_id,
+                        ]
+                    )
+                )
                 row["updated_at"] = datetime.now(timezone.utc)
                 return row
         for row in self.rows:
@@ -751,15 +827,23 @@ class FakeWorkflowRepository:
                 and row["is_active"]
             ):
                 row["linked_document_id"] = row.get("linked_document_id") or document_id
-                row["linked_document_ids"] = list(dict.fromkeys([
-                    *(row.get("linked_document_ids") or []),
-                    document_id,
-                ]))
+                row["linked_document_ids"] = list(
+                    dict.fromkeys(
+                        [
+                            *(row.get("linked_document_ids") or []),
+                            document_id,
+                        ]
+                    )
+                )
                 row["source_order_id"] = row.get("source_order_id") or order_id
-                row["source_order_ids"] = list(dict.fromkeys([
-                    *(row.get("source_order_ids") or []),
-                    *([order_id] if order_id else []),
-                ]))
+                row["source_order_ids"] = list(
+                    dict.fromkeys(
+                        [
+                            *(row.get("source_order_ids") or []),
+                            *([order_id] if order_id else []),
+                        ]
+                    )
+                )
                 row["updated_at"] = datetime.now(timezone.utc)
                 return row
         return None
@@ -791,11 +875,19 @@ class FakeWorkflowRepository:
                     if current_id not in prior_note_document_ids
                 ]
                 row["note_document_ids"] = list(dict.fromkeys(document_ids))
-                row["linked_document_ids"] = list(dict.fromkeys([
-                    *retained_non_note_links,
-                    *row["note_document_ids"],
-                ]))
-                row["linked_document_id"] = row["linked_document_ids"][0] if row["linked_document_ids"] else None
+                row["linked_document_ids"] = list(
+                    dict.fromkeys(
+                        [
+                            *retained_non_note_links,
+                            *row["note_document_ids"],
+                        ]
+                    )
+                )
+                row["linked_document_id"] = (
+                    row["linked_document_ids"][0]
+                    if row["linked_document_ids"]
+                    else None
+                )
                 row["note_updated_at"] = datetime.now(timezone.utc)
                 row["note_updated_by"] = updated_by
                 row["review_status"] = "verified"
@@ -815,11 +907,13 @@ class FakeWorkflowRepository:
         actions: list[dict],
     ):
         existing = [
-            row for row in self.rows
+            row
+            for row in self.rows
             if row["business_id"] == business_id
             and row["matter_id"] == matter_id
             and row.get("source_event_id") == source_event_id
-            and row.get("review_metadata", {}).get("created_from") == "post_hearing_quick_capture"
+            and row.get("review_metadata", {}).get("created_from")
+            == "post_hearing_quick_capture"
             and row["is_active"]
         ]
         existing_by_key = {}
@@ -838,7 +932,10 @@ class FakeWorkflowRepository:
             if _normalized_action_text(action.get("description"))
         }
         for key, row in existing_by_key.items():
-            if key not in desired_by_key and row.get("review_status") not in {"verified", "edited"}:
+            if key not in desired_by_key and row.get("review_status") not in {
+                "verified",
+                "edited",
+            }:
                 row["is_active"] = False
                 row["status"] = "superseded"
                 row["lifecycle_status"] = "superseded"
@@ -873,7 +970,9 @@ class FakeWorkflowRepository:
             ),
         ]
 
-    def update_event_fields(self, *, business_id: str, matter_id: str, event_id: str, updates: dict):
+    def update_event_fields(
+        self, *, business_id: str, matter_id: str, event_id: str, updates: dict
+    ):
         for row in self.rows:
             if (
                 row["business_id"] == business_id
@@ -925,7 +1024,9 @@ class FakeWorkflowRepository:
                     row["review_status"] = "edited"
                     row["review_state"] = ReviewState.USER_MODIFIED.value
                     row["trust_state"] = "user_verified"
-                    row["review_metadata"] = {"original_description": row["description"]}
+                    row["review_metadata"] = {
+                        "original_description": row["description"]
+                    }
                     row["provenance"]["metadata"] = {
                         **(row.get("provenance", {}).get("metadata") or {}),
                         "original_description": row["description"],
@@ -942,7 +1043,9 @@ class FakeWorkflowRepository:
                 return row
         return None
 
-    def supersede_ai_suggested_by_run(self, *, business_id: str, matter_id: str, extraction_run_id: str):
+    def supersede_ai_suggested_by_run(
+        self, *, business_id: str, matter_id: str, extraction_run_id: str
+    ):
         count = 0
         for row in self.rows:
             if (
@@ -950,7 +1053,8 @@ class FakeWorkflowRepository:
                 and row["matter_id"] == matter_id
                 and row.get("is_active")
                 and row.get("review_state") == ReviewState.AI_SUGGESTED.value
-                and (row.get("provenance") or {}).get("extraction_run_id") == extraction_run_id
+                and (row.get("provenance") or {}).get("extraction_run_id")
+                == extraction_run_id
             ):
                 row["is_active"] = False
                 row["status"] = "superseded"
@@ -975,7 +1079,9 @@ class FakeWorkflowRepository:
                 and row["is_active"]
             ):
                 row["proof_document_ids"] = list(proof_document_ids)
-                row["proof_status"] = proof_status or ("proof_linked" if proof_document_ids else "no_proof")
+                row["proof_status"] = proof_status or (
+                    "proof_linked" if proof_document_ids else "no_proof"
+                )
                 row["proof_linked_by"] = reviewed_by
                 row["proof_linked_at"] = datetime.now(timezone.utc)
                 row["updated_at"] = datetime.now(timezone.utc)
@@ -1004,7 +1110,9 @@ class FakeWorkflowRepository:
             ):
                 row["source_order_pdf_status"] = pdf_status
                 if set_attempted:
-                    row["source_order_download_attempted_at"] = attempted_at or datetime.now(timezone.utc)
+                    row["source_order_download_attempted_at"] = (
+                        attempted_at or datetime.now(timezone.utc)
+                    )
                 row["source_order_download_error"] = download_error
                 if document_id:
                     row["source_order_document_id"] = document_id
@@ -1028,7 +1136,8 @@ class FakeWorkflowRepository:
                 and row.get("source_order_id") == source_order_id
                 and row["is_active"]
                 and not row.get("source_order_document_id")
-                and row.get("source_order_pdf_status") not in {"downloading", "downloaded"}
+                and row.get("source_order_pdf_status")
+                not in {"downloading", "downloaded"}
             ):
                 row["source_order_pdf_status"] = "downloading"
                 row["source_order_download_attempted_at"] = attempted_at
@@ -1072,12 +1181,18 @@ class FakeWorkflowRepository:
                 and row.get("change_kind") not in BASELINE_SIGNAL_KINDS
                 and not self._is_non_material_signal(row)
             ):
-                summary = counts.setdefault(row["matter_id"], {
-                    "unreviewed_change_signal_count": 0,
-                    "latest_change_signal_at": row.get("detected_at"),
-                })
+                summary = counts.setdefault(
+                    row["matter_id"],
+                    {
+                        "unreviewed_change_signal_count": 0,
+                        "latest_change_signal_at": row.get("detected_at"),
+                    },
+                )
                 summary["unreviewed_change_signal_count"] += 1
-                if row.get("detected_at") and row["detected_at"] > summary["latest_change_signal_at"]:
+                if (
+                    row.get("detected_at")
+                    and row["detected_at"] > summary["latest_change_signal_at"]
+                ):
                     summary["latest_change_signal_at"] = row["detected_at"]
         return counts
 
@@ -1085,13 +1200,19 @@ class FakeWorkflowRepository:
         if row.get("change_kind") == "status_changed":
             previous_status = normalize_court_status(row.get("previous_value"))
             new_status = normalize_court_status(row.get("new_value"))
-            return bool(previous_status and new_status and previous_status == new_status)
+            return bool(
+                previous_status and new_status and previous_status == new_status
+            )
         return False
 
     def soft_delete_by_matter(self, business_id: str, matter_id: str):
         count = 0
         for row in self.rows:
-            if row["business_id"] == business_id and row["matter_id"] == matter_id and row["is_active"]:
+            if (
+                row["business_id"] == business_id
+                and row["matter_id"] == matter_id
+                and row["is_active"]
+            ):
                 row["is_active"] = False
                 row["deleted_at"] = datetime.now(timezone.utc)
                 count += 1
@@ -1100,7 +1221,8 @@ class FakeWorkflowRepository:
     def hard_delete_by_matter(self, business_id: str, matter_id: str):
         before = len(self.rows)
         self.rows = [
-            row for row in self.rows
+            row
+            for row in self.rows
             if not (row["business_id"] == business_id and row["matter_id"] == matter_id)
         ]
         return before - len(self.rows)
@@ -1116,7 +1238,8 @@ class FakeReadinessRepository:
 
     def find_latest(self, business_id: str, matter_id: str):
         rows = [
-            row for row in self.rows
+            row
+            for row in self.rows
             if row["business_id"] == business_id and row["matter_id"] == matter_id
         ]
         return rows[-1] if rows else None
@@ -1124,7 +1247,8 @@ class FakeReadinessRepository:
     def find_by_id(self, business_id: str, matter_id: str, packet_id: str):
         return next(
             (
-                row for row in self.rows
+                row
+                for row in self.rows
                 if row["business_id"] == business_id
                 and row["matter_id"] == matter_id
                 and row["packet_id"] == packet_id
@@ -1138,7 +1262,8 @@ class FakeReadinessRepository:
     def hard_delete_by_matter(self, business_id: str, matter_id: str):
         before = len(self.rows)
         self.rows = [
-            row for row in self.rows
+            row
+            for row in self.rows
             if not (row["business_id"] == business_id and row["matter_id"] == matter_id)
         ]
         return before - len(self.rows)
@@ -1157,7 +1282,14 @@ class FakeProjectService:
     def __init__(self):
         self.projects = []
 
-    def create_project(self, business_id: str, name: str, description: str = "", tags=None, is_default: bool = False):
+    def create_project(
+        self,
+        business_id: str,
+        name: str,
+        description: str = "",
+        tags=None,
+        is_default: bool = False,
+    ):
         project = {
             "project_id": f"proj-{len(self.projects) + 1}",
             "business_id": business_id,
@@ -1174,8 +1306,12 @@ class FakeProjectService:
     def delete_project(self, project_id: str, business_id: str):
         before = len(self.projects)
         self.projects = [
-            project for project in self.projects
-            if not (project["project_id"] == project_id and project["business_id"] == business_id)
+            project
+            for project in self.projects
+            if not (
+                project["project_id"] == project_id
+                and project["business_id"] == business_id
+            )
         ]
         return before != len(self.projects)
 
@@ -1197,7 +1333,8 @@ class FakeOrderDocumentService:
         return [
             document
             for document in self.documents
-            if document.get("business_id") == business_id and document.get("project_id") == project_id
+            if document.get("business_id") == business_id
+            and document.get("project_id") == project_id
         ]
 
     def upload_document(self, **kwargs):
@@ -1220,7 +1357,9 @@ class FakeExtractionRunRepository:
         self.runs = []
 
     def document_scope_key(self, document_ids: list[str]) -> str:
-        return "|".join(sorted({document_id for document_id in document_ids if document_id}))
+        return "|".join(
+            sorted({document_id for document_id in document_ids if document_id})
+        )
 
     def create_or_get(
         self,
@@ -1234,7 +1373,8 @@ class FakeExtractionRunRepository:
     ):
         existing = next(
             (
-                run for run in self.runs
+                run
+                for run in self.runs
                 if run["business_id"] == business_id
                 and run["idempotency_key"] == idempotency_key
             ),
@@ -1243,10 +1383,13 @@ class FakeExtractionRunRepository:
         if existing:
             return dict(existing), False
 
-        normalized_docs = sorted({document_id for document_id in document_ids if document_id})
+        normalized_docs = sorted(
+            {document_id for document_id in document_ids if document_id}
+        )
         previous = next(
             (
-                run for run in reversed(self.runs)
+                run
+                for run in reversed(self.runs)
                 if run["business_id"] == business_id
                 and run["matter_id"] == matter_id
                 and run["tool_slug"] == tool_slug
@@ -1287,7 +1430,9 @@ class FakeExtractionRunRepository:
         tool_slug: str,
         document_ids: list[str],
     ):
-        normalized_docs = sorted({document_id for document_id in document_ids if document_id})
+        normalized_docs = sorted(
+            {document_id for document_id in document_ids if document_id}
+        )
         for run in reversed(self.runs):
             if (
                 run["business_id"] == business_id
@@ -1323,17 +1468,19 @@ class FakeExtractionRunRepository:
     ):
         for run in self.runs:
             if run["business_id"] == business_id and run["run_id"] == run_id:
-                run.update({
-                    "status": status,
-                    "actual_tokens": actual_tokens,
-                    "cost_units": cost_units,
-                    "candidates_produced": candidates_produced,
-                    "candidates_accepted": candidates_accepted,
-                    "candidates_dismissed": candidates_dismissed,
-                    "degradation_level": degradation_level,
-                    "degraded_reason": degraded_reason,
-                    "completed_at": datetime.now(timezone.utc),
-                })
+                run.update(
+                    {
+                        "status": status,
+                        "actual_tokens": actual_tokens,
+                        "cost_units": cost_units,
+                        "candidates_produced": candidates_produced,
+                        "candidates_accepted": candidates_accepted,
+                        "candidates_dismissed": candidates_dismissed,
+                        "degradation_level": degradation_level,
+                        "degraded_reason": degraded_reason,
+                        "completed_at": datetime.now(timezone.utc),
+                    }
+                )
                 return dict(run)
         return None
 
@@ -1374,7 +1521,9 @@ class FakeContextEngineAdapter:
         }
         self.calls: list[dict] = []
 
-    def extract_legal_order_obligations(self, payload: dict, *, request_id: str | None = None):
+    def extract_legal_order_obligations(
+        self, payload: dict, *, request_id: str | None = None
+    ):
         self.calls.append({"payload": payload, "request_id": request_id})
         return self.response
 
@@ -1416,9 +1565,8 @@ def build_service(resource_counter_service=None):
         readiness_repository=readiness_repository,
         document_repository=FakeDocumentRepository(),
         project_repository=object(),
-        settings=Settings(legal_provider_proof_enabled=True),
+        settings=Settings(),
         court_data_provider=court_provider,
-        legal_research_provider=None,
         resource_counter_service=resource_counter_service,
         project_service=project_service,
         document_service=None,
@@ -1435,7 +1583,14 @@ def build_service(resource_counter_service=None):
 
 
 def test_build_matter_record_ask_context_is_capped_prompt_visible_and_source_scoped():
-    service, _import_repository, timeline_repository, action_repository, _change_signal_repository, _readiness_repository = build_service()
+    (
+        service,
+        _import_repository,
+        timeline_repository,
+        action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
     matter = service.create_matter(
         "business-1",
         CreateLegalMatterRequest(
@@ -1503,13 +1658,23 @@ def test_build_matter_record_ask_context_is_capped_prompt_visible_and_source_sco
     prompt = context["prompt_context"]
     assert "Matter: Alpha vs Beta" in prompt
     assert "Your client: Alpha (petitioner)" in prompt
-    assert "Use only this matter context and linked matter document search results." in prompt
+    assert (
+        "Use only this matter context and linked matter document search results."
+        in prompt
+    )
     assert "File reply before next date (due 2026-06-10)" in prompt
     assert "AI suggestion should not enter verified context" not in prompt
 
 
 def test_build_matter_record_ask_context_allows_read_only_plan_locked_matter():
-    service, _import_repository, _timeline_repository, _action_repository, _change_signal_repository, _readiness_repository = build_service()
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
     matter = service.create_matter(
         "business-1",
         CreateLegalMatterRequest(
@@ -1605,7 +1770,9 @@ def test_inactive_over_limit_matter_is_read_only_but_deletable():
 
     assert exc_info.value.code == "LEGAL_MATTER_INACTIVE_OVER_LIMIT"
     assert exc_info.value.status_code == 403
-    ask_context = service.build_matter_record_ask_context("business-1", matter["matter_id"])
+    ask_context = service.build_matter_record_ask_context(
+        "business-1", matter["matter_id"]
+    )
     assert ask_context["matter_id"] == matter["matter_id"]
     assert ask_context["document_ids"] == []
     assert service.delete_matter("business-1", matter["matter_id"]) is True
@@ -1876,13 +2043,15 @@ def test_readiness_packet_does_not_count_missing_matter_fields_as_sources():
         if source["source_ref"].startswith("matter:")
     )
     next_hearing_section = next(
-        section for section in packet["sections"]
+        section
+        for section in packet["sections"]
         if section["section_key"] == "next_hearing_status"
     )
     assert next_hearing_section["source_refs"] == []
     assert next_hearing_section["warnings"] == ["No next hearing date is available."]
     court_sync_section = next(
-        section for section in packet["sections"]
+        section
+        for section in packet["sections"]
         if section["section_key"] == "court_sync_status"
     )
     assert court_sync_section["source_refs"] == []
@@ -1945,18 +2114,22 @@ def test_readiness_warnings_are_lifecycle_and_overdue_aware():
         business_id="business-1",
         matter_id=active["matter_id"],
         snapshot_id=None,
-        events=[{"event_type": "hearing", "event_date": "2026-05-01", "title": "For steps"}],
+        events=[
+            {"event_type": "hearing", "event_date": "2026-05-01", "title": "For steps"}
+        ],
     )
     action_repository.create_many(
         business_id="business-1",
         matter_id=active["matter_id"],
         snapshot_id=None,
-        actions=[{
-            "description": "File restoration application",
-            "due_date": "2026-01-01",
-            "review_status": "verified",
-            "lifecycle_status": "open",
-        }],
+        actions=[
+            {
+                "description": "File restoration application",
+                "due_date": "2026-01-01",
+                "review_status": "verified",
+                "lifecycle_status": "open",
+            }
+        ],
     )
 
     active_packet = service.prepare_readiness_packet(
@@ -1964,7 +2137,10 @@ def test_readiness_warnings_are_lifecycle_and_overdue_aware():
         active["matter_id"],
         generated_by="user-1",
     )
-    assert any("Overdue verified obligation" in warning for warning in active_packet["warnings"])
+    assert any(
+        "Overdue verified obligation" in warning
+        for warning in active_packet["warnings"]
+    )
 
 
 def test_readiness_warnings_include_practitioner_court_states():
@@ -1992,7 +2168,10 @@ def test_readiness_warnings_include_practitioner_court_states():
         part_heard["matter_id"],
         generated_by="user-1",
     )
-    assert any("Part-heard matter has no next listing" in warning for warning in part_heard_packet["warnings"])
+    assert any(
+        "Part-heard matter has no next listing" in warning
+        for warning in part_heard_packet["warnings"]
+    )
 
     compliance = service.create_matter(
         "business-1",
@@ -2010,7 +2189,10 @@ def test_readiness_warnings_include_practitioner_court_states():
         compliance["matter_id"],
         generated_by="user-1",
     )
-    assert any("Compliance listing on 2026-06-01" in warning for warning in compliance_packet["warnings"])
+    assert any(
+        "Compliance listing on 2026-06-01" in warning
+        for warning in compliance_packet["warnings"]
+    )
 
     exparte = service.create_matter(
         "business-1",
@@ -2026,19 +2208,24 @@ def test_readiness_warnings_include_practitioner_court_states():
         business_id="business-1",
         matter_id=exparte["matter_id"],
         snapshot_id=None,
-        events=[{
-            "event_type": "hearing",
-            "event_date": "2026-05-01",
-            "title": "EX-PARTE EVIDENCE",
-            "description": "Defendant called absent. Hence defendant set exparte.",
-        }],
+        events=[
+            {
+                "event_type": "hearing",
+                "event_date": "2026-05-01",
+                "title": "EX-PARTE EVIDENCE",
+                "description": "Defendant called absent. Hence defendant set exparte.",
+            }
+        ],
     )
     exparte_packet = service.prepare_readiness_packet(
         "business-1",
         exparte["matter_id"],
         generated_by="user-1",
     )
-    assert any("Ex-parte event recorded on 2026-05-01" in warning for warning in exparte_packet["warnings"])
+    assert any(
+        "Ex-parte event recorded on 2026-05-01" in warning
+        for warning in exparte_packet["warnings"]
+    )
 
     restored_exparte = service.create_matter(
         "business-1",
@@ -2074,7 +2261,9 @@ def test_readiness_warnings_include_practitioner_court_states():
         restored_exparte["matter_id"],
         generated_by="user-1",
     )
-    assert not any("Ex-parte event recorded" in warning for warning in restored_packet["warnings"])
+    assert not any(
+        "Ex-parte event recorded" in warning for warning in restored_packet["warnings"]
+    )
 
 
 def test_import_payload_preserves_proceeding_status_as_stage_when_provider_has_no_stage():
@@ -2116,7 +2305,9 @@ async def test_check_updates_marks_provider_unavailable_without_throwing():
     )
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        ConfirmLegalMatterImportRequest(
+            snapshot_id=preview.snapshot_id, client_role="petitioner"
+        ),
     )
     service.sync_service.court_data_provider = None
 
@@ -2145,7 +2336,9 @@ async def test_prepare_readiness_packet_returns_phase_3_ready_contract():
     )
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        ConfirmLegalMatterImportRequest(
+            snapshot_id=preview.snapshot_id, client_role="petitioner"
+        ),
     )
     service.link_documents(
         "business-1",
@@ -2194,15 +2387,16 @@ async def test_prepare_readiness_packet_returns_phase_3_ready_contract():
     assert packet["staleness_warnings"] == []
     assert isinstance(packet["latency_ms"], int)
     assert all(
-        section["source_refs"]
-        for section in packet["sections"]
-        if section["items"]
+        section["source_refs"] for section in packet["sections"] if section["items"]
     )
     assert all(section["provenance"] for section in packet["sections"])
-    assert readiness_repository.find_latest(
-        "business-1",
-        confirmed.matter_id,
-    )["packet_id"] == packet["packet_id"]
+    assert (
+        readiness_repository.find_latest(
+            "business-1",
+            confirmed.matter_id,
+        )["packet_id"]
+        == packet["packet_id"]
+    )
 
 
 @pytest.mark.asyncio
@@ -2231,7 +2425,9 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
 
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        ConfirmLegalMatterImportRequest(
+            snapshot_id=preview.snapshot_id, client_role="petitioner"
+        ),
     )
 
     assert confirmed.snapshot_id == preview.snapshot_id
@@ -2244,7 +2440,10 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert confirmed.timeline_count == 1
     assert confirmed.obligation_count == 1
     assert confirmed.change_signal_count == 0
-    assert import_repository.snapshots[preview.snapshot_id]["matter_id"] == confirmed.matter_id
+    assert (
+        import_repository.snapshots[preview.snapshot_id]["matter_id"]
+        == confirmed.matter_id
+    )
     assert timeline_repository.rows[0]["source_snapshot_id"] == preview.snapshot_id
     assert timeline_repository.rows[0]["title"] == "Arguments from cached raw"
     assert timeline_repository.rows[0]["source_order_ids"] == ["order-1"]
@@ -2265,11 +2464,15 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
         "authority",
     }
 
-    assert {source["source_type"] for source in source_snapshot.source_refs} <= allowed_source_types
+    assert {
+        source["source_type"] for source in source_snapshot.source_refs
+    } <= allowed_source_types
 
     replay = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        ConfirmLegalMatterImportRequest(
+            snapshot_id=preview.snapshot_id, client_role="petitioner"
+        ),
     )
 
     assert replay.matter_id == confirmed.matter_id
@@ -2306,7 +2509,9 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
         "business-1",
         confirmed.matter_id,
         action_repository.rows[0]["action_id"],
-        ReviewLegalObligationRequest(review_status="edited", description="Review certified copy before hearing"),
+        ReviewLegalObligationRequest(
+            review_status="edited", description="Review certified copy before hearing"
+        ),
         reviewed_by="user-1",
     )
 
@@ -2328,11 +2533,13 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     linked = service.link_documents(
         "business-1",
         confirmed.matter_id,
-        LinkLegalMatterDocumentsRequest(linked_documents=[
-            {"document_id": "doc-1", "role": "order"},
-            {"document_id": "doc-1", "role": "evidence"},
-            {"document_id": "doc-2", "role": "evidence"},
-        ]),
+        LinkLegalMatterDocumentsRequest(
+            linked_documents=[
+                {"document_id": "doc-1", "role": "order"},
+                {"document_id": "doc-1", "role": "evidence"},
+                {"document_id": "doc-2", "role": "evidence"},
+            ]
+        ),
     )
 
     assert linked["linked_document_ids"] == ["doc-1", "doc-2"]
@@ -2377,23 +2584,27 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert hearing.timeline_event.event_type == "hearing_outcome"
     assert hearing.timeline_event.trust_state == "user_verified"
     assert len(hearing.obligation_candidates) == 2
-    assert {candidate.trust_state for candidate in hearing.obligation_candidates} == {"user_verified"}
+    assert {candidate.trust_state for candidate in hearing.obligation_candidates} == {
+        "user_verified"
+    }
 
     provider_event = timeline_repository.create_many(
         business_id="business-1",
         matter_id=confirmed.matter_id,
         snapshot_id="snapshot-1",
-        events=[{
-            "event_type": "court_hearing",
-            "event_date": "2026-05-20",
-            "title": "FOR STEPS",
-            "description": "Before: Court · For steps",
-            "source_type": "court_data",
-            "source_ref": "business_on_date:2026-05-20:abc:0",
-            "confidence": 0.9,
-            "review_status": "unreviewed",
-            "trust_state": "ai_extracted_needs_review",
-        }],
+        events=[
+            {
+                "event_type": "court_hearing",
+                "event_date": "2026-05-20",
+                "title": "FOR STEPS",
+                "description": "Before: Court · For steps",
+                "source_type": "court_data",
+                "source_ref": "business_on_date:2026-05-20:abc:0",
+                "confidence": 0.9,
+                "review_status": "unreviewed",
+                "trust_state": "ai_extracted_needs_review",
+            }
+        ],
     )[0]
     annotated = service.log_hearing_outcome(
         "business-1",
@@ -2410,10 +2621,15 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     )
 
     assert annotated.timeline_event.event_id == provider_event["event_id"]
-    assert annotated.timeline_event.hearing_note == "Filed memo and court granted time for rejoinder."
+    assert (
+        annotated.timeline_event.hearing_note
+        == "Filed memo and court granted time for rejoinder."
+    )
     assert annotated.timeline_event.note_document_ids == ["doc-2"]
     assert annotated.timeline_event.linked_document_ids == ["doc-2"]
-    assert annotated.obligation_candidates[0].source_event_id == provider_event["event_id"]
+    assert (
+        annotated.obligation_candidates[0].source_event_id == provider_event["event_id"]
+    )
     assert annotated.obligation_candidates[0].source_document_id == "doc-2"
 
     reannotated = service.log_hearing_outcome(
@@ -2435,9 +2651,11 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert reannotated.timeline_event.note_document_ids == []
     assert reannotated.timeline_event.linked_document_ids == []
     quick_directions = [
-        row for row in action_repository.rows
+        row
+        for row in action_repository.rows
         if row.get("source_event_id") == provider_event["event_id"]
-        and row.get("review_metadata", {}).get("created_from") == "post_hearing_quick_capture"
+        and row.get("review_metadata", {}).get("created_from")
+        == "post_hearing_quick_capture"
         and row.get("is_active")
     ]
     assert len(quick_directions) == 1
@@ -2464,12 +2682,15 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
         generated_by="user-1",
     )
     hearing_note_section = next(
-        section for section in note_packet["sections"]
+        section
+        for section in note_packet["sections"]
         if section["section_key"] == "post_hearing_notes"
     )
     note_item = next(
-        item for item in hearing_note_section["items"]
-        if item.get("hearing_note") == "Filed memo and court granted time for rejoinder. Corrected typo."
+        item
+        for item in hearing_note_section["items"]
+        if item.get("hearing_note")
+        == "Filed memo and court granted time for rejoinder. Corrected typo."
     )
     assert note_item["event_date"] == provider_event["event_date"]
     assert note_item["source_ref"] == provider_event["source_ref"]
@@ -2484,7 +2705,8 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     )
     assert any(
         note.get("event_id") == provider_event["event_id"]
-        and note.get("hearing_note") == "Filed memo and court granted time for rejoinder. Corrected typo."
+        and note.get("hearing_note")
+        == "Filed memo and court granted time for rejoinder. Corrected typo."
         for note in extraction_context["hearing_notes"]
     )
     assert any(
@@ -2545,34 +2767,62 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert packet["ai_sections"] == "pending_phase_3"
     assert packet["model_metadata"]["ce_invoked"] is False
     assert packet["source_list"]
-    assert {source["source_type"] for source in packet["source_list"]} <= allowed_source_types
-    assert {source["source_type"] for source in packet["source_map"]} <= allowed_source_types
+    assert {
+        source["source_type"] for source in packet["source_list"]
+    } <= allowed_source_types
+    assert {
+        source["source_type"] for source in packet["source_map"]
+    } <= allowed_source_types
 
-    assert "change_signal" in {source["source_type"] for source in packet["source_list"]}
+    assert "change_signal" in {
+        source["source_type"] for source in packet["source_list"]
+    }
     assert all(
-        section["source_refs"]
-        for section in packet["sections"]
-        if section["items"]
+        section["source_refs"] for section in packet["sections"] if section["items"]
     )
-    assert readiness_repository.find_latest("business-1", confirmed.matter_id)["packet_id"] == packet["packet_id"]
-    open_section = next(section for section in packet["sections"] if section["section_key"] == "open_obligations")
+    assert (
+        readiness_repository.find_latest("business-1", confirmed.matter_id)["packet_id"]
+        == packet["packet_id"]
+    )
+    open_section = next(
+        section
+        for section in packet["sections"]
+        if section["section_key"] == "open_obligations"
+    )
     assert open_section["items"]
     assert "court_sync_status" in section_keys
     assert "document_roles" in section_keys
     assert "proof_link_status" in section_keys
     assert "post_hearing_notes" in section_keys
-    proof_section = next(section for section in packet["sections"] if section["section_key"] == "proof_link_status")
+    proof_section = next(
+        section
+        for section in packet["sections"]
+        if section["section_key"] == "proof_link_status"
+    )
     assert all("has_proof" in item for item in proof_section["items"])
-    document_section = next(section for section in packet["sections"] if section["section_key"] == "document_readiness")
+    document_section = next(
+        section
+        for section in packet["sections"]
+        if section["section_key"] == "document_readiness"
+    )
     assert all("role_label" in item for item in document_section["items"])
 
     assert service.delete_matter("business-1", confirmed.matter_id) is True
     assert service.get_matter("business-1", confirmed.matter_id) is None
-    assert service.repository.find_by_import_snapshot("business-1", preview.snapshot_id) is None
+    assert (
+        service.repository.find_by_import_snapshot("business-1", preview.snapshot_id)
+        is None
+    )
     assert preview.snapshot_id not in import_repository.snapshots
-    assert not timeline_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
-    assert not action_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
-    assert not change_signal_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
+    assert not timeline_repository.list_by_matter(
+        business_id="business-1", matter_id=confirmed.matter_id
+    )
+    assert not action_repository.list_by_matter(
+        business_id="business-1", matter_id=confirmed.matter_id
+    )
+    assert not change_signal_repository.list_by_matter(
+        business_id="business-1", matter_id=confirmed.matter_id
+    )
 
 
 @pytest.mark.asyncio
@@ -2885,7 +3135,9 @@ async def test_refresh_current_provider_status_wins_over_old_disposal_evidence()
         business_id="business-1",
         matter_id=matter["matter_id"],
     )
-    status_signals = [signal for signal in signals if signal["change_kind"] == "status_changed"]
+    status_signals = [
+        signal for signal in signals if signal["change_kind"] == "status_changed"
+    ]
     assert all(signal["new_value"] != "disposed" for signal in status_signals)
 
 
@@ -3142,7 +3394,12 @@ async def test_refresh_status_alias_and_provider_warnings_do_not_create_review_u
     )
 
     assert service.list_change_signals("business-1", matter["matter_id"]) == []
-    assert service.get_matter("business-1", matter["matter_id"])["unreviewed_change_signal_count"] == 0
+    assert (
+        service.get_matter("business-1", matter["matter_id"])[
+            "unreviewed_change_signal_count"
+        ]
+        == 0
+    )
     packet = service.prepare_readiness_packet(
         "business-1",
         matter["matter_id"],
@@ -3183,16 +3440,18 @@ async def test_refresh_enriches_existing_timeline_with_rich_business_text_withou
         business_id="business-1",
         matter_id=matter["matter_id"],
         snapshot_id="snapshot-old",
-        events=[{
-            "event_type": "court_hearing",
-            "event_date": "2023-03-10",
-            "title": "HEARING",
-            "description": "Before: Prl. District and Sessions Judge",
-            "source_ref": "hearing_history[48]",
-            "confidence": 0.7,
-            "review_status": "unreviewed",
-            "trust_state": "ai_extracted_needs_review",
-        }],
+        events=[
+            {
+                "event_type": "court_hearing",
+                "event_date": "2023-03-10",
+                "title": "HEARING",
+                "description": "Before: Prl. District and Sessions Judge",
+                "source_ref": "hearing_history[48]",
+                "confidence": 0.7,
+                "review_status": "unreviewed",
+                "trust_state": "ai_extracted_needs_review",
+            }
+        ],
     )
 
     class RichTimelineRefreshProvider(FakeCourtProvider):
@@ -3248,7 +3507,9 @@ async def test_refresh_enriches_existing_timeline_with_rich_business_text_withou
     service.sync_service.court_data_provider = RichTimelineRefreshProvider()
 
     refresh = await service.check_for_updates("business-1", matter["matter_id"])
-    timeline = timeline_repository.list_by_matter(business_id="business-1", matter_id=matter["matter_id"])
+    timeline = timeline_repository.list_by_matter(
+        business_id="business-1", matter_id=matter["matter_id"]
+    )
 
     assert refresh.created_timeline_count == 0
     assert len(timeline) == 1
@@ -3263,17 +3524,21 @@ def test_order_pdf_dispatch_claims_download_before_thread_start(monkeypatch):
         business_id="business-1",
         matter_id="matter-1",
         snapshot_id="snapshot-1",
-        actions=[{
-            "action_type": "imported_order_review",
-            "description": "Review order",
-            "source_order_id": "order-1",
-            "source_order_pdf_status": "pending",
-            "review_status": "unreviewed",
-            "trust_state": "cannot_determine",
-        }],
+        actions=[
+            {
+                "action_type": "imported_order_review",
+                "description": "Review order",
+                "source_order_id": "order-1",
+                "source_order_pdf_status": "pending",
+                "review_status": "unreviewed",
+                "trust_state": "cannot_determine",
+            }
+        ],
     )
     service = LegalOrderPdfDownloadService(
-        settings=Settings(environment="dev", legal_ecourts_india_base_url="https://provider.example"),
+        settings=Settings(
+            environment="dev", legal_ecourts_india_base_url="https://provider.example"
+        ),
         document_service=object(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
@@ -3290,8 +3555,12 @@ def test_order_pdf_dispatch_claims_download_before_thread_start(monkeypatch):
         def start(self):
             self.target(**self.kwargs)
 
-    monkeypatch.setattr("api.verticals.legal.order_pdf_service.threading.Thread", ImmediateThread)
-    monkeypatch.setattr(service, "_download_and_store_order_pdf", lambda **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(
+        "services.verticals.legal.order_pdf_service.threading.Thread", ImmediateThread
+    )
+    monkeypatch.setattr(
+        service, "_download_and_store_order_pdf", lambda **kwargs: calls.append(kwargs)
+    )
 
     order = {
         "order_id": "order-1",
@@ -3322,14 +3591,16 @@ def test_order_pdf_production_gap_keeps_order_retryable_without_attempt_timestam
         business_id="business-1",
         matter_id="matter-1",
         snapshot_id="snapshot-1",
-        actions=[{
-            "action_type": "imported_order_review",
-            "description": "Review order",
-            "source_order_id": "order-1",
-            "source_order_pdf_status": "unavailable",
-            "review_status": "unreviewed",
-            "trust_state": "cannot_determine",
-        }],
+        actions=[
+            {
+                "action_type": "imported_order_review",
+                "description": "Review order",
+                "source_order_id": "order-1",
+                "source_order_pdf_status": "unavailable",
+                "review_status": "unreviewed",
+                "trust_state": "cannot_determine",
+            }
+        ],
     )
     service = LegalOrderPdfDownloadService(
         settings=Settings(environment="prod"),
@@ -3343,11 +3614,13 @@ def test_order_pdf_production_gap_keeps_order_retryable_without_attempt_timestam
         business_id="business-1",
         matter_id="matter-1",
         project_id="proj-1",
-        orders=[{
-            "order_id": "order-1",
-            "order_date": "2026-04-01",
-            "order_url": "https://provider.example/order-1.pdf",
-        }],
+        orders=[
+            {
+                "order_id": "order-1",
+                "order_date": "2026-04-01",
+                "order_url": "https://provider.example/order-1.pdf",
+            }
+        ],
     )
 
     assert action_repository.rows[0]["source_order_pdf_status"] == "pending"
@@ -3360,14 +3633,16 @@ def test_order_pdf_production_dispatch_queues_sqs_message(monkeypatch):
         business_id="business-1",
         matter_id="matter-1",
         snapshot_id="snapshot-1",
-        actions=[{
-            "action_type": "imported_order_review",
-            "description": "Review order",
-            "source_order_id": "order-1.pdf",
-            "source_order_pdf_status": "unavailable",
-            "review_status": "unreviewed",
-            "trust_state": "cannot_determine",
-        }],
+        actions=[
+            {
+                "action_type": "imported_order_review",
+                "description": "Review order",
+                "source_order_id": "order-1.pdf",
+                "source_order_pdf_status": "unavailable",
+                "review_status": "unreviewed",
+                "trust_state": "cannot_determine",
+            }
+        ],
     )
     sent_messages = []
 
@@ -3376,7 +3651,10 @@ def test_order_pdf_production_dispatch_queues_sqs_message(monkeypatch):
             sent_messages.append(kwargs)
             return {"MessageId": "msg-1"}
 
-    monkeypatch.setattr("api.verticals.legal.order_pdf_service._get_sqs_client", lambda _region: FakeSqsClient())
+    monkeypatch.setattr(
+        "services.verticals.legal.order_pdf_service._get_sqs_client",
+        lambda _region: FakeSqsClient(),
+    )
     service = LegalOrderPdfDownloadService(
         settings=Settings(
             environment="prod",
@@ -3392,18 +3670,23 @@ def test_order_pdf_production_dispatch_queues_sqs_message(monkeypatch):
         business_id="business-1",
         matter_id="matter-1",
         project_id="proj-1",
-        orders=[{
-            "order_id": "order-1.pdf",
-            "order_date": "2026-04-01",
-            "order_url": "https://provider.example/order-1.pdf",
-        }],
+        orders=[
+            {
+                "order_id": "order-1.pdf",
+                "order_date": "2026-04-01",
+                "order_url": "https://provider.example/order-1.pdf",
+            }
+        ],
         user_id="user-1",
     )
 
     assert len(sent_messages) == 1
     assert sent_messages[0]["QueueUrl"].endswith("legal-order-pdf.fifo")
     assert sent_messages[0]["MessageGroupId"] == "legal-order-pdf:business-1:matter-1"
-    assert sent_messages[0]["MessageDeduplicationId"] == "legal-order-pdf:business-1:proj-1:order-1.pdf"
+    assert (
+        sent_messages[0]["MessageDeduplicationId"]
+        == "legal-order-pdf:business-1:proj-1:order-1.pdf"
+    )
     assert '"action": "download_legal_order_pdf"' in sent_messages[0]["MessageBody"]
     assert action_repository.rows[0]["source_order_pdf_status"] == "downloading"
     assert action_repository.rows[0]["source_order_download_attempted_at"]
@@ -3411,7 +3694,9 @@ def test_order_pdf_production_dispatch_queues_sqs_message(monkeypatch):
 
 def test_order_pdf_download_rejects_non_pdf_provider_content(monkeypatch):
     service = LegalOrderPdfDownloadService(
-        settings=Settings(environment="dev", legal_ecourts_india_base_url="https://provider.example"),
+        settings=Settings(
+            environment="dev", legal_ecourts_india_base_url="https://provider.example"
+        ),
         document_service=object(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
@@ -3426,7 +3711,9 @@ def test_order_pdf_download_rejects_non_pdf_provider_content(monkeypatch):
             request=httpx.Request("GET", url),
         )
 
-    monkeypatch.setattr("api.verticals.legal.order_pdf_service.httpx.get", fake_get)
+    monkeypatch.setattr(
+        "services.verticals.legal.order_pdf_service.httpx.get", fake_get
+    )
 
     with pytest.raises(ValueError, match="Provider returned non-PDF content"):
         service._download_pdf("https://provider.example/expired")
@@ -3444,13 +3731,17 @@ def test_order_pdf_download_rejects_untrusted_provider_url_before_http(monkeypat
     def fail_if_called(*args, **kwargs):
         raise AssertionError("untrusted provider URL must not reach httpx")
 
-    monkeypatch.setattr("api.verticals.legal.order_pdf_service.httpx.get", fail_if_called)
+    monkeypatch.setattr(
+        "services.verticals.legal.order_pdf_service.httpx.get", fail_if_called
+    )
 
     with pytest.raises(ValueError, match="untrusted host"):
         service._download_pdf("http://169.254.169.254/latest/meta-data")
 
 
-def test_order_pdf_download_uses_order_markdown_endpoint_for_provider_filename(monkeypatch):
+def test_order_pdf_download_uses_order_markdown_endpoint_for_provider_filename(
+    monkeypatch,
+):
     service = LegalOrderPdfDownloadService(
         settings=Settings(
             environment="dev",
@@ -3473,7 +3764,9 @@ def test_order_pdf_download_uses_order_markdown_endpoint_for_provider_filename(m
             request=httpx.Request("GET", url),
         )
 
-    monkeypatch.setattr("api.verticals.legal.order_pdf_service.httpx.get", fake_get)
+    monkeypatch.setattr(
+        "services.verticals.legal.order_pdf_service.httpx.get", fake_get
+    )
 
     content = service._download_order_pdf(
         {"filename": "order-1.pdf"},
@@ -3485,10 +3778,15 @@ def test_order_pdf_download_uses_order_markdown_endpoint_for_provider_filename(m
         "https://webapi.ecourtsindia.com/api/partner/case/APGU000054682016/order-md/order-1.pdf"
     )
     assert calls[0]["headers"]["Authorization"] == "Bearer token"
-    assert calls[0]["timeout"] == service.settings.enrichment_timeout_seconds
+    assert (
+        calls[0]["timeout"]
+        == service.settings.legal_order_pdf_conversion_timeout_seconds
+    )
 
 
-def test_order_pdf_download_strips_cnr_prefix_before_order_markdown_endpoint(monkeypatch):
+def test_order_pdf_download_strips_cnr_prefix_before_order_markdown_endpoint(
+    monkeypatch,
+):
     service = LegalOrderPdfDownloadService(
         settings=Settings(
             environment="dev",
@@ -3511,7 +3809,9 @@ def test_order_pdf_download_strips_cnr_prefix_before_order_markdown_endpoint(mon
             request=httpx.Request("GET", url),
         )
 
-    monkeypatch.setattr("api.verticals.legal.order_pdf_service.httpx.get", fake_get)
+    monkeypatch.setattr(
+        "services.verticals.legal.order_pdf_service.httpx.get", fake_get
+    )
 
     content = service._download_order_pdf(
         {"filename": "APGU000054682016-order-1.pdf"},
@@ -3530,14 +3830,16 @@ def test_order_pdf_dispatch_reuses_existing_project_document_when_present(monkey
         business_id="business-1",
         matter_id="matter-new",
         snapshot_id="snapshot-new",
-        actions=[{
-            "action_type": "imported_order_review",
-            "description": "Review order",
-            "source_order_id": "order-1",
-            "source_order_pdf_status": "pending",
-            "review_status": "unreviewed",
-            "trust_state": "cannot_determine",
-        }],
+        actions=[
+            {
+                "action_type": "imported_order_review",
+                "description": "Review order",
+                "source_order_id": "order-1",
+                "source_order_pdf_status": "pending",
+                "review_status": "unreviewed",
+                "trust_state": "cannot_determine",
+            }
+        ],
     )
     matter_repository = FakeMatterRepository()
     matter_repository.matters["matter-new"] = {
@@ -3549,17 +3851,22 @@ def test_order_pdf_dispatch_reuses_existing_project_document_when_present(monkey
         "linked_document_ids": [],
         "is_active": True,
     }
-    document_service = FakeOrderDocumentService([
-        {
-            "document_id": "doc-existing",
-            "business_id": "business-1",
-            "project_id": "proj-1",
-            "filename": "2023-05-04_order-1.pdf",
-            "mime_type": "application/pdf",
-        }
-    ])
+    document_service = FakeOrderDocumentService(
+        [
+            {
+                "document_id": "doc-existing",
+                "business_id": "business-1",
+                "project_id": "proj-1",
+                "filename": "2023-05-04_order-1.pdf",
+                "mime_type": "application/pdf",
+            }
+        ]
+    )
     service = LegalOrderPdfDownloadService(
-        settings=Settings(environment="dev", legal_ecourts_india_base_url="https://webapi.ecourtsindia.com"),
+        settings=Settings(
+            environment="dev",
+            legal_ecourts_india_base_url="https://webapi.ecourtsindia.com",
+        ),
         document_service=document_service,
         matter_repository=matter_repository,
         timeline_repository=FakeWorkflowRepository("event_id"),
@@ -3567,28 +3874,39 @@ def test_order_pdf_dispatch_reuses_existing_project_document_when_present(monkey
     )
 
     def fail_if_download_starts(*args, **kwargs):
-        raise AssertionError("existing project order document should be linked, not downloaded again")
+        raise AssertionError(
+            "existing project order document should be linked, not downloaded again"
+        )
 
-    monkeypatch.setattr("api.verticals.legal.order_pdf_service.threading.Thread", fail_if_download_starts)
+    monkeypatch.setattr(
+        "services.verticals.legal.order_pdf_service.threading.Thread",
+        fail_if_download_starts,
+    )
 
     service.dispatch_order_pdf_downloads(
         business_id="business-1",
         matter_id="matter-new",
         project_id="proj-1",
-        orders=[{
-            "order_id": "order-1",
-            "filename": "order-1.pdf",
-            "order_date": "2023-05-04",
-        }],
+        orders=[
+            {
+                "order_id": "order-1",
+                "filename": "order-1.pdf",
+                "order_date": "2023-05-04",
+            }
+        ],
     )
 
     assert document_service.uploads == []
-    assert matter_repository.matters["matter-new"]["linked_document_ids"] == ["doc-existing"]
+    assert matter_repository.matters["matter-new"]["linked_document_ids"] == [
+        "doc-existing"
+    ]
     assert action_repository.rows[0]["source_order_pdf_status"] == "downloaded"
     assert action_repository.rows[0]["source_order_document_id"] == "doc-existing"
 
 
-def test_order_pdf_download_stores_source_metadata_for_future_project_dedup(monkeypatch):
+def test_order_pdf_download_stores_source_metadata_for_future_project_dedup(
+    monkeypatch,
+):
     action_repository = FakeWorkflowRepository("action_id")
     matter_repository = FakeMatterRepository()
     matter_repository.matters["matter-1"] = {
@@ -3604,20 +3922,32 @@ def test_order_pdf_download_stores_source_metadata_for_future_project_dedup(monk
     }
     document_service = FakeOrderDocumentService()
     service = LegalOrderPdfDownloadService(
-        settings=Settings(environment="dev", legal_ecourts_india_base_url="https://webapi.ecourtsindia.com"),
+        settings=Settings(
+            environment="dev",
+            legal_ecourts_india_base_url="https://webapi.ecourtsindia.com",
+        ),
         document_service=document_service,
         matter_repository=matter_repository,
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=action_repository,
     )
-    monkeypatch.setattr(service, "_download_order_pdf", lambda order, matter: b"%PDF-1.4\norder")
-    monkeypatch.setattr("api.verticals.legal.order_pdf_service.trigger_document_processing", lambda _payload: None)
+    monkeypatch.setattr(
+        service, "_download_order_pdf", lambda order, matter: b"%PDF-1.4\norder"
+    )
+    monkeypatch.setattr(
+        "services.verticals.legal.order_pdf_service.trigger_document_processing",
+        lambda _payload: None,
+    )
 
     service._download_and_store_order_pdf(
         business_id="business-1",
         matter_id="matter-1",
         project_id="proj-1",
-        order={"order_id": "order-1", "filename": "order-1.pdf", "order_date": "2023-05-04"},
+        order={
+            "order_id": "order-1",
+            "filename": "order-1.pdf",
+            "order_date": "2023-05-04",
+        },
         order_id="order-1",
         user_id="user-1",
         attempted_at=datetime.now(timezone.utc),
@@ -3657,7 +3987,9 @@ def test_order_pdf_dispatch_dedupes_duplicate_provider_orders(monkeypatch):
         ],
     )
     service = LegalOrderPdfDownloadService(
-        settings=Settings(environment="dev", legal_ecourts_india_base_url="https://provider.example"),
+        settings=Settings(
+            environment="dev", legal_ecourts_india_base_url="https://provider.example"
+        ),
         document_service=object(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
@@ -3674,8 +4006,12 @@ def test_order_pdf_dispatch_dedupes_duplicate_provider_orders(monkeypatch):
         def start(self):
             self.target(**self.kwargs)
 
-    monkeypatch.setattr("api.verticals.legal.order_pdf_service.threading.Thread", ImmediateThread)
-    monkeypatch.setattr(service, "_download_and_store_order_pdf", lambda **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(
+        "services.verticals.legal.order_pdf_service.threading.Thread", ImmediateThread
+    )
+    monkeypatch.setattr(
+        service, "_download_and_store_order_pdf", lambda **kwargs: calls.append(kwargs)
+    )
 
     order = {
         "order_id": "order-1",
@@ -3693,7 +4029,9 @@ def test_order_pdf_dispatch_dedupes_duplicate_provider_orders(monkeypatch):
     assert len(calls) == 1
 
 
-def test_order_pdf_dispatch_dedupes_same_pdf_filename_with_different_provider_ids(monkeypatch):
+def test_order_pdf_dispatch_dedupes_same_pdf_filename_with_different_provider_ids(
+    monkeypatch,
+):
     action_repository = FakeWorkflowRepository("action_id")
     action_repository.create_many(
         business_id="business-1",
@@ -3719,7 +4057,9 @@ def test_order_pdf_dispatch_dedupes_same_pdf_filename_with_different_provider_id
         ],
     )
     service = LegalOrderPdfDownloadService(
-        settings=Settings(environment="dev", legal_ecourts_india_base_url="https://provider.example"),
+        settings=Settings(
+            environment="dev", legal_ecourts_india_base_url="https://provider.example"
+        ),
         document_service=object(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
@@ -3736,8 +4076,12 @@ def test_order_pdf_dispatch_dedupes_same_pdf_filename_with_different_provider_id
         def start(self):
             self.target(**self.kwargs)
 
-    monkeypatch.setattr("api.verticals.legal.order_pdf_service.threading.Thread", ImmediateThread)
-    monkeypatch.setattr(service, "_download_and_store_order_pdf", lambda **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(
+        "services.verticals.legal.order_pdf_service.threading.Thread", ImmediateThread
+    )
+    monkeypatch.setattr(
+        service, "_download_and_store_order_pdf", lambda **kwargs: calls.append(kwargs)
+    )
 
     service.dispatch_order_pdf_downloads(
         business_id="business-1",
@@ -3762,20 +4106,24 @@ def test_order_pdf_dispatch_dedupes_same_pdf_filename_with_different_provider_id
     assert len(calls) == 1
 
 
-def test_order_pdf_concurrent_local_upload_rechecks_project_docs_before_duplicate_upload(monkeypatch):
+def test_order_pdf_concurrent_local_upload_rechecks_project_docs_before_duplicate_upload(
+    monkeypatch,
+):
     action_repository = FakeWorkflowRepository("action_id")
     action_repository.create_many(
         business_id="business-1",
         matter_id="matter-1",
         snapshot_id="snapshot-1",
-        actions=[{
-            "action_type": "imported_order_review",
-            "description": "Review order",
-            "source_order_id": "order-1",
-            "source_order_pdf_status": "pending",
-            "review_status": "unreviewed",
-            "trust_state": "cannot_determine",
-        }],
+        actions=[
+            {
+                "action_type": "imported_order_review",
+                "description": "Review order",
+                "source_order_id": "order-1",
+                "source_order_pdf_status": "pending",
+                "review_status": "unreviewed",
+                "trust_state": "cannot_determine",
+            }
+        ],
     )
     matter_repository = FakeMatterRepository()
     matter_repository.matters["matter-1"] = {
@@ -3801,24 +4149,38 @@ def test_order_pdf_concurrent_local_upload_rechecks_project_docs_before_duplicat
                     self._barrier.wait(timeout=0.2)
                 except threading.BrokenBarrierError:
                     pass
-            return super().list_project_documents(business_id=business_id, project_id=project_id)
+            return super().list_project_documents(
+                business_id=business_id, project_id=project_id
+            )
 
     document_service = RacingOrderDocumentService()
     service = LegalOrderPdfDownloadService(
-        settings=Settings(environment="dev", legal_ecourts_india_base_url="https://webapi.ecourtsindia.com"),
+        settings=Settings(
+            environment="dev",
+            legal_ecourts_india_base_url="https://webapi.ecourtsindia.com",
+        ),
         document_service=document_service,
         matter_repository=matter_repository,
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=action_repository,
     )
-    monkeypatch.setattr(service, "_download_order_pdf", lambda order, matter: b"%PDF-1.4\norder")
-    monkeypatch.setattr("api.verticals.legal.order_pdf_service.trigger_document_processing", lambda _payload: None)
+    monkeypatch.setattr(
+        service, "_download_order_pdf", lambda order, matter: b"%PDF-1.4\norder"
+    )
+    monkeypatch.setattr(
+        "services.verticals.legal.order_pdf_service.trigger_document_processing",
+        lambda _payload: None,
+    )
 
     kwargs = {
         "business_id": "business-1",
         "matter_id": "matter-1",
         "project_id": "proj-1",
-        "order": {"order_id": "order-1", "filename": "order-1.pdf", "order_date": "2023-05-04"},
+        "order": {
+            "order_id": "order-1",
+            "filename": "order-1.pdf",
+            "order_date": "2023-05-04",
+        },
         "order_id": "order-1",
         "user_id": "user-1",
         "attempted_at": datetime.now(timezone.utc),
@@ -3833,7 +4195,9 @@ def test_order_pdf_concurrent_local_upload_rechecks_project_docs_before_duplicat
         thread.join()
 
     assert len(document_service.uploads) == 1
-    assert matter_repository.matters["matter-1"]["linked_document_ids"] == ["doc-order-1"]
+    assert matter_repository.matters["matter-1"]["linked_document_ids"] == [
+        "doc-order-1"
+    ]
 
 
 @pytest.mark.asyncio
@@ -3852,28 +4216,39 @@ async def test_confirm_import_creates_matter_project_and_dispatches_order_pdf_do
         ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
     )
     snapshot = import_repository.snapshots[preview.snapshot_id]
-    snapshot["raw_payload"]["case"]["order_url"] = "https://provider.example/order-1.pdf"
+    snapshot["raw_payload"]["case"][
+        "order_url"
+    ] = "https://provider.example/order-1.pdf"
 
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        ConfirmLegalMatterImportRequest(
+            snapshot_id=preview.snapshot_id, client_role="petitioner"
+        ),
     )
 
     assert confirmed.matter.linked_project_id == "proj-1"
-    assert service.project_service.projects[0]["name"] == "Alpha vs Beta — DLHC010001232026"
+    assert (
+        service.project_service.projects[0]["name"]
+        == "Alpha vs Beta — DLHC010001232026"
+    )
     assert action_repository.rows[0]["source_order_pdf_status"] == "pending"
     dispatched_orders = service.order_pdf_service.dispatches[0]["orders"]
     assert dispatched_orders[0]["order_url"] == "https://provider.example/order-1.pdf"
-    assert service.order_pdf_service.dispatches == [{
-        "business_id": "business-1",
-        "matter_id": confirmed.matter_id,
-        "project_id": "proj-1",
-        "orders": dispatched_orders,
-    }]
+    assert service.order_pdf_service.dispatches == [
+        {
+            "business_id": "business-1",
+            "matter_id": confirmed.matter_id,
+            "project_id": "proj-1",
+            "orders": dispatched_orders,
+        }
+    ]
 
     replay = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        ConfirmLegalMatterImportRequest(
+            snapshot_id=preview.snapshot_id, client_role="petitioner"
+        ),
     )
 
     assert replay.matter_id == confirmed.matter_id
@@ -3898,7 +4273,9 @@ async def test_reimport_after_delete_creates_fresh_project():
     )
     first = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=first_preview.snapshot_id, client_role="petitioner"),
+        ConfirmLegalMatterImportRequest(
+            snapshot_id=first_preview.snapshot_id, client_role="petitioner"
+        ),
     )
 
     assert first.matter.linked_project_id == "proj-1"
@@ -3911,7 +4288,9 @@ async def test_reimport_after_delete_creates_fresh_project():
     )
     second = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=second_preview.snapshot_id, client_role="petitioner"),
+        ConfirmLegalMatterImportRequest(
+            snapshot_id=second_preview.snapshot_id, client_role="petitioner"
+        ),
     )
 
     assert second.matter_id != first.matter_id
@@ -3934,10 +4313,14 @@ async def test_check_updates_dispatches_newly_available_existing_order_pdf():
         "business-1",
         ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
     )
-    service.import_repository.snapshots[preview.snapshot_id]["raw_payload"]["case"]["no_order_filename"] = True
+    service.import_repository.snapshots[preview.snapshot_id]["raw_payload"]["case"][
+        "no_order_filename"
+    ] = True
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        ConfirmLegalMatterImportRequest(
+            snapshot_id=preview.snapshot_id, client_role="petitioner"
+        ),
     )
     assert action_repository.rows[0]["source_order_pdf_status"] == "unavailable"
 
@@ -4023,7 +4406,9 @@ async def test_link_timeline_document_updates_event_and_matter_document_role():
     )
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        ConfirmLegalMatterImportRequest(
+            snapshot_id=preview.snapshot_id, client_role="petitioner"
+        ),
     )
     event_id = timeline_repository.rows[0]["event_id"]
 
@@ -4036,7 +4421,9 @@ async def test_link_timeline_document_updates_event_and_matter_document_role():
 
     assert event["linked_document_id"] == "doc-1"
     matter = service.repository.find_by_id("business-1", confirmed.matter_id)
-    assert matter["linked_document_links"] == [{"document_id": "doc-1", "role": "evidence"}]
+    assert matter["linked_document_links"] == [
+        {"document_id": "doc-1", "role": "evidence"}
+    ]
 
 
 @pytest.mark.asyncio
@@ -4081,7 +4468,9 @@ async def test_import_preview_poll_returns_pending_without_retriggering_refresh(
 
     result = await service.preview_import_from_cnr(
         "business-1",
-        ImportLegalMatterPreviewRequest(cnr_number="APGU000054682016", refresh_if_missing=False),
+        ImportLegalMatterPreviewRequest(
+            cnr_number="APGU000054682016", refresh_if_missing=False
+        ),
     )
 
     assert result.status == "refresh_pending"
@@ -4106,7 +4495,9 @@ async def test_pre_ce_provenance_defaults_and_review_lifecycle():
     )
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        ConfirmLegalMatterImportRequest(
+            snapshot_id=preview.snapshot_id, client_role="petitioner"
+        ),
     )
 
     provider_event = timeline_repository.rows[0]
@@ -4121,15 +4512,17 @@ async def test_pre_ce_provenance_defaults_and_review_lifecycle():
         business_id="business-1",
         matter_id=confirmed.matter_id,
         snapshot_id=None,
-        actions=[{
-            "action_type": "manual_note",
-            "description": "Call client before hearing",
-            "priority": "normal",
-            "status": "needs_review",
-            "source_ref": "manual:client-call",
-            "review_status": "unreviewed",
-            "trust_state": "user_verified",
-        }],
+        actions=[
+            {
+                "action_type": "manual_note",
+                "description": "Call client before hearing",
+                "priority": "normal",
+                "status": "needs_review",
+                "source_ref": "manual:client-call",
+                "review_status": "unreviewed",
+                "trust_state": "user_verified",
+            }
+        ],
     )[0]
     assert user_obligation["provenance"]["source_type"] == "user_manual"
     assert user_obligation["review_state"] == ReviewState.CONFIRMED.value
@@ -4138,28 +4531,30 @@ async def test_pre_ce_provenance_defaults_and_review_lifecycle():
         business_id="business-1",
         matter_id=confirmed.matter_id,
         snapshot_id=None,
-        actions=[{
-            "action_type": "ai_direction",
-            "description": "AI candidate obligation",
-            "priority": "normal",
-            "status": "needs_review",
-            "source_ref": "doc-1:p3",
-            "review_status": "unreviewed",
-            "trust_state": "ai_extracted_needs_review",
-            "provenance": {
-                "source_type": "ai_extracted",
-                "confidence": "medium",
-                "source_snapshot_id": None,
-                "source_document_ids": ["doc-1"],
-                "source_refs": ["doc-1:p3"],
-                "extraction_run_id": "run-ai-1",
-                "tool_slug": "obligation_extraction",
-                "source_model": "test-model",
-                "prompt_version": "v1",
-                "extracted_at": datetime.now(timezone.utc).isoformat(),
-                "metadata": {},
-            },
-        }],
+        actions=[
+            {
+                "action_type": "ai_direction",
+                "description": "AI candidate obligation",
+                "priority": "normal",
+                "status": "needs_review",
+                "source_ref": "doc-1:p3",
+                "review_status": "unreviewed",
+                "trust_state": "ai_extracted_needs_review",
+                "provenance": {
+                    "source_type": "ai_extracted",
+                    "confidence": "medium",
+                    "source_snapshot_id": None,
+                    "source_document_ids": ["doc-1"],
+                    "source_refs": ["doc-1:p3"],
+                    "extraction_run_id": "run-ai-1",
+                    "tool_slug": "obligation_extraction",
+                    "source_model": "test-model",
+                    "prompt_version": "v1",
+                    "extracted_at": datetime.now(timezone.utc).isoformat(),
+                    "metadata": {},
+                },
+            }
+        ],
     )[0]
     assert ai_obligation["review_state"] == ReviewState.AI_SUGGESTED.value
 
@@ -4174,30 +4569,35 @@ async def test_pre_ce_provenance_defaults_and_review_lifecycle():
         reviewed_by="user-1",
     )
     assert edited["review_state"] == ReviewState.USER_MODIFIED.value
-    assert edited["provenance"]["metadata"]["original_description"] == "AI candidate obligation"
+    assert (
+        edited["provenance"]["metadata"]["original_description"]
+        == "AI candidate obligation"
+    )
 
     dismissed = action_repository.create_many(
         business_id="business-1",
         matter_id=confirmed.matter_id,
         snapshot_id=None,
-        actions=[{
-            "action_type": "ai_direction",
-            "description": "Dismiss this AI suggestion",
-            "priority": "normal",
-            "status": "needs_review",
-            "source_ref": "doc-1:p4",
-            "review_status": "unreviewed",
-            "trust_state": "ai_extracted_needs_review",
-            "provenance": {
-                "source_type": "ai_extracted",
-                "confidence": "medium",
-                "source_document_ids": ["doc-1"],
-                "source_refs": ["doc-1:p4"],
-                "extraction_run_id": "run-ai-2",
-                "tool_slug": "obligation_extraction",
-                "metadata": {},
-            },
-        }],
+        actions=[
+            {
+                "action_type": "ai_direction",
+                "description": "Dismiss this AI suggestion",
+                "priority": "normal",
+                "status": "needs_review",
+                "source_ref": "doc-1:p4",
+                "review_status": "unreviewed",
+                "trust_state": "ai_extracted_needs_review",
+                "provenance": {
+                    "source_type": "ai_extracted",
+                    "confidence": "medium",
+                    "source_document_ids": ["doc-1"],
+                    "source_refs": ["doc-1:p4"],
+                    "extraction_run_id": "run-ai-2",
+                    "tool_slug": "obligation_extraction",
+                    "metadata": {},
+                },
+            }
+        ],
     )[0]
     reviewed = service.review_obligation(
         "business-1",
@@ -4213,7 +4613,9 @@ async def test_pre_ce_provenance_defaults_and_review_lifecycle():
         confirmed.matter_id,
         include_dismissed=True,
     )
-    assert dismissed["action_id"] not in {item["action_id"] for item in active_obligations}
+    assert dismissed["action_id"] not in {
+        item["action_id"] for item in active_obligations
+    }
     assert dismissed["action_id"] in {item["action_id"] for item in audit_obligations}
 
 
@@ -4333,7 +4735,7 @@ def test_legal_ai_extraction_validator_accepts_downgrades_and_rejects_candidates
 
 
 def test_legal_order_extraction_query_includes_bounded_timeline_and_role_guidance():
-    from api.verticals.legal.prompts import build_legal_order_extraction_query
+    from services.verticals.legal.prompts import build_legal_order_extraction_query
 
     query = build_legal_order_extraction_query(
         matter_context={
@@ -4346,18 +4748,21 @@ def test_legal_order_extraction_query_includes_bounded_timeline_and_role_guidanc
                 {
                     "event_date": f"2026-05-{index:02d}",
                     "title": "HEARING",
-                    "description": "File written statement by next date. Last opportunity. " + ("x" * 300),
+                    "description": "File written statement by next date. Last opportunity. "
+                    + ("x" * 300),
                     "importance": "important",
                 }
                 for index in range(1, 8)
             ],
-            "existing_obligations": [{
-                "description": "Respondent shall file written statement within 30 days.",
-                "lawyer_action": "File written statement",
-                "due_date": "2026-06-01",
-                "review_status": "verified",
-                "relevance": "our_side",
-            }],
+            "existing_obligations": [
+                {
+                    "description": "Respondent shall file written statement within 30 days.",
+                    "lawyer_action": "File written statement",
+                    "due_date": "2026-06-01",
+                    "review_status": "verified",
+                    "relevance": "our_side",
+                }
+            ],
         },
         order_metadata=[{"document_id": "doc-1", "order_id": "order-1"}],
         document_ids=["doc-1"],
@@ -4370,7 +4775,10 @@ def test_legal_order_extraction_query_includes_bounded_timeline_and_role_guidanc
     assert len(context["recent_timeline"]) == 5
     assert context["recent_timeline"][0]["date"] == "2026-05-03"
     assert len(context["recent_timeline"][0]["description"]) == 200
-    assert context["existing_obligations_summary"][0]["lawyer_action"] == "File written statement"
+    assert (
+        context["existing_obligations_summary"][0]["lawyer_action"]
+        == "File written statement"
+    )
     assert context["order_metadata"][0]["sequence_position"] == 1
     assert context["order_metadata"][0]["sequence_total"] == 1
 
@@ -4404,13 +4812,25 @@ def test_matter_document_scope_and_token_budget_are_plan_aware():
         ),
     )
 
-    assert service.get_matter_document_scope("business-1", matter_a["matter_id"]) == ["doc-1", "doc-2"]
-    assert service.get_matter_document_scope("business-1", matter_b["matter_id"]) == ["doc-2"]
-    assert "doc-1" not in service.get_matter_document_scope("business-1", matter_b["matter_id"])
+    assert service.get_matter_document_scope("business-1", matter_a["matter_id"]) == [
+        "doc-1",
+        "doc-2",
+    ]
+    assert service.get_matter_document_scope("business-1", matter_b["matter_id"]) == [
+        "doc-2"
+    ]
+    assert "doc-1" not in service.get_matter_document_scope(
+        "business-1", matter_b["matter_id"]
+    )
 
     assert service.derive_token_budget(PlanCode.FREE, "readiness_augmentation") == 4000
-    assert service.derive_token_budget(PlanCode.PROFESSIONAL, "readiness_augmentation") == 16000
-    assert service.derive_token_budget(PlanCode.ENTERPRISE, "obligation_extraction") == -1
+    assert (
+        service.derive_token_budget(PlanCode.PROFESSIONAL, "readiness_augmentation")
+        == 16000
+    )
+    assert (
+        service.derive_token_budget(PlanCode.ENTERPRISE, "obligation_extraction") == -1
+    )
     assert service.derive_token_budget("unknown", "new_ai_action") == 4000
 
 
@@ -4513,7 +4933,10 @@ def test_extract_obligations_from_order_persists_validated_candidates_with_locke
     assert created["provenance"]["source_document_ids"] == ["doc-1"]
     assert created["provenance"]["confidence"] == "high"
     assert created["provenance"]["tool_slug"] == "legal_order_obligation_extraction"
-    assert created["provenance"]["metadata"]["lawyer_action"] == "File reply within two weeks"
+    assert (
+        created["provenance"]["metadata"]["lawyer_action"]
+        == "File reply within two weeks"
+    )
     assert created["provenance"]["metadata"]["llm_relevance"] == "our_side"
 
 
@@ -4531,21 +4954,27 @@ def test_extract_obligations_truncates_lawyer_action_at_word_boundary():
         "File written statement and reply affidavit before the next hearing without waiting "
         "for further court notice"
     )
-    service.context_engine_adapter = FakeContextEngineAdapter({
-        "status": "completed",
-        "degradation_level": "none",
-        "pages_analyzed": 1,
-        "pages_total": 1,
-        "candidates": [{
-            "description": "Respondent shall file written statement and reply affidavit before the next hearing.",
-            "lawyer_action": long_action,
-            "responsible_party": "Respondent",
-            "source_document_ids": ["doc-1"],
-            "source_refs": ["page 1 para 4"],
-            "confidence": 0.88,
-            "is_obligation": True,
-        }],
-    })
+    service.context_engine_adapter = FakeContextEngineAdapter(
+        {
+            "status": "completed",
+            "degradation_level": "none",
+            "pages_analyzed": 1,
+            "pages_total": 1,
+            "candidates": [
+                {
+                    "description": (
+                        "Respondent shall file written statement and reply affidavit before the next hearing."
+                    ),
+                    "lawyer_action": long_action,
+                    "responsible_party": "Respondent",
+                    "source_document_ids": ["doc-1"],
+                    "source_refs": ["page 1 para 4"],
+                    "confidence": 0.88,
+                    "is_obligation": True,
+                }
+            ],
+        }
+    )
     matter = service.create_matter(
         "business-1",
         CreateLegalMatterRequest(
@@ -4558,7 +4987,9 @@ def test_extract_obligations_truncates_lawyer_action_at_word_boundary():
     service.link_documents(
         "business-1",
         matter["matter_id"],
-        LinkLegalMatterDocumentsRequest(linked_documents=[{"document_id": "doc-1", "role": "order"}]),
+        LinkLegalMatterDocumentsRequest(
+            linked_documents=[{"document_id": "doc-1", "role": "order"}]
+        ),
     )
 
     result = service.extract_obligations_from_orders(
@@ -4576,7 +5007,9 @@ def test_extract_obligations_truncates_lawyer_action_at_word_boundary():
     prefix = created["lawyer_action"].removesuffix("...")
     assert long_action.startswith(prefix)
     assert long_action[len(prefix)] == " "
-    assert created["provenance"]["metadata"]["lawyer_action"] == created["lawyer_action"]
+    assert (
+        created["provenance"]["metadata"]["lawyer_action"] == created["lawyer_action"]
+    )
 
 
 def test_extract_obligations_fails_closed_on_embedded_json_response():
@@ -4602,12 +5035,16 @@ def test_extract_obligations_fails_closed_on_embedded_json_response():
     service.context_engine_adapter = NarrativeContextEngineAdapter()
     matter = service.create_matter(
         "business-1",
-        CreateLegalMatterRequest(title="Manual matter", court_name="District Court", client_name="Alpha"),
+        CreateLegalMatterRequest(
+            title="Manual matter", court_name="District Court", client_name="Alpha"
+        ),
     )
     service.link_documents(
         "business-1",
         matter["matter_id"],
-        LinkLegalMatterDocumentsRequest(linked_documents=[{"document_id": "doc-1", "role": "order"}]),
+        LinkLegalMatterDocumentsRequest(
+            linked_documents=[{"document_id": "doc-1", "role": "order"}]
+        ),
     )
 
     result = service.extract_obligations_from_orders(
@@ -4638,12 +5075,16 @@ def test_extract_obligations_returns_failed_run_when_context_engine_unavailable(
     service.context_engine_adapter = adapter
     matter = service.create_matter(
         "business-1",
-        CreateLegalMatterRequest(title="Manual matter", court_name="District Court", client_name="Alpha"),
+        CreateLegalMatterRequest(
+            title="Manual matter", court_name="District Court", client_name="Alpha"
+        ),
     )
     service.link_documents(
         "business-1",
         matter["matter_id"],
-        LinkLegalMatterDocumentsRequest(linked_documents=[{"document_id": "doc-1", "role": "order"}]),
+        LinkLegalMatterDocumentsRequest(
+            linked_documents=[{"document_id": "doc-1", "role": "order"}]
+        ),
     )
 
     result = service.extract_obligations_from_orders(
@@ -4677,12 +5118,16 @@ def test_extract_obligations_blocks_unprocessed_order_documents():
     service.document_repository.documents["doc-1"]["status"] = "processing"
     matter = service.create_matter(
         "business-1",
-        CreateLegalMatterRequest(title="Manual matter", court_name="District Court", client_name="Alpha"),
+        CreateLegalMatterRequest(
+            title="Manual matter", court_name="District Court", client_name="Alpha"
+        ),
     )
     service.link_documents(
         "business-1",
         matter["matter_id"],
-        LinkLegalMatterDocumentsRequest(linked_documents=[{"document_id": "doc-1", "role": "order"}]),
+        LinkLegalMatterDocumentsRequest(
+            linked_documents=[{"document_id": "doc-1", "role": "order"}]
+        ),
     )
 
     with pytest.raises(LegalProviderError) as exc_info:
@@ -4707,21 +5152,27 @@ def test_extract_obligations_auto_retries_failed_auto_idempotency_key():
         _readiness_repository,
     ) = build_service()
     service.extraction_run_repository = FakeExtractionRunRepository()
-    adapter = FakeContextEngineAdapter({
-        "status": "failed",
-        "degradation_level": "full",
-        "degraded_reason": "Invalid JSON in tool output",
-        "candidates": [],
-    })
+    adapter = FakeContextEngineAdapter(
+        {
+            "status": "failed",
+            "degradation_level": "full",
+            "degraded_reason": "Invalid JSON in tool output",
+            "candidates": [],
+        }
+    )
     service.context_engine_adapter = adapter
     matter = service.create_matter(
         "business-1",
-        CreateLegalMatterRequest(title="Manual matter", court_name="District Court", client_name="Alpha"),
+        CreateLegalMatterRequest(
+            title="Manual matter", court_name="District Court", client_name="Alpha"
+        ),
     )
     service.link_documents(
         "business-1",
         matter["matter_id"],
-        LinkLegalMatterDocumentsRequest(linked_documents=[{"document_id": "doc-1", "role": "order"}]),
+        LinkLegalMatterDocumentsRequest(
+            linked_documents=[{"document_id": "doc-1", "role": "order"}]
+        ),
     )
 
     failed = service.extract_obligations_from_orders(
@@ -4754,7 +5205,10 @@ def test_extract_obligations_auto_retries_failed_auto_idempotency_key():
 
     assert failed.status == "failed"
     assert retried.status == "completed"
-    assert retried.message == "No directions found in the analyzed source. Review the original order for completeness."
+    assert (
+        retried.message
+        == "No directions found in the analyzed source. Review the original order for completeness."
+    )
     assert failed.run_id != retried.run_id
     assert repeated.run_id == retried.run_id
     assert repeated.status == "completed"
@@ -4772,37 +5226,43 @@ def test_extract_obligations_rejects_missing_or_out_of_run_source_documents():
         _readiness_repository,
     ) = build_service()
     service.extraction_run_repository = FakeExtractionRunRepository()
-    service.context_engine_adapter = FakeContextEngineAdapter({
-        "status": "completed",
-        "degradation_level": "none",
-        "pages_analyzed": 1,
-        "candidates": [
-            {
-                "description": "Missing source document should be rejected.",
-                "source_refs": ["page 1"],
-                "confidence": 0.9,
-                "reasoning_summary": "No document id.",
-            },
-            {
-                "description": "Wrong run document should be rejected.",
-                "source_document_ids": ["doc-2"],
-                "source_refs": ["page 2"],
-                "confidence": 0.9,
-                "reasoning_summary": "Wrong document id.",
-            },
-        ],
-    })
+    service.context_engine_adapter = FakeContextEngineAdapter(
+        {
+            "status": "completed",
+            "degradation_level": "none",
+            "pages_analyzed": 1,
+            "candidates": [
+                {
+                    "description": "Missing source document should be rejected.",
+                    "source_refs": ["page 1"],
+                    "confidence": 0.9,
+                    "reasoning_summary": "No document id.",
+                },
+                {
+                    "description": "Wrong run document should be rejected.",
+                    "source_document_ids": ["doc-2"],
+                    "source_refs": ["page 2"],
+                    "confidence": 0.9,
+                    "reasoning_summary": "Wrong document id.",
+                },
+            ],
+        }
+    )
     matter = service.create_matter(
         "business-1",
-        CreateLegalMatterRequest(title="Manual matter", court_name="District Court", client_name="Alpha"),
+        CreateLegalMatterRequest(
+            title="Manual matter", court_name="District Court", client_name="Alpha"
+        ),
     )
     service.link_documents(
         "business-1",
         matter["matter_id"],
-        LinkLegalMatterDocumentsRequest(linked_documents=[
-            {"document_id": "doc-1", "role": "order"},
-            {"document_id": "doc-2", "role": "order"},
-        ]),
+        LinkLegalMatterDocumentsRequest(
+            linked_documents=[
+                {"document_id": "doc-1", "role": "order"},
+                {"document_id": "doc-2", "role": "order"},
+            ]
+        ),
     )
 
     result = service.extract_obligations_from_orders(
@@ -4829,29 +5289,37 @@ def test_extract_obligations_rejects_llm_non_obligation_candidates():
         _readiness_repository,
     ) = build_service()
     service.extraction_run_repository = FakeExtractionRunRepository()
-    service.context_engine_adapter = FakeContextEngineAdapter({
-        "status": "completed",
-        "degradation_level": "none",
-        "pages_analyzed": 1,
-        "candidates": [{
-            "description": "Appeal is dismissed for default without costs.",
-            "lawyer_action": "Record dismissal for default",
-            "responsible_party": "Petitioner",
-            "is_obligation": False,
-            "source_document_ids": ["doc-1"],
-            "source_refs": ["page 1 para 2"],
-            "confidence": 0.9,
-            "reasoning_summary": "This is the final result of the order, not a compliance direction.",
-        }],
-    })
+    service.context_engine_adapter = FakeContextEngineAdapter(
+        {
+            "status": "completed",
+            "degradation_level": "none",
+            "pages_analyzed": 1,
+            "candidates": [
+                {
+                    "description": "Appeal is dismissed for default without costs.",
+                    "lawyer_action": "Record dismissal for default",
+                    "responsible_party": "Petitioner",
+                    "is_obligation": False,
+                    "source_document_ids": ["doc-1"],
+                    "source_refs": ["page 1 para 2"],
+                    "confidence": 0.9,
+                    "reasoning_summary": "This is the final result of the order, not a compliance direction.",
+                }
+            ],
+        }
+    )
     matter = service.create_matter(
         "business-1",
-        CreateLegalMatterRequest(title="Manual matter", court_name="District Court", client_name="Alpha"),
+        CreateLegalMatterRequest(
+            title="Manual matter", court_name="District Court", client_name="Alpha"
+        ),
     )
     service.link_documents(
         "business-1",
         matter["matter_id"],
-        LinkLegalMatterDocumentsRequest(linked_documents=[{"document_id": "doc-1", "role": "order"}]),
+        LinkLegalMatterDocumentsRequest(
+            linked_documents=[{"document_id": "doc-1", "role": "order"}]
+        ),
     )
 
     result = service.extract_obligations_from_orders(
@@ -4914,48 +5382,52 @@ def test_ai_extraction_run_idempotency_supersedes_only_unreviewed_ai_candidates(
         business_id="business-1",
         matter_id=matter_id,
         snapshot_id=None,
-        actions=[{
-            "action_type": "ai_direction",
-            "description": "Replace this unreviewed AI suggestion",
-            "priority": "normal",
-            "status": "needs_review",
-            "source_ref": "doc-1:p1",
-            "review_status": "unreviewed",
-            "trust_state": "ai_extracted_needs_review",
-            "provenance": {
-                "source_type": "ai_extracted",
-                "confidence": "medium",
-                "source_document_ids": ["doc-1"],
-                "source_refs": ["doc-1:p1"],
-                "extraction_run_id": run_1["run_id"],
-                "tool_slug": "obligation_extraction",
-                "metadata": {},
-            },
-        }],
+        actions=[
+            {
+                "action_type": "ai_direction",
+                "description": "Replace this unreviewed AI suggestion",
+                "priority": "normal",
+                "status": "needs_review",
+                "source_ref": "doc-1:p1",
+                "review_status": "unreviewed",
+                "trust_state": "ai_extracted_needs_review",
+                "provenance": {
+                    "source_type": "ai_extracted",
+                    "confidence": "medium",
+                    "source_document_ids": ["doc-1"],
+                    "source_refs": ["doc-1:p1"],
+                    "extraction_run_id": run_1["run_id"],
+                    "tool_slug": "obligation_extraction",
+                    "metadata": {},
+                },
+            }
+        ],
     )[0]
     confirmed_candidate = action_repository.create_many(
         business_id="business-1",
         matter_id=matter_id,
         snapshot_id=None,
-        actions=[{
-            "action_type": "ai_direction",
-            "description": "Confirmed AI suggestion must survive re-extraction",
-            "priority": "normal",
-            "status": "accepted",
-            "source_ref": "doc-1:p2",
-            "review_status": "verified",
-            "review_state": ReviewState.CONFIRMED.value,
-            "trust_state": "user_verified",
-            "provenance": {
-                "source_type": "ai_extracted",
-                "confidence": "high",
-                "source_document_ids": ["doc-1"],
-                "source_refs": ["doc-1:p2"],
-                "extraction_run_id": run_1["run_id"],
-                "tool_slug": "obligation_extraction",
-                "metadata": {},
-            },
-        }],
+        actions=[
+            {
+                "action_type": "ai_direction",
+                "description": "Confirmed AI suggestion must survive re-extraction",
+                "priority": "normal",
+                "status": "accepted",
+                "source_ref": "doc-1:p2",
+                "review_status": "verified",
+                "review_state": ReviewState.CONFIRMED.value,
+                "trust_state": "user_verified",
+                "provenance": {
+                    "source_type": "ai_extracted",
+                    "confidence": "high",
+                    "source_document_ids": ["doc-1"],
+                    "source_refs": ["doc-1:p2"],
+                    "extraction_run_id": run_1["run_id"],
+                    "tool_slug": "obligation_extraction",
+                    "metadata": {},
+                },
+            }
+        ],
     )[0]
 
     run_2 = service.create_ai_extraction_run(
@@ -4976,10 +5448,14 @@ def test_ai_extraction_run_idempotency_supersedes_only_unreviewed_ai_candidates(
     )
     assert service.extraction_run_repository.runs[0]["status"] == "superseded"
     superseded_candidate = next(
-        row for row in action_repository.rows if row["action_id"] == ai_candidate["action_id"]
+        row
+        for row in action_repository.rows
+        if row["action_id"] == ai_candidate["action_id"]
     )
     confirmed_row = next(
-        row for row in action_repository.rows if row["action_id"] == confirmed_candidate["action_id"]
+        row
+        for row in action_repository.rows
+        if row["action_id"] == confirmed_candidate["action_id"]
     )
     assert superseded_candidate["is_active"] is False
     assert confirmed_row["is_active"] is True
@@ -5006,42 +5482,34 @@ def test_ai_extraction_run_idempotency_supersedes_only_unreviewed_ai_candidates(
             idempotency_key=f"extract:{matter_id}:doc-2:v1",
             token_budget=4000,
         )
-    assert "AI extraction can only use documents linked to this matter" in str(error.value)
+    assert "AI extraction can only use documents linked to this matter" in str(
+        error.value
+    )
 
 
 def test_matter_readiness_context_enforces_hard_caps():
-    context = MatterReadinessContext.model_validate({
-        "matter": {"title": "Cap test"},
-        "document_ids": [f"doc-{index}" for index in range(60)],
-        "timeline_highlights": [
-            {"description": "x" * 500, "title": f"Event {index}"}
-            for index in range(8)
-        ],
-        "hearing_notes": [
-            {"hearing_note": "y" * 500}
-            for _ in range(5)
-        ],
-        "verified_obligations": [
-            {"description": "z" * 500}
-            for _ in range(20)
-        ],
-        "missing_or_untrusted_inputs": [
-            {"message": "missing"}
-            for _ in range(20)
-        ],
-        "linked_documents": [
-            {"document_id": f"doc-{index}", "title": "d" * 500}
-            for index in range(60)
-        ],
-        "change_signals": [
-            {"change_id": f"change-{index}", "description": "c" * 500}
-            for index in range(20)
-        ],
-        "staleness_warnings": [
-            "w" * 500
-            for _ in range(20)
-        ],
-    })
+    context = MatterReadinessContext.model_validate(
+        {
+            "matter": {"title": "Cap test"},
+            "document_ids": [f"doc-{index}" for index in range(60)],
+            "timeline_highlights": [
+                {"description": "x" * 500, "title": f"Event {index}"}
+                for index in range(8)
+            ],
+            "hearing_notes": [{"hearing_note": "y" * 500} for _ in range(5)],
+            "verified_obligations": [{"description": "z" * 500} for _ in range(20)],
+            "missing_or_untrusted_inputs": [{"message": "missing"} for _ in range(20)],
+            "linked_documents": [
+                {"document_id": f"doc-{index}", "title": "d" * 500}
+                for index in range(60)
+            ],
+            "change_signals": [
+                {"change_id": f"change-{index}", "description": "c" * 500}
+                for index in range(20)
+            ],
+            "staleness_warnings": ["w" * 500 for _ in range(20)],
+        }
+    )
 
     assert len(context.document_ids) == READINESS_LINKED_DOCUMENT_LIMIT
     assert len(context.timeline_highlights) == 5
@@ -5062,14 +5530,46 @@ def test_matter_readiness_context_enforces_hard_caps():
 @pytest.mark.parametrize(
     ("field", "limit", "items"),
     [
-        ("timeline_highlights", READINESS_TIMELINE_HIGHLIGHT_LIMIT, [{"description": str(index)} for index in range(20)]),
-        ("hearing_notes", READINESS_HEARING_NOTE_LIMIT, [{"hearing_note": str(index)} for index in range(20)]),
-        ("verified_obligations", READINESS_VERIFIED_OBLIGATION_LIMIT, [{"description": str(index)} for index in range(20)]),
-        ("missing_or_untrusted_inputs", READINESS_MISSING_INPUT_LIMIT, [{"message": str(index)} for index in range(20)]),
-        ("linked_documents", READINESS_LINKED_DOCUMENT_LIMIT, [{"document_id": f"doc-{index}"} for index in range(60)]),
-        ("change_signals", READINESS_CHANGE_SIGNAL_LIMIT, [{"change_id": f"change-{index}"} for index in range(20)]),
-        ("staleness_warnings", READINESS_MISSING_INPUT_LIMIT, [str(index) for index in range(20)]),
-        ("document_ids", READINESS_LINKED_DOCUMENT_LIMIT, [f"doc-{index}" for index in range(60)]),
+        (
+            "timeline_highlights",
+            READINESS_TIMELINE_HIGHLIGHT_LIMIT,
+            [{"description": str(index)} for index in range(20)],
+        ),
+        (
+            "hearing_notes",
+            READINESS_HEARING_NOTE_LIMIT,
+            [{"hearing_note": str(index)} for index in range(20)],
+        ),
+        (
+            "verified_obligations",
+            READINESS_VERIFIED_OBLIGATION_LIMIT,
+            [{"description": str(index)} for index in range(20)],
+        ),
+        (
+            "missing_or_untrusted_inputs",
+            READINESS_MISSING_INPUT_LIMIT,
+            [{"message": str(index)} for index in range(20)],
+        ),
+        (
+            "linked_documents",
+            READINESS_LINKED_DOCUMENT_LIMIT,
+            [{"document_id": f"doc-{index}"} for index in range(60)],
+        ),
+        (
+            "change_signals",
+            READINESS_CHANGE_SIGNAL_LIMIT,
+            [{"change_id": f"change-{index}"} for index in range(20)],
+        ),
+        (
+            "staleness_warnings",
+            READINESS_MISSING_INPUT_LIMIT,
+            [str(index) for index in range(20)],
+        ),
+        (
+            "document_ids",
+            READINESS_LINKED_DOCUMENT_LIMIT,
+            [f"doc-{index}" for index in range(60)],
+        ),
     ],
 )
 def test_matter_readiness_context_caps_each_list_field(field, limit, items):
@@ -5101,22 +5601,26 @@ def test_readiness_packet_surfaces_coverage_line_and_unanalyzed_sources():
     service.link_documents(
         "business-1",
         matter["matter_id"],
-        LinkLegalMatterDocumentsRequest(linked_documents=[{"document_id": "doc-1", "role": "order"}]),
+        LinkLegalMatterDocumentsRequest(
+            linked_documents=[{"document_id": "doc-1", "role": "order"}]
+        ),
     )
     timeline_repository.create_many(
         business_id="business-1",
         matter_id=matter["matter_id"],
         snapshot_id=None,
-        events=[{
-            "event_type": "hearing",
-            "event_date": "2026-05-20",
-            "title": "For hearing",
-            "description": "Listed for hearing.",
-            "source_type": "provider_import",
-            "source_ref": "timeline:2026-05-20",
-            "trust_state": "provider_verified",
-            "review_status": "unreviewed",
-        }],
+        events=[
+            {
+                "event_type": "hearing",
+                "event_date": "2026-05-20",
+                "title": "For hearing",
+                "description": "Listed for hearing.",
+                "source_type": "provider_import",
+                "source_ref": "timeline:2026-05-20",
+                "trust_state": "provider_verified",
+                "review_status": "unreviewed",
+            }
+        ],
     )
 
     packet = service.prepare_readiness_packet(
@@ -5125,9 +5629,19 @@ def test_readiness_packet_surfaces_coverage_line_and_unanalyzed_sources():
         generated_by="user-1",
     )
 
-    assert packet["coverage_summary"] == "Based on 0 orders analyzed out of 1 hearing. 0 orders have no PDF."
-    assert "Latest hearing has no order or note. Readiness may be incomplete." in packet["warnings"]
-    section = next(section for section in packet["sections"] if section["section_key"] == "unanalyzed_sources")
+    assert (
+        packet["coverage_summary"]
+        == "Based on 0 orders analyzed out of 1 hearing. 0 orders have no PDF."
+    )
+    assert (
+        "Latest hearing has no order or note. Readiness may be incomplete."
+        in packet["warnings"]
+    )
+    section = next(
+        section
+        for section in packet["sections"]
+        if section["section_key"] == "unanalyzed_sources"
+    )
     assert section["trust_state"] == "cannot_determine"
     assert {item["kind"] for item in section["items"]} == {
         "order_pdf_not_analyzed",
@@ -5148,15 +5662,17 @@ def test_timeline_highlights_balance_human_context_and_recent_critical_events():
         }
         for index in range(6)
     ]
-    timeline.append({
-        "event_id": "important-note",
-        "event_date": "2026-05-12",
-        "title": "Fresh lawyer note",
-        "description": "Recent important note",
-        "importance": "important",
-        "hearing_note": "Judge directed counsel to file proof before next date.",
-        "source_ref": "important:note",
-    })
+    timeline.append(
+        {
+            "event_id": "important-note",
+            "event_date": "2026-05-12",
+            "title": "Fresh lawyer note",
+            "description": "Recent important note",
+            "importance": "important",
+            "hearing_note": "Judge directed counsel to file proof before next date.",
+            "source_ref": "important:note",
+        }
+    )
 
     highlights = service.readiness_service._timeline_highlights_for_context(timeline)
 
@@ -5175,33 +5691,37 @@ def test_readiness_augmentation_progressively_merges_sourced_ai_sections():
         _change_signal_repository,
         readiness_repository,
     ) = build_service()
-    service.context_engine_adapter = FakeContextEngineAdapter({
-        "status": "completed",
-        "degradation_level": "none",
-        "coverage_estimate": 0.9,
-        "model_name": "unit-test-readiness-model",
-        "tokens_used": 456,
-        "sections": [
-            {
-                "section_key": "last_order_summary",
-                "title": "Last order summary",
-                "content": "The last order directed respondent to file reply.",
-                "items": [{
-                    "label": "Direction",
-                    "value": "File reply",
+    service.context_engine_adapter = FakeContextEngineAdapter(
+        {
+            "status": "completed",
+            "degradation_level": "none",
+            "coverage_estimate": 0.9,
+            "model_name": "unit-test-readiness-model",
+            "tokens_used": 456,
+            "sections": [
+                {
+                    "section_key": "last_order_summary",
+                    "title": "Last order summary",
+                    "content": "The last order directed respondent to file reply.",
+                    "items": [
+                        {
+                            "label": "Direction",
+                            "value": "File reply",
+                            "source_refs": ["page 1 para 3"],
+                            "trust_state": "ai_extracted_needs_review",
+                        }
+                    ],
+                    "source_document_ids": ["doc-1"],
                     "source_refs": ["page 1 para 3"],
                     "trust_state": "ai_extracted_needs_review",
-                }],
-                "source_document_ids": ["doc-1"],
-                "source_refs": ["page 1 para 3"],
-                "trust_state": "ai_extracted_needs_review",
-                "confidence": "high",
-                "assumptions": [],
-                "cannot_determine": [],
-                "warnings": [],
-            }
-        ],
-    })
+                    "confidence": "high",
+                    "assumptions": [],
+                    "cannot_determine": [],
+                    "warnings": [],
+                }
+            ],
+        }
+    )
     matter = service.create_matter(
         "business-1",
         CreateLegalMatterRequest(
@@ -5219,33 +5739,37 @@ def test_readiness_augmentation_progressively_merges_sourced_ai_sections():
         business_id="business-1",
         matter_id=matter["matter_id"],
         snapshot_id=None,
-        events=[{
-            "event_type": "hearing",
-            "event_date": "2026-05-01",
-            "title": "For reply",
-            "description": "Respondent to file reply.",
-            "source_type": "provider_import",
-            "source_ref": "timeline:2026-05-01",
-            "trust_state": "provider_verified",
-            "review_status": "unreviewed",
-        }],
+        events=[
+            {
+                "event_type": "hearing",
+                "event_date": "2026-05-01",
+                "title": "For reply",
+                "description": "Respondent to file reply.",
+                "source_type": "provider_import",
+                "source_ref": "timeline:2026-05-01",
+                "trust_state": "provider_verified",
+                "review_status": "unreviewed",
+            }
+        ],
     )
     action_repository.create_many(
         business_id="business-1",
         matter_id=matter["matter_id"],
         snapshot_id=None,
-        actions=[{
-            "action_type": "court_direction",
-            "description": "Respondent shall file reply.",
-            "priority": "normal",
-            "status": "accepted",
-            "source_document_id": "doc-1",
-            "source_ref": "page 1 para 3",
-            "review_status": "verified",
-            "lifecycle_status": "open",
-            "proof_status": "no_proof",
-            "trust_state": "user_verified",
-        }],
+        actions=[
+            {
+                "action_type": "court_direction",
+                "description": "Respondent shall file reply.",
+                "priority": "normal",
+                "status": "accepted",
+                "source_document_id": "doc-1",
+                "source_ref": "page 1 para 3",
+                "review_status": "verified",
+                "lifecycle_status": "open",
+                "proof_status": "no_proof",
+                "trust_state": "user_verified",
+            }
+        ],
     )
 
     base_packet = service.prepare_readiness_packet(
@@ -5264,7 +5788,11 @@ def test_readiness_augmentation_progressively_merges_sourced_ai_sections():
     assert readiness_repository.rows[0]["packet_id"] == base_packet["packet_id"]
     assert augmented["packet_id"] != base_packet["packet_id"]
     assert augmented["ai_sections_included"] is True
-    ai_section = next(section for section in augmented["sections"] if section["section_key"] == "last_order_summary")
+    ai_section = next(
+        section
+        for section in augmented["sections"]
+        if section["section_key"] == "last_order_summary"
+    )
     assert ai_section["provenance"]["source_type"] == "ai_enhanced"
     assert ai_section["provenance"]["tool_slug"] == "legal_readiness_augmentation"
     assert ai_section["source_refs"] == ["page 1 para 3"]
@@ -5288,27 +5816,33 @@ def test_readiness_augmentation_rejects_out_of_scope_ai_section_sources():
         _change_signal_repository,
         _readiness_repository,
     ) = build_service()
-    service.context_engine_adapter = FakeContextEngineAdapter({
-        "status": "completed",
-        "degradation_level": "none",
-        "model_name": "unit-test-readiness-model",
-        "tokens_used": 50,
-        "sections": [{
-            "section_key": "next_hearing_preparation",
-            "title": "Prepare",
-            "content": "Prepare using a different matter document.",
-            "items": [{
-                "label": "Bad source",
-                "value": "Wrong document",
-                "source_refs": ["page 2"],
-                "trust_state": "ai_extracted_needs_review",
-            }],
-            "source_document_ids": ["doc-2"],
-            "source_refs": ["page 2"],
-            "trust_state": "ai_extracted_needs_review",
-            "confidence": "high",
-        }],
-    })
+    service.context_engine_adapter = FakeContextEngineAdapter(
+        {
+            "status": "completed",
+            "degradation_level": "none",
+            "model_name": "unit-test-readiness-model",
+            "tokens_used": 50,
+            "sections": [
+                {
+                    "section_key": "next_hearing_preparation",
+                    "title": "Prepare",
+                    "content": "Prepare using a different matter document.",
+                    "items": [
+                        {
+                            "label": "Bad source",
+                            "value": "Wrong document",
+                            "source_refs": ["page 2"],
+                            "trust_state": "ai_extracted_needs_review",
+                        }
+                    ],
+                    "source_document_ids": ["doc-2"],
+                    "source_refs": ["page 2"],
+                    "trust_state": "ai_extracted_needs_review",
+                    "confidence": "high",
+                }
+            ],
+        }
+    )
     matter = service.create_matter(
         "business-1",
         CreateLegalMatterRequest(
@@ -5335,4 +5869,7 @@ def test_readiness_augmentation_rejects_out_of_scope_ai_section_sources():
 
     assert augmented["ai_sections_included"] is False
     assert augmented["degradation_level"] == "full"
-    assert not any(section["section_key"] == "next_hearing_preparation" for section in augmented["sections"])
+    assert not any(
+        section["section_key"] == "next_hearing_preparation"
+        for section in augmented["sections"]
+    )

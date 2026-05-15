@@ -7,19 +7,32 @@ from typing import Any
 
 import pytest
 
-from api.v1.business_mode.billing_models import BillingCycle
-from api.v1.business_mode.config import PLAN_CATALOG, RATE_LIMITS
-from api.v1.business_mode.entitlement_service import EntitlementService
-from api.v1.business_mode.enums import ActionKey, GrantType, PlanCode, SubscriptionStatus
-from api.v1.business_mode.payment_service import PaymentService
-from api.v1.business_mode.plan_service import PlanService
-from api.v1.business_mode.rate_limit_service import RateLimitService
-from api.v1.business_mode.resource_counter_service import BusinessModeResourceCounterService
-from api.v1.business_mode.subscription_service import SubscriptionService
-from api.v1.business_mode.usage_service import UsageService
 from config.settings import Settings
+from models.business_mode.billing_models import BillingCycle
+from models.business_mode.enums import (
+    ActionKey,
+    GrantType,
+    PlanCode,
+    SubscriptionStatus,
+)
+from services.business_mode.config import PLAN_CATALOG, RATE_LIMITS
+from services.business_mode.entitlement_service import EntitlementService
+from services.business_mode.payment_service import PaymentService
+from services.business_mode.plan_service import PlanService
+from services.business_mode.rate_limit_service import RateLimitService
+from services.business_mode.resource_counter_service import (
+    BusinessModeResourceCounterService,
+)
+from services.business_mode.subscription_service import SubscriptionService
+from services.business_mode.usage_service import UsageService
 
-from .fakes import FakeGrantRepo, FakeRateLimitRepo, FakeSubscriptionRepo, FakeUsageRepo, UnitRazorpayAdapter
+from .fakes import (
+    FakeGrantRepo,
+    FakeRateLimitRepo,
+    FakeSubscriptionRepo,
+    FakeUsageRepo,
+    UnitRazorpayAdapter,
+)
 
 BIZ = "biz_plan_matrix"
 USER = "user_plan_matrix"
@@ -29,6 +42,7 @@ WEBHOOK_SECRET = "unit_test_webhook_secret"
 
 def webhook_signature(body: bytes) -> str:
     return hmac.new(WEBHOOK_SECRET.encode("utf-8"), body, hashlib.sha256).hexdigest()
+
 
 EXPECTED_LIMITS = {
     PlanCode.FREE: {
@@ -145,12 +159,15 @@ class FakeCheckoutRepo:
             (
                 intent
                 for intent in self.intents
-                if intent["idempotency_key"] == idempotency_key and intent["is_test"] == is_test
+                if intent["idempotency_key"] == idempotency_key
+                and intent["is_test"] == is_test
             ),
             None,
         )
 
-    def find_open_for_request(self, *, business_id, plan_code, billing_cycle, is_test, now):
+    def find_open_for_request(
+        self, *, business_id, plan_code, billing_cycle, is_test, now
+    ):
         return next(
             (
                 intent
@@ -174,7 +191,8 @@ class FakeCheckoutRepo:
             (
                 intent
                 for intent in self.intents
-                if intent.get("provider_order_id") == provider_order_id and intent["is_test"] == is_test
+                if intent.get("provider_order_id") == provider_order_id
+                and intent["is_test"] == is_test
             ),
             None,
         )
@@ -195,7 +213,12 @@ class FakePaymentRepo:
     def upsert_by_provider_payment(self, provider_payment_id, fields):
         existing = self.records.get(provider_payment_id, {})
         payment_id = existing.get("payment_id") or fields.get("payment_id")
-        record = {**existing, **fields, "payment_id": payment_id, "provider_payment_id": provider_payment_id}
+        record = {
+            **existing,
+            **fields,
+            "payment_id": payment_id,
+            "provider_payment_id": provider_payment_id,
+        }
         self.records[provider_payment_id] = record
         return dict(record)
 
@@ -206,7 +229,11 @@ class FakePaymentRepo:
         return None
 
     def list_by_business(self, business_id, *, limit=50):
-        return [record for record in self.records.values() if record["business_id"] == business_id][:limit]
+        return [
+            record
+            for record in self.records.values()
+            if record["business_id"] == business_id
+        ][:limit]
 
 
 class FakeBillingProfileRepo:
@@ -214,7 +241,11 @@ class FakeBillingProfileRepo:
         self.profile = None
 
     def find_by_business(self, business_id):
-        return dict(self.profile) if self.profile and self.profile["business_id"] == business_id else None
+        return (
+            dict(self.profile)
+            if self.profile and self.profile["business_id"] == business_id
+            else None
+        )
 
     def upsert(self, business_id, fields):
         self.profile = {**fields, "business_id": business_id}
@@ -235,13 +266,24 @@ class FakeInvoiceRepo:
         self.invoices = []
 
     def create(self, invoice):
-        if any(existing["payment_id"] == invoice["payment_id"] for existing in self.invoices):
-            return next(existing for existing in self.invoices if existing["payment_id"] == invoice["payment_id"])
+        if any(
+            existing["payment_id"] == invoice["payment_id"]
+            for existing in self.invoices
+        ):
+            return next(
+                existing
+                for existing in self.invoices
+                if existing["payment_id"] == invoice["payment_id"]
+            )
         self.invoices.append(dict(invoice))
         return invoice
 
     def list_by_business(self, business_id, *, limit=50):
-        return [invoice for invoice in self.invoices if invoice["business_id"] == business_id][:limit]
+        return [
+            invoice
+            for invoice in self.invoices
+            if invoice["business_id"] == business_id
+        ][:limit]
 
 
 class FakeWebhookRepo:
@@ -309,7 +351,9 @@ class PaymentStack:
     checkout_repo: FakeCheckoutRepo
 
 
-def subscription_doc(plan_code: PlanCode, *, status=SubscriptionStatus.ACTIVE, period_end=None):
+def subscription_doc(
+    plan_code: PlanCode, *, status=SubscriptionStatus.ACTIVE, period_end=None
+):
     return {
         "business_id": BIZ,
         "plan_code": plan_code.value,
@@ -321,7 +365,14 @@ def subscription_doc(plan_code: PlanCode, *, status=SubscriptionStatus.ACTIVE, p
     }
 
 
-def grant_doc(plan_code: PlanCode, *, starts_at=None, expires_at=None, revoked_at=None, grant_type=GrantType.BETA):
+def grant_doc(
+    plan_code: PlanCode,
+    *,
+    starts_at=None,
+    expires_at=None,
+    revoked_at=None,
+    grant_type=GrantType.BETA,
+):
     return {
         "business_id": BIZ,
         "grant_type": grant_type.value,
@@ -345,9 +396,9 @@ def make_entitlement_stack(
     plan_service = PlanService()
     usage_repo = usage_repo or FakeUsageRepo()
     subscription_repo = FakeSubscriptionRepo(
-        subscription if subscription is not None else (
-            None if plan_code == PlanCode.FREE else subscription_doc(plan_code)
-        )
+        subscription
+        if subscription is not None
+        else (None if plan_code == PlanCode.FREE else subscription_doc(plan_code))
     )
     grant_repo = FakeGrantRepo(grants)
     usage_service = UsageService(usage_repo, plan_service)
@@ -387,7 +438,9 @@ def make_payment_stack(plan_code: PlanCode = PlanCode.FREE) -> PaymentStack:
         invoice_repo=FakeInvoiceRepo(),
         webhook_repo=FakeWebhookRepo(),
         plan_change_request_repo=FakePlanChangeRequestRepo(),
-        provider_adapter=UnitRazorpayAdapter(is_test_mode=True, webhook_secret=WEBHOOK_SECRET),
+        provider_adapter=UnitRazorpayAdapter(
+            is_test_mode=True, webhook_secret=WEBHOOK_SECRET
+        ),
         settings=Settings(
             razorpay_test_mode=True,
             payment_checkout_idempotency_minutes=30,
@@ -456,7 +509,9 @@ def webhook_payload(*, event_id, event, order_id, payment_id, amount=10000):
     ).encode("utf-8")
 
 
-def activate_plan_via_checkout(stack: PaymentStack, *, current_plan: PlanCode, target_plan: PlanCode):
+def activate_plan_via_checkout(
+    stack: PaymentStack, *, current_plan: PlanCode, target_plan: PlanCode
+):
     checkout = stack.payment_service.create_checkout(
         business_id=BIZ,
         user_id=USER,
@@ -491,11 +546,22 @@ def test_plan_catalog_matches_published_matrix():
 @pytest.mark.parametrize("label,action,limit_key", LIMIT_ACTIONS)
 def test_plan_limit_boundaries(label, action, limit_key, plan_code):
     stack = make_entitlement_stack(plan_code=plan_code)
-    expected_limit_key = "ai_actions_daily" if plan_code == PlanCode.FREE and action == ActionKey.QUERY else limit_key
+    expected_limit_key = (
+        "ai_actions_daily"
+        if plan_code == PlanCode.FREE and action == ActionKey.QUERY
+        else limit_key
+    )
     limit = int(EXPECTED_LIMITS[plan_code][expected_limit_key])
 
     if limit == -1:
-        set_usage(stack, action=action, plan_code=plan_code, limit_key=limit_key, used=10_000, now=NOW)
+        set_usage(
+            stack,
+            action=action,
+            plan_code=plan_code,
+            limit_key=limit_key,
+            used=10_000,
+            now=NOW,
+        )
         decision = stack.entitlement_service.can_perform(
             business_id=BIZ,
             user_id=USER,
@@ -508,7 +574,14 @@ def test_plan_limit_boundaries(label, action, limit_key, plan_code):
         return
 
     if limit > 0:
-        set_usage(stack, action=action, plan_code=plan_code, limit_key=limit_key, used=limit - 1, now=NOW)
+        set_usage(
+            stack,
+            action=action,
+            plan_code=plan_code,
+            limit_key=limit_key,
+            used=limit - 1,
+            now=NOW,
+        )
         allowed = stack.entitlement_service.can_perform(
             business_id=BIZ,
             user_id=USER,
@@ -516,11 +589,20 @@ def test_plan_limit_boundaries(label, action, limit_key, plan_code):
             metadata={"upload_size_bytes": 0},
             now=NOW,
         )
-        assert allowed.allowed is True, f"{plan_code.value}.{label} should allow at limit-1"
+        assert (
+            allowed.allowed is True
+        ), f"{plan_code.value}.{label} should allow at limit-1"
 
     for used in {limit, limit + 1}:
         stack = make_entitlement_stack(plan_code=plan_code)
-        set_usage(stack, action=action, plan_code=plan_code, limit_key=limit_key, used=used, now=NOW)
+        set_usage(
+            stack,
+            action=action,
+            plan_code=plan_code,
+            limit_key=limit_key,
+            used=used,
+            now=NOW,
+        )
         denied = stack.entitlement_service.can_perform(
             business_id=BIZ,
             user_id=USER,
@@ -529,7 +611,9 @@ def test_plan_limit_boundaries(label, action, limit_key, plan_code):
             now=NOW,
         )
         detail = denied.denial_detail()
-        assert denied.allowed is False, f"{plan_code.value}.{label} should deny at used={used}"
+        assert (
+            denied.allowed is False
+        ), f"{plan_code.value}.{label} should deny at used={used}"
         assert detail["current_plan"] == plan_code.value
         assert detail["usage"]["limit"] == limit
         assert str(limit) in detail["message"]
@@ -582,8 +666,12 @@ def test_checkout_webhook_upgrades_effective_plan_and_limits(current_plan, targe
         )
         assert before.allowed is False
 
-    activate_plan_via_checkout(stack, current_plan=current_plan, target_plan=target_plan)
-    plan_code, status, subscription, _ = stack.entitlement_service.resolve_effective_plan(BIZ, user_id=USER, now=NOW)
+    activate_plan_via_checkout(
+        stack, current_plan=current_plan, target_plan=target_plan
+    )
+    plan_code, status, subscription, _ = (
+        stack.entitlement_service.resolve_effective_plan(BIZ, user_id=USER, now=NOW)
+    )
 
     assert plan_code == target_plan
     assert status == SubscriptionStatus.ACTIVE
@@ -614,21 +702,40 @@ def test_checkout_webhook_upgrades_effective_plan_and_limits(current_plan, targe
         (
             PlanCode.PROFESSIONAL,
             {PlanCode.CHAMBERS},
-            {PlanCode.FREE, PlanCode.STARTER, PlanCode.PROFESSIONAL, PlanCode.ENTERPRISE},
+            {
+                PlanCode.FREE,
+                PlanCode.STARTER,
+                PlanCode.PROFESSIONAL,
+                PlanCode.ENTERPRISE,
+            },
         ),
         (
             PlanCode.CHAMBERS,
             set(),
-            {PlanCode.FREE, PlanCode.STARTER, PlanCode.PROFESSIONAL, PlanCode.CHAMBERS, PlanCode.ENTERPRISE},
+            {
+                PlanCode.FREE,
+                PlanCode.STARTER,
+                PlanCode.PROFESSIONAL,
+                PlanCode.CHAMBERS,
+                PlanCode.ENTERPRISE,
+            },
         ),
         (
             PlanCode.ENTERPRISE,
             set(),
-            {PlanCode.FREE, PlanCode.STARTER, PlanCode.PROFESSIONAL, PlanCode.CHAMBERS, PlanCode.ENTERPRISE},
+            {
+                PlanCode.FREE,
+                PlanCode.STARTER,
+                PlanCode.PROFESSIONAL,
+                PlanCode.CHAMBERS,
+                PlanCode.ENTERPRISE,
+            },
         ),
     ],
 )
-def test_checkout_eligibility_by_current_plan(current_plan, allowed_targets, denied_targets):
+def test_checkout_eligibility_by_current_plan(
+    current_plan, allowed_targets, denied_targets
+):
     stack = make_payment_stack(current_plan)
     for target in allowed_targets:
         checkout = stack.payment_service.create_checkout(
@@ -653,7 +760,8 @@ def test_checkout_eligibility_by_current_plan(current_plan, allowed_targets, den
 
 @pytest.mark.parametrize("plan_code", list(PlanCode))
 @pytest.mark.parametrize(
-    "action,scope_key", [(ActionKey.QUERY, "query_per_minute"), ("create_checkout", "general_per_minute")]
+    "action,scope_key",
+    [(ActionKey.QUERY, "query_per_minute"), ("create_checkout", "general_per_minute")],
 )
 def test_rate_limit_boundaries_per_plan(plan_code, action, scope_key):
     plan_service = PlanService()
@@ -686,7 +794,11 @@ def test_rate_limit_boundaries_per_plan(plan_code, action, scope_key):
 @pytest.mark.parametrize(
     "subscription,grants,expected",
     [
-        (None, [grant_doc(PlanCode.PROFESSIONAL, grant_type=GrantType.BETA)], PlanCode.PROFESSIONAL),
+        (
+            None,
+            [grant_doc(PlanCode.PROFESSIONAL, grant_type=GrantType.BETA)],
+            PlanCode.PROFESSIONAL,
+        ),
         (
             subscription_doc(PlanCode.PROFESSIONAL),
             [grant_doc(PlanCode.CHAMBERS, grant_type=GrantType.FOUNDING)],
@@ -697,27 +809,50 @@ def test_rate_limit_boundaries_per_plan(plan_code, action, scope_key):
             [grant_doc(PlanCode.CHAMBERS, expires_at=NOW - timedelta(minutes=1))],
             PlanCode.PROFESSIONAL,
         ),
-        (None, [grant_doc(PlanCode.PROFESSIONAL, revoked_at=NOW - timedelta(minutes=1))], PlanCode.FREE),
-        (None, [grant_doc(PlanCode.PROFESSIONAL), grant_doc(PlanCode.CHAMBERS)], PlanCode.CHAMBERS),
-        (subscription_doc(PlanCode.PROFESSIONAL), [grant_doc(PlanCode.STARTER)], PlanCode.PROFESSIONAL),
-        (subscription_doc(PlanCode.STARTER), [grant_doc(PlanCode.PROFESSIONAL)], PlanCode.PROFESSIONAL),
         (
-            subscription_doc(PlanCode.FREE, status=SubscriptionStatus.FREE, period_end=None),
+            None,
+            [grant_doc(PlanCode.PROFESSIONAL, revoked_at=NOW - timedelta(minutes=1))],
+            PlanCode.FREE,
+        ),
+        (
+            None,
+            [grant_doc(PlanCode.PROFESSIONAL), grant_doc(PlanCode.CHAMBERS)],
+            PlanCode.CHAMBERS,
+        ),
+        (
+            subscription_doc(PlanCode.PROFESSIONAL),
+            [grant_doc(PlanCode.STARTER)],
+            PlanCode.PROFESSIONAL,
+        ),
+        (
+            subscription_doc(PlanCode.STARTER),
+            [grant_doc(PlanCode.PROFESSIONAL)],
+            PlanCode.PROFESSIONAL,
+        ),
+        (
+            subscription_doc(
+                PlanCode.FREE, status=SubscriptionStatus.FREE, period_end=None
+            ),
             [grant_doc(PlanCode.ENTERPRISE)],
             PlanCode.ENTERPRISE,
         ),
     ],
 )
-def test_best_valid_access_wins_for_grants_and_subscriptions(subscription, grants, expected):
+def test_best_valid_access_wins_for_grants_and_subscriptions(
+    subscription, grants, expected
+):
     stack = make_entitlement_stack(subscription=subscription, grants=grants)
 
-    plan_code, _, _, grant = stack.entitlement_service.resolve_effective_plan(BIZ, user_id=USER, now=NOW)
+    plan_code, _, _, grant = stack.entitlement_service.resolve_effective_plan(
+        BIZ, user_id=USER, now=NOW
+    )
 
     assert plan_code == expected
     active_grant_plans = [
         PlanCode(grant["plan_code"])
         for grant in grants
-        if grant["starts_at"] <= NOW < grant["expires_at"] and grant.get("revoked_at") is None
+        if grant["starts_at"] <= NOW < grant["expires_at"]
+        and grant.get("revoked_at") is None
     ]
     if expected in active_grant_plans:
         assert grant is not None
@@ -727,7 +862,9 @@ def test_grant_expiry_mid_session_falls_back_on_next_check():
     grant = grant_doc(PlanCode.PROFESSIONAL, expires_at=NOW + timedelta(minutes=5))
     stack = make_entitlement_stack(grants=[grant])
 
-    before, _, _, _ = stack.entitlement_service.resolve_effective_plan(BIZ, user_id=USER, now=NOW)
+    before, _, _, _ = stack.entitlement_service.resolve_effective_plan(
+        BIZ, user_id=USER, now=NOW
+    )
     after, _, _, _ = stack.entitlement_service.resolve_effective_plan(
         BIZ,
         user_id=USER,
@@ -742,7 +879,14 @@ def test_daily_and_monthly_usage_cycles_reset_at_expected_boundaries():
     stack = make_entitlement_stack(plan_code=PlanCode.FREE)
     may_5 = datetime(2026, 5, 5, 23, 59, tzinfo=timezone.utc)
     may_6 = datetime(2026, 5, 6, 0, 1, tzinfo=timezone.utc)
-    set_usage(stack, action=ActionKey.QUERY, plan_code=PlanCode.FREE, limit_key="ai_actions_monthly", used=8, now=may_5)
+    set_usage(
+        stack,
+        action=ActionKey.QUERY,
+        plan_code=PlanCode.FREE,
+        limit_key="ai_actions_monthly",
+        used=8,
+        now=may_5,
+    )
 
     denied = stack.entitlement_service.can_perform(
         business_id=BIZ,
@@ -766,7 +910,12 @@ def test_daily_and_monthly_usage_cycles_reset_at_expected_boundaries():
     may = datetime(2026, 5, 31, 23, 59, tzinfo=timezone.utc)
     june = datetime(2026, 6, 1, 0, 1, tzinfo=timezone.utc)
     set_usage(
-        starter, action=ActionKey.QUERY, plan_code=PlanCode.STARTER, limit_key="ai_actions_monthly", used=149, now=may
+        starter,
+        action=ActionKey.QUERY,
+        plan_code=PlanCode.STARTER,
+        limit_key="ai_actions_monthly",
+        used=149,
+        now=may,
     )
     allowed_150 = starter.entitlement_service.can_perform(
         business_id=BIZ,
@@ -775,7 +924,12 @@ def test_daily_and_monthly_usage_cycles_reset_at_expected_boundaries():
         now=may,
     )
     set_usage(
-        starter, action=ActionKey.QUERY, plan_code=PlanCode.STARTER, limit_key="ai_actions_monthly", used=150, now=may
+        starter,
+        action=ActionKey.QUERY,
+        plan_code=PlanCode.STARTER,
+        limit_key="ai_actions_monthly",
+        used=150,
+        now=may,
     )
     denied_151 = starter.entitlement_service.can_perform(
         business_id=BIZ,
@@ -820,7 +974,9 @@ def test_durable_capacity_usage_does_not_reset_at_month_boundary():
         active_matters = snapshot.usage["active_matters"]
         documents = snapshot.usage["linked_documents"]
         assert active_matters.used == 5
-        assert active_matters.limit == EXPECTED_LIMITS[PlanCode.STARTER]["active_matters"]
+        assert (
+            active_matters.limit == EXPECTED_LIMITS[PlanCode.STARTER]["active_matters"]
+        )
         assert active_matters.cycle_scope == "current"
         assert active_matters.reset_label == "Current workspace total"
         assert active_matters.is_exceeded is True
@@ -839,16 +995,28 @@ def test_downgrade_marks_over_limit_resources_and_paid_renewal_restores_without_
     stack.usage_repo.kb_entries = 50
 
     downgraded = stack.subscription_service.handle_downgrade(BIZ, PlanCode.FREE)
-    restored = stack.subscription_service.handle_paid_activation(BIZ, PlanCode.PROFESSIONAL)
+    restored = stack.subscription_service.handle_paid_activation(
+        BIZ, PlanCode.PROFESSIONAL
+    )
 
-    assert downgraded == {"matters_marked_inactive": 24, "kb_entries_deactivated": 47, "custom_tools_disabled": 0}
-    assert restored == {"matters_restored": 0, "kb_entries_restored": 0, "custom_tools_restored": 0}
+    assert downgraded == {
+        "matters_marked_inactive": 24,
+        "kb_entries_deactivated": 47,
+        "custom_tools_disabled": 0,
+    }
+    assert restored == {
+        "matters_restored": 0,
+        "kb_entries_restored": 0,
+        "custom_tools_restored": 0,
+    }
     assert stack.usage_repo.marked == 24
     assert stack.usage_repo.kb_deactivated == 47
 
     stack.usage_repo.active_matters = 1
     stack.usage_repo.kb_entries = 3
-    restored_after_slots_open = stack.subscription_service.handle_paid_activation(BIZ, PlanCode.PROFESSIONAL)
+    restored_after_slots_open = stack.subscription_service.handle_paid_activation(
+        BIZ, PlanCode.PROFESSIONAL
+    )
     assert restored_after_slots_open == {
         "matters_restored": 24,
         "kb_entries_restored": 47,
@@ -862,7 +1030,9 @@ def test_downgrade_disables_custom_tools_and_paid_activation_restores_available_
     stack.usage_repo.custom_tools_enabled = 5
 
     downgraded = stack.subscription_service.handle_downgrade(BIZ, PlanCode.FREE)
-    restored = stack.subscription_service.handle_paid_activation(BIZ, PlanCode.PROFESSIONAL)
+    restored = stack.subscription_service.handle_paid_activation(
+        BIZ, PlanCode.PROFESSIONAL
+    )
 
     assert downgraded["custom_tools_disabled"] == 5
     assert restored["custom_tools_restored"] == 3
@@ -873,10 +1043,16 @@ def test_downgrade_disables_custom_tools_and_paid_activation_restores_available_
 def test_cancelled_subscription_preserves_access_until_period_end_then_falls_back_to_free():
     period_end = NOW + timedelta(days=7)
     stack = make_entitlement_stack(
-        subscription=subscription_doc(PlanCode.PROFESSIONAL, status=SubscriptionStatus.CANCELLED, period_end=period_end)
+        subscription=subscription_doc(
+            PlanCode.PROFESSIONAL,
+            status=SubscriptionStatus.CANCELLED,
+            period_end=period_end,
+        )
     )
 
-    before, before_status, _, _ = stack.entitlement_service.resolve_effective_plan(BIZ, user_id=USER, now=NOW)
+    before, before_status, _, _ = stack.entitlement_service.resolve_effective_plan(
+        BIZ, user_id=USER, now=NOW
+    )
     after, after_status, _, _ = stack.entitlement_service.resolve_effective_plan(
         BIZ,
         user_id=USER,
@@ -904,7 +1080,9 @@ def test_expired_paid_access_lazily_enforces_effective_plan_capacity():
         usage_repo=usage_repo,
     )
 
-    plan_code, _, _, _ = stack.entitlement_service.resolve_effective_plan(BIZ, user_id=USER, now=NOW)
+    plan_code, _, _, _ = stack.entitlement_service.resolve_effective_plan(
+        BIZ, user_id=USER, now=NOW
+    )
 
     assert plan_code == PlanCode.FREE
     assert usage_repo.marked == 4

@@ -1,4 +1,6 @@
-from api.v1.business_mode.resource_counter_service import BusinessModeResourceCounterService
+from services.business_mode.resource_counter_service import (
+    BusinessModeResourceCounterService,
+)
 
 from .fakes import FakeUsageRepo
 

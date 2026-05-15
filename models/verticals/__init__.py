@@ -1,0 +1,1 @@
+"""Vertical Pydantic model packages."""

@@ -1,8 +1,8 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from api.verticals.legal.models import LegalMatterDocumentLink
-from api.verticals.legal.repository import (
+from models.verticals.legal import LegalMatterDocumentLink
+from repositories.verticals.legal.repositories import (
     LegalActionLedgerRepository,
     LegalMatterRepository,
     _dedupe_legacy_post_hearing_directions,
@@ -29,9 +29,14 @@ class FakeLegalMatterCollection:
         )
 
     def find_one(self, query: dict[str, Any]):
-        return next((dict(matter) for matter in self.matters if self._matches(matter, query)), None)
+        return next(
+            (dict(matter) for matter in self.matters if self._matches(matter, query)),
+            None,
+        )
 
-    def find_one_and_update(self, query: dict[str, Any], update: dict[str, Any], return_document):
+    def find_one_and_update(
+        self, query: dict[str, Any], update: dict[str, Any], return_document
+    ):
         self.last_update = update
         for matter in self.matters:
             if self._matches(matter, query):
@@ -122,13 +127,17 @@ class FakeTombstoneCollection:
     def list_indexes(self):
         return list(self.indexes)
 
-    def create_index(self, keys, name=None, expireAfterSeconds=None):
+    def create_index(self, keys, name=None, expireAfterSeconds=None):  # noqa: N803
+        """Match pymongo's camelCase keyword used by the repository contract."""
         self.indexes = [index for index in self.indexes if index.get("name") != name]
-        self.indexes.append({
-            "name": name or "_".join(f"{key}_{direction}" for key, direction in keys),
-            "key": dict(keys),
-            "expireAfterSeconds": expireAfterSeconds,
-        })
+        self.indexes.append(
+            {
+                "name": name
+                or "_".join(f"{key}_{direction}" for key, direction in keys),
+                "key": dict(keys),
+                "expireAfterSeconds": expireAfterSeconds,
+            }
+        )
 
     def drop_index(self, name: str):
         self.indexes = [index for index in self.indexes if index.get("name") != name]
@@ -165,34 +174,38 @@ class FakeMongoDB:
         }
         self.db.update(extra_collections or {})
 
-    def ensure_collection_exists(self, collection_name: str, indexes: list[dict[str, Any]]) -> None:
+    def ensure_collection_exists(
+        self, collection_name: str, indexes: list[dict[str, Any]]
+    ) -> None:
         return None
 
 
 def test_link_documents_replaces_current_set_and_allows_clearing():
     now = datetime.now(timezone.utc)
-    collection = FakeLegalMatterCollection({
-        "_id": "matter-1",
-        "matter_id": "matter-1",
-        "business_id": "business-1",
-        "title": "Readiness matter",
-        "matter_type": "litigation",
-        "status": "active",
-        "court_type": "district_court",
-        "court_name": "City Civil Court",
-        "client_name": "Acme",
-        "client_role": "petitioner",
-        "linked_document_ids": ["doc-1", "doc-2"],
-        "linked_document_links": [
-            {"document_id": "doc-1", "role": "order"},
-            {"document_id": "doc-2", "role": "evidence"},
-        ],
-        "next_date_source": "manual",
-        "is_active": True,
-        "created_at": now,
-        "updated_at": now,
-        "deleted_at": None,
-    })
+    collection = FakeLegalMatterCollection(
+        {
+            "_id": "matter-1",
+            "matter_id": "matter-1",
+            "business_id": "business-1",
+            "title": "Readiness matter",
+            "matter_type": "litigation",
+            "status": "active",
+            "court_type": "district_court",
+            "court_name": "City Civil Court",
+            "client_name": "Acme",
+            "client_role": "petitioner",
+            "linked_document_ids": ["doc-1", "doc-2"],
+            "linked_document_links": [
+                {"document_id": "doc-1", "role": "order"},
+                {"document_id": "doc-2", "role": "evidence"},
+            ],
+            "next_date_source": "manual",
+            "is_active": True,
+            "created_at": now,
+            "updated_at": now,
+            "deleted_at": None,
+        }
+    )
     repository = LegalMatterRepository(FakeMongoDB(collection))
 
     updated = repository.link_documents(
@@ -205,7 +218,9 @@ def test_link_documents_replaces_current_set_and_allows_clearing():
     )
 
     assert updated["linked_document_ids"] == ["doc-2"]
-    assert updated["linked_document_links"] == [{"document_id": "doc-2", "role": "evidence"}]
+    assert updated["linked_document_links"] == [
+        {"document_id": "doc-2", "role": "evidence"}
+    ]
     assert "$addToSet" not in (collection.last_update or {})
 
     cleared = repository.link_documents("business-1", "matter-1", [])
@@ -216,15 +231,25 @@ def test_link_documents_replaces_current_set_and_allows_clearing():
 
 def test_action_ledger_list_by_matter_hides_dismissed_unless_requested():
     now = datetime.now(timezone.utc)
-    action_collection = FakeLegalMatterCollection([
-        _action_doc("open-action", now, review_status="unreviewed"),
-        _action_doc("dismissed-action", now, review_status="dismissed"),
-        _action_doc("other-matter", now, matter_id="matter-2", review_status="unreviewed"),
-    ])
-    repository = LegalActionLedgerRepository(FakeMongoDB(
-        FakeLegalMatterCollection(_matter_doc("matter-1", now, status="active", is_active=True)),
-        extra_collections={LegalActionLedgerRepository.COLLECTION_NAME: action_collection},
-    ))
+    action_collection = FakeLegalMatterCollection(
+        [
+            _action_doc("open-action", now, review_status="unreviewed"),
+            _action_doc("dismissed-action", now, review_status="dismissed"),
+            _action_doc(
+                "other-matter", now, matter_id="matter-2", review_status="unreviewed"
+            ),
+        ]
+    )
+    repository = LegalActionLedgerRepository(
+        FakeMongoDB(
+            FakeLegalMatterCollection(
+                _matter_doc("matter-1", now, status="active", is_active=True)
+            ),
+            extra_collections={
+                LegalActionLedgerRepository.COLLECTION_NAME: action_collection
+            },
+        )
+    )
 
     visible = repository.list_by_matter(business_id="business-1", matter_id="matter-1")
     audit_visible = repository.list_by_matter(
@@ -234,17 +259,22 @@ def test_action_ledger_list_by_matter_hides_dismissed_unless_requested():
     )
 
     assert [action["action_id"] for action in visible] == ["open-action"]
-    assert {action["action_id"] for action in audit_visible} == {"open-action", "dismissed-action"}
+    assert {action["action_id"] for action in audit_visible} == {
+        "open-action",
+        "dismissed-action",
+    }
 
 
 def test_list_status_filters_keep_legacy_inactive_records_out_of_active_views():
     now = datetime.now(timezone.utc)
-    collection = FakeLegalMatterCollection([
-        _matter_doc("active-matter", now, status="active", is_active=True),
-        _matter_doc("disposed-matter", now, status="disposed", is_active=True),
-        _matter_doc("archived-matter", now, status="archived", is_active=False),
-        _matter_doc("legacy-inactive", now, status="active", is_active=False),
-    ])
+    collection = FakeLegalMatterCollection(
+        [
+            _matter_doc("active-matter", now, status="active", is_active=True),
+            _matter_doc("disposed-matter", now, status="disposed", is_active=True),
+            _matter_doc("archived-matter", now, status="archived", is_active=False),
+            _matter_doc("legacy-inactive", now, status="active", is_active=False),
+        ]
+    )
     repository = LegalMatterRepository(FakeMongoDB(collection))
 
     all_visible, total_visible = repository.list(
@@ -270,7 +300,10 @@ def test_list_status_filters_keep_legacy_inactive_records_out_of_active_views():
     )
 
     assert total_visible == 2
-    assert {matter["matter_id"] for matter in all_visible} == {"active-matter", "disposed-matter"}
+    assert {matter["matter_id"] for matter in all_visible} == {
+        "active-matter",
+        "disposed-matter",
+    }
     assert total_disposed == 1
     assert disposed[0]["matter_id"] == "disposed-matter"
     assert total_legacy_archived == 1
@@ -282,16 +315,20 @@ def test_list_status_filters_keep_legacy_inactive_records_out_of_active_views():
 def test_list_search_matches_all_court_number_fields_and_parties():
     now = datetime.now(timezone.utc)
     first = _matter_doc("target-matter", now, status="active", is_active=True)
-    first.update({
-        "case_number": "OS 459/2025",
-        "filing_number": "FILING-7894-2025",
-        "registration_number": "REG-459-2025",
-        "cnr_number": "APGU1E0015662025",
-        "petitioners": ["Alpha Petitioner"],
-        "respondents": ["Beta Respondent"],
-    })
+    first.update(
+        {
+            "case_number": "OS 459/2025",
+            "filing_number": "FILING-7894-2025",
+            "registration_number": "REG-459-2025",
+            "cnr_number": "APGU1E0015662025",
+            "petitioners": ["Alpha Petitioner"],
+            "respondents": ["Beta Respondent"],
+        }
+    )
     second = _matter_doc("other-matter", now, status="active", is_active=True)
-    repository = LegalMatterRepository(FakeMongoDB(FakeLegalMatterCollection([first, second])))
+    repository = LegalMatterRepository(
+        FakeMongoDB(FakeLegalMatterCollection([first, second]))
+    )
 
     by_filing, filing_total = repository.list(
         "business-1",
@@ -332,7 +369,9 @@ def test_list_filters_by_next_hearing_date_range():
     later = _matter_doc("later-matter", now, status="active", is_active=True)
     later.update({"next_date": "2026-06-01", "next_date_sort": "2026-06-01"})
     no_date = _matter_doc("no-date-matter", now, status="active", is_active=True)
-    repository = LegalMatterRepository(FakeMongoDB(FakeLegalMatterCollection([later, no_date, week, today])))
+    repository = LegalMatterRepository(
+        FakeMongoDB(FakeLegalMatterCollection([later, no_date, week, today]))
+    )
 
     listed, total = repository.list(
         "business-1",
@@ -350,14 +389,19 @@ def test_list_filters_by_next_hearing_date_range():
 
 def test_hard_delete_removes_matter_without_leaving_inactive_ghost():
     now = datetime.now(timezone.utc)
-    collection = FakeLegalMatterCollection(_matter_doc("matter-1", now, status="active", is_active=True))
+    collection = FakeLegalMatterCollection(
+        _matter_doc("matter-1", now, status="active", is_active=True)
+    )
     repository = LegalMatterRepository(FakeMongoDB(collection))
 
     deleted = repository.hard_delete("business-1", "matter-1")
 
     assert deleted
     assert deleted["matter_id"] == "matter-1"
-    assert collection.find_one({"business_id": "business-1", "matter_id": "matter-1"}) is None
+    assert (
+        collection.find_one({"business_id": "business-1", "matter_id": "matter-1"})
+        is None
+    )
 
 
 def test_create_deletion_tombstone_keeps_only_short_lived_cnr_safety_record():
@@ -365,11 +409,14 @@ def test_create_deletion_tombstone_keeps_only_short_lived_cnr_safety_record():
     mongodb = FakeMongoDB(collection)
     repository = LegalMatterRepository(mongodb)
 
-    repository.create_deletion_tombstone("business-1", {
-        "matter_id": "matter-1",
-        "cnr_number": "APGU000054682016",
-        "title": "Deleted matter",
-    })
+    repository.create_deletion_tombstone(
+        "business-1",
+        {
+            "matter_id": "matter-1",
+            "cnr_number": "APGU000054682016",
+            "title": "Deleted matter",
+        },
+    )
 
     tombstone = repository.find_deleted_by_cnr("business-1", "apgu000054682016")
 
@@ -377,7 +424,9 @@ def test_create_deletion_tombstone_keeps_only_short_lived_cnr_safety_record():
     assert tombstone["matter_id"] == "matter-1"
     assert tombstone["title"] == "Deleted matter"
     assert tombstone["expires_at"] > tombstone["deleted_at"]
-    ttl_index = next(index for index in mongodb.tombstones.indexes if index["name"] == "expires_at_1")
+    ttl_index = next(
+        index for index in mongodb.tombstones.indexes if index["name"] == "expires_at_1"
+    )
     assert ttl_index["expireAfterSeconds"] == 0
 
 
@@ -391,38 +440,40 @@ def test_legacy_post_hearing_direction_dedupe_keeps_best_duplicate_for_display()
         "review_metadata": {"created_from": "post_hearing_quick_capture"},
         "proof_document_ids": [],
     }
-    deduped = _dedupe_legacy_post_hearing_directions([
-        {
-            **base,
-            "action_id": "older",
-            "review_status": "unreviewed",
-            "created_at": "2026-05-12T01:00:00Z",
-            "updated_at": "2026-05-12T01:00:00Z",
-        },
-        {
-            **base,
-            "action_id": "verified",
-            "review_status": "verified",
-            "created_at": "2026-05-12T01:01:00Z",
-            "updated_at": "2026-05-12T01:01:00Z",
-        },
-        {
-            **base,
-            "action_id": "different-direction",
-            "description": "Pay costs before next hearing",
-            "review_status": "unreviewed",
-            "created_at": "2026-05-12T01:02:00Z",
-            "updated_at": "2026-05-12T01:02:00Z",
-        },
-        {
-            **base,
-            "action_id": "manual-copy",
-            "action_type": "manual_obligation",
-            "review_status": "unreviewed",
-            "created_at": "2026-05-12T01:03:00Z",
-            "updated_at": "2026-05-12T01:03:00Z",
-        },
-    ])
+    deduped = _dedupe_legacy_post_hearing_directions(
+        [
+            {
+                **base,
+                "action_id": "older",
+                "review_status": "unreviewed",
+                "created_at": "2026-05-12T01:00:00Z",
+                "updated_at": "2026-05-12T01:00:00Z",
+            },
+            {
+                **base,
+                "action_id": "verified",
+                "review_status": "verified",
+                "created_at": "2026-05-12T01:01:00Z",
+                "updated_at": "2026-05-12T01:01:00Z",
+            },
+            {
+                **base,
+                "action_id": "different-direction",
+                "description": "Pay costs before next hearing",
+                "review_status": "unreviewed",
+                "created_at": "2026-05-12T01:02:00Z",
+                "updated_at": "2026-05-12T01:02:00Z",
+            },
+            {
+                **base,
+                "action_id": "manual-copy",
+                "action_type": "manual_obligation",
+                "review_status": "unreviewed",
+                "created_at": "2026-05-12T01:03:00Z",
+                "updated_at": "2026-05-12T01:03:00Z",
+            },
+        ]
+    )
 
     assert [item["action_id"] for item in deduped] == [
         "verified",

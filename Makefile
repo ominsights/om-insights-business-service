@@ -62,6 +62,10 @@ install: ## Install dependencies from pinned requirements
 	@echo "$(BLUE)[*] Installing service dependencies$(RESET)"
 	@$(PIP) install -r requirements.txt
 
+install-dev: ## Install service + development/test dependencies
+	@echo "$(BLUE)[*] Installing service development dependencies$(RESET)"
+	@$(PIP) install -r requirements-dev.txt
+
 install-local-shared: ## Override packaged shared layer with sibling editable checkout
 	@echo "$(BLUE)[*] Installing local editable ominsights-shared override$(RESET)"
 	@$(PIP) install -e ../ominsights-shared
@@ -120,4 +124,4 @@ clean: ## Remove build artifacts and caches
 	@find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 	@find . -type f -name "*.pyc" -delete 2>/dev/null || true
 
-.PHONY: help bootstrap setup-codeartifact install install-local-shared run test test-unit lint check verify build cdk-synth cdk-deploy cdk-diff clean
+.PHONY: help bootstrap setup-codeartifact install install-dev install-local-shared run test test-unit lint check verify build cdk-synth cdk-deploy cdk-diff clean

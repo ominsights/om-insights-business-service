@@ -24,16 +24,20 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from api.verticals.legal.adapters.ecourts_india_adapter import EcourtsIndiaCourtDataAdapter
-from api.verticals.legal.models import LegalProviderTrustState
-from config.settings import get_settings
+# These imports intentionally follow the repo-root path bootstrap above so the
+# script can run directly with `python scripts/backfill_legal_import_normalization.py`.
+from adapters.verticals.legal.ecourts_india_adapter import EcourtsIndiaCourtDataAdapter  # noqa: E402
+from config.settings import get_settings  # noqa: E402
+from models.verticals.legal import LegalProviderTrustState  # noqa: E402
 
 NORMALIZER_VERSION = "legal_provider_facts_2026_05_14"
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apply", action="store_true", help="Write the backfill to MongoDB")
+    parser.add_argument(
+        "--apply", action="store_true", help="Write the backfill to MongoDB"
+    )
     parser.add_argument(
         "--sync-matter-rows",
         action="store_true",
@@ -87,7 +91,9 @@ def main() -> None:
                     {
                         "$set": {
                             "normalized_payload": normalized,
-                            "request_hash": sha256(repr(normalized).encode("utf-8")).hexdigest(),
+                            "request_hash": sha256(
+                                repr(normalized).encode("utf-8")
+                            ).hexdigest(),
                             "normalizer_version": NORMALIZER_VERSION,
                             "normalization_backfilled_at": datetime.now(timezone.utc),
                             "updated_at": datetime.now(timezone.utc),
@@ -262,7 +268,13 @@ def _sync_matter_row(
     if apply:
         db["vertical_legal_matters"].update_one(
             {"_id": current["_id"]},
-            {"$set": {**updates, "provider_facts_backfilled_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}},
+            {
+                "$set": {
+                    **updates,
+                    "provider_facts_backfilled_at": datetime.now(timezone.utc),
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            },
         )
     return True
 
@@ -275,7 +287,9 @@ def _matter_backfill_fields(matter: dict[str, Any]) -> dict[str, Any]:
         "current_purpose": matter.get("current_purpose") or matter.get("stage"),
         "last_hearing_date": matter.get("last_hearing_date"),
         "last_business_text": matter.get("last_business_text"),
-        "provider_data_modified_at": _parse_datetime(matter.get("provider_data_modified_at")),
+        "provider_data_modified_at": _parse_datetime(
+            matter.get("provider_data_modified_at")
+        ),
         "registration_date": matter.get("registration_date"),
         "decision_date": matter.get("decision_date"),
         "first_hearing_date": matter.get("first_hearing_date"),
@@ -325,20 +339,33 @@ def _parse_datetime(value: Any) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
-def _action_backfill_fields(action: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+def _action_backfill_fields(
+    action: dict[str, Any], current: dict[str, Any]
+) -> dict[str, Any]:
     updates = {
         "source_order_url": action.get("source_order_url"),
         "source_order_filename": action.get("source_order_filename"),
         "source_ref": action.get("source_ref"),
         "trust_state": action.get("trust_state"),
     }
-    if current.get("source_order_pdf_status") in {None, "", "unavailable", "failed", "pending"}:
+    if current.get("source_order_pdf_status") in {
+        None,
+        "",
+        "unavailable",
+        "failed",
+        "pending",
+    }:
         updates["source_order_pdf_status"] = action.get("source_order_pdf_status")
     return {key: value for key, value in updates.items() if value is not None}
 
 
 def _order_review_action_doc(order: dict[str, Any]) -> dict[str, Any]:
-    label = order.get("order_date") or order.get("title") or order.get("filename") or order.get("order_id")
+    label = (
+        order.get("order_date")
+        or order.get("title")
+        or order.get("filename")
+        or order.get("order_id")
+    )
     label = label or "imported order"
     return {
         "action_type": "imported_order_review",

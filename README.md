@@ -66,9 +66,11 @@ Local development uses the FastAPI app:
 make run
 ```
 
-Production deployment uses the Mangum single-Lambda stack under `infra/`.
-`handler.py` wraps the FastAPI app, so FastAPI routes are the canonical HTTP surface
-for both local development and production.
+Production deployment uses the CDK stack under `infra/` with separate Lambda
+entrypoints for HTTP, scheduled cleanup, and SQS worker triggers. The HTTP
+Lambda uses `lambda_handlers/http.py` to wrap the FastAPI app with Mangum, so
+FastAPI routes remain the canonical HTTP surface for both local development and
+production.
 
 ## Local Development Bootstrap
 
@@ -80,12 +82,14 @@ make verify
 make run
 ```
 
-`make bootstrap` creates `./.venv` and installs the pinned dependency set. It prefers a local Python 3.11+/3.12 interpreter, can use `uv` if available, and only falls back to the sibling Context Engine Python when the machine does not have Python 3.11 installed.
+`make bootstrap` creates `./.venv` and installs the pinned runtime plus dev/test dependency set. It prefers a local Python 3.11+/3.12 interpreter, can use `uv` if available, and only falls back to the sibling Context Engine Python when the machine does not have Python 3.11 installed.
 
 Useful commands:
 
 ```bash
 make run        # FastAPI on http://localhost:8005
+make install    # runtime dependencies only
+make install-dev # runtime plus test/lint dependencies
 make verify     # import app and count routes
 make test-unit  # unit tests only; real network/AWS calls are blocked
 make test       # same unit-only suite used by CI agents
@@ -114,6 +118,7 @@ FRONTEND_URL=http://localhost:4200
 CONTEXT_ENGINE_URL=http://localhost:8000
 MCP_SERVER_URL=http://localhost:8001
 S3_BUCKET_NAME=...
+LEGAL_ORDER_PDF_CONVERSION_TIMEOUT_SECONDS=300
 LEGAL_ECOURTS_INDIA_API_TOKEN=...
 LEGAL_ECOURTS_INDIA_AUTH_MODE=bearer
 ```
@@ -160,11 +165,12 @@ Current core route groups:
 | `/v1/businesses/*` | Business owner profile, domain catalog, workspace data |
 | `/v1/businesses/me/documents*` | Documents and storage metadata |
 | `/v1/businesses/me/projects*` | Projects and project-document grouping |
+| `/v1/businesses/me/knowledge-base*` | Knowledge Base entry lifecycle, stats, and style extraction |
 | `/v1/businesses/me/tool-*` | Tool catalog and tool requests |
 | `/v1/businesses/me/custom-*` | Custom tool draft/publish/enable lifecycle |
 | `/v1/sessions*` | Ask AI session persistence |
 | `/v1/query*` | Context Engine query/session-summary/style proxy |
-| `/v1/admin/*` | Admin operations |
+| `/v1/admin/*` | Internal OmInsights platform-admin operations |
 | `/v1/internal/*` | Internal service callbacks and analytics |
 
 Use `/docs` locally for exact request/response schemas.
@@ -173,12 +179,32 @@ Use `/docs` locally for exact request/response schemas.
 
 | Path | Responsibility |
 |------|----------------|
-| `app.py` | FastAPI app construction, CORS, middleware, exception handlers |
-| `handler.py` | Mangum Lambda entry point and EventBridge cleanup handling |
+| `app.py` | Thin import entrypoint exposing the FastAPI `app` object |
+| `app_bootstrap/` | FastAPI factory, CORS, middleware, exception boundary, system routes, and route mounting |
+| `lambda_handlers/` | Thin Lambda trigger entrypoints for HTTP, EventBridge cleanup, and SQS workers |
 | `api/v1/router.py` | Core v1 route registration |
-| `api/dependencies.py` | FastAPI dependency bridge to the container |
 | `api/v1/auth/dependencies.py` | Auth and tenant-scoping dependencies |
+| `api/v1/platform_admin/` | Internal platform-admin route shells for business, user, and support operations |
+| `api/v1/platform_admin/dependencies.py` | Platform-admin service providers |
+| `api/v1/billing/dependencies.py` | Business Mode scope, entitlement guards, and billing service providers |
+| `api/v1/internal/dependencies.py` | Internal service-auth and internal callback service providers |
+| `api/v1/user/dependencies.py` | Owner workspace request context and user route service providers |
+| `api/v1/billing/` | Billing/subscription/payment HTTP route shells |
+| `api/v1/internal/` | Internal Context Engine callback routes |
+| `api/v1/user/account/` | Business registration, domain catalog, and owner profile routes |
+| `api/v1/user/dashboard/` | Owner dashboard attention routes |
+| `api/v1/user/documents/` | Document upload/list/delete, project, and storage routes |
+| `api/v1/user/knowledge_base/` | Owner Knowledge Base entry and utility routes |
+| `api/v1/user/tools/` | Tool catalog, tool config, tool requests, and custom-tool routes |
+| `api/v1/user/sessions/` | Ask AI session persistence routes |
+| `api/v1/user/query/` | Thin Ask AI query and session-summary proxy routes |
 | `container.py` | Lazy DI root for core services/repositories/adapters |
+| `services/platform_admin_service.py` | Internal operator use cases for `/v1/admin/*` |
+| `services/query_proxy_service.py` | Context Engine query proxy orchestration |
+| `services/business_mode/` | Business Mode plan, entitlement, usage, rate-limit, subscription, and payment logic |
+| `repositories/business_mode/` | Business Mode MongoDB persistence |
+| `models/business_mode/` | Business Mode entities and DTOs |
+| `adapters/payments/` | Payment provider adapters, currently Razorpay |
 | `services/` | Business logic and orchestration |
 | `repositories/` | MongoDB access and tenant-scoped persistence |
 | `models/` | Pydantic entities and request/response models |

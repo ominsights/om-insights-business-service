@@ -1,0 +1,76 @@
+"""SQS Lambda entrypoint for Legal order PDF downloads.
+
+This worker handles only SQS records for legal order PDF downloads. It returns
+partial batch failures so AWS retries only the messages that failed validation
+or processing, while successful records are acknowledged.
+"""
+
+import json
+
+
+def handler(event, context):
+    """Process legal order PDF download messages and report per-record failures."""
+    from shared_layer.logging import StructuredLogger
+
+    from exceptions import register_business_exceptions
+
+    register_business_exceptions()
+    logger = StructuredLogger.get_logger("business-service")
+    failures = []
+    order_pdf_service = None
+
+    for record in event.get("Records") or []:
+        message_id = record.get("messageId") or record.get("messageID")
+        try:
+            body = json.loads(record.get("body") or "{}")
+        except json.JSONDecodeError as exc:
+            logger.warning(
+                "Rejecting malformed SQS message",
+                component="legal-order-pdf-worker",
+                operation="handle_sqs_event",
+                message_id=message_id,
+                error_type=exc.__class__.__name__,
+            )
+            if message_id:
+                failures.append({"itemIdentifier": message_id})
+            continue
+        if not isinstance(body, dict):
+            logger.warning(
+                "Rejecting non-object SQS message",
+                component="legal-order-pdf-worker",
+                operation="handle_sqs_event",
+                message_id=message_id,
+            )
+            if message_id:
+                failures.append({"itemIdentifier": message_id})
+            continue
+        if body.get("action") != "download_legal_order_pdf":
+            logger.warning(
+                "Rejecting unsupported SQS message action",
+                component="legal-order-pdf-worker",
+                operation="handle_sqs_event",
+                message_id=message_id,
+                action=body.get("action"),
+            )
+            if message_id:
+                failures.append({"itemIdentifier": message_id})
+            continue
+        try:
+            if order_pdf_service is None:
+                from services.verticals.legal.container import get_legal_container
+
+                order_pdf_service = get_legal_container().order_pdf_service
+            order_pdf_service.process_order_pdf_download_message(body)
+        except (
+            Exception
+        ) as exc:  # noqa: BLE001 - ask SQS to retry real processing failures.
+            logger.warning(
+                "Legal order PDF SQS message failed",
+                component="legal-order-pdf-worker",
+                operation="handle_sqs_event",
+                message_id=message_id,
+                error_type=exc.__class__.__name__,
+            )
+            if message_id:
+                failures.append({"itemIdentifier": message_id})
+    return {"batchItemFailures": failures}

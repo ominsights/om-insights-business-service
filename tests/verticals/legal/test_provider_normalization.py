@@ -3,27 +3,39 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 
-import api.verticals.legal.adapters.ecourts_india_adapter as ecourts_adapter_module
-from api.verticals.legal.adapters import EcourtsIndiaCourtDataAdapter, IndianKanoonLegalResearchAdapter
-from api.verticals.legal.adapters.exceptions import LegalProviderError
-from api.verticals.legal.case_lifecycle import build_case_lifecycle_signal
-from api.verticals.legal.court_practitioner_signals import status_text_as_proceeding_stage
-from api.verticals.legal.models import (
+import adapters.verticals.legal.ecourts_india_adapter as ecourts_adapter_module
+from adapters.verticals.legal import (
+    EcourtsIndiaCourtDataAdapter,
+    IndianKanoonLegalResearchAdapter,
+)
+from adapters.verticals.legal.exceptions import LegalProviderError
+from config.settings import Settings
+from models.verticals.legal import (
     LegalMatterImportDraft,
     LegalProviderSource,
-    LegalTimelineEventResponse,
     LegalProviderTrustState,
+    LegalTimelineEventResponse,
     is_disposed_court_status,
     normalize_court_status,
 )
-from api.verticals.legal.provider_identity import provider_filename_key, strip_cnr_filename_prefix
-from api.verticals.legal.sync_service import LegalMatterSyncService
-from api.verticals.legal.timeline_intelligence import classify_timeline_context
-from config.settings import Settings
+from services.verticals.legal.policies.case_lifecycle import build_case_lifecycle_signal
+from services.verticals.legal.policies.court_practitioner_signals import (
+    status_text_as_proceeding_stage,
+)
+from services.verticals.legal.policies.provider_identity import (
+    provider_filename_key,
+    strip_cnr_filename_prefix,
+)
+from services.verticals.legal.policies.timeline_intelligence import (
+    classify_timeline_context,
+)
+from services.verticals.legal.sync_service import LegalMatterSyncService
 
 
 def test_ecourts_case_detail_normalizes_sparse_payload_without_crashing():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "cnr": "DLHC010001232024",
@@ -37,7 +49,9 @@ def test_ecourts_case_detail_normalizes_sparse_payload_without_crashing():
         "meta": {"requestId": "req_123"},
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=True)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=True
+    )
 
     assert result["matter"].cnr_number == "DLHC010001232024"
     assert result["matter"].court_type == "high_court"
@@ -70,12 +84,17 @@ def test_timeline_response_exposes_next_hearing_date_for_ui():
     )
 
     assert response.model_dump(mode="json")["next_hearing_date"] == "2026-06-22"
-    assert response.model_dump(mode="json")["business_text"] == "IA pending call on 22-06-2026."
+    assert (
+        response.model_dump(mode="json")["business_text"]
+        == "IA pending call on 22-06-2026."
+    )
 
 
 @pytest.mark.asyncio
 async def test_ecourts_refresh_case_fetches_detail_after_async_ack(monkeypatch):
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     calls: list[tuple[str, str | int]] = []
 
     async def fake_sleep(seconds: int):
@@ -127,7 +146,7 @@ async def test_ecourts_refresh_case_fetches_detail_after_async_ack(monkeypatch):
                 },
                 "entityInfo": {
                     "dateModified": "2026-05-14T00:09:52.690362Z",
-                }
+                },
             },
             "meta": {"request_id": request_id},
         }
@@ -151,16 +170,24 @@ async def test_ecourts_refresh_case_fetches_detail_after_async_ack(monkeypatch):
     assert result["matter"].current_purpose == "CALL WITH IAS"
     assert result["matter"].last_hearing_date == "2026-05-11"
     assert result["matter"].last_business_text == "IA pending call on 22-06-2026."
-    assert result["matter"].provider_data_modified_at.isoformat().startswith("2026-05-14T00:09:52")
+    assert (
+        result["matter"]
+        .provider_data_modified_at.isoformat()
+        .startswith("2026-05-14T00:09:52")
+    )
     assert result["matter"].next_date == "2026-06-22"
     assert result["timeline_events"][0].next_hearing_date == "2026-06-22"
-    assert result["timeline_events"][0].business_text == "IA pending call on 22-06-2026."
+    assert (
+        result["timeline_events"][0].business_text == "IA pending call on 22-06-2026."
+    )
     assert result["timeline_events"][0].court_officer == "PRL. JR. CIVIL JUDGE"
     assert "IA pending call" in result["timeline_events"][0].description
 
 
 def test_ecourts_stage_prefers_specific_non_garbage_value():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
 
     unknown_stage = adapter._normalize_case_detail(
         {
@@ -208,7 +235,9 @@ def test_ecourts_stage_prefers_specific_non_garbage_value():
 
 
 def test_ecourts_preserves_proceeding_status_as_stage_when_stage_missing():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
 
     result = adapter._normalize_case_detail(
         {
@@ -233,7 +262,9 @@ def test_ecourts_preserves_proceeding_status_as_stage_when_stage_missing():
 
 
 def test_ecourts_stage_and_disposal_dates_do_not_create_main_status_when_listing_exists():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "courtCaseData": {
@@ -249,7 +280,9 @@ def test_ecourts_stage_and_disposal_dates_do_not_create_main_status_when_listing
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
 
     assert result["matter"].status is None
     assert result["matter"].stage == "DISMISSED FOR DEFAULT"
@@ -257,7 +290,9 @@ def test_ecourts_stage_and_disposal_dates_do_not_create_main_status_when_listing
 
 
 def test_ecourts_not_available_status_does_not_hide_meaningful_case_detail():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "courtCaseData": {
@@ -273,14 +308,18 @@ def test_ecourts_not_available_status_does_not_hide_meaningful_case_detail():
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
 
     assert result["matter"].status == "PENDING"
     assert result["matter"].next_date == "2026-06-22"
 
 
 def test_ecourts_transport_status_is_not_treated_as_case_status():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "status": "SUCCESS",
@@ -295,14 +334,18 @@ def test_ecourts_transport_status_is_not_treated_as_case_status():
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
 
     assert result["matter"].status is None
     assert result["matter"].next_date == "2026-06-22"
 
 
 def test_ecourts_real_stage_is_preserved_without_becoming_status_when_status_empty():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "courtCaseData": {
@@ -318,7 +361,9 @@ def test_ecourts_real_stage_is_preserved_without_becoming_status_when_status_emp
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
 
     assert result["matter"].status is None
     assert result["matter"].stage == "HEARD AND RESERVED"
@@ -356,7 +401,9 @@ def test_sync_tracks_provider_stage_purpose_business_and_bench_changes():
         snapshot_id="snapshot-1",
         existing_signals=[],
     )
-    provider_state = service._provider_state_update(fresh_matter, provider_status="active")
+    provider_state = service._provider_state_update(
+        fresh_matter, provider_status="active"
+    )
 
     assert "next_date_changed" not in {doc["change_kind"] for doc in docs}
     assert {
@@ -379,7 +426,9 @@ def test_sync_preserves_proceeding_status_as_stage_when_stage_missing():
         next_date=None,
     )
 
-    provider_state = service._provider_state_update(fresh_matter, provider_status="active")
+    provider_state = service._provider_state_update(
+        fresh_matter, provider_status="active"
+    )
     docs = service._change_signal_docs(
         matter={"status": "active", "court_stage": None, "current_purpose": None},
         fresh_matter=fresh_matter,
@@ -393,7 +442,10 @@ def test_sync_preserves_proceeding_status_as_stage_when_stage_missing():
 
     assert provider_state["court_stage"] == "PART HEARD"
     assert provider_state["current_purpose"] == "PART HEARD"
-    assert any(doc["change_kind"] == "stage_changed" and doc["new_value"] == "PART HEARD" for doc in docs)
+    assert any(
+        doc["change_kind"] == "stage_changed" and doc["new_value"] == "PART HEARD"
+        for doc in docs
+    )
 
 
 @pytest.mark.parametrize(
@@ -428,7 +480,9 @@ def test_sync_preserves_proceeding_status_as_stage_when_stage_missing():
         ("Stay Not Granted", "active"),
     ],
 )
-def test_court_status_normalization_covers_common_ecourts_disposal_terms(raw_status, expected):
+def test_court_status_normalization_covers_common_ecourts_disposal_terms(
+    raw_status, expected
+):
     assert normalize_court_status(raw_status) == expected
     assert is_disposed_court_status(raw_status) is (expected == "disposed")
 
@@ -446,7 +500,9 @@ def test_court_status_normalization_covers_common_ecourts_disposal_terms(raw_sta
         ("DISPOSED", None),
     ],
 )
-def test_proceeding_status_text_is_preserved_as_stage_without_becoming_main_status(raw_status, expected_stage):
+def test_proceeding_status_text_is_preserved_as_stage_without_becoming_main_status(
+    raw_status, expected_stage
+):
     assert normalize_court_status(raw_status) in {"active", "disposed"}
     assert status_text_as_proceeding_stage(raw_status) == expected_stage
 
@@ -501,7 +557,11 @@ def test_case_lifecycle_restoration_after_dismissal_returns_active():
         {"status": "active", "provider": "ecourts_india", "next_date": "2026-05-20"},
         timeline=[
             {"event_date": "2024-01-10", "title": "Dismissed for default"},
-            {"event_date": "2024-02-02", "title": "Restored", "description": "Restoration allowed."},
+            {
+                "event_date": "2024-02-02",
+                "title": "Restored",
+                "description": "Restoration allowed.",
+            },
         ],
         obligations=[],
         today=datetime(2026, 5, 12, tzinfo=timezone.utc).date(),
@@ -517,7 +577,11 @@ def test_case_lifecycle_relisting_after_dismissal_returns_active():
         {"status": "active", "provider": "ecourts_india", "next_date": "2026-05-20"},
         timeline=[
             {"event_date": "2024-01-10", "title": "Appeal dismissed for default"},
-            {"event_date": "2024-02-02", "title": "Relisted", "description": "Case relisted for hearing."},
+            {
+                "event_date": "2024-02-02",
+                "title": "Relisted",
+                "description": "Case relisted for hearing.",
+            },
         ],
         obligations=[],
         today=datetime(2026, 5, 12, tzinfo=timezone.utc).date(),
@@ -692,7 +756,11 @@ def test_case_lifecycle_part_heard_without_listing_is_critical():
 
 def test_case_lifecycle_reserved_without_listing_tracks_pronouncement():
     lifecycle = build_case_lifecycle_signal(
-        {"status": "active", "court_stage": "HEARD AND RESERVED", "provider": "ecourts_india"},
+        {
+            "status": "active",
+            "court_stage": "HEARD AND RESERVED",
+            "provider": "ecourts_india",
+        },
         timeline=[],
         obligations=[],
     )
@@ -705,7 +773,11 @@ def test_case_lifecycle_reserved_without_listing_tracks_pronouncement():
 
 def test_case_lifecycle_sine_die_is_watch_state_without_disposal():
     lifecycle = build_case_lifecycle_signal(
-        {"status": "active", "court_stage": "ADJOURNED SINE DIE", "provider": "ecourts_india"},
+        {
+            "status": "active",
+            "court_stage": "ADJOURNED SINE DIE",
+            "provider": "ecourts_india",
+        },
         timeline=[],
         obligations=[],
     )
@@ -780,10 +852,30 @@ def test_case_lifecycle_exparte_set_aside_does_not_keep_emergency_flag():
     ("title", "description", "expected_importance", "expected_reason"),
     [
         ("PART HEARD", "Arguments part heard.", "critical", "part_heard_continuation"),
-        ("FOR COMPLIANCE", "Compliance affidavit to be filed.", "critical", "compliance_deadline"),
-        ("ORDERS RESERVED", "Heard and reserved for orders.", "important", "reserved_for_order_or_judgment"),
-        ("ADJOURNED SINE DIE", "Matter adjourned sine die.", "important", "sine_die_indefinite"),
-        ("CALL WITH IAS", "IA 12/2025 for counter of R1.", "important", "interlocutory_application"),
+        (
+            "FOR COMPLIANCE",
+            "Compliance affidavit to be filed.",
+            "critical",
+            "compliance_deadline",
+        ),
+        (
+            "ORDERS RESERVED",
+            "Heard and reserved for orders.",
+            "important",
+            "reserved_for_order_or_judgment",
+        ),
+        (
+            "ADJOURNED SINE DIE",
+            "Matter adjourned sine die.",
+            "important",
+            "sine_die_indefinite",
+        ),
+        (
+            "CALL WITH IAS",
+            "IA 12/2025 for counter of R1.",
+            "important",
+            "interlocutory_application",
+        ),
         ("EX-PARTE EVIDENCE", "Defendant set exparte.", "critical", "ex_parte_event"),
     ],
 )
@@ -805,7 +897,9 @@ def test_timeline_context_flags_practitioner_readiness_signals(
 
 
 def test_ecourts_initial_import_does_not_emit_baseline_change_signals():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "cnr": "DLHC010001232024",
@@ -819,7 +913,9 @@ def test_ecourts_initial_import_does_not_emit_baseline_change_signals():
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
 
     assert result["matter"].next_date == "2026-04-01"
     assert result["orders"]
@@ -827,7 +923,9 @@ def test_ecourts_initial_import_does_not_emit_baseline_change_signals():
 
 
 def test_ecourts_business_on_date_only_payload_is_not_treated_as_not_found():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "cnr": "DLHC010001232024",
@@ -843,7 +941,9 @@ def test_ecourts_business_on_date_only_payload_is_not_treated_as_not_found():
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
 
     assert result["matter"].status == "PENDING"
     assert len(result["timeline_events"]) == 1
@@ -851,7 +951,9 @@ def test_ecourts_business_on_date_only_payload_is_not_treated_as_not_found():
 
 
 def test_ecourts_case_title_prefers_parties_over_generic_provider_title():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "cnr": "DLHC010001232024",
@@ -863,13 +965,17 @@ def test_ecourts_case_title_prefers_parties_over_generic_provider_title():
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
 
     assert result["matter"].title == "Alpha vs Beta"
 
 
 def test_ecourts_order_url_normalization_drops_unsupported_provider_urls():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "cnr": "DLHC010001232024",
@@ -880,12 +986,17 @@ def test_ecourts_order_url_normalization_drops_unsupported_provider_urls():
             "judgmentOrders": [
                 {"orderId": "safe", "orderUrl": "/orders/safe.pdf"},
                 {"orderId": "bad", "orderUrl": "javascript:alert(1)"},
-                {"orderId": "evil", "orderUrl": "https://evil.example/orders/source.pdf"},
+                {
+                    "orderId": "evil",
+                    "orderUrl": "https://evil.example/orders/source.pdf",
+                },
             ],
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
 
     assert result["orders"][0].order_url == f"{adapter._base_url}/orders/safe.pdf"
     assert result["orders"][1].order_url is None
@@ -893,7 +1004,9 @@ def test_ecourts_order_url_normalization_drops_unsupported_provider_urls():
 
 
 def test_ecourts_bare_order_url_is_filename_not_openable_pdf_url():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "cnr": "APGU000054682016",
@@ -902,12 +1015,18 @@ def test_ecourts_bare_order_url_is_filename_not_openable_pdf_url():
             "petitioners": ["Alpha"],
             "respondents": ["Beta"],
             "judgmentOrders": [
-                {"orderId": "order-1", "orderUrl": "order-1.pdf", "orderDate": "2023-05-04"},
+                {
+                    "orderId": "order-1",
+                    "orderUrl": "order-1.pdf",
+                    "orderDate": "2023-05-04",
+                },
             ],
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
 
     assert result["orders"][0].filename == "order-1.pdf"
     assert result["orders"][0].order_url is None
@@ -915,7 +1034,9 @@ def test_ecourts_bare_order_url_is_filename_not_openable_pdf_url():
 
 
 def test_ecourts_disposed_case_preserves_reported_next_listing():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "cnr": "APHC010571632023",
@@ -925,11 +1046,15 @@ def test_ecourts_disposed_case_preserves_reported_next_listing():
             "nextHearingDate": "2023-05-04",
             "petitioners": ["A"],
             "respondents": ["B"],
-            "judgmentOrders": [{"filename": "final-order.pdf", "orderDate": "2023-05-04"}],
+            "judgmentOrders": [
+                {"filename": "final-order.pdf", "orderDate": "2023-05-04"}
+            ],
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
 
     assert result["matter"].status == "DISPOSED"
     assert result["matter"].next_date == "2023-05-04"
@@ -939,7 +1064,9 @@ def test_ecourts_disposed_case_preserves_reported_next_listing():
 
 
 def test_ecourts_dismissed_case_preserves_reported_next_listing():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "cnr": "APHC010571632023",
@@ -949,18 +1076,24 @@ def test_ecourts_dismissed_case_preserves_reported_next_listing():
             "nextHearingDate": "2023-05-04",
             "petitioners": ["A"],
             "respondents": ["B"],
-            "judgmentOrders": [{"filename": "final-order.pdf", "orderDate": "2023-05-04"}],
+            "judgmentOrders": [
+                {"filename": "final-order.pdf", "orderDate": "2023-05-04"}
+            ],
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
 
     assert result["matter"].status == "DISMISSED AS WITHDRAWN"
     assert result["matter"].next_date == "2023-05-04"
 
 
 def test_ecourts_stay_vacated_status_is_active_not_stayed():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "cnr": "APHC010571632023",
@@ -973,14 +1106,18 @@ def test_ecourts_stay_vacated_status_is_active_not_stayed():
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
 
     assert result["matter"].status == "STAY VACATED"
     assert result["matter"].next_date == "2026-05-20"
 
 
 def test_ecourts_stay_rejected_status_preserves_next_date():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "cnr": "APHC010571632023",
@@ -993,14 +1130,18 @@ def test_ecourts_stay_rejected_status_preserves_next_date():
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
 
     assert result["matter"].status == "STAY REJECTED"
     assert result["matter"].next_date == "2026-05-20"
 
 
 def test_ecourts_case_status_prefers_court_status_over_provider_status():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "status": "active",
@@ -1016,14 +1157,18 @@ def test_ecourts_case_status_prefers_court_status_over_provider_status():
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_refresh", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_refresh", include_raw=False
+    )
 
     assert result["matter"].status == "DISPOSED"
     assert result["matter"].next_date == "2023-05-04"
 
 
 def test_ecourts_timeline_merges_rich_business_with_compact_history():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "cnr": "APGU000054682016",
@@ -1052,7 +1197,9 @@ def test_ecourts_timeline_merges_rich_business_with_compact_history():
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
     event = result["timeline_events"][0]
 
     assert event.event_date == "2023-03-10"
@@ -1064,7 +1211,9 @@ def test_ecourts_timeline_merges_rich_business_with_compact_history():
 
 
 def test_ecourts_order_dates_are_attached_to_matching_timeline_events():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "cnr": "APGU000054682016",
@@ -1081,12 +1230,18 @@ def test_ecourts_order_dates_are_attached_to_matching_timeline_events():
                 }
             ],
             "judgmentOrders": [
-                {"orderId": "order-1", "orderUrl": "order-1.pdf", "orderDate": "2023-05-04"},
+                {
+                    "orderId": "order-1",
+                    "orderUrl": "order-1.pdf",
+                    "orderDate": "2023-05-04",
+                },
             ],
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
     event = result["timeline_events"][0]
 
     assert event.source_order_id == "order-1"
@@ -1096,7 +1251,9 @@ def test_ecourts_order_dates_are_attached_to_matching_timeline_events():
 
 
 def test_ecourts_multiple_orders_on_same_date_attach_to_one_timeline_row():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "cnr": "APHC010654082016",
@@ -1105,15 +1262,27 @@ def test_ecourts_multiple_orders_on_same_date_attach_to_one_timeline_row():
             "caseStatus": "DISPOSED",
             "petitioners": ["A"],
             "respondents": ["B"],
-            "historyOfCaseHearings": [{"businessOnDate": "2024-04-24", "purposeOfListing": "JUDGMENT"}],
+            "historyOfCaseHearings": [
+                {"businessOnDate": "2024-04-24", "purposeOfListing": "JUDGMENT"}
+            ],
             "judgmentOrders": [
-                {"orderId": "order-1", "orderUrl": "order-1.pdf", "orderDate": "2024-04-24"},
-                {"orderId": "order-2", "orderUrl": "order-2.pdf", "orderDate": "2024-04-24"},
+                {
+                    "orderId": "order-1",
+                    "orderUrl": "order-1.pdf",
+                    "orderDate": "2024-04-24",
+                },
+                {
+                    "orderId": "order-2",
+                    "orderUrl": "order-2.pdf",
+                    "orderDate": "2024-04-24",
+                },
             ],
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
     event = result["timeline_events"][0]
 
     assert event.source_order_id == "order-1"
@@ -1122,7 +1291,9 @@ def test_ecourts_multiple_orders_on_same_date_attach_to_one_timeline_row():
 
 
 def test_ecourts_order_only_payload_creates_timeline_events():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "cnr": "DLHC010213652023",
@@ -1132,8 +1303,16 @@ def test_ecourts_order_only_payload_creates_timeline_events():
             "petitioners": ["Power Grid Corporation of India Limited"],
             "respondents": ["Ranjit Singh"],
             "interimOrders": [
-                {"orderUrl": "order-1.pdf", "orderDate": "2024-01-08", "description": "Interim Order"},
-                {"orderUrl": "order-2.pdf", "orderDate": "2024-01-23", "description": "Interim Order"},
+                {
+                    "orderUrl": "order-1.pdf",
+                    "orderDate": "2024-01-08",
+                    "description": "Interim Order",
+                },
+                {
+                    "orderUrl": "order-2.pdf",
+                    "orderDate": "2024-01-23",
+                    "description": "Interim Order",
+                },
             ],
             "files": {
                 "files": [
@@ -1150,10 +1329,18 @@ def test_ecourts_order_only_payload_creates_timeline_events():
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
 
-    assert [event.event_date for event in result["timeline_events"]] == ["2024-01-08", "2024-01-23"]
-    assert [event.event_type for event in result["timeline_events"]] == ["court_order", "court_order"]
+    assert [event.event_date for event in result["timeline_events"]] == [
+        "2024-01-08",
+        "2024-01-23",
+    ]
+    assert [event.event_type for event in result["timeline_events"]] == [
+        "court_order",
+        "court_order",
+    ]
     assert result["timeline_events"][0].source_order_ids == ["order-1.pdf"]
     assert result["timeline_events"][0].title == "Court order"
     assert result["timeline_events"][0].importance == "normal"
@@ -1162,7 +1349,9 @@ def test_ecourts_order_only_payload_creates_timeline_events():
 
 
 def test_ecourts_order_date_without_hearing_row_is_not_lost():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "cnr": "DLSW020513982019",
@@ -1185,7 +1374,9 @@ def test_ecourts_order_date_without_hearing_row_is_not_lost():
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
 
     events_by_date = {event.event_date: event for event in result["timeline_events"]}
     assert events_by_date["2025-12-08"].source_order_ids == ["order-22.pdf"]
@@ -1194,7 +1385,9 @@ def test_ecourts_order_date_without_hearing_row_is_not_lost():
 
 
 def test_ecourts_timeline_context_flags_critical_generic_legal_markers():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "cnr": "APGU000054682016",
@@ -1215,7 +1408,9 @@ def test_ecourts_timeline_context_flags_critical_generic_legal_markers():
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
     event = result["timeline_events"][0]
 
     assert event.importance == "critical"
@@ -1224,8 +1419,12 @@ def test_ecourts_timeline_context_flags_critical_generic_legal_markers():
 
 
 def test_ecourts_rate_limit_maps_to_safe_provider_error():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
-    response = httpx.Response(429, headers={"Retry-After": "12"}, json={"error": "slow down"})
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
+    response = httpx.Response(
+        429, headers={"Retry-After": "12"}, json={"error": "slow down"}
+    )
 
     with pytest.raises(LegalProviderError) as exc_info:
         adapter._json_or_error(response, request_id="test-request", method="GET")
@@ -1236,8 +1435,12 @@ def test_ecourts_rate_limit_maps_to_safe_provider_error():
 
 
 def test_indian_kanoon_rate_limit_preserves_retry_after_without_leaking_body():
-    adapter = IndianKanoonLegalResearchAdapter(Settings(legal_indian_kanoon_api_token="token"))
-    response = httpx.Response(429, headers={"Retry-After": "12"}, json={"error": "slow down"})
+    adapter = IndianKanoonLegalResearchAdapter(
+        Settings(legal_indian_kanoon_api_token="token")
+    )
+    response = httpx.Response(
+        429, headers={"Retry-After": "12"}, json={"error": "slow down"}
+    )
 
     with pytest.raises(LegalProviderError) as exc_info:
         adapter._json_or_error(response)
@@ -1248,7 +1451,9 @@ def test_indian_kanoon_rate_limit_preserves_retry_after_without_leaking_body():
 
 
 def test_ecourts_case_detail_uses_live_next_hearing_alias_without_false_warning():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     raw = {
         "data": {
             "cnr": "APHC010571632023",
@@ -1262,14 +1467,18 @@ def test_ecourts_case_detail_uses_live_next_hearing_alias_without_false_warning(
         }
     }
 
-    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
 
     assert result["matter"].next_date == "2026-02-16"
     assert all(warning.field != "next_date" for warning in result["warnings"])
 
 
 def test_ecourts_empty_case_detail_maps_to_not_found():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
 
     with pytest.raises(LegalProviderError) as exc_info:
         adapter._normalize_case_detail(
@@ -1282,8 +1491,13 @@ def test_ecourts_empty_case_detail_maps_to_not_found():
 
 
 def test_ecourts_refresh_request_snapshot_preserves_ack_payload():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
-    raw = {"data": {"message": "refresh queued", "retryAfterSeconds": 12}, "meta": {"requestId": "req_refresh"}}
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
+    raw = {
+        "data": {"message": "refresh queued", "retryAfterSeconds": 12},
+        "meta": {"requestId": "req_refresh"},
+    }
 
     snapshot = adapter._snapshot(
         raw=raw,
@@ -1298,7 +1512,9 @@ def test_ecourts_refresh_request_snapshot_preserves_ack_payload():
 
 
 def test_ecourts_json_accepts_array_payloads_for_court_structure():
-    adapter = EcourtsIndiaCourtDataAdapter(Settings(legal_ecourts_india_api_token="token"))
+    adapter = EcourtsIndiaCourtDataAdapter(
+        Settings(legal_ecourts_india_api_token="token")
+    )
     response = httpx.Response(200, json=[{"state": "Andhra Pradesh"}])
 
     payload = adapter._json_or_error(response, request_id="test-request", method="GET")
@@ -1307,9 +1523,13 @@ def test_ecourts_json_accepts_array_payloads_for_court_structure():
 
 
 def test_indian_kanoon_search_result_marks_missing_source_as_cannot_determine():
-    adapter = IndianKanoonLegalResearchAdapter(Settings(legal_indian_kanoon_api_token="token"))
+    adapter = IndianKanoonLegalResearchAdapter(
+        Settings(legal_indian_kanoon_api_token="token")
+    )
 
-    result = adapter._search_result({"tid": 123, "title": "Example Case", "headline": "Important point"})
+    result = adapter._search_result(
+        {"tid": 123, "title": "Example Case", "headline": "Important point"}
+    )
 
     assert result.document_id == "123"
     assert result.trust_state == LegalProviderTrustState.cannot_determine
@@ -1317,7 +1537,9 @@ def test_indian_kanoon_search_result_marks_missing_source_as_cannot_determine():
 
 
 def test_indian_kanoon_document_normalizes_citations():
-    adapter = IndianKanoonLegalResearchAdapter(Settings(legal_indian_kanoon_api_token="token"))
+    adapter = IndianKanoonLegalResearchAdapter(
+        Settings(legal_indian_kanoon_api_token="token")
+    )
 
     document = adapter._document(
         "123",
@@ -1326,7 +1548,9 @@ def test_indian_kanoon_document_normalizes_citations():
             "title": "Example Case",
             "docsource": "Supreme Court of India",
             "doc": "<p>Body</p>",
-            "citeList": [{"tid": 456, "title": "Cited Case", "docsource": "Delhi High Court"}],
+            "citeList": [
+                {"tid": 456, "title": "Cited Case", "docsource": "Delhi High Court"}
+            ],
             "citedbyList": [{"tid": 789, "title": "Later Case"}],
         },
     )
@@ -1338,7 +1562,9 @@ def test_indian_kanoon_document_normalizes_citations():
 
 
 def test_indian_kanoon_document_normalizes_live_cites_keys():
-    adapter = IndianKanoonLegalResearchAdapter(Settings(legal_indian_kanoon_api_token="token"))
+    adapter = IndianKanoonLegalResearchAdapter(
+        Settings(legal_indian_kanoon_api_token="token")
+    )
 
     document = adapter._document(
         "123",
@@ -1357,7 +1583,9 @@ def test_indian_kanoon_document_normalizes_live_cites_keys():
 
 
 def test_provider_snapshot_redacts_secret_like_keys():
-    adapter = IndianKanoonLegalResearchAdapter(Settings(legal_indian_kanoon_api_token="token"))
+    adapter = IndianKanoonLegalResearchAdapter(
+        Settings(legal_indian_kanoon_api_token="token")
+    )
 
     snapshot = adapter._snapshot(
         raw={"token": "secret", "nested": {"Authorization": "Token secret"}},
@@ -1368,4 +1596,7 @@ def test_provider_snapshot_redacts_secret_like_keys():
     )
 
     assert snapshot.created_at <= datetime.now(timezone.utc)
-    assert snapshot.raw_payload == {"token": "[REDACTED]", "nested": {"Authorization": "[REDACTED]"}}
+    assert snapshot.raw_payload == {
+        "token": "[REDACTED]",
+        "nested": {"Authorization": "[REDACTED]"},
+    }

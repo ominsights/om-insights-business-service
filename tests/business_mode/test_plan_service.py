@@ -1,4 +1,4 @@
-from api.v1.business_mode.plan_service import PlanService
+from services.business_mode.plan_service import PlanService
 
 
 class FakePlanRepo:
@@ -19,7 +19,10 @@ def test_fallback_catalog_contains_india_launch_plans():
     assert codes == ["free", "starter", "professional", "chambers", "enterprise"]
     assert service.get_limit("professional", "active_matters") == 25
     assert service.get_limit("chambers", "team_seats") == 3
-    checkout_flags = {plan.plan_code.value: plan.self_serve_checkout_enabled for plan in service.get_catalog()}
+    checkout_flags = {
+        plan.plan_code.value: plan.self_serve_checkout_enabled
+        for plan in service.get_catalog()
+    }
     assert checkout_flags == {
         "free": False,
         "starter": True,
@@ -41,7 +44,9 @@ def test_recommended_plan_moves_up_from_free():
     service = PlanService()
 
     assert service.recommended_plan_for("active_matters", "free").value == "starter"
-    assert service.recommended_plan_for("custom_tools", "starter").value == "professional"
+    assert (
+        service.recommended_plan_for("custom_tools", "starter").value == "professional"
+    )
 
 
 def test_plan_config_doc_with_empty_runtime_fields_uses_fallbacks():

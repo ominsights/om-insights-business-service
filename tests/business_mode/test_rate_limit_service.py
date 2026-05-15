@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
-from api.v1.business_mode.plan_service import PlanService
-from api.v1.business_mode.rate_limit_service import RateLimitService
+from services.business_mode.plan_service import PlanService
+from services.business_mode.rate_limit_service import RateLimitService
 
 from .fakes import FakeRateLimitRepo
 

@@ -1,18 +1,19 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.v1.business_mode.dependencies import (
+from api.v1.billing.dependencies import (
     BusinessModeScope,
     get_business_mode_scope,
     get_entitlement_service,
     get_payment_service,
     get_plan_service,
+    get_rate_limit_service,
 )
-from api.v1.business_mode.models import EntitlementSnapshot
-from api.v1.business_mode.payment_routes import router as payment_router
-from api.v1.business_mode.plan_service import PlanService
-from api.v1.business_mode.router import router
-from api.v1.business_mode.webhook_routes import router as webhook_router
+from api.v1.billing.payment_routes import router as payment_router
+from api.v1.billing.routes import router
+from api.v1.billing.webhook_routes import router as webhook_router
+from models.business_mode.models import EntitlementSnapshot
+from services.business_mode.plan_service import PlanService
 
 
 def test_plan_catalog_route_returns_success_envelope():
@@ -26,7 +27,9 @@ def test_plan_catalog_route_returns_success_envelope():
     payload = response.json()
     assert payload["success"] is True
     assert payload["data"]["plans"][0]["plan_code"] == "free"
-    starter = next(plan for plan in payload["data"]["plans"] if plan["plan_code"] == "starter")
+    starter = next(
+        plan for plan in payload["data"]["plans"] if plan["plan_code"] == "starter"
+    )
     assert starter["rate_limits"] == {"query_per_minute": 20, "general_per_minute": 60}
 
 
@@ -65,9 +68,8 @@ def test_subscription_route_returns_snapshot_contract():
     assert response.json()["data"]["pending_plan_change"] is None
 
 
-def test_checkout_route_uses_authenticated_scope(monkeypatch):
-    from api.v1.business_mode import payment_routes
-    from api.v1.business_mode.enums import PlanCode
+def test_checkout_route_uses_authenticated_scope():
+    from models.business_mode.enums import PlanCode
 
     class FakeEntitlementService:
         def resolve_effective_plan(self, business_id, *, user_id=None):
@@ -86,12 +88,6 @@ def test_checkout_route_uses_authenticated_scope(monkeypatch):
             assert plan_code == PlanCode.FREE
             return FakeRateLimitDecision()
 
-    class FakeBundle:
-        entitlement_service = FakeEntitlementService()
-        rate_limit_service = FakeRateLimitService()
-
-    monkeypatch.setattr(payment_routes, "get_business_mode_bundle", lambda: FakeBundle())
-
     class FakeCheckout:
         def model_dump(self, mode="json"):
             return {
@@ -103,7 +99,15 @@ def test_checkout_route_uses_authenticated_scope(monkeypatch):
             }
 
     class FakePaymentService:
-        def create_checkout(self, *, business_id, user_id, plan_code, billing_cycle, current_plan_code=None):
+        def create_checkout(
+            self,
+            *,
+            business_id,
+            user_id,
+            plan_code,
+            billing_cycle,
+            current_plan_code=None,
+        ):
             assert business_id == "biz_1"
             assert user_id == "user_1"
             assert plan_code == "professional"
@@ -120,6 +124,8 @@ def test_checkout_route_uses_authenticated_scope(monkeypatch):
         user={},
     )
     app.dependency_overrides[get_payment_service] = lambda: FakePaymentService()
+    app.dependency_overrides[get_entitlement_service] = lambda: FakeEntitlementService()
+    app.dependency_overrides[get_rate_limit_service] = lambda: FakeRateLimitService()
 
     response = TestClient(app).post(
         "/businesses/me/subscription/checkout",
@@ -130,9 +136,8 @@ def test_checkout_route_uses_authenticated_scope(monkeypatch):
     assert response.json()["data"]["checkout"]["checkout_intent_id"] == "checkout_1"
 
 
-def test_downgrade_request_route_records_authenticated_plan_change(monkeypatch):
-    from api.v1.business_mode import payment_routes
-    from api.v1.business_mode.enums import PlanCode
+def test_downgrade_request_route_records_authenticated_plan_change():
+    from models.business_mode.enums import PlanCode
 
     class FakeEntitlementService:
         def resolve_effective_plan(self, business_id, *, user_id=None):
@@ -151,12 +156,6 @@ def test_downgrade_request_route_records_authenticated_plan_change(monkeypatch):
             assert plan_code == PlanCode.PROFESSIONAL
             return FakeRateLimitDecision()
 
-    class FakeBundle:
-        entitlement_service = FakeEntitlementService()
-        rate_limit_service = FakeRateLimitService()
-
-    monkeypatch.setattr(payment_routes, "get_business_mode_bundle", lambda: FakeBundle())
-
     class FakePlanChangeRequest:
         def model_dump(self, mode="json"):
             return {
@@ -168,7 +167,9 @@ def test_downgrade_request_route_records_authenticated_plan_change(monkeypatch):
             }
 
     class FakePaymentService:
-        def request_downgrade(self, *, business_id, user_id, target_plan_code, current_plan_code):
+        def request_downgrade(
+            self, *, business_id, user_id, target_plan_code, current_plan_code
+        ):
             assert business_id == "biz_1"
             assert user_id == "user_1"
             assert target_plan_code.value == "starter"
@@ -184,6 +185,8 @@ def test_downgrade_request_route_records_authenticated_plan_change(monkeypatch):
         user={},
     )
     app.dependency_overrides[get_payment_service] = lambda: FakePaymentService()
+    app.dependency_overrides[get_entitlement_service] = lambda: FakeEntitlementService()
+    app.dependency_overrides[get_rate_limit_service] = lambda: FakeRateLimitService()
 
     response = TestClient(app).post(
         "/businesses/me/subscription/downgrade-request",
@@ -194,9 +197,8 @@ def test_downgrade_request_route_records_authenticated_plan_change(monkeypatch):
     assert response.json()["data"]["plan_change_request"]["status"] == "pending"
 
 
-def test_enterprise_inquiry_route_records_authenticated_request(monkeypatch):
-    from api.v1.business_mode import payment_routes
-    from api.v1.business_mode.enums import PlanCode
+def test_enterprise_inquiry_route_records_authenticated_request():
+    from models.business_mode.enums import PlanCode
 
     class FakeEntitlementService:
         def resolve_effective_plan(self, business_id, *, user_id=None):
@@ -215,12 +217,6 @@ def test_enterprise_inquiry_route_records_authenticated_request(monkeypatch):
             assert plan_code == PlanCode.CHAMBERS
             return FakeRateLimitDecision()
 
-    class FakeBundle:
-        entitlement_service = FakeEntitlementService()
-        rate_limit_service = FakeRateLimitService()
-
-    monkeypatch.setattr(payment_routes, "get_business_mode_bundle", lambda: FakeBundle())
-
     class FakeInquiry:
         def model_dump(self, mode="json"):
             return {
@@ -233,7 +229,9 @@ def test_enterprise_inquiry_route_records_authenticated_request(monkeypatch):
             }
 
     class FakePaymentService:
-        def create_enterprise_inquiry(self, *, business_id, user_id, current_plan_code, request):
+        def create_enterprise_inquiry(
+            self, *, business_id, user_id, current_plan_code, request
+        ):
             assert business_id == "biz_1"
             assert user_id == "user_1"
             assert current_plan_code.value == "chambers"
@@ -250,6 +248,8 @@ def test_enterprise_inquiry_route_records_authenticated_request(monkeypatch):
         user={},
     )
     app.dependency_overrides[get_payment_service] = lambda: FakePaymentService()
+    app.dependency_overrides[get_entitlement_service] = lambda: FakeEntitlementService()
+    app.dependency_overrides[get_rate_limit_service] = lambda: FakeRateLimitService()
 
     response = TestClient(app).post(
         "/businesses/me/subscription/enterprise-inquiry",
@@ -283,7 +283,10 @@ def test_webhook_route_is_signature_authenticated_not_jwt_authenticated():
 
     response = TestClient(app).post(
         "/webhooks/razorpay",
-        headers={"X-Razorpay-Signature": "unit_signature", "X-Razorpay-Event-Id": "evt_header_1"},
+        headers={
+            "X-Razorpay-Signature": "unit_signature",
+            "X-Razorpay-Event-Id": "evt_header_1",
+        },
         json={"event": "payment.captured"},
     )
 
@@ -302,7 +305,10 @@ def test_webhook_route_rejects_oversized_payload_before_processing():
 
     response = TestClient(app).post(
         "/webhooks/razorpay",
-        headers={"X-Razorpay-Signature": "unit_signature", "Content-Type": "application/json"},
+        headers={
+            "X-Razorpay-Signature": "unit_signature",
+            "Content-Type": "application/json",
+        },
         content=b"{" + b'"x":"' + (b"a" * (64 * 1024)) + b'"}',
     )
 

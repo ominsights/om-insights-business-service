@@ -3,8 +3,8 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 
-from api.v1.business_mode.payment_adapters import AnnualOrderRequest
-from api.v1.business_mode.razorpay_adapter import RazorpayAdapter
+from adapters.payments.payment_adapters import AnnualOrderRequest
+from adapters.payments.razorpay_adapter import RazorpayAdapter
 
 
 def test_razorpay_adapter_sanitizes_http_status_errors(monkeypatch):
@@ -20,7 +20,9 @@ def test_razorpay_adapter_sanitizes_http_status_errors(monkeypatch):
 
         def post(self, url, json):
             request = httpx.Request("POST", url)
-            return httpx.Response(500, request=request, text='{"error":"provider-secret-detail"}')
+            return httpx.Response(
+                500, request=request, text='{"error":"provider-secret-detail"}'
+            )
 
     monkeypatch.setattr(httpx, "Client", FakeClient)
     adapter = RazorpayAdapter(

@@ -6,9 +6,13 @@ WORKSPACE_ROOT="$(cd "${REPO_ROOT}/.." && pwd)"
 BUILD_DIR="${REPO_ROOT}/build/lambda"
 DIST_DIR="${REPO_ROOT}/dist"
 TMP_REQ="${BUILD_DIR}/requirements.runtime.txt"
-CONSTRAINTS_FILE="${BUILD_DIR}/constraints.txt"
 DOCKER_IMAGE="${DOCKER_IMAGE:-public.ecr.aws/sam/build-python3.11:latest-arm64}"
 
+# This script builds the production Lambda artifact from runtime-only
+# dependencies plus first-party source directories. Keep the directory copy list
+# aligned with the Lambda handler paths in infra/stacks/business_service_stack.py;
+# missing a bootstrap or handler folder can pass local tests but fail only after
+# deploy.
 if [[ -z "${PIP_INDEX_URL:-}" && -z "${PIP_EXTRA_INDEX_URL:-}" ]]; then
   echo "Set PIP_INDEX_URL or PIP_EXTRA_INDEX_URL to the AWS CodeArtifact Python index URL." >&2
   exit 1
@@ -26,13 +30,8 @@ rm -rf "${BUILD_DIR}"
 mkdir -p "${BUILD_DIR}" "${DIST_DIR}"
 rm -f "${DIST_DIR}/business-service-lambda.zip"
 
-grep -Ev '^\s*($|#|-e ../ominsights-shared|pytest|pytest-asyncio|pytest-cov|black|ruff)' \
+grep -Ev '^\s*($|#|-e ../ominsights-shared)' \
   "${REPO_ROOT}/requirements.txt" > "${TMP_REQ}"
-
-cat > "${CONSTRAINTS_FILE}" <<'EOF'
-PyMuPDF==1.27.2.3
-numpy==2.4.4
-EOF
 
 docker run --rm --platform linux/arm64 \
   -u "$(id -u):$(id -g)" \
@@ -44,18 +43,17 @@ docker run --rm --platform linux/arm64 \
   "${DOCKER_IMAGE}" \
   /bin/bash -lc "
     python -m pip install --quiet --only-binary=:all: \
-      --constraint /workspace/om-insights-business-service/build/lambda/constraints.txt \
       --target /workspace/om-insights-business-service/build/lambda \
       -r /workspace/om-insights-business-service/build/lambda/requirements.runtime.txt &&
     PYTHONPATH=/workspace/om-insights-business-service/build/lambda \
       python -c 'from shared_layer.package_info import package_summary; print(package_summary())'
   "
 
-for path in adapters api config models repositories security services; do
+for path in adapters api app_bootstrap config lambda_handlers models repositories security services; do
   cp -R "${REPO_ROOT}/${path}" "${BUILD_DIR}/"
 done
 
-for file in app.py handler.py container.py exceptions.py metadata.yaml; do
+for file in app.py container.py exceptions.py metadata.yaml; do
   cp "${REPO_ROOT}/${file}" "${BUILD_DIR}/"
 done
 

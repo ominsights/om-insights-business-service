@@ -42,6 +42,6 @@ if [[ ! -x "${VENV_DIR}/bin/python" ]]; then
 fi
 
 "${VENV_DIR}/bin/python" -m pip install --upgrade pip
-"${VENV_DIR}/bin/python" -m pip install -r "${ROOT_DIR}/requirements.txt"
+"${VENV_DIR}/bin/python" -m pip install -r "${ROOT_DIR}/requirements-dev.txt"
 
 echo "Bootstrap complete: ${VENV_DIR}/bin/python"

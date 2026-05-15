@@ -1,10 +1,14 @@
 import pytest
 
-from api.v1.business_mode.dependencies import BusinessModeScope
-from api.v1.business_mode.enums import ActionKey
-from api.v1.business_mode.guards import check_entitlement, entitlement_exception, rate_limit_http_exception
-from api.v1.business_mode.models import EntitlementDecision, RateLimitDecision
+from api.v1.billing.dependencies import (
+    BusinessModeScope,
+    check_entitlement,
+    entitlement_exception,
+    rate_limit_http_exception,
+)
 from exceptions import EntitlementDeniedException
+from models.business_mode.enums import ActionKey
+from models.business_mode.models import EntitlementDecision, RateLimitDecision
 
 
 def test_denial_domain_exception_shape():
@@ -32,23 +36,25 @@ def test_denial_domain_exception_shape():
 
 
 def test_check_entitlement_raises_on_denial(monkeypatch):
-    class FakeBundle:
-        class EntitlementService:
-            @staticmethod
-            def can_perform(**kwargs):
-                return EntitlementDecision(
-                    allowed=False,
-                    action_key=ActionKey.QUERY,
-                    reason="No more queries.",
-                    current_plan="free",
-                    used=8,
-                    limit=8,
-                )
+    class FakeEntitlementService:
+        @staticmethod
+        def can_perform(**kwargs):
+            return EntitlementDecision(
+                allowed=False,
+                action_key=ActionKey.QUERY,
+                reason="No more queries.",
+                current_plan="free",
+                used=8,
+                limit=8,
+            )
 
-        entitlement_service = EntitlementService()
-
-    monkeypatch.setattr("api.v1.business_mode.guards.get_business_mode_bundle", lambda: FakeBundle())
-    scope = BusinessModeScope(business_id="biz_1", user_id="user_1", user_role="owner", user={})
+    monkeypatch.setattr(
+        "api.v1.billing.dependencies.get_entitlement_service",
+        lambda: FakeEntitlementService(),
+    )
+    scope = BusinessModeScope(
+        business_id="biz_1", user_id="user_1", user_role="owner", user={}
+    )
 
     with pytest.raises(Exception) as exc_info:
         check_entitlement(action_key="query", scope=scope)
@@ -72,40 +78,49 @@ def test_rate_limit_http_exception_shape():
     assert exc.status_code == 429
     assert exc.headers == {"Retry-After": "42"}
     assert exc.detail["code"] == "RATE_LIMIT_REACHED"
-    assert exc.detail["rate_limit"] == {"used": 11, "limit": 10, "retry_after_seconds": 42}
+    assert exc.detail["rate_limit"] == {
+        "used": 11,
+        "limit": 10,
+        "retry_after_seconds": 42,
+    }
 
 
 def test_check_entitlement_raises_on_rate_limit(monkeypatch):
-    class FakeBundle:
-        class EntitlementService:
-            @staticmethod
-            def can_perform(**kwargs):
-                return EntitlementDecision(
-                    allowed=True,
-                    action_key=ActionKey.QUERY,
-                    reason="Allowed",
-                    current_plan="free",
-                    used=1,
-                    limit=8,
-                )
+    class FakeEntitlementService:
+        @staticmethod
+        def can_perform(**kwargs):
+            return EntitlementDecision(
+                allowed=True,
+                action_key=ActionKey.QUERY,
+                reason="Allowed",
+                current_plan="free",
+                used=1,
+                limit=8,
+            )
 
-        class RateLimitService:
-            @staticmethod
-            def check_and_increment(**kwargs):
-                return RateLimitDecision(
-                    allowed=False,
-                    scope="query",
-                    limit=10,
-                    used=11,
-                    retry_after_seconds=30,
-                    current_plan="free",
-                )
+    class FakeRateLimitService:
+        @staticmethod
+        def check_and_increment(**kwargs):
+            return RateLimitDecision(
+                allowed=False,
+                scope="query",
+                limit=10,
+                used=11,
+                retry_after_seconds=30,
+                current_plan="free",
+            )
 
-        entitlement_service = EntitlementService()
-        rate_limit_service = RateLimitService()
-
-    monkeypatch.setattr("api.v1.business_mode.guards.get_business_mode_bundle", lambda: FakeBundle())
-    scope = BusinessModeScope(business_id="biz_1", user_id="user_1", user_role="owner", user={})
+    monkeypatch.setattr(
+        "api.v1.billing.dependencies.get_entitlement_service",
+        lambda: FakeEntitlementService(),
+    )
+    monkeypatch.setattr(
+        "api.v1.billing.dependencies.get_rate_limit_service",
+        lambda: FakeRateLimitService(),
+    )
+    scope = BusinessModeScope(
+        business_id="biz_1", user_id="user_1", user_role="owner", user={}
+    )
 
     with pytest.raises(Exception) as exc_info:
         check_entitlement(action_key="query", scope=scope)

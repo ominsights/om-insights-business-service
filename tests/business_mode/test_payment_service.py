@@ -5,14 +5,19 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from api.v1.business_mode.billing_models import CheckoutIntentStatus
-from api.v1.business_mode.payment_adapters import ProviderCheckout
-from api.v1.business_mode.payment_service import PaymentService
-from api.v1.business_mode.plan_service import PlanService
-from api.v1.business_mode.subscription_service import SubscriptionService
+from adapters.payments.payment_adapters import ProviderCheckout
 from config.settings import Settings
+from models.business_mode.billing_models import CheckoutIntentStatus
+from services.business_mode.payment_service import PaymentService
+from services.business_mode.plan_service import PlanService
+from services.business_mode.subscription_service import SubscriptionService
 
-from .fakes import FakeGrantRepo, FakeSubscriptionRepo, FakeUsageRepo, UnitRazorpayAdapter
+from .fakes import (
+    FakeGrantRepo,
+    FakeSubscriptionRepo,
+    FakeUsageRepo,
+    UnitRazorpayAdapter,
+)
 
 WEBHOOK_SECRET = "unit_test_webhook_secret"
 
@@ -21,8 +26,14 @@ def webhook_signature(body: bytes) -> str:
     return hmac.new(WEBHOOK_SECRET.encode("utf-8"), body, hashlib.sha256).hexdigest()
 
 
-def checkout_signature(order_id: str, payment_id: str, secret: str = "unit_key_secret") -> str:
-    return hmac.new(secret.encode("utf-8"), f"{order_id}|{payment_id}".encode("utf-8"), hashlib.sha256).hexdigest()
+def checkout_signature(
+    order_id: str, payment_id: str, secret: str = "unit_key_secret"
+) -> str:
+    return hmac.new(
+        secret.encode("utf-8"),
+        f"{order_id}|{payment_id}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
 
 
 class FakeCheckoutRepo:
@@ -32,7 +43,8 @@ class FakeCheckoutRepo:
     def find_open_by_key(self, idempotency_key, *, is_test, now):
         return next(
             (
-                intent for intent in self.intents
+                intent
+                for intent in self.intents
                 if intent["idempotency_key"] == idempotency_key
                 and intent["is_test"] == is_test
                 and intent["status"] in {"created", "opened"}
@@ -44,17 +56,21 @@ class FakeCheckoutRepo:
     def find_any_by_key(self, idempotency_key, *, is_test):
         return next(
             (
-                intent for intent in self.intents
+                intent
+                for intent in self.intents
                 if intent["idempotency_key"] == idempotency_key
                 and intent["is_test"] == is_test
             ),
             None,
         )
 
-    def find_open_for_request(self, *, business_id, plan_code, billing_cycle, is_test, now):
+    def find_open_for_request(
+        self, *, business_id, plan_code, billing_cycle, is_test, now
+    ):
         return next(
             (
-                intent for intent in reversed(self.intents)
+                intent
+                for intent in reversed(self.intents)
                 if intent["business_id"] == business_id
                 and intent["plan_code"] == plan_code
                 and intent["billing_cycle"] == billing_cycle
@@ -72,8 +88,10 @@ class FakeCheckoutRepo:
     def find_by_provider_order(self, provider_order_id, *, is_test):
         return next(
             (
-                intent for intent in self.intents
-                if intent.get("provider_order_id") == provider_order_id and intent["is_test"] == is_test
+                intent
+                for intent in self.intents
+                if intent.get("provider_order_id") == provider_order_id
+                and intent["is_test"] == is_test
             ),
             None,
         )
@@ -94,7 +112,12 @@ class FakePaymentRepo:
     def upsert_by_provider_payment(self, provider_payment_id, fields):
         existing = self.records.get(provider_payment_id, {})
         payment_id = existing.get("payment_id") or fields.get("payment_id")
-        record = {**existing, **fields, "payment_id": payment_id, "provider_payment_id": provider_payment_id}
+        record = {
+            **existing,
+            **fields,
+            "payment_id": payment_id,
+            "provider_payment_id": provider_payment_id,
+        }
         self.records[provider_payment_id] = record
         return dict(record)
 
@@ -105,7 +128,11 @@ class FakePaymentRepo:
         return None
 
     def list_by_business(self, business_id, *, limit=50):
-        return [record for record in self.records.values() if record["business_id"] == business_id][:limit]
+        return [
+            record
+            for record in self.records.values()
+            if record["business_id"] == business_id
+        ][:limit]
 
 
 class FakeBillingProfileRepo:
@@ -113,7 +140,11 @@ class FakeBillingProfileRepo:
         self.profile = None
 
     def find_by_business(self, business_id):
-        return dict(self.profile) if self.profile and self.profile["business_id"] == business_id else None
+        return (
+            dict(self.profile)
+            if self.profile and self.profile["business_id"] == business_id
+            else None
+        )
 
     def upsert(self, business_id, fields):
         self.profile = {**fields, "business_id": business_id}
@@ -134,13 +165,24 @@ class FakeInvoiceRepo:
         self.invoices = []
 
     def create(self, invoice):
-        if any(existing["payment_id"] == invoice["payment_id"] for existing in self.invoices):
-            return next(existing for existing in self.invoices if existing["payment_id"] == invoice["payment_id"])
+        if any(
+            existing["payment_id"] == invoice["payment_id"]
+            for existing in self.invoices
+        ):
+            return next(
+                existing
+                for existing in self.invoices
+                if existing["payment_id"] == invoice["payment_id"]
+            )
         self.invoices.append(dict(invoice))
         return invoice
 
     def list_by_business(self, business_id, *, limit=50):
-        return [invoice for invoice in self.invoices if invoice["business_id"] == business_id][:limit]
+        return [
+            invoice
+            for invoice in self.invoices
+            if invoice["business_id"] == business_id
+        ][:limit]
 
 
 class FakeWebhookRepo:
@@ -195,7 +237,11 @@ class FakePlanChangeRequestRepo:
                 and request["status"] == "pending"
             ):
                 request["status"] = "superseded"
-                request["note"] = f"Superseded by {superseded_by}" if superseded_by else "Superseded by newer request"
+                request["note"] = (
+                    f"Superseded by {superseded_by}"
+                    if superseded_by
+                    else "Superseded by newer request"
+                )
                 count += 1
         return count
 
@@ -277,7 +323,8 @@ def make_service(*, settings=None, provider_adapter=None, plan_service=None):
         invoice_repo=invoice_repo,
         webhook_repo=webhook_repo,
         plan_change_request_repo=plan_change_request_repo,
-        provider_adapter=provider_adapter or UnitRazorpayAdapter(
+        provider_adapter=provider_adapter
+        or UnitRazorpayAdapter(
             key_id=settings.razorpay_key_id,
             key_secret=settings.razorpay_key_secret,
             is_test_mode=True,
@@ -285,7 +332,15 @@ def make_service(*, settings=None, provider_adapter=None, plan_service=None):
         ),
         settings=settings,
     )
-    return service, subscription_repo, checkout_repo, payment_repo, invoice_repo, webhook_repo, plan_change_request_repo
+    return (
+        service,
+        subscription_repo,
+        checkout_repo,
+        payment_repo,
+        invoice_repo,
+        webhook_repo,
+        plan_change_request_repo,
+    )
 
 
 def test_create_annual_checkout_is_idempotent_within_window():
@@ -309,7 +364,9 @@ def test_create_annual_checkout_is_idempotent_within_window():
 
 
 def test_create_checkout_requires_plan_catalog_self_serve_flag():
-    service, _, _, _, _, _, _ = make_service(plan_service=DisabledProfessionalCheckoutPlanService())
+    service, _, _, _, _, _, _ = make_service(
+        plan_service=DisabledProfessionalCheckoutPlanService()
+    )
 
     with pytest.raises(ValueError, match="not available for self-serve checkout"):
         service.create_checkout(
@@ -329,7 +386,9 @@ def test_expired_checkout_key_creates_fresh_order_without_duplicate_key():
         plan_code="starter",
         billing_cycle="annual",
     )
-    checkout_repo.intents[0]["expires_at"] = datetime.now(timezone.utc) - timedelta(seconds=1)
+    checkout_repo.intents[0]["expires_at"] = datetime.now(timezone.utc) - timedelta(
+        seconds=1
+    )
 
     second = service.create_checkout(
         business_id="biz_1",
@@ -387,27 +446,34 @@ def test_open_unit_test_checkout_intent_is_not_reused_when_real_provider_key_is_
         payment_checkout_idempotency_minutes=30,
         payment_order_expiry_minutes=30,
     )
-    service, _, checkout_repo, _, _, _, _ = make_service(settings=settings, provider_adapter=StaticProviderAdapter())
-    checkout_repo.intents.append({
-        "checkout_intent_id": "checkout_old_unit",
-        "business_id": "biz_1",
-        "user_id": "user_1",
-        "plan_code": "starter",
-        "billing_cycle": "annual",
-        "idempotency_key": "old",
-        "provider": "razorpay",
-        "provider_order_id": "order_fake_old",
-        "provider_subscription_id": None,
-        "provider_checkout_reference": "order_fake_old",
-        "amount_inr": 3999,
-        "currency": "INR",
-        "status": "created",
-        "is_test": True,
-        "checkout_options": {"key": "rzp_test_ominsights", "order_id": "order_fake_old"},
-        "expires_at": datetime.now(timezone.utc) + timedelta(minutes=30),
-        "created_at": datetime.now(timezone.utc),
-        "updated_at": datetime.now(timezone.utc),
-    })
+    service, _, checkout_repo, _, _, _, _ = make_service(
+        settings=settings, provider_adapter=StaticProviderAdapter()
+    )
+    checkout_repo.intents.append(
+        {
+            "checkout_intent_id": "checkout_old_unit",
+            "business_id": "biz_1",
+            "user_id": "user_1",
+            "plan_code": "starter",
+            "billing_cycle": "annual",
+            "idempotency_key": "old",
+            "provider": "razorpay",
+            "provider_order_id": "order_fake_old",
+            "provider_subscription_id": None,
+            "provider_checkout_reference": "order_fake_old",
+            "amount_inr": 3999,
+            "currency": "INR",
+            "status": "created",
+            "is_test": True,
+            "checkout_options": {
+                "key": "rzp_test_ominsights",
+                "order_id": "order_fake_old",
+            },
+            "expires_at": datetime.now(timezone.utc) + timedelta(minutes=30),
+            "created_at": datetime.now(timezone.utc),
+            "updated_at": datetime.now(timezone.utc),
+        }
+    )
 
     checkout = service.create_checkout(
         business_id="biz_1",
@@ -492,7 +558,9 @@ def test_checkout_signature_confirmation_fetches_provider_payment_and_activates_
         webhook_secret=WEBHOOK_SECRET,
         is_test_mode=True,
     )
-    service, subscription_repo, checkout_repo, payment_repo, invoice_repo, _, _ = make_service(provider_adapter=adapter)
+    service, subscription_repo, checkout_repo, payment_repo, invoice_repo, _, _ = (
+        make_service(provider_adapter=adapter)
+    )
     checkout = service.create_checkout(
         business_id="biz_1",
         user_id="user_1",
@@ -511,7 +579,9 @@ def test_checkout_signature_confirmation_fetches_provider_payment_and_activates_
         user_id="user_1",
         provider_order_id=checkout.provider_order_id,
         provider_payment_id="pay_confirm_1",
-        provider_signature=checkout_signature(checkout.provider_order_id, "pay_confirm_1"),
+        provider_signature=checkout_signature(
+            checkout.provider_order_id, "pay_confirm_1"
+        ),
     )
     period_end = subscription_repo.doc["period_end"]
     webhook_body = webhook_payload(
@@ -521,7 +591,9 @@ def test_checkout_signature_confirmation_fetches_provider_payment_and_activates_
         payment_id="pay_confirm_1",
         amount=checkout.amount_inr * 100,
     )
-    replay = service.process_webhook(raw_body=webhook_body, signature=webhook_signature(webhook_body))
+    replay = service.process_webhook(
+        raw_body=webhook_body, signature=webhook_signature(webhook_body)
+    )
 
     assert result["status"] == "confirmed"
     assert result["handled"] is True
@@ -539,8 +611,12 @@ def test_checkout_signature_confirmation_fetches_provider_payment_and_activates_
 
 
 def test_checkout_confirmation_rejects_bad_signature_without_activation():
-    adapter = UnitRazorpayAdapter(key_secret="unit_key_secret", webhook_secret=WEBHOOK_SECRET, is_test_mode=True)
-    service, subscription_repo, checkout_repo, payment_repo, invoice_repo, _, _ = make_service(provider_adapter=adapter)
+    adapter = UnitRazorpayAdapter(
+        key_secret="unit_key_secret", webhook_secret=WEBHOOK_SECRET, is_test_mode=True
+    )
+    service, subscription_repo, checkout_repo, payment_repo, invoice_repo, _, _ = (
+        make_service(provider_adapter=adapter)
+    )
     checkout = service.create_checkout(
         business_id="biz_1",
         user_id="user_1",
@@ -569,8 +645,12 @@ def test_checkout_confirmation_rejects_bad_signature_without_activation():
 
 
 def test_checkout_confirmation_rejects_provider_amount_mismatch_without_activation():
-    adapter = UnitRazorpayAdapter(key_secret="unit_key_secret", webhook_secret=WEBHOOK_SECRET, is_test_mode=True)
-    service, subscription_repo, checkout_repo, payment_repo, invoice_repo, _, _ = make_service(provider_adapter=adapter)
+    adapter = UnitRazorpayAdapter(
+        key_secret="unit_key_secret", webhook_secret=WEBHOOK_SECRET, is_test_mode=True
+    )
+    service, subscription_repo, checkout_repo, payment_repo, invoice_repo, _, _ = (
+        make_service(provider_adapter=adapter)
+    )
     checkout = service.create_checkout(
         business_id="biz_1",
         user_id="user_1",
@@ -589,7 +669,9 @@ def test_checkout_confirmation_rejects_provider_amount_mismatch_without_activati
             user_id="user_1",
             provider_order_id=checkout.provider_order_id,
             provider_payment_id="pay_confirm_mismatch",
-            provider_signature=checkout_signature(checkout.provider_order_id, "pay_confirm_mismatch"),
+            provider_signature=checkout_signature(
+                checkout.provider_order_id, "pay_confirm_mismatch"
+            ),
         )
 
     assert subscription_repo.doc is None
@@ -620,7 +702,9 @@ def test_new_downgrade_request_supersedes_previous_pending_target():
 
 
 def test_failed_first_checkout_does_not_mutate_subscription():
-    service, subscription_repo, checkout_repo, payment_repo, _, webhook_repo, _ = make_service()
+    service, subscription_repo, checkout_repo, payment_repo, _, webhook_repo, _ = (
+        make_service()
+    )
     checkout = service.create_checkout(
         business_id="biz_1",
         user_id="user_1",
@@ -644,7 +728,15 @@ def test_failed_first_checkout_does_not_mutate_subscription():
 
 
 def test_payment_captured_activates_subscription_and_invoice():
-    service, subscription_repo, checkout_repo, payment_repo, invoice_repo, webhook_repo, _ = make_service()
+    (
+        service,
+        subscription_repo,
+        checkout_repo,
+        payment_repo,
+        invoice_repo,
+        webhook_repo,
+        _,
+    ) = make_service()
     checkout = service.create_checkout(
         business_id="biz_1",
         user_id="user_1",
@@ -660,7 +752,9 @@ def test_payment_captured_activates_subscription_and_invoice():
     )
 
     result = service.process_webhook(raw_body=body, signature=webhook_signature(body))
-    duplicate = service.process_webhook(raw_body=body, signature=webhook_signature(body))
+    duplicate = service.process_webhook(
+        raw_body=body, signature=webhook_signature(body)
+    )
     period_end = subscription_repo.doc["period_end"]
     replay_body = webhook_payload(
         event_id="evt_capture_2",
@@ -691,7 +785,9 @@ def test_payment_captured_activates_subscription_and_invoice():
 
 
 def test_late_failed_webhook_does_not_overwrite_captured_checkout():
-    service, subscription_repo, checkout_repo, payment_repo, invoice_repo, _, _ = make_service()
+    service, subscription_repo, checkout_repo, payment_repo, invoice_repo, _, _ = (
+        make_service()
+    )
     checkout = service.create_checkout(
         business_id="biz_1",
         user_id="user_1",
@@ -713,8 +809,12 @@ def test_late_failed_webhook_does_not_overwrite_captured_checkout():
         amount=checkout.amount_inr * 100,
     )
 
-    captured = service.process_webhook(raw_body=capture_body, signature=webhook_signature(capture_body))
-    failed = service.process_webhook(raw_body=failed_body, signature=webhook_signature(failed_body))
+    captured = service.process_webhook(
+        raw_body=capture_body, signature=webhook_signature(capture_body)
+    )
+    failed = service.process_webhook(
+        raw_body=failed_body, signature=webhook_signature(failed_body)
+    )
 
     assert captured["handled"] is True
     assert failed["handled"] is True
@@ -762,7 +862,15 @@ def test_webhook_event_id_header_drives_idempotency_when_payload_has_no_id():
 
 
 def test_captured_payment_amount_mismatch_does_not_activate_subscription():
-    service, subscription_repo, checkout_repo, payment_repo, invoice_repo, webhook_repo, _ = make_service()
+    (
+        service,
+        subscription_repo,
+        checkout_repo,
+        payment_repo,
+        invoice_repo,
+        webhook_repo,
+        _,
+    ) = make_service()
     checkout = service.create_checkout(
         business_id="biz_1",
         user_id="user_1",

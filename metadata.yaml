@@ -50,9 +50,13 @@ databases:
 # Deployment
 deployment:
   runtime: python3.11
-  handler: handler.handler
+  handler: lambda_handlers.http.handler
+  event_handlers:
+    http: lambda_handlers.http.handler
+    chat_session_cleanup: lambda_handlers.chat_cleanup.handler
+    legal_order_pdf_worker: lambda_handlers.legal_order_pdf_worker.handler
   memory: 512
-  timeout: 30
+  timeout: 60
   environment:
     - MONGODB_URI
     - MONGODB_DATABASE

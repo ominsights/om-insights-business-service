@@ -6,18 +6,35 @@ from aws_cdk import (
     Duration,
     Fn,
     Stack,
+)
+from aws_cdk import (
     aws_apigatewayv2 as apigwv2,
+)
+from aws_cdk import (
     aws_ec2 as ec2,
+)
+from aws_cdk import (
     aws_events as events,
+)
+from aws_cdk import (
     aws_events_targets as targets,
+)
+from aws_cdk import (
     aws_iam as iam,
+)
+from aws_cdk import (
     aws_lambda as _lambda,
+)
+from aws_cdk import (
     aws_lambda_event_sources as lambda_event_sources,
+)
+from aws_cdk import (
     aws_sqs as sqs,
+)
+from aws_cdk import (
     aws_ssm as ssm,
 )
 from constructs import Construct
-
 
 HTTP_API_INTEGRATION_TIMEOUT_MS = 30_000
 PROD_CONTEXT_ENGINE_QUERY_TIMEOUT_SECONDS = 25
@@ -25,7 +42,9 @@ PROD_MONGODB_SECRET_NAME = "ominsights/prod/mongodb-uri"
 PROD_JWT_SECRET_NAME = "ominsights/prod/jwt-secret"
 PROD_CONTEXT_ENGINE_API_KEY_SECRET_NAME = "ominsights/prod/ce-api-key"
 PROD_INTERNAL_SERVICE_API_KEY_SECRET_NAME = "ominsights/prod/internal-service-api-key"
-PROD_LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME = "ominsights/prod/legal/ecourts-india-api-token"
+PROD_LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME = (
+    "ominsights/prod/legal/ecourts-india-api-token"
+)
 PROD_SECRET_NAMES = [
     PROD_MONGODB_SECRET_NAME,
     PROD_JWT_SECRET_NAME,
@@ -45,22 +64,40 @@ class BusinessServiceStack(Stack):
         if not artifact_path.exists():
             raise FileNotFoundError(f"Missing Lambda artifact: {artifact_path}")
 
-        vpc_id = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/vpc-id")
+        vpc_id = ssm.StringParameter.value_for_string_parameter(
+            self, "/ominsights/prod/infra/vpc-id"
+        )
         private_subnet_ids = Fn.split(
             ",",
-            ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/private-subnet-ids"),
+            ssm.StringParameter.value_for_string_parameter(
+                self, "/ominsights/prod/infra/private-subnet-ids"
+            ),
         )
-        api_id = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/api-gateway-id")
-        lambda_sg_id = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/lambda-sg-id")
-        input_queue_url = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/input-queue-url")
+        api_id = ssm.StringParameter.value_for_string_parameter(
+            self, "/ominsights/prod/infra/api-gateway-id"
+        )
+        lambda_sg_id = ssm.StringParameter.value_for_string_parameter(
+            self, "/ominsights/prod/infra/lambda-sg-id"
+        )
+        input_queue_url = ssm.StringParameter.value_for_string_parameter(
+            self, "/ominsights/prod/infra/input-queue-url"
+        )
         documents_bucket = ssm.StringParameter.value_for_string_parameter(
             self, "/ominsights/prod/infra/documents-bucket-name"
         )
-        alb_dns = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/alb-dns")
-        api_url = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/api-gateway-url")
-        frontend_url = self.node.try_get_context("frontend_url") or os.environ.get("FRONTEND_URL")
+        alb_dns = ssm.StringParameter.value_for_string_parameter(
+            self, "/ominsights/prod/infra/alb-dns"
+        )
+        api_url = ssm.StringParameter.value_for_string_parameter(
+            self, "/ominsights/prod/infra/api-gateway-url"
+        )
+        frontend_url = self.node.try_get_context("frontend_url") or os.environ.get(
+            "FRONTEND_URL"
+        )
         if not frontend_url:
-            raise ValueError("FRONTEND_URL must be provided for the production Business Service stack")
+            raise ValueError(
+                "FRONTEND_URL must be provided for the production Business Service stack"
+            )
 
         vpc = ec2.Vpc.from_vpc_attributes(
             self,
@@ -69,7 +106,9 @@ class BusinessServiceStack(Stack):
             availability_zones=Fn.get_azs(),
             private_subnet_ids=private_subnet_ids,
         )
-        lambda_sg = ec2.SecurityGroup.from_security_group_id(self, "LambdaSecurityGroup", lambda_sg_id)
+        lambda_sg = ec2.SecurityGroup.from_security_group_id(
+            self, "LambdaSecurityGroup", lambda_sg_id
+        )
 
         legal_order_pdf_dlq = sqs.Queue(
             self,
@@ -105,7 +144,9 @@ class BusinessServiceStack(Stack):
             # The shared public API is HTTP API v2, whose Lambda integration
             # cannot outwait 30s. Keep BS below that edge deadline so users
             # get the sanitized CE_TIMEOUT path instead of an API Gateway 503.
-            "CONTEXT_ENGINE_QUERY_TIMEOUT_SECONDS": str(PROD_CONTEXT_ENGINE_QUERY_TIMEOUT_SECONDS),
+            "CONTEXT_ENGINE_QUERY_TIMEOUT_SECONDS": str(
+                PROD_CONTEXT_ENGINE_QUERY_TIMEOUT_SECONDS
+            ),
             "CUSTOM_TOOL_AUTHORING_ENABLED": "false",
             "JWT_ISSUER": api_url,
             "FRONTEND_URL": frontend_url,
@@ -122,7 +163,7 @@ class BusinessServiceStack(Stack):
             "BusinessServiceFunction",
             runtime=_lambda.Runtime.PYTHON_3_11,
             architecture=_lambda.Architecture.ARM_64,
-            handler="handler.handler",
+            handler="lambda_handlers.http.handler",
             code=_lambda.Code.from_asset(str(artifact_path)),
             memory_size=512,
             timeout=Duration.seconds(60),
@@ -137,7 +178,7 @@ class BusinessServiceStack(Stack):
             "LegalOrderPdfDownloadWorkerFunction",
             runtime=_lambda.Runtime.PYTHON_3_11,
             architecture=_lambda.Architecture.ARM_64,
-            handler="handler.handler",
+            handler="lambda_handlers.legal_order_pdf_worker.handler",
             code=_lambda.Code.from_asset(str(artifact_path)),
             memory_size=512,
             timeout=Duration.seconds(300),
@@ -154,7 +195,28 @@ class BusinessServiceStack(Stack):
             )
         )
 
-        for function in [self.bs_lambda, self.legal_order_pdf_worker_lambda]:
+        self.chat_session_cleanup_lambda = _lambda.Function(
+            self,
+            "ChatSessionCleanupFunction",
+            runtime=_lambda.Runtime.PYTHON_3_11,
+            architecture=_lambda.Architecture.ARM_64,
+            handler="lambda_handlers.chat_cleanup.handler",
+            code=_lambda.Code.from_asset(str(artifact_path)),
+            # Scheduled cleanup only performs a bounded MongoDB delete query; keep
+            # it right-sized separately from the HTTP and PDF worker functions.
+            memory_size=256,
+            timeout=Duration.seconds(60),
+            vpc=vpc,
+            vpc_subnets=ec2.SubnetSelection(subnets=vpc.private_subnets),
+            security_groups=[lambda_sg],
+            environment=lambda_environment,
+        )
+
+        for function in [
+            self.bs_lambda,
+            self.legal_order_pdf_worker_lambda,
+            self.chat_session_cleanup_lambda,
+        ]:
             function.add_to_role_policy(
                 iam.PolicyStatement(
                     actions=["secretsmanager:GetSecretValue"],
@@ -169,12 +231,17 @@ class BusinessServiceStack(Stack):
                     ],
                 )
             )
-            function.add_to_role_policy(
-                iam.PolicyStatement(
-                    actions=["sqs:SendMessage"],
-                    resources=["*"],
-                )
+
+        self.bs_lambda.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=["sqs:SendMessage"],
+                # The shared document-processing queue currently comes from SSM
+                # as a URL. Keep this broad until infra exposes its queue ARN.
+                resources=["*"],
             )
+        )
+
+        for function in [self.bs_lambda, self.legal_order_pdf_worker_lambda]:
             function.add_to_role_policy(
                 iam.PolicyStatement(
                     actions=[
@@ -220,6 +287,7 @@ class BusinessServiceStack(Stack):
         route_specs = {
             "RootRoute": "ANY /",
             "HealthRoute": "ANY /health",
+            "HealthReadyRoute": "ANY /health/ready",
             "ApiProxyRoute": "ANY /v1/{proxy+}",
             "WellKnownProxyRoute": "ANY /.well-known/{proxy+}",
         }
@@ -238,15 +306,17 @@ class BusinessServiceStack(Stack):
             schedule=events.Schedule.rate(Duration.hours(6)),
             targets=[
                 targets.LambdaFunction(
-                    self.bs_lambda,
-                    event=events.RuleTargetInput.from_object({
-                        "source": "aws.events",
-                        "detail": {
-                            "job": "chat_session_cleanup",
-                            "max_delete": 500,
-                            "older_than_hours": 24,
-                        },
-                    }),
+                    self.chat_session_cleanup_lambda,
+                    event=events.RuleTargetInput.from_object(
+                        {
+                            "source": "aws.events",
+                            "detail": {
+                                "job": "chat_session_cleanup",
+                                "max_delete": 500,
+                                "older_than_hours": 24,
+                            },
+                        }
+                    ),
                 )
             ],
         )

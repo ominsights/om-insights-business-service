@@ -1,15 +1,15 @@
 import pytest
-from fastapi import HTTPException
 
-from api.verticals.record_scope_resolvers import RecordScopeResolutionError
-from api.v1.user.query_routes import (
-    QueryProxyRequest,
+from models.query_proxy import QueryProxyRequest
+from services.query_proxy_service import (
+    QueryProxyServiceError,
     _append_matter_scope_metadata,
     _append_project_scope_metadata,
     _apply_matter_record_scope,
     _apply_project_record_scope,
     _resolve_single_document_scope,
 )
+from services.verticals.record_scope_resolvers import RecordScopeResolutionError
 
 
 class _FakeLegalService:
@@ -66,8 +66,16 @@ class _FakeDocumentRepo:
         del business_id
         if project_id == "project-a":
             return [
-                {"document_id": "doc-a", "filename": "alpha.pdf", "status": "processed"},
-                {"document_id": "doc-a", "filename": "alpha-copy.pdf", "status": "processed"},
+                {
+                    "document_id": "doc-a",
+                    "filename": "alpha.pdf",
+                    "status": "processed",
+                },
+                {
+                    "document_id": "doc-a",
+                    "filename": "alpha-copy.pdf",
+                    "status": "processed",
+                },
                 {"document_id": "doc-b", "filename": "beta.pdf", "status": "completed"},
             ]
         return []
@@ -77,7 +85,11 @@ class _FakeProjectRepo:
     def find_by_id(self, project_id, business_id):
         del business_id
         if project_id == "project-a":
-            return {"project_id": "project-a", "name": "Project A", "description": "Scoped project"}
+            return {
+                "project_id": "project-a",
+                "name": "Project A",
+                "description": "Scoped project",
+            }
         if project_id == "project-empty":
             return {"project_id": "project-empty", "name": "Empty Project"}
         return None
@@ -92,7 +104,9 @@ def _matter_scope_builder(document_ids):
     service = _FakeLegalService(document_ids)
 
     def _builder(**kwargs):
-        return service.build_matter_record_ask_context(kwargs["business_id"], kwargs["record_id"])
+        return service.build_matter_record_ask_context(
+            kwargs["business_id"], kwargs["record_id"]
+        )
 
     return _builder
 
@@ -249,15 +263,19 @@ def test_matter_scope_with_no_linked_documents_returns_safe_payload():
     assert payload["success"] is True
     assert payload["data"]["tools_used"] == []
     assert payload["data"]["sources"] == []
-    assert payload["data"]["structured_data"]["matter_scope"]["linked_document_count"] == 0
+    assert (
+        payload["data"]["structured_data"]["matter_scope"]["linked_document_count"] == 0
+    )
     assert "Link documents to this matter" in payload["data"]["response"]
 
 
 def test_matter_scope_propagates_resolver_errors_before_context_engine():
-    request = QueryProxyRequest(query="Can I use this missing matter?", matter_id="matter-missing")
+    request = QueryProxyRequest(
+        query="Can I use this missing matter?", matter_id="matter-missing"
+    )
     ce_body = request.model_dump(exclude_none=True)
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(QueryProxyServiceError) as exc_info:
         _apply_matter_record_scope(
             business_id="biz-1",
             request=request,
@@ -283,7 +301,9 @@ def test_matter_scope_metadata_is_preserved_in_structured_data():
     _append_matter_scope_metadata(payload, {"linked_document_count": 2})
 
     assert payload["data"]["structured_data"]["existing"] is True
-    assert payload["data"]["structured_data"]["matter_scope"] == {"linked_document_count": 2}
+    assert payload["data"]["structured_data"]["matter_scope"] == {
+        "linked_document_count": 2
+    }
 
 
 def test_project_scope_overrides_client_supplied_document_and_kb_filters():
@@ -330,7 +350,9 @@ def test_project_scope_overrides_client_supplied_document_and_kb_filters():
 
 
 def test_project_scope_with_no_documents_returns_safe_payload():
-    request = QueryProxyRequest(query="What is in this project?", project_id="project-empty")
+    request = QueryProxyRequest(
+        query="What is in this project?", project_id="project-empty"
+    )
     ce_body = request.model_dump(exclude_none=True)
     ce_body["request_id"] = "req-1"
 
@@ -344,7 +366,10 @@ def test_project_scope_with_no_documents_returns_safe_payload():
     payload = result["empty_payload"]
     assert payload["success"] is True
     assert payload["data"]["tools_used"] == []
-    assert payload["data"]["structured_data"]["project_scope"]["linked_document_count"] == 0
+    assert (
+        payload["data"]["structured_data"]["project_scope"]["linked_document_count"]
+        == 0
+    )
     assert "Add documents to this project" in payload["data"]["response"]
 
 
@@ -378,7 +403,7 @@ def test_project_scope_unknown_project_is_404():
     request = QueryProxyRequest(query="Nope", project_id="missing-project")
     ce_body = request.model_dump(exclude_none=True)
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(QueryProxyServiceError) as exc_info:
         _apply_project_record_scope(
             business_id="biz-1",
             request=request,
@@ -402,4 +427,6 @@ def test_project_scope_metadata_is_preserved_in_structured_data():
     _append_project_scope_metadata(payload, {"linked_document_count": 3})
 
     assert payload["data"]["structured_data"]["existing"] is True
-    assert payload["data"]["structured_data"]["project_scope"] == {"linked_document_count": 3}
+    assert payload["data"]["structured_data"]["project_scope"] == {
+        "linked_document_count": 3
+    }

@@ -21,7 +21,6 @@ def _clear_runtime_env(monkeypatch):
         "INTERNAL_SERVICE_API_KEY",
         "BS_INTERNAL_API_KEY",
         "INTERNAL_SERVICE_API_KEY_SECRET_NAME",
-        "LEGAL_PROVIDER_PROOF_ENABLED",
         "LEGAL_ECOURTS_INDIA_API_TOKEN",
         "LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME",
         "FILE_STORAGE_TYPE",
@@ -38,7 +37,9 @@ def _clear_runtime_env(monkeypatch):
 def test_get_settings_resolves_ecourts_token_from_secret_name(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("LEGAL_ECOURTS_INDIA_API_TOKEN", raising=False)
-    monkeypatch.setenv("LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME", "ominsights/test/ecourts-token")
+    monkeypatch.setenv(
+        "LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME", "ominsights/test/ecourts-token"
+    )
     settings_module.get_settings.cache_clear()
 
     requested_secret_names: list[str | None] = []
@@ -49,7 +50,9 @@ def test_get_settings_resolves_ecourts_token_from_secret_name(monkeypatch, tmp_p
             return "resolved-ecourts-token"
         return None
 
-    monkeypatch.setattr(settings_module, "_resolve_secret_env_value", fake_resolve_secret)
+    monkeypatch.setattr(
+        settings_module, "_resolve_secret_env_value", fake_resolve_secret
+    )
 
     try:
         settings = settings_module.get_settings()
@@ -63,7 +66,9 @@ def test_get_settings_resolves_ecourts_token_from_secret_name(monkeypatch, tmp_p
 def test_get_settings_prefers_direct_ecourts_token_over_secret(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("LEGAL_ECOURTS_INDIA_API_TOKEN", "direct-ecourts-token")
-    monkeypatch.setenv("LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME", "ominsights/test/ecourts-token")
+    monkeypatch.setenv(
+        "LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME", "ominsights/test/ecourts-token"
+    )
     settings_module.get_settings.cache_clear()
 
     requested_secret_names: list[str | None] = []
@@ -74,7 +79,9 @@ def test_get_settings_prefers_direct_ecourts_token_over_secret(monkeypatch, tmp_
             return "resolved-ecourts-token"
         return None
 
-    monkeypatch.setattr(settings_module, "_resolve_secret_env_value", fake_resolve_secret)
+    monkeypatch.setattr(
+        settings_module, "_resolve_secret_env_value", fake_resolve_secret
+    )
 
     try:
         settings = settings_module.get_settings()
@@ -85,7 +92,9 @@ def test_get_settings_prefers_direct_ecourts_token_over_secret(monkeypatch, tmp_
     assert "ominsights/test/ecourts-token" not in requested_secret_names
 
 
-def test_get_settings_defaults_local_development_to_local_file_storage(monkeypatch, tmp_path):
+def test_get_settings_defaults_local_development_to_local_file_storage(
+    monkeypatch, tmp_path
+):
     monkeypatch.chdir(tmp_path)
     _clear_runtime_env(monkeypatch)
     monkeypatch.setenv("ENVIRONMENT", "local")
@@ -109,6 +118,7 @@ def test_get_settings_preserves_production_s3_storage_default(monkeypatch, tmp_p
     monkeypatch.setenv("CONTEXT_ENGINE_URL", "http://context-engine.local")
     monkeypatch.setenv("CONTEXT_ENGINE_API_KEY", "unit-test-ce-key")
     monkeypatch.setenv("INTERNAL_SERVICE_API_KEY", "unit-test-internal-key")
+    monkeypatch.setenv("LEGAL_ECOURTS_INDIA_API_TOKEN", "unit-test-ecourts-key")
     settings_module.get_settings.cache_clear()
 
     try:
@@ -119,7 +129,9 @@ def test_get_settings_preserves_production_s3_storage_default(monkeypatch, tmp_p
     assert settings.file_storage_type == "s3"
 
 
-def test_get_settings_fails_fast_for_missing_strict_environment_credentials(monkeypatch, tmp_path):
+def test_get_settings_fails_fast_for_missing_strict_environment_credentials(
+    monkeypatch, tmp_path
+):
     monkeypatch.chdir(tmp_path)
     _clear_runtime_env(monkeypatch)
     monkeypatch.setenv("ENVIRONMENT", "prod")
@@ -137,9 +149,15 @@ def test_get_settings_fails_fast_for_missing_strict_environment_credentials(monk
     assert "FRONTEND_URL" in message
     assert "CONTEXT_ENGINE_API_KEY or CONTEXT_ENGINE_API_KEY_SECRET_NAME" in message
     assert "INTERNAL_SERVICE_API_KEY or INTERNAL_SERVICE_API_KEY_SECRET_NAME" in message
+    assert (
+        "LEGAL_ECOURTS_INDIA_API_TOKEN or LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME"
+        in message
+    )
 
 
-def test_get_settings_accepts_required_strict_environment_credentials(monkeypatch, tmp_path):
+def test_get_settings_accepts_required_strict_environment_credentials(
+    monkeypatch, tmp_path
+):
     monkeypatch.chdir(tmp_path)
     _clear_runtime_env(monkeypatch)
     monkeypatch.setenv("ENVIRONMENT", "prod")
@@ -149,6 +167,7 @@ def test_get_settings_accepts_required_strict_environment_credentials(monkeypatc
     monkeypatch.setenv("CONTEXT_ENGINE_URL", "http://context-engine.local")
     monkeypatch.setenv("CONTEXT_ENGINE_API_KEY", "unit-test-ce-key")
     monkeypatch.setenv("INTERNAL_SERVICE_API_KEY", "unit-test-internal-key")
+    monkeypatch.setenv("LEGAL_ECOURTS_INDIA_API_TOKEN", "unit-test-ecourts-key")
     settings_module.get_settings.cache_clear()
 
     try:

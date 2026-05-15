@@ -1,10 +1,10 @@
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
-from api.v1.business_mode.entitlement_service import EntitlementService
-from api.v1.business_mode.enums import ActionKey
-from api.v1.business_mode.plan_service import PlanService
-from api.v1.business_mode.usage_service import UsageService
+from models.business_mode.enums import ActionKey
+from services.business_mode.entitlement_service import EntitlementService
+from services.business_mode.plan_service import PlanService
+from services.business_mode.usage_service import UsageService
 
 from .fakes import FakeGrantRepo, FakeSubscriptionRepo, FakeUsageRepo
 
@@ -18,7 +18,9 @@ class FakeBusinessRepo:
         return SimpleNamespace(plan=self.plan) if self.plan is not None else None
 
 
-def make_service(subscription=None, grants=None, usage_repo=None, legacy_business_plan=None):
+def make_service(
+    subscription=None, grants=None, usage_repo=None, legacy_business_plan=None
+):
     plan = PlanService()
     repo = usage_repo or FakeUsageRepo()
     return EntitlementService(
@@ -27,7 +29,11 @@ def make_service(subscription=None, grants=None, usage_repo=None, legacy_busines
         usage_repo=repo,
         subscription_repo=FakeSubscriptionRepo(subscription),
         grant_repo=FakeGrantRepo(grants),
-        business_repo=FakeBusinessRepo(legacy_business_plan) if legacy_business_plan is not None else None,
+        business_repo=(
+            FakeBusinessRepo(legacy_business_plan)
+            if legacy_business_plan is not None
+            else None
+        ),
     )
 
 
@@ -64,7 +70,9 @@ def test_expired_subscription_suppresses_legacy_paid_profile_plan():
         legacy_business_plan="professional",
     )
 
-    plan_code, status, subscription, _ = service.resolve_effective_plan("biz_1", now=now)
+    plan_code, status, subscription, _ = service.resolve_effective_plan(
+        "biz_1", now=now
+    )
 
     assert plan_code.value == "free"
     assert status.value == "free"
@@ -84,7 +92,9 @@ def test_active_subscription_suppresses_higher_legacy_profile_plan():
         legacy_business_plan="professional",
     )
 
-    plan_code, status, subscription, _ = service.resolve_effective_plan("biz_1", now=now)
+    plan_code, status, subscription, _ = service.resolve_effective_plan(
+        "biz_1", now=now
+    )
 
     assert plan_code.value == "starter"
     assert status.value == "active"
@@ -94,19 +104,25 @@ def test_active_subscription_suppresses_higher_legacy_profile_plan():
 def test_higher_access_grant_overrides_lower_subscription_access():
     now = datetime.now(timezone.utc)
     service = make_service(
-        subscription={"business_id": "biz_1", "plan_code": "starter", "status": "active"},
-        grants=[{
-            "grant_id": "grant_1",
+        subscription={
             "business_id": "biz_1",
-            "grant_type": "trial",
-            "plan_code": "professional",
-            "starts_at": now - timedelta(days=1),
-            "expires_at": now + timedelta(days=1),
-            "granted_by": "admin",
-            "created_at": now,
-            "updated_at": now,
-            "revoked_at": None,
-        }],
+            "plan_code": "starter",
+            "status": "active",
+        },
+        grants=[
+            {
+                "grant_id": "grant_1",
+                "business_id": "biz_1",
+                "grant_type": "trial",
+                "plan_code": "professional",
+                "starts_at": now - timedelta(days=1),
+                "expires_at": now + timedelta(days=1),
+                "granted_by": "admin",
+                "created_at": now,
+                "updated_at": now,
+                "revoked_at": None,
+            }
+        ],
     )
 
     plan_code, _, _, grant = service.resolve_effective_plan("biz_1", now=now)
@@ -118,22 +134,30 @@ def test_higher_access_grant_overrides_lower_subscription_access():
 def test_higher_subscription_overrides_lower_active_grant():
     now = datetime.now(timezone.utc)
     service = make_service(
-        subscription={"business_id": "biz_1", "plan_code": "professional", "status": "active"},
-        grants=[{
-            "grant_id": "grant_1",
+        subscription={
             "business_id": "biz_1",
-            "grant_type": "trial",
-            "plan_code": "starter",
-            "starts_at": now - timedelta(days=1),
-            "expires_at": now + timedelta(days=1),
-            "granted_by": "admin",
-            "created_at": now,
-            "updated_at": now,
-            "revoked_at": None,
-        }],
+            "plan_code": "professional",
+            "status": "active",
+        },
+        grants=[
+            {
+                "grant_id": "grant_1",
+                "business_id": "biz_1",
+                "grant_type": "trial",
+                "plan_code": "starter",
+                "starts_at": now - timedelta(days=1),
+                "expires_at": now + timedelta(days=1),
+                "granted_by": "admin",
+                "created_at": now,
+                "updated_at": now,
+                "revoked_at": None,
+            }
+        ],
     )
 
-    plan_code, status, subscription, grant = service.resolve_effective_plan("biz_1", now=now)
+    plan_code, status, subscription, grant = service.resolve_effective_plan(
+        "biz_1", now=now
+    )
 
     assert plan_code.value == "professional"
     assert status.value == "active"
@@ -144,22 +168,30 @@ def test_higher_subscription_overrides_lower_active_grant():
 def test_equal_founding_grant_and_paid_subscription_keeps_subscription_metadata():
     now = datetime.now(timezone.utc)
     service = make_service(
-        subscription={"business_id": "biz_1", "plan_code": "professional", "status": "active"},
-        grants=[{
-            "grant_id": "grant_1",
+        subscription={
             "business_id": "biz_1",
-            "grant_type": "founding",
             "plan_code": "professional",
-            "starts_at": now - timedelta(days=1),
-            "expires_at": now + timedelta(days=90),
-            "granted_by": "admin",
-            "created_at": now,
-            "updated_at": now,
-            "revoked_at": None,
-        }],
+            "status": "active",
+        },
+        grants=[
+            {
+                "grant_id": "grant_1",
+                "business_id": "biz_1",
+                "grant_type": "founding",
+                "plan_code": "professional",
+                "starts_at": now - timedelta(days=1),
+                "expires_at": now + timedelta(days=90),
+                "granted_by": "admin",
+                "created_at": now,
+                "updated_at": now,
+                "revoked_at": None,
+            }
+        ],
     )
 
-    plan_code, status, subscription, grant = service.resolve_effective_plan("biz_1", now=now)
+    plan_code, status, subscription, grant = service.resolve_effective_plan(
+        "biz_1", now=now
+    )
 
     assert plan_code.value == "professional"
     assert status.value == "active"
@@ -172,7 +204,9 @@ def test_free_user_blocked_on_second_active_matter():
     repo.active_matters = 1
     service = make_service(usage_repo=repo)
 
-    decision = service.can_perform(business_id="biz_1", action_key=ActionKey.CREATE_LEGAL_MATTER)
+    decision = service.can_perform(
+        business_id="biz_1", action_key=ActionKey.CREATE_LEGAL_MATTER
+    )
 
     assert decision.allowed is False
     assert decision.reason == "Your Free plan includes 1 active matter."
@@ -183,14 +217,28 @@ def test_free_user_blocked_on_second_active_matter():
 def test_starter_third_matter_allowed_fourth_blocked():
     repo = FakeUsageRepo()
     service = make_service(
-        subscription={"business_id": "biz_1", "plan_code": "starter", "status": "active"},
+        subscription={
+            "business_id": "biz_1",
+            "plan_code": "starter",
+            "status": "active",
+        },
         usage_repo=repo,
     )
 
     repo.active_matters = 2
-    assert service.can_perform(business_id="biz_1", action_key=ActionKey.CREATE_LEGAL_MATTER).allowed is True
+    assert (
+        service.can_perform(
+            business_id="biz_1", action_key=ActionKey.CREATE_LEGAL_MATTER
+        ).allowed
+        is True
+    )
     repo.active_matters = 3
-    assert service.can_perform(business_id="biz_1", action_key=ActionKey.CREATE_LEGAL_MATTER).allowed is False
+    assert (
+        service.can_perform(
+            business_id="biz_1", action_key=ActionKey.CREATE_LEGAL_MATTER
+        ).allowed
+        is False
+    )
 
 
 def test_free_snapshot_marks_ai_actions_as_daily_reset():

@@ -2,12 +2,14 @@ import re
 from uuid import uuid4
 
 import pytest
+from fastapi import FastAPI
 
-from api.verticals.legal.models import MatterStatus
-from api.verticals.legal.router import (
-    OPAQUE_ID_PATH_PATTERN,
-    _activates_matter_capacity,
-    _is_system_managed_matter_status,
+from api.verticals.legal.router import router
+from api.verticals.legal.routes.common import OPAQUE_ID_PATH_PATTERN
+from models.verticals.legal import MatterStatus
+from services.verticals.legal.matter_status_policy import (
+    activates_matter_capacity,
+    is_system_managed_matter_status,
 )
 
 
@@ -57,7 +59,7 @@ def test_active_matter_transition_gate_only_runs_when_capacity_is_added(
     requested_status,
     expected,
 ):
-    assert _activates_matter_capacity(current_status, requested_status) is expected
+    assert activates_matter_capacity(current_status, requested_status) is expected
 
 
 @pytest.mark.parametrize(
@@ -71,4 +73,13 @@ def test_active_matter_transition_gate_only_runs_when_capacity_is_added(
     ],
 )
 def test_inactive_over_limit_is_system_managed_route_status(status_value, expected):
-    assert _is_system_managed_matter_status(status_value) is expected
+    assert is_system_managed_matter_status(status_value) is expected
+
+
+def test_provider_proof_debug_routes_are_not_registered():
+    app = FastAPI()
+    app.include_router(router, prefix="/v1/businesses/me/verticals/legal")
+
+    paths = {route.path for route in app.routes}
+
+    assert not any("/provider-proofs/" in path for path in paths)

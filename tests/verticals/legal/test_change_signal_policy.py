@@ -1,4 +1,4 @@
-from api.verticals.legal.change_signal_policy import (
+from services.verticals.legal.policies.change_signal_policy import (
     is_non_material_change_signal,
     reviewable_change_signals_for_matter,
 )
@@ -42,4 +42,6 @@ def test_material_status_signal_remains_reviewable() -> None:
         "is_new_since_last_review": True,
     }
 
-    assert reviewable_change_signals_for_matter({"status": "active"}, [signal]) == [signal]
+    assert reviewable_change_signals_for_matter({"status": "active"}, [signal]) == [
+        signal
+    ]

@@ -8,8 +8,8 @@ from typing import Any
 from .config import (
     ACTION_KEYS,
     COST_UNIT_WEIGHTS,
-    LIMIT_LABELS,
     LIMIT_DISPLAY_KEYS,
+    LIMIT_LABELS,
     PLAN_CATALOG,
     PLAN_ORDER,
     PLAN_PROMISES,
@@ -102,6 +102,7 @@ class PlanService:
             limit_display_keys=list(LIMIT_DISPLAY_KEYS.get(plan_code.value, [])),
             plan_promise=PLAN_PROMISES.get(plan_code.value),
             sort_order=payload["sort_order"],
+            self_serve_checkout_enabled=bool(payload.get("self_serve_checkout_enabled", False)),
         )
 
     def _from_doc(self, doc: dict[str, Any]) -> PlanConfig:
@@ -124,4 +125,14 @@ class PlanService:
             payload["plan_promise"] = PLAN_PROMISES.get(plan_code)
         if not payload.get("rate_limits"):
             payload["rate_limits"] = RATE_LIMITS.get(plan_code, RATE_LIMITS["free"])
+        if "self_serve_checkout_enabled" not in payload:
+            payload["self_serve_checkout_enabled"] = self._default_self_serve_checkout_enabled(payload)
         return PlanConfig.model_validate(payload)
+
+    def _default_self_serve_checkout_enabled(self, payload: dict[str, Any]) -> bool:
+        plan_code = self.normalize_plan_code(payload.get("plan_code"))
+        try:
+            annual_price = int(payload.get("price_annual_inr") or 0)
+        except (TypeError, ValueError):
+            annual_price = 0
+        return plan_code not in {PlanCode.FREE, PlanCode.ENTERPRISE} and annual_price > 0

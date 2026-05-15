@@ -69,6 +69,7 @@ class PlanConfig(BaseModel):
     limit_display_keys: list[str] = Field(default_factory=list)
     plan_promise: str | None = None
     sort_order: int = 0
+    self_serve_checkout_enabled: bool = False
     is_active: bool = True
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)

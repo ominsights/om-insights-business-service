@@ -51,11 +51,46 @@ LIMIT_LABELS: dict[str, str] = {
 }
 
 LIMIT_DISPLAY_KEYS: dict[str, list[str]] = {
-    "free": ["active_matters", "ai_actions_daily", "hearing_packets_monthly", "storage_bytes", "kb_entries", "custom_tools"],
-    "starter": ["active_matters", "ai_actions_monthly", "hearing_packets_monthly", "storage_bytes", "kb_entries", "custom_tools"],
-    "professional": ["active_matters", "ai_actions_monthly", "hearing_packets_monthly", "storage_bytes", "kb_entries", "custom_tools"],
-    "chambers": ["active_matters", "ai_actions_monthly", "hearing_packets_monthly", "storage_bytes", "kb_entries", "custom_tools"],
-    "enterprise": ["active_matters", "ai_actions_monthly", "hearing_packets_monthly", "storage_bytes", "kb_entries", "custom_tools"],
+    "free": [
+        "active_matters",
+        "ai_actions_daily",
+        "hearing_packets_monthly",
+        "storage_bytes",
+        "kb_entries",
+        "custom_tools",
+    ],
+    "starter": [
+        "active_matters",
+        "ai_actions_monthly",
+        "hearing_packets_monthly",
+        "storage_bytes",
+        "kb_entries",
+        "custom_tools",
+    ],
+    "professional": [
+        "active_matters",
+        "ai_actions_monthly",
+        "hearing_packets_monthly",
+        "storage_bytes",
+        "kb_entries",
+        "custom_tools",
+    ],
+    "chambers": [
+        "active_matters",
+        "ai_actions_monthly",
+        "hearing_packets_monthly",
+        "storage_bytes",
+        "kb_entries",
+        "custom_tools",
+    ],
+    "enterprise": [
+        "active_matters",
+        "ai_actions_monthly",
+        "hearing_packets_monthly",
+        "storage_bytes",
+        "kb_entries",
+        "custom_tools",
+    ],
 }
 
 PLAN_PROMISES: dict[str, str] = {
@@ -152,6 +187,7 @@ PLAN_CATALOG: dict[str, dict[str, Any]] = {
         "price_monthly_inr": 0,
         "price_annual_inr": 0,
         "sort_order": 0,
+        "self_serve_checkout_enabled": False,
         "limits": _limits(
             active_matters=1,
             ai_actions_daily=8,
@@ -173,6 +209,7 @@ PLAN_CATALOG: dict[str, dict[str, Any]] = {
         "price_monthly_inr": 399,
         "price_annual_inr": 3999,
         "sort_order": 1,
+        "self_serve_checkout_enabled": True,
         "limits": _limits(
             active_matters=3,
             ai_actions_daily=0,
@@ -194,6 +231,7 @@ PLAN_CATALOG: dict[str, dict[str, Any]] = {
         "price_monthly_inr": 899,
         "price_annual_inr": 8999,
         "sort_order": 2,
+        "self_serve_checkout_enabled": True,
         "limits": _limits(
             active_matters=25,
             ai_actions_daily=0,
@@ -215,6 +253,7 @@ PLAN_CATALOG: dict[str, dict[str, Any]] = {
         "price_monthly_inr": 2499,
         "price_annual_inr": 24999,
         "sort_order": 3,
+        "self_serve_checkout_enabled": True,
         "limits": _limits(
             active_matters=100,
             ai_actions_daily=0,
@@ -236,6 +275,7 @@ PLAN_CATALOG: dict[str, dict[str, Any]] = {
         "price_monthly_inr": None,
         "price_annual_inr": None,
         "sort_order": 4,
+        "self_serve_checkout_enabled": False,
         "limits": _limits(
             active_matters=-1,
             ai_actions_daily=-1,

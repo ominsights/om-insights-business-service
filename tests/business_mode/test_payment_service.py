@@ -14,7 +14,6 @@ from config.settings import Settings
 
 from .fakes import FakeGrantRepo, FakeSubscriptionRepo, FakeUsageRepo, UnitRazorpayAdapter
 
-
 WEBHOOK_SECRET = "unit_test_webhook_secret"
 
 
@@ -175,7 +174,11 @@ class FakePlanChangeRequestRepo:
 
     def find_pending_downgrade(self, business_id):
         for request in reversed(self.requests):
-            if request["business_id"] == business_id and request["request_type"] == "downgrade" and request["status"] == "pending":
+            if (
+                request["business_id"] == business_id
+                and request["request_type"] == "downgrade"
+                and request["status"] == "pending"
+            ):
                 return dict(request)
         return None
 
@@ -186,7 +189,11 @@ class FakePlanChangeRequestRepo:
     def supersede_pending_downgrades(self, business_id, *, superseded_by=None):
         count = 0
         for request in self.requests:
-            if request["business_id"] == business_id and request["request_type"] == "downgrade" and request["status"] == "pending":
+            if (
+                request["business_id"] == business_id
+                and request["request_type"] == "downgrade"
+                and request["status"] == "pending"
+            ):
                 request["status"] = "superseded"
                 request["note"] = f"Superseded by {superseded_by}" if superseded_by else "Superseded by newer request"
                 count += 1
@@ -230,8 +237,16 @@ class StaticProviderAdapter(UnitRazorpayAdapter):
         )
 
 
-def make_service(*, settings=None, provider_adapter=None):
-    plan_service = PlanService()
+class DisabledProfessionalCheckoutPlanService(PlanService):
+    def get_plan(self, plan_code):
+        plan = super().get_plan(plan_code)
+        if plan.plan_code.value == "professional":
+            return plan.model_copy(update={"self_serve_checkout_enabled": False})
+        return plan
+
+
+def make_service(*, settings=None, provider_adapter=None, plan_service=None):
+    plan_service = plan_service or PlanService()
     subscription_repo = FakeSubscriptionRepo()
     usage_repo = FakeUsageRepo()
     subscription_service = SubscriptionService(
@@ -291,6 +306,19 @@ def test_create_annual_checkout_is_idempotent_within_window():
 
     assert first.checkout_intent_id == second.checkout_intent_id
     assert len(checkout_repo.intents) == 1
+
+
+def test_create_checkout_requires_plan_catalog_self_serve_flag():
+    service, _, _, _, _, _, _ = make_service(plan_service=DisabledProfessionalCheckoutPlanService())
+
+    with pytest.raises(ValueError, match="not available for self-serve checkout"):
+        service.create_checkout(
+            business_id="biz_1",
+            user_id="user_1",
+            plan_code="professional",
+            billing_cycle="annual",
+            current_plan_code="starter",
+        )
 
 
 def test_expired_checkout_key_creates_fresh_order_without_duplicate_key():
@@ -503,7 +531,10 @@ def test_checkout_signature_confirmation_fetches_provider_payment_and_activates_
     assert subscription_repo.doc["provider_payment_id"] == "pay_confirm_1"
     assert subscription_repo.doc["period_end"] == period_end
     assert checkout_repo.intents[0]["status"] == CheckoutIntentStatus.CAPTURED.value
-    assert payment_repo.records["pay_confirm_1"]["metadata"]["confirmation_source"] == "checkout_signature_and_provider_fetch"
+    assert (
+        payment_repo.records["pay_confirm_1"]["metadata"]["confirmation_source"]
+        == "checkout_signature_and_provider_fetch"
+    )
     assert len(invoice_repo.invoices) == 1
 
 

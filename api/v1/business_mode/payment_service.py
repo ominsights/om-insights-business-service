@@ -6,8 +6,9 @@ from datetime import datetime, timedelta, timezone
 from time import perf_counter
 from typing import Any
 
-from config.settings import Settings
 from shared_layer.logging import StructuredLogger
+
+from config.settings import Settings
 
 from .billing_models import (
     BillingCycle,
@@ -17,9 +18,9 @@ from .billing_models import (
     EnterpriseInquiryRecord,
     EnterpriseInquiryRequest,
     InvoiceRecord,
-    PlanChangeRequest,
     PaymentRecord,
     PaymentStatus,
+    PlanChangeRequest,
     WebhookEventRecord,
 )
 from .billing_repositories import (
@@ -39,7 +40,6 @@ from .payment_adapters import (
 )
 from .plan_service import PlanService
 from .subscription_service import SubscriptionService
-
 
 logger = StructuredLogger.get_logger("business-service.payments")
 
@@ -101,7 +101,7 @@ class PaymentService:
         if cycle != BillingCycle.ANNUAL:
             raise ValueError("Monthly checkout is not enabled yet")
         plan = self._plan_service.get_plan(plan_code)
-        if plan.plan_code in {PlanCode.FREE, PlanCode.ENTERPRISE}:
+        if not plan.self_serve_checkout_enabled:
             raise ValueError("This plan is not available for self-serve checkout")
         current_plan = self._plan_service.normalize_plan_code(current_plan_code)
         if self._plan_service.plan_rank(current_plan) >= self._plan_service.plan_rank(plan.plan_code):
@@ -436,7 +436,11 @@ class PaymentService:
 
         subscription = self._subscription_service.get_subscription(business_id)
         current = _now()
-        effective_at = subscription.period_end if subscription.period_end and subscription.period_end > current else None
+        effective_at = (
+            subscription.period_end
+            if subscription.period_end and subscription.period_end > current
+            else None
+        )
         request = PlanChangeRequest(
             business_id=business_id,
             user_id=user_id,

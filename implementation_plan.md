@@ -74,7 +74,7 @@ Test-proven in backend/MCP/UI verification:
 - CE full test suite: 160 passed, including scoped record retrieval-query handling, multi-document grounding prompt context, and empty-search evidence guardrails.
 - MCP full test suite: 87 passed for scoped document/template extraction, document search, readiness/obligation tool contracts, and template executor paths.
 - Configured MCP seed activation verified: loading `om-insights-mcp-servers/.env`, `python3 -m scripts.seed_tools` updated `legal_order_obligation_extraction`, `legal_readiness_augmentation`, and the other seeded tools in the active `mcp-server.tools` catalog; `/internal/cache/invalidate-tools?business_id=system-seed` refreshed the running MCP registry cache on the configured local MCP port. Any separate ECS/remote MCP runtime still needs process/cache refresh during that environment's release.
-- Angular production build passes for Admin Portal; current style-budget warnings remain in existing large stylesheets.
+- Angular production build passes for OmInsights UI; current style-budget warnings remain in existing large stylesheets.
 - All 5 plans enforce their published limits.
 - Best-valid-access-wins resolves correctly across grants and subscriptions.
 - Annual checkout, fake/test webhook activation, duplicate webhook, failed first charge, amount/currency mismatch, downgrade safety, renewal restoration, and payment/invoice isolation are covered in local/test-mode QA.
@@ -144,7 +144,7 @@ Business Service:
 - Initial deterministic readiness packet endpoints and persistence exist.
 - Provider credentials are configured through settings, not committed source.
 
-Admin Portal UI:
+OmInsights UI:
 
 - Legal vertical list and detail screens exist.
 - CNR import preview and confirm flow exists.
@@ -217,7 +217,7 @@ These are implementation laws for this vertical.
 
 | Service | Owns | Must Not Own |
 | --- | --- | --- |
-| Admin Portal UI | Legal user flows, matter screens, source drawers, review controls, readiness packet display | Direct CE/MCP calls, provider tokens, duplicated backend rules |
+| OmInsights UI | Legal user flows, matter screens, source drawers, review controls, readiness packet display | Direct CE/MCP calls, provider tokens, duplicated backend rules |
 | Business Service | Legal vertical APIs, auth, tenant scope, membership and future RBAC enforcement, plan/entitlement/usage state, provider adapters, matter/timeline/obligation/change/readiness persistence, beta capture | Prompt assembly, LLM orchestration, document parsing |
 | Context Engine | Legal reasoning workflows, source-grounded synthesis, tool selection, KB/memory use, typed AI result envelopes | Provider API credentials, legal data persistence, UI contracts |
 | MCP Server | Tool definitions and execution for document search, matter context lookup, legal authority search, and analysis tools | Long-lived legal state mutation, direct UI contracts |
@@ -397,7 +397,7 @@ Data rules:
 - Raw snapshot reads require the matter to belong to the current business.
 - Provider schema drift must create warnings, not silent field loss.
 
-### Admin Portal UI
+### OmInsights UI
 
 Build the trust surface:
 
@@ -572,7 +572,7 @@ Rules:
 - No MCP tool should mutate obligation or matter state.
 - Tool definitions must be seeded with legal vertical metadata so the WorkBench catalog can display them correctly.
 
-### Admin Portal UI
+### OmInsights UI
 
 Build obligation review UX:
 
@@ -695,7 +695,7 @@ Business Service:
 - Best-valid-access-wins is the resolver rule: highest valid access among active grants, usable subscription, and Free fallback wins; subscription remains the billing metadata source even when a higher grant wins effective access.
 - Payment activation is webhook-owned; frontend redirects or checkout close events never activate paid access.
 
-Admin Portal UI:
+OmInsights UI:
 
 - Subscription/usage surface exists under the owner workspace Plan & Usage route.
 - Contextual upgrade prompts exist on legal matter and packet flows.
@@ -984,7 +984,7 @@ Tool behavior:
 - If Indian Kanoon is unavailable, CE should produce a warning and still create the matter-readiness packet from private matter data.
 - Authority search results are source suggestions, not legal advice.
 
-### Admin Portal UI
+### OmInsights UI
 
 Build the readiness packet screen:
 
@@ -1008,7 +1008,7 @@ Purpose:
 
 Turn the existing AI WorkBench into a matter-aware legal assistant without becoming a generic legal chatbot.
 
-### Admin Portal UI
+### OmInsights UI
 
 Add matter-scoped Ask AI entry point:
 
@@ -1702,10 +1702,10 @@ python3 -m compileall api/verticals/legal api/v1/business_mode
 python3 -m pytest tests/business_mode tests/verticals/legal -q
 ```
 
-Admin Portal UI, required after UI changes:
+OmInsights UI, required after UI changes:
 
 ```bash
-cd /Users/yaswanthmuppala/Om_Projects/om-insights-admin-portal-ui/admin-portal
+cd /Users/yaswanthmuppala/Om_Projects/om-insights-ui
 npm run build -- --configuration=production
 ```
 

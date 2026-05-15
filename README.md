@@ -208,6 +208,6 @@ make test-unit
 If a change affects UI-facing contracts, also run the Angular production build:
 
 ```bash
-cd ../om-insights-admin-portal-ui/admin-portal
+cd ../om-insights-ui
 npm run build -- --configuration=production
 ```

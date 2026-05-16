@@ -13,7 +13,7 @@ import pytest
 
 from models.business import BusinessStatus
 from models.business.registration import RegisterBusinessRequest
-from services.registration_service import RegistrationService
+from services.identity.registration_service import RegistrationService
 
 
 class TestRegistrationService:

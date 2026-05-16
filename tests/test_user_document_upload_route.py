@@ -4,13 +4,14 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.v1.user.documents import document_routes as user_routes
-from services.document_service import DocumentDeletionCleanupError
+from services.documents.document_service import DocumentDeletionCleanupError
 
 
 class FakeDocumentService:
-    def __init__(self, *, upload_error=None, cleanup_error=None):
+    def __init__(self, *, upload_error=None, cleanup_error=None, idempotent_replay=False):
         self.upload_error = upload_error
         self.cleanup_error = cleanup_error
+        self.idempotent_replay = idempotent_replay
         self.upload_calls = []
         self.delete_calls = []
 
@@ -22,6 +23,8 @@ class FakeDocumentService:
             "document_id": "doc_1",
             "filename": kwargs["filename"],
             "status": "uploaded",
+            "storage_key": "documents/biz_1/doc_1.txt",
+            "idempotent_replay": self.idempotent_replay,
         }
 
     def delete_document(self, document_id, business_id):
@@ -39,9 +42,21 @@ class FakeProjectService:
         return {"project_id": "project_general"}
 
 
-def build_client(monkeypatch, document_service):
+class FakeProcessingTriggerService:
+    def __init__(self, *, error=None):
+        self.error = error
+        self.calls = []
+
+    def trigger_document_processing(self, payload):
+        self.calls.append(payload)
+        if self.error:
+            raise self.error
+
+
+def build_client(monkeypatch, document_service, processing_trigger=None):
     app = FastAPI()
     app.include_router(user_routes.router)
+    processing_trigger = processing_trigger or FakeProcessingTriggerService()
     app.dependency_overrides[user_routes.get_current_user] = lambda: {
         "sub": "user_1",
         "business_id": "biz_1",
@@ -54,6 +69,9 @@ def build_client(monkeypatch, document_service):
     app.dependency_overrides[user_routes.get_project_service] = (
         lambda: FakeProjectService()
     )
+    app.dependency_overrides[user_routes.get_document_processing_trigger_service] = (
+        lambda: processing_trigger
+    )
     monkeypatch.setattr(user_routes, "check_entitlement", lambda **_kwargs: None)
     monkeypatch.setattr(
         user_routes, "get_settings", lambda: SimpleNamespace(max_file_size_mb=10)
@@ -63,20 +81,15 @@ def build_client(monkeypatch, document_service):
 
 def test_upload_trigger_failure_cleans_up_created_document(monkeypatch):
     document_service = FakeDocumentService()
-    trigger_calls = []
+    processing_trigger = FakeProcessingTriggerService(error=RuntimeError("sqs unavailable"))
     usage_calls = []
 
-    def fail_trigger(payload):
-        trigger_calls.append(payload)
-        raise RuntimeError("sqs unavailable")
-
-    monkeypatch.setattr(user_routes, "trigger_document_processing", fail_trigger)
     monkeypatch.setattr(
         user_routes,
         "record_entitled_usage",
         lambda **kwargs: usage_calls.append(kwargs),
     )
-    client = build_client(monkeypatch, document_service)
+    client = build_client(monkeypatch, document_service, processing_trigger)
 
     response = client.post(
         "/businesses/me/documents",
@@ -85,20 +98,16 @@ def test_upload_trigger_failure_cleans_up_created_document(monkeypatch):
 
     assert response.status_code == 500
     assert response.json()["detail"]["code"] == "PROCESSING_TRIGGER_FAILED"
-    assert trigger_calls[0]["document_id"] == "doc_1"
+    assert processing_trigger.calls[0]["document_id"] == "doc_1"
     assert document_service.delete_calls == [("doc_1", "biz_1")]
     assert usage_calls == []
 
 
 def test_upload_trigger_failure_still_returns_error_when_cleanup_fails(monkeypatch):
     document_service = FakeDocumentService(cleanup_error=RuntimeError("cleanup failed"))
-
-    def fail_trigger(_payload):
-        raise RuntimeError("sqs unavailable")
-
-    monkeypatch.setattr(user_routes, "trigger_document_processing", fail_trigger)
+    processing_trigger = FakeProcessingTriggerService(error=RuntimeError("sqs unavailable"))
     monkeypatch.setattr(user_routes, "record_entitled_usage", lambda **_kwargs: None)
-    client = build_client(monkeypatch, document_service)
+    client = build_client(monkeypatch, document_service, processing_trigger)
 
     response = client.post(
         "/businesses/me/documents",
@@ -112,19 +121,14 @@ def test_upload_trigger_failure_still_returns_error_when_cleanup_fails(monkeypat
 
 def test_upload_usage_recording_failure_does_not_fail_successful_upload(monkeypatch):
     document_service = FakeDocumentService()
-    trigger_calls = []
+    processing_trigger = FakeProcessingTriggerService()
 
-    monkeypatch.setattr(
-        user_routes,
-        "trigger_document_processing",
-        lambda payload: trigger_calls.append(payload),
-    )
     monkeypatch.setattr(
         user_routes,
         "record_entitled_usage",
         lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("usage write failed")),
     )
-    client = build_client(monkeypatch, document_service)
+    client = build_client(monkeypatch, document_service, processing_trigger)
 
     response = client.post(
         "/businesses/me/documents",
@@ -134,21 +138,40 @@ def test_upload_usage_recording_failure_does_not_fail_successful_upload(monkeypa
     assert response.status_code == 201
     assert response.json()["success"] is True
     assert response.json()["data"]["document_id"] == "doc_1"
-    assert trigger_calls[0]["document_id"] == "doc_1"
+    assert processing_trigger.calls[0]["document_id"] == "doc_1"
     assert document_service.delete_calls == []
+
+
+def test_upload_idempotent_replay_skips_processing_and_usage(monkeypatch):
+    document_service = FakeDocumentService(idempotent_replay=True)
+    processing_trigger = FakeProcessingTriggerService()
+    usage_calls = []
+
+    monkeypatch.setattr(
+        user_routes,
+        "record_entitled_usage",
+        lambda **kwargs: usage_calls.append(kwargs),
+    )
+    client = build_client(monkeypatch, document_service, processing_trigger)
+
+    response = client.post(
+        "/businesses/me/documents",
+        files={"file": ("contract.txt", b"contract text", "text/plain")},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["success"] is True
+    assert response.json()["data"]["idempotent_replay"] is True
+    assert processing_trigger.calls == []
+    assert usage_calls == []
 
 
 def test_upload_storage_failure_does_not_trigger_processing(monkeypatch):
     document_service = FakeDocumentService(upload_error=RuntimeError("storage failed"))
-    trigger_calls = []
+    processing_trigger = FakeProcessingTriggerService()
 
-    monkeypatch.setattr(
-        user_routes,
-        "trigger_document_processing",
-        lambda payload: trigger_calls.append(payload),
-    )
     monkeypatch.setattr(user_routes, "record_entitled_usage", lambda **_kwargs: None)
-    client = build_client(monkeypatch, document_service)
+    client = build_client(monkeypatch, document_service, processing_trigger)
 
     response = client.post(
         "/businesses/me/documents",
@@ -157,7 +180,7 @@ def test_upload_storage_failure_does_not_trigger_processing(monkeypatch):
 
     assert response.status_code == 500
     assert response.json()["detail"]["code"] == "UPLOAD_FAILED"
-    assert trigger_calls == []
+    assert processing_trigger.calls == []
     assert document_service.delete_calls == []
 
 

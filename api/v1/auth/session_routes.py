@@ -6,12 +6,14 @@ operations stay in `account_routes.py` so token-session work does not grow into
 profile or deletion concerns.
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from shared_layer.exceptions import api_handler
 
 from api.v1.auth.dependencies import get_auth_service
+from api.v1.auth.service_errors import raise_auth_http_error
 from models.identity.auth import AuthResponse, LoginRequest, RefreshTokenRequest, SuccessResponse
-from services.auth_service import AuthService
+from services.common.exceptions import ServiceDomainError
+from services.identity.auth_service import AuthService
 
 router = APIRouter()
 
@@ -28,17 +30,10 @@ async def login(
     service: AuthService = Depends(get_auth_service),
 ):
     """Authenticate a user and return access/refresh tokens."""
-    result = await service.login(request)
-
-    if not result["success"]:
-        error = result["error"]
-        if error["code"] == "INVALID_CREDENTIALS":
-            raise HTTPException(status_code=401, detail=error)
-        if error["code"] in {"ACCOUNT_SUSPENDED", "ACCOUNT_NOT_VERIFIED"}:
-            raise HTTPException(status_code=403, detail=error)
-        raise HTTPException(status_code=400, detail=error)
-
-    return result
+    try:
+        return await service.login(request)
+    except ServiceDomainError as exc:
+        raise_auth_http_error(exc)
 
 
 @router.post(
@@ -67,9 +62,7 @@ async def refresh_token(
     service: AuthService = Depends(get_auth_service),
 ):
     """Issue a new access token from a valid refresh token."""
-    result = await service.refresh_token(request.refresh_token)
-
-    if not result["success"]:
-        raise HTTPException(status_code=401, detail=result["error"])
-
-    return result
+    try:
+        return await service.refresh_token(request.refresh_token)
+    except ServiceDomainError as exc:
+        raise_auth_http_error(exc)

@@ -8,7 +8,7 @@ from adapters.verticals.legal.exceptions import LegalProviderError
 from api.v1.billing.dependencies import BusinessModeScope
 from api.verticals.legal.dependencies import LegalScope
 from models.verticals.legal import MatterStatus
-from services.verticals.legal.matter_status_policy import (
+from services.verticals.legal.policies.matter_status_policy import (
     activates_matter_capacity,
     counts_against_active_matter_limit,
     is_system_managed_matter_status,

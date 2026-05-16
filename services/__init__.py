@@ -1,8 +1,14 @@
-"""Business logic services."""
+"""Business Service use-case layer.
 
-from .profile_service import ProfileService
-from .registration_service import RegistrationService
-from .status_service import StatusService
-from .tool_service import ToolService
+Import concrete services from their owning domain package. The root package is
+only a marker so agents do not treat it as an outdated export registry.
 
-__all__=["RegistrationService", "ProfileService", "StatusService", "ToolService", ]
+Mental model: services tell the product story. They decide what should happen,
+then ask repositories for data and adapters for outside-world calls. They should
+not import FastAPI, open Mongo collections directly, create SDK clients, or call
+`get_container()` from inside business methods.
+
+New generic services go in the closest package: `identity`, `business_profile`,
+`documents`, `tools`, `sessions`, `knowledge_base`, `query`, `platform_admin`,
+or `business_mode`. Vertical services go under `services.verticals.{domain}`.
+"""

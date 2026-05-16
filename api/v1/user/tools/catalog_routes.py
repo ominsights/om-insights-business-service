@@ -18,9 +18,9 @@ from api.v1.user.dependencies import (
     get_tool_catalog_service,
 )
 from models.tools.custom_tools import VALID_TOOL_CATEGORIES
-from services.business_mode.config import mcp_tier_for_plan
-from services.profile_service import ProfileService
-from services.tool_catalog_service import ToolCatalogService
+from services.business_profile.profile_service import ProfileService
+from services.common.plan_tiers import mcp_tier_for_plan
+from services.tools.tool_catalog_service import ToolCatalogService
 
 router = APIRouter(prefix="/businesses", tags=["business-tool-catalog"])
 

@@ -23,8 +23,8 @@ from models.tools.custom_tools import (
     CreateCustomToolDraftRequest,
     UpdateCustomToolDraftRequest,
 )
-from services.custom_tool_service import CustomToolService, CustomToolValidationFailed
-from services.profile_service import ProfileService
+from services.business_profile.profile_service import ProfileService
+from services.tools.custom_tool_service import CustomToolService, CustomToolValidationError
 
 router = APIRouter(prefix="/businesses", tags=["business-custom-tool-drafts"])
 _ensure_custom_tool_authoring_enabled = ensure_custom_tool_authoring_enabled
@@ -228,7 +228,7 @@ async def publish_custom_tool_draft(
         result = service.publish_draft(
             draft_id, business_id, user_id, vertical, business_plan
         )
-    except CustomToolValidationFailed as e:
+    except CustomToolValidationError as e:
         raise HTTPException(
             status_code=400,
             detail={

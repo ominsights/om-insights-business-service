@@ -3,6 +3,17 @@
 Keep this package as a map of Legal HTTP workflows. Domain logic belongs in
 `services.verticals.legal`, persistence in `repositories.verticals.legal`, and
 schemas in `models.verticals.legal`.
+
+Mounted workflow map:
+- `matter_routes`: manual matter CRUD and document linking.
+- `import_routes`: provider preview, confirm, refresh, and source snapshots.
+- `timeline_routes`: hearing outcomes and timeline document links.
+- `obligation_routes`: AI extraction, review, restore, and proof links.
+- `change_signal_routes`: provider-detected court changes.
+- `readiness_routes`: matter-readiness packets and feedback.
+
+If a route needs more than request parsing, auth/scope, service call, and
+response wrapping, move that logic into the Legal service package first.
 """
 
 from fastapi import APIRouter

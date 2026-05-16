@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from container import get_container
 
 if TYPE_CHECKING:
-    from services.platform_admin_service import (
+    from services.platform_admin.platform_admin_service import (
         PlatformAdminBusinessService,
         PlatformAdminUserService,
     )

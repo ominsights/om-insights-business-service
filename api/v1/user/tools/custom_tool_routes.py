@@ -24,9 +24,9 @@ from api.v1.user.tools.authoring import ensure_custom_tool_authoring_enabled
 from config.settings import get_settings
 from models.business_mode.enums import ActionKey
 from models.tools.custom_tools import CreateCustomToolRequest, UpdateCustomToolRequest
-from services.business_mode.config import mcp_tier_for_plan
-from services.custom_tool_service import CustomToolService, CustomToolValidationFailed
-from services.profile_service import ProfileService
+from services.business_profile.profile_service import ProfileService
+from services.common.plan_tiers import mcp_tier_for_plan
+from services.tools.custom_tool_service import CustomToolService, CustomToolValidationError
 
 logger = StructuredLogger.get_logger("business-service")
 router = APIRouter(prefix="/businesses", tags=["business-custom-tools"])
@@ -85,7 +85,7 @@ async def create_custom_tool(
             data=request.model_dump(),
             business_plan=business_plan,
         )
-    except CustomToolValidationFailed as e:
+    except CustomToolValidationError as e:
         raise HTTPException(
             status_code=400,
             detail={
@@ -235,7 +235,7 @@ async def update_custom_tool(
 
     try:
         result = service.update_tool(tool_id, business_id, update_data)
-    except CustomToolValidationFailed as e:
+    except CustomToolValidationError as e:
         raise HTTPException(
             status_code=400,
             detail={
@@ -380,7 +380,7 @@ async def toggle_custom_tool(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={"code": "CUSTOM_TOOL_PLAN_DISABLED", "message": str(e)},
         )
-    except CustomToolValidationFailed as e:
+    except CustomToolValidationError as e:
         raise HTTPException(
             status_code=400,
             detail={

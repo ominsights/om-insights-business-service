@@ -1,4 +1,4 @@
-from services.project_service import ProjectService
+from services.documents.project_service import ProjectService
 
 
 class FakeProjectRepository:

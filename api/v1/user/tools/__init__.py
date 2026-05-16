@@ -3,6 +3,10 @@
 System catalog reads, legacy tool toggles, owner tool requests, draft custom
 tools, and published custom tools are grouped here because all of them describe
 the business tool control plane.
+
+Use this package for "what tools can this business see, request, configure, or
+author?" Tool execution stays in MCP. Cross-database MCP catalog reads must stay
+behind repository/service boundaries, never inside route handlers.
 """
 
 from fastapi import APIRouter

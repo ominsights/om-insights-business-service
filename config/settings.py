@@ -83,6 +83,8 @@ class Settings(BaseSettings):
     # AWS Configuration (for Lambda)
     aws_region: str = "ap-south-1"
     document_processing_input_queue_url: Optional[str] = None
+    file_processing_local_process_url: str = "http://localhost:8002/process"
+    file_processing_local_timeout_seconds: float = 300.0
 
     # Frontend / public ingress configuration
     frontend_url: Optional[str] = None
@@ -105,6 +107,10 @@ class Settings(BaseSettings):
 
     max_file_size_mb: int = 10
     max_files_per_business: int = 5
+    # Browser retry/double-submit dedupe window for identical document uploads.
+    # This is short by design: a later intentional upload should create a new
+    # document, while immediate retries replay the same project-scoped record.
+    document_upload_idempotency_window_minutes: int = 10
     custom_tool_limit_free: int = 3
     custom_tool_limit_pro: int = 5
     custom_tool_limit_enterprise: Optional[int] = None

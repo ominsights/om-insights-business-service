@@ -11,7 +11,7 @@ from shared_layer.exceptions import api_handler
 from api.v1.internal.dependencies import verify_internal_service_key
 from api.v1.user.dependencies import get_knowledge_base_service
 from models.knowledge_base.schemas import KBResolveRequest, KBTrackUsageRequest
-from services.knowledge_base_service import KnowledgeBaseService
+from services.knowledge_base.knowledge_base_service import KnowledgeBaseService
 
 router = APIRouter(
     prefix="/business",

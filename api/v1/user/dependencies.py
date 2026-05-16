@@ -16,17 +16,18 @@ from api.v1.auth.dependencies import get_current_user
 from container import get_container
 
 if TYPE_CHECKING:
-    from services.chat_session_service import ChatSessionService
-    from services.custom_tool_service import CustomToolService
-    from services.document_service import DocumentService
-    from services.knowledge_base_service import KnowledgeBaseService
-    from services.profile_service import ProfileService
-    from services.project_service import ProjectService
-    from services.query_proxy_service import QueryProxyService
-    from services.registration_service import RegistrationService
-    from services.tool_catalog_service import ToolCatalogService
-    from services.tool_request_service import ToolRequestService
-    from services.tool_service import ToolService
+    from services.business_profile.profile_service import ProfileService
+    from services.documents.document_service import DocumentService
+    from services.documents.processing_trigger import DocumentProcessingTriggerService
+    from services.documents.project_service import ProjectService
+    from services.identity.registration_service import RegistrationService
+    from services.knowledge_base.knowledge_base_service import KnowledgeBaseService
+    from services.query.query_proxy_service import QueryProxyService
+    from services.sessions.chat_session_service import ChatSessionService
+    from services.tools.custom_tool_service import CustomToolService
+    from services.tools.tool_catalog_service import ToolCatalogService
+    from services.tools.tool_request_service import ToolRequestService
+    from services.tools.tool_service import ToolService
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,10 @@ def get_tool_request_service() -> "ToolRequestService":
 
 def get_document_service() -> "DocumentService":
     return get_container().document_service
+
+
+def get_document_processing_trigger_service() -> "DocumentProcessingTriggerService":
+    return get_container().document_processing_trigger_service
 
 
 def get_project_service() -> "ProjectService":

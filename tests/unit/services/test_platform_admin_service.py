@@ -1,4 +1,4 @@
-from services.platform_admin_service import PlatformAdminBusinessService
+from services.platform_admin.platform_admin_service import PlatformAdminBusinessService
 
 
 class FakeProfileService:

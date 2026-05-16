@@ -2,18 +2,31 @@ from types import SimpleNamespace
 
 import pytest
 
-from services import document_service as document_service_module
-from services.document_service import DocumentDeletionCleanupError, DocumentService
+from adapters import document_storage_adapter as storage_adapter_module
+from adapters.document_storage_adapter import DocumentStorageAdapter
+from services.documents.document_service import (
+    DocumentDeletionCleanupError,
+    DocumentService,
+)
 
 
 class FakeDocumentRepository:
-    def __init__(self, chunks, document=None, delete_chunks_error=None):
+    def __init__(self, chunks, document=None, delete_chunks_error=None, duplicate=None):
         self.chunks = chunks
         self.document = document
+        self.duplicate = duplicate
         self.delete_chunks_error = delete_chunks_error
+        self.inserted_documents = []
         self.deleted_documents = []
         self.deleted_chunks = []
         self.timestamp_updates = []
+
+    def insert(self, document):
+        self.inserted_documents.append(document)
+        self.document = document
+
+    def find_recent_duplicate_upload(self, **_kwargs):
+        return self.duplicate
 
     def find_by_id(self, document_id, business_id):
         if self.document:
@@ -82,6 +95,15 @@ class FakeS3Client:
         return {}
 
 
+def _document_service(repo, settings):
+    """Build DocumentService with the real storage adapter boundary."""
+    return DocumentService(
+        repo,
+        settings,
+        storage_adapter=DocumentStorageAdapter(settings),
+    )
+
+
 def test_get_parsed_content_falls_back_to_tenant_scoped_chunks(tmp_path):
     repo = FakeDocumentRepository([
         {"document_id": "doc_1", "business_id": "other_biz", "chunk_index": 0, "content": "wrong tenant"},
@@ -93,10 +115,93 @@ def test_get_parsed_content_falls_back_to_tenant_scoped_chunks(tmp_path):
         local_upload_dir=str(tmp_path),
         aws_region="us-east-1",
     )
-    service = DocumentService(repo, settings)
+    service = _document_service(repo, settings)
 
     assert service.get_parsed_content("doc_1", "biz_1") == "first chunk\n\nsecond chunk"
     assert service.get_parsed_content("doc_1", "other_biz") is None
+
+
+def test_upload_document_rejects_content_over_service_limit(tmp_path):
+    repo = FakeDocumentRepository([])
+    settings = SimpleNamespace(
+        file_storage_type="local",
+        local_upload_dir=str(tmp_path),
+        aws_region="us-east-1",
+        max_file_size_mb=1,
+        document_upload_idempotency_window_minutes=10,
+    )
+    service = _document_service(repo, settings)
+
+    with pytest.raises(ValueError) as exc:
+        service.upload_document(
+            business_id="biz_1",
+            filename="large.txt",
+            content=b"x" * (1024 * 1024 + 1),
+            mime_type="text/plain",
+        )
+
+    assert "File size exceeds 1MB limit" in str(exc.value)
+    assert repo.inserted_documents == []
+
+
+def test_upload_document_replays_recent_duplicate_without_storage_write(tmp_path):
+    duplicate = {
+        "document_id": "doc_existing",
+        "business_id": "biz_1",
+        "filename": "contract.txt",
+        "storage_key": "documents/biz_1/doc_existing.txt",
+        "content_sha256": "existing-hash",
+        "url": "/uploads/doc_existing",
+        "size_bytes": 13,
+    }
+    repo = FakeDocumentRepository([], duplicate=duplicate)
+    settings = SimpleNamespace(
+        file_storage_type="local",
+        local_upload_dir=str(tmp_path),
+        aws_region="us-east-1",
+        max_file_size_mb=1,
+        document_upload_idempotency_window_minutes=10,
+    )
+    service = _document_service(repo, settings)
+
+    result = service.upload_document(
+        business_id="biz_1",
+        filename="contract.txt",
+        content=b"contract text",
+        mime_type="text/plain",
+    )
+
+    assert result["document_id"] == "doc_existing"
+    assert result["idempotent_replay"] is True
+    assert repo.inserted_documents == []
+    assert not (tmp_path / "documents").exists()
+
+
+def test_upload_document_stores_content_hash_and_storage_key(tmp_path):
+    repo = FakeDocumentRepository([])
+    settings = SimpleNamespace(
+        file_storage_type="local",
+        local_upload_dir=str(tmp_path),
+        aws_region="us-east-1",
+        max_file_size_mb=1,
+        document_upload_idempotency_window_minutes=10,
+    )
+    service = _document_service(repo, settings)
+
+    result = service.upload_document(
+        business_id="biz_1",
+        filename="contract.txt",
+        content=b"contract text",
+        mime_type="text/plain",
+        project_id="proj_1",
+    )
+
+    assert result["document_id"].startswith("doc_")
+    assert result["storage_key"].startswith("documents/biz_1/")
+    assert result["content_sha256"]
+    assert result["idempotent_replay"] is False
+    assert repo.inserted_documents[0]["content_sha256"] == result["content_sha256"]
+    assert repo.timestamp_updates == [("proj_1", "biz_1")]
 
 
 def test_get_document_returns_processing_state_fields(tmp_path):
@@ -117,7 +222,7 @@ def test_get_document_returns_processing_state_fields(tmp_path):
         local_upload_dir=str(tmp_path),
         aws_region="us-east-1",
     )
-    service = DocumentService(repo, settings)
+    service = _document_service(repo, settings)
 
     doc = service.get_document("doc_1", "biz_1")
 
@@ -152,7 +257,7 @@ def test_delete_document_removes_raw_processed_artifacts_and_chunks(tmp_path):
         local_upload_dir=str(tmp_path),
         aws_region="us-east-1",
     )
-    service = DocumentService(repo, settings)
+    service = _document_service(repo, settings)
 
     assert service.delete_document("doc_1", "biz_1") is True
     assert not raw_file.exists()
@@ -181,7 +286,7 @@ def test_delete_document_fails_closed_when_chunk_cleanup_fails(tmp_path):
         local_upload_dir=str(tmp_path),
         aws_region="us-east-1",
     )
-    service = DocumentService(repo, settings)
+    service = _document_service(repo, settings)
 
     with pytest.raises(DocumentDeletionCleanupError):
         service.delete_document("doc_1", "biz_1")
@@ -216,7 +321,7 @@ def test_delete_document_purges_s3_object_versions(monkeypatch):
             ],
         }
     )
-    monkeypatch.setattr(document_service_module.boto3, "client", lambda *_args, **_kwargs: fake_s3)
+    monkeypatch.setattr(storage_adapter_module.boto3, "client", lambda *_args, **_kwargs: fake_s3)
     repo = FakeDocumentRepository(
         [],
         document={
@@ -231,7 +336,7 @@ def test_delete_document_purges_s3_object_versions(monkeypatch):
         local_upload_dir="/unused",
         aws_region="us-east-1",
     )
-    service = DocumentService(repo, settings)
+    service = _document_service(repo, settings)
 
     assert service.delete_document("doc_1", "biz_1") is True
 
@@ -255,7 +360,7 @@ def test_delete_document_fails_closed_when_raw_s3_cleanup_fails(monkeypatch):
         },
         fail_delete_prefixes=[raw_key],
     )
-    monkeypatch.setattr(document_service_module.boto3, "client", lambda *_args, **_kwargs: fake_s3)
+    monkeypatch.setattr(storage_adapter_module.boto3, "client", lambda *_args, **_kwargs: fake_s3)
     repo = FakeDocumentRepository(
         [],
         document={"document_id": "doc_1", "business_id": "biz_1", "storage_key": raw_key},
@@ -266,7 +371,7 @@ def test_delete_document_fails_closed_when_raw_s3_cleanup_fails(monkeypatch):
         local_upload_dir="/unused",
         aws_region="us-east-1",
     )
-    service = DocumentService(repo, settings)
+    service = _document_service(repo, settings)
 
     with pytest.raises(DocumentDeletionCleanupError):
         service.delete_document("doc_1", "biz_1")
@@ -290,7 +395,7 @@ def test_delete_document_fails_closed_when_processed_s3_cleanup_fails(monkeypatc
         },
         fail_delete_prefixes=[processed_prefix],
     )
-    monkeypatch.setattr(document_service_module.boto3, "client", lambda *_args, **_kwargs: fake_s3)
+    monkeypatch.setattr(storage_adapter_module.boto3, "client", lambda *_args, **_kwargs: fake_s3)
     repo = FakeDocumentRepository(
         [],
         document={"document_id": "doc_1", "business_id": "biz_1", "storage_key": raw_key},
@@ -301,7 +406,7 @@ def test_delete_document_fails_closed_when_processed_s3_cleanup_fails(monkeypatc
         local_upload_dir="/unused",
         aws_region="us-east-1",
     )
-    service = DocumentService(repo, settings)
+    service = _document_service(repo, settings)
 
     with pytest.raises(DocumentDeletionCleanupError):
         service.delete_document("doc_1", "biz_1")

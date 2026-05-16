@@ -5,9 +5,8 @@ Data access layer for the chat_sessions collection.
 All queries scoped by (business_id, user_id) for tenant isolation.
 """
 
-import re
 from datetime import datetime, timezone
-from typing import Optional, List, Dict, Any
+from typing import Any, Dict, List, Optional
 
 from pymongo.errors import DuplicateKeyError
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter

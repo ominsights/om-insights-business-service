@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional, List
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from shared_layer.model import MongoModel
 
@@ -86,3 +86,56 @@ class ToolRequest(MongoModel):
 		self.upvoted_by.append(user_id)
 		self.upvotes+=1
 		return True
+
+
+class CreateToolRequestInput(BaseModel):
+	"""Input for creating a tool request from the owner workspace."""
+
+	request_text: str=Field(..., min_length=10, max_length=1000, description="What tool do you need?")
+	use_case: Optional[str]=Field(None, max_length=500, description="How would you use this tool?")
+	frequency: Optional[str]=Field(None, description="How often: daily, weekly, monthly, occasionally")
+	current_workaround: Optional[str]=Field(None, max_length=500, description="What do you do currently?")
+
+
+class ToolRequestResponse(BaseModel):
+	"""Response model for a user tool request."""
+
+	request_id: str
+	business_id: str
+	request_text: str
+	use_case: Optional[str]
+	frequency: Optional[str]
+	current_workaround: Optional[str]
+	status: str
+	upvotes: int
+	has_upvoted: bool
+	created_at: datetime
+	implemented_tool_id: Optional[str]
+
+	@classmethod
+	def from_tool_request(cls, request: ToolRequest, current_business_id: str) -> "ToolRequestResponse":
+		"""Create a response from the persisted ToolRequest entity."""
+		return cls(
+			request_id=request.request_id,
+			business_id=request.business_id,
+			request_text=request.request_text,
+			use_case=request.use_case,
+			frequency=request.frequency,
+			current_workaround=request.current_workaround,
+			status=request.status.value,
+			upvotes=request.upvotes,
+			has_upvoted=current_business_id in request.upvoted_by,
+			created_at=request.created_at,
+			implemented_tool_id=request.implemented_tool_id,
+		)
+
+
+class ToolRequestListResponse(BaseModel):
+	"""Paginated response for tool request lists."""
+
+	success: bool
+	requests: List[ToolRequestResponse]
+	total: int
+	page: int
+	page_size: int
+	total_pages: int

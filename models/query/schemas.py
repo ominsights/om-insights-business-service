@@ -1,7 +1,7 @@
 """Request models for the Business Service AI query proxy.
 
 These models describe the browser-facing `/v1/query` contract. The heavy
-orchestration lives in `services.query_proxy_service` so route files can stay
+orchestration lives in `services.query.query_proxy_service` so route files can stay
 thin and future agents can find query behavior in the service layer.
 """
 

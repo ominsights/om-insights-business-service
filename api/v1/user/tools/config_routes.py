@@ -15,7 +15,7 @@ from api.v1.user.dependencies import (
 )
 from exceptions import BusinessNotFoundException
 from models.tools.config import ToolConfigRequest
-from services.tool_service import ToolService
+from services.tools.tool_service import ToolService
 
 logger = StructuredLogger.get_logger("business-service")
 router = APIRouter(prefix="/businesses", tags=["business-tool-config"])

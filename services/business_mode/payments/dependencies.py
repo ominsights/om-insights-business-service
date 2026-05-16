@@ -30,7 +30,7 @@ from models.business_mode.billing_models import (
     WebhookEventRecord,
 )
 from models.business_mode.enums import PlanCode, SubscriptionStatus
-from repositories.business_mode.billing_repositories import (
+from repositories.business_mode import (
     BillingProfileRepository,
     CheckoutIntentRepository,
     EnterpriseInquiryRepository,
@@ -59,6 +59,7 @@ def _email_domain(email: str | None) -> str | None:
     if not email or "@" not in email:
         return None
     return email.rsplit("@", 1)[-1].lower()
+
 
 # Internal workflow slices intentionally import private helpers from here.
 __all__ = [name for name in globals() if not name.startswith("__")]

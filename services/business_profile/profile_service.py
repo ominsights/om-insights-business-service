@@ -11,7 +11,7 @@ from shared_layer.logging import StructuredLogger
 
 from models.business import Business
 from models.business.profile import BusinessResponse, UpdateBusinessRequest
-from repositories.business_repository import BusinessRepository
+from repositories.business_profile import BusinessRepository
 
 logger = StructuredLogger.get_logger("business-service")
 

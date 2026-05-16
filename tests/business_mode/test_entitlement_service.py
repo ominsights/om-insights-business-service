@@ -6,7 +6,12 @@ from services.business_mode.entitlement_service import EntitlementService
 from services.business_mode.plan_service import PlanService
 from services.business_mode.usage_service import UsageService
 
-from .fakes import FakeGrantRepo, FakeSubscriptionRepo, FakeUsageRepo
+from .fakes import (
+    FakeCapacityEnforcementService,
+    FakeGrantRepo,
+    FakeSubscriptionRepo,
+    FakeUsageRepo,
+)
 
 
 class FakeBusinessRepo:
@@ -18,22 +23,17 @@ class FakeBusinessRepo:
         return SimpleNamespace(plan=self.plan) if self.plan is not None else None
 
 
-def make_service(
-    subscription=None, grants=None, usage_repo=None, legacy_business_plan=None
-):
+def make_service(subscription=None, grants=None, usage_repo=None, legacy_business_plan=None):
     plan = PlanService()
     repo = usage_repo or FakeUsageRepo()
     return EntitlementService(
         plan_service=plan,
-        usage_service=UsageService(repo, plan),
-        usage_repo=repo,
+        usage_service=UsageService(repo, repo, plan),
+        resource_count_repo=repo,
         subscription_repo=FakeSubscriptionRepo(subscription),
         grant_repo=FakeGrantRepo(grants),
-        business_repo=(
-            FakeBusinessRepo(legacy_business_plan)
-            if legacy_business_plan is not None
-            else None
-        ),
+        capacity_enforcement_service=FakeCapacityEnforcementService(repo),
+        business_repo=(FakeBusinessRepo(legacy_business_plan) if legacy_business_plan is not None else None),
     )
 
 
@@ -70,9 +70,7 @@ def test_expired_subscription_suppresses_legacy_paid_profile_plan():
         legacy_business_plan="professional",
     )
 
-    plan_code, status, subscription, _ = service.resolve_effective_plan(
-        "biz_1", now=now
-    )
+    plan_code, status, subscription, _ = service.resolve_effective_plan("biz_1", now=now)
 
     assert plan_code.value == "free"
     assert status.value == "free"
@@ -92,9 +90,7 @@ def test_active_subscription_suppresses_higher_legacy_profile_plan():
         legacy_business_plan="professional",
     )
 
-    plan_code, status, subscription, _ = service.resolve_effective_plan(
-        "biz_1", now=now
-    )
+    plan_code, status, subscription, _ = service.resolve_effective_plan("biz_1", now=now)
 
     assert plan_code.value == "starter"
     assert status.value == "active"
@@ -155,9 +151,7 @@ def test_higher_subscription_overrides_lower_active_grant():
         ],
     )
 
-    plan_code, status, subscription, grant = service.resolve_effective_plan(
-        "biz_1", now=now
-    )
+    plan_code, status, subscription, grant = service.resolve_effective_plan("biz_1", now=now)
 
     assert plan_code.value == "professional"
     assert status.value == "active"
@@ -189,9 +183,7 @@ def test_equal_founding_grant_and_paid_subscription_keeps_subscription_metadata(
         ],
     )
 
-    plan_code, status, subscription, grant = service.resolve_effective_plan(
-        "biz_1", now=now
-    )
+    plan_code, status, subscription, grant = service.resolve_effective_plan("biz_1", now=now)
 
     assert plan_code.value == "professional"
     assert status.value == "active"
@@ -204,9 +196,7 @@ def test_free_user_blocked_on_second_active_matter():
     repo.active_matters = 1
     service = make_service(usage_repo=repo)
 
-    decision = service.can_perform(
-        business_id="biz_1", action_key=ActionKey.CREATE_LEGAL_MATTER
-    )
+    decision = service.can_perform(business_id="biz_1", action_key=ActionKey.CREATE_LEGAL_MATTER)
 
     assert decision.allowed is False
     assert decision.reason == "Your Free plan includes 1 active matter."
@@ -226,19 +216,9 @@ def test_starter_third_matter_allowed_fourth_blocked():
     )
 
     repo.active_matters = 2
-    assert (
-        service.can_perform(
-            business_id="biz_1", action_key=ActionKey.CREATE_LEGAL_MATTER
-        ).allowed
-        is True
-    )
+    assert service.can_perform(business_id="biz_1", action_key=ActionKey.CREATE_LEGAL_MATTER).allowed is True
     repo.active_matters = 3
-    assert (
-        service.can_perform(
-            business_id="biz_1", action_key=ActionKey.CREATE_LEGAL_MATTER
-        ).allowed
-        is False
-    )
+    assert service.can_perform(business_id="biz_1", action_key=ActionKey.CREATE_LEGAL_MATTER).allowed is False
 
 
 def test_free_snapshot_marks_ai_actions_as_daily_reset():
@@ -256,13 +236,14 @@ def test_free_daily_ai_action_limit_recommends_starter_monthly_plan():
     repo = FakeUsageRepo()
     plan = PlanService()
     now = datetime(2026, 5, 5, tzinfo=timezone.utc)
-    usage = UsageService(repo, plan)
+    usage = UsageService(repo, repo, plan)
     service = EntitlementService(
         plan_service=plan,
         usage_service=usage,
-        usage_repo=repo,
+        resource_count_repo=repo,
         subscription_repo=FakeSubscriptionRepo(),
         grant_repo=FakeGrantRepo(),
+        capacity_enforcement_service=FakeCapacityEnforcementService(repo),
     )
     for _ in range(8):
         usage.record_usage(

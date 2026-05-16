@@ -25,9 +25,7 @@ class FakePlanRepo:
         return list(self.docs)
 
     def find_by_code(self, plan_code: str):
-        return next(
-            (doc for doc in self.docs if doc.get("plan_code") == plan_code), None
-        )
+        return next((doc for doc in self.docs if doc.get("plan_code") == plan_code), None)
 
 
 class FakeSubscriptionRepo:
@@ -35,11 +33,7 @@ class FakeSubscriptionRepo:
         self.doc = doc
 
     def find_by_business(self, business_id: str):
-        return (
-            dict(self.doc)
-            if self.doc and self.doc.get("business_id") == business_id
-            else None
-        )
+        return dict(self.doc) if self.doc and self.doc.get("business_id") == business_id else None
 
     def upsert(self, business_id: str, fields: dict[str, Any]):
         now = datetime.now(timezone.utc)
@@ -72,6 +66,14 @@ class FakeGrantRepo:
 
 
 class FakeUsageRepo:
+    """In-memory stand-in for the split usage and resource-count repositories.
+
+    Production now separates immutable usage events, usage summaries, and
+    durable resource counts. Most Business Mode tests only need one small
+    object, so this fake intentionally implements all three contracts while
+    keeping the production repositories split.
+    """
+
     def __init__(self):
         self.events = []
         self.summaries = {}
@@ -89,15 +91,16 @@ class FakeUsageRepo:
         self.resource_event_keys = set()
         self.usage_idempotency_keys = set()
 
-    def insert_event_and_increment(self, event):
+    def insert_once(self, event):
         usage_idempotency_key = event.get("usage_idempotency_key")
         if usage_idempotency_key:
             if usage_idempotency_key in self.usage_idempotency_keys:
-                return self.summaries.get(
-                    (event["business_id"], event["cycle_key"]), {}
-                )
+                return False
             self.usage_idempotency_keys.add(usage_idempotency_key)
         self.events.append(event)
+        return True
+
+    def increment_for_event(self, event):
         key = (event["business_id"], event["cycle_key"])
         summary = self.summaries.setdefault(
             key,
@@ -108,51 +111,50 @@ class FakeUsageRepo:
                 "cost_units": {},
             },
         )
-        action = (
-            event["action_key"].value
-            if hasattr(event["action_key"], "value")
-            else event["action_key"]
-        )
+        action = event["action_key"].value if hasattr(event["action_key"], "value") else event["action_key"]
         summary["counters"][action] = summary["counters"].get(action, 0) + 1
-        summary["cost_units"][action] = (
-            summary["cost_units"].get(action, 0) + event["cost_units"]
-        )
+        summary["cost_units"][action] = summary["cost_units"].get(action, 0) + event["cost_units"]
         return summary
+
+    def insert_event_and_increment(self, event):
+        if self.insert_once(event):
+            return self.increment_for_event(event)
+        return self.summaries.get((event["business_id"], event["cycle_key"]), {})
 
     def get_summary(self, business_id: str, cycle_key: str):
         return self.summaries.get((business_id, cycle_key))
 
     def count_active_matters(self, business_id: str):
-        return self.resource_counts.get(
-            (business_id, "active_matters"), self.active_matters
-        )
+        return self.resource_counts.get((business_id, "active_matters"), self.active_matters)
 
     def count_linked_matter_documents(self, business_id: str):
-        return self.linked_docs
+        return self.resource_counts.get(
+            (business_id, "linked_documents"),
+            self.linked_docs or self.document_count,
+        )
 
     def matter_usage(self, business_id: str):
         return {
-            "active_matters": self.active_matters,
-            "linked_documents": self.linked_docs,
+            "active_matters": self.count_active_matters(business_id),
+            "linked_documents": self.count_linked_matter_documents(business_id),
         }
 
     def document_usage(self, business_id: str):
-        return {"count": self.document_count, "bytes": self.storage_bytes}
+        return {
+            "count": self.count_linked_matter_documents(business_id),
+            "bytes": self.resource_counts.get((business_id, "storage_bytes"), self.storage_bytes),
+        }
 
     def count_kb_entries(self, business_id: str):
-        return self.kb_entries
+        return self.resource_counts.get((business_id, "kb_entries"), self.kb_entries)
 
     def count_custom_tools(self, business_id: str):
-        return self.resource_counts.get(
-            (business_id, "custom_tools"), self.custom_tools
-        )
+        return self.resource_counts.get((business_id, "custom_tools"), self.custom_tools)
 
     def get_resource_count(self, business_id: str, resource: str):
         return self.resource_counts.get((business_id, resource))
 
-    def set_resource_count(
-        self, *, business_id: str, resource: str, count: int, source: str
-    ):
+    def set_resource_count(self, *, business_id: str, resource: str, count: int, source: str):
         self.resource_counts[(business_id, resource)] = max(int(count), 0)
         return {
             "business_id": business_id,
@@ -161,9 +163,7 @@ class FakeUsageRepo:
             "source": source,
         }
 
-    def record_resource_delta(
-        self, *, business_id, resource, delta, source, idempotency_key, metadata=None
-    ):
+    def record_resource_delta(self, *, business_id, resource, delta, source, idempotency_key, metadata=None):
         if idempotency_key in self.resource_event_keys:
             return {
                 "business_id": business_id,
@@ -190,11 +190,7 @@ class FakeUsageRepo:
         return self.kb_deactivated
 
     def deactivate_over_limit_custom_tools(self, business_id: str, keep_limit: int):
-        enabled = (
-            self.custom_tools
-            if self.custom_tools_enabled is None
-            else self.custom_tools_enabled
-        )
+        enabled = self.custom_tools if self.custom_tools_enabled is None else self.custom_tools_enabled
         disabled = max(enabled - keep_limit, 0)
         self.custom_tools_enabled = max(enabled - disabled, 0)
         self.custom_tools_disabled += disabled
@@ -217,11 +213,7 @@ class FakeUsageRepo:
         return restored
 
     def restore_over_limit_custom_tools(self, business_id: str, target_limit: int):
-        enabled = (
-            self.custom_tools
-            if self.custom_tools_enabled is None
-            else self.custom_tools_enabled
-        )
+        enabled = self.custom_tools if self.custom_tools_enabled is None else self.custom_tools_enabled
         if target_limit == -1:
             restored = self.custom_tools_disabled
         else:
@@ -229,6 +221,48 @@ class FakeUsageRepo:
         self.custom_tools_enabled = enabled + restored
         self.custom_tools_disabled = max(self.custom_tools_disabled - restored, 0)
         return restored
+
+
+class FakeCapacityEnforcementService:
+    """Capacity handler facade for tests that assert downgrade side effects."""
+
+    def __init__(self, repo: FakeUsageRepo):
+        self._repo = repo
+
+    def enforce_limits(self, business_id: str, limits: dict[str, Any]) -> dict[str, int]:
+        return {
+            "active_matters": self._enforce(
+                business_id,
+                limits,
+                "active_matters",
+                self._repo.mark_over_limit_matters,
+            ),
+            "kb_entries": self._enforce(
+                business_id,
+                limits,
+                "kb_entries",
+                self._repo.deactivate_over_limit_kb_entries,
+            ),
+            "custom_tools": self._enforce(
+                business_id,
+                limits,
+                "custom_tools",
+                self._repo.deactivate_over_limit_custom_tools,
+            ),
+        }
+
+    def restore_limits(self, business_id: str, limits: dict[str, Any]) -> dict[str, int]:
+        return {
+            "active_matters": self._repo.restore_over_limit_matters(business_id, int(limits.get("active_matters", -1))),
+            "kb_entries": self._repo.restore_over_limit_kb_entries(business_id, int(limits.get("kb_entries", -1))),
+            "custom_tools": self._repo.restore_over_limit_custom_tools(
+                business_id, int(limits.get("custom_tools", -1))
+            ),
+        }
+
+    def _enforce(self, business_id: str, limits, resource: str, fn) -> int:
+        limit = int(limits.get(resource, -1))
+        return 0 if limit == -1 else fn(business_id, limit)
 
 
 class FakeRateLimitRepo:
@@ -326,9 +360,7 @@ class UnitRazorpayAdapter(_RazorpayWebhookMixin):
         details = ProviderPaymentDetails(
             provider_payment_id=provider_payment_id,
             provider_order_id=provider_order_id,
-            amount_inr=(
-                amount_inr if amount_inr is not None else order.get("amount_inr")
-            ),
+            amount_inr=(amount_inr if amount_inr is not None else order.get("amount_inr")),
             currency=currency,
             status=status,
             is_test=self.is_test_mode,
@@ -364,12 +396,8 @@ class UnitRazorpayAdapter(_RazorpayWebhookMixin):
             raise ValueError("Payment provider error: payment not found")
         return self.payments[provider_payment_id]
 
-    def create_monthly_subscription(
-        self, request: MonthlySubscriptionRequest
-    ) -> ProviderCheckout:
-        raise NotImplementedError(
-            "Monthly subscriptions are not enabled in the MVP adapter"
-        )
+    def create_monthly_subscription(self, request: MonthlySubscriptionRequest) -> ProviderCheckout:
+        raise NotImplementedError("Monthly subscriptions are not enabled in the MVP adapter")
 
     def refund_payment(self, request: RefundRequest) -> ProviderRefund:
         return ProviderRefund(
@@ -379,10 +407,6 @@ class UnitRazorpayAdapter(_RazorpayWebhookMixin):
             status="processed",
         )
 
-    def capabilities(
-        self, provider_subscription_id: str | None = None
-    ) -> ProviderCapabilities:
+    def capabilities(self, provider_subscription_id: str | None = None) -> ProviderCapabilities:
         del provider_subscription_id
-        return ProviderCapabilities(
-            annual_orders=True, monthly_subscriptions=False, refunds=False
-        )
+        return ProviderCapabilities(annual_orders=True, monthly_subscriptions=False, refunds=False)

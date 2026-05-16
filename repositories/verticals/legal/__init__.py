@@ -1,7 +1,30 @@
-"""Legal vertical MongoDB repositories.
+"""Legal vertical repository public surface.
 
-This package owns persistence for Legal matters, imports, timelines,
-obligations, readiness feedback, provider snapshots, and change signals.
-Routes should never call these classes directly; Legal services and the Legal
-container are the approved path.
+Legal persistence is grouped by workflow under `matters/`, `readiness/`, and
+`common/`. Callers should import public classes from this package so internal
+workflow folders can keep evolving without leaking path details.
 """
+
+from repositories.verticals.legal.matters.ai_extraction import (
+    LegalAIExtractionRunRepository,
+)
+from repositories.verticals.legal.matters.court_import import (
+    LegalChangeSignalRepository,
+    LegalCourtImportRepository,
+)
+from repositories.verticals.legal.matters.lifecycle import LegalMatterRepository
+from repositories.verticals.legal.matters.timeline import (
+    LegalActionLedgerRepository,
+    LegalTimelineRepository,
+)
+from repositories.verticals.legal.readiness import LegalReadinessPacketRepository
+
+__all__ = [
+    "LegalAIExtractionRunRepository",
+    "LegalActionLedgerRepository",
+    "LegalChangeSignalRepository",
+    "LegalCourtImportRepository",
+    "LegalMatterRepository",
+    "LegalReadinessPacketRepository",
+    "LegalTimelineRepository",
+]

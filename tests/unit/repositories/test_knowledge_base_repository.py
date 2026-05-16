@@ -1,6 +1,6 @@
 import pytest
 
-from repositories.knowledge_base_repository import KnowledgeBaseRepository
+from repositories.knowledge_base import KnowledgeBaseRepository
 from tests.unit.fakes.mongo import FakeCursor, FakeMongo, FakeMongoCollection
 
 
@@ -53,11 +53,20 @@ class _FakeKnowledgeBaseCollection(FakeMongoCollection):
     def find(self, query, projection=None):
         self.calls.append(("find", query, projection))
 
-        if isinstance(query, dict) and "entry_id" in query and isinstance(query["entry_id"], dict) and "$in" in query["entry_id"]:
+        if (
+            isinstance(query, dict)
+            and "entry_id" in query
+            and isinstance(query["entry_id"], dict)
+            and "$in" in query["entry_id"]
+        ):
             requested_ids = set(str(entry_id) for entry_id in query["entry_id"].get("$in", []) if str(entry_id).strip())
             matches = []
             for doc in self.rows:
-                if str(doc.get("entry_id")) in requested_ids and doc.get("status") == query.get("status") and doc.get("business_id") == query.get("business_id"):
+                if (
+                    str(doc.get("entry_id")) in requested_ids
+                    and doc.get("status") == query.get("status")
+                    and doc.get("business_id") == query.get("business_id")
+                ):
                     matches.append(doc)
             return FakeCursor(matches)
 
@@ -71,7 +80,7 @@ def _mongo(rows=None):
 
 def test_init_builds_all_indexes():
     client, collection = _mongo()
-    repo = KnowledgeBaseRepository(client)
+    KnowledgeBaseRepository(client)
 
     index_calls = [call for call in collection.calls if call[0] == "create_index"]
     assert len(index_calls) == 7
@@ -79,9 +88,11 @@ def test_init_builds_all_indexes():
 
 
 def test_find_by_id():
-    client, collection = _mongo(rows=[
-        {"entry_id": "kb_1", "business_id": "biz", "title": "Found"},
-    ])
+    client, collection = _mongo(
+        rows=[
+            {"entry_id": "kb_1", "business_id": "biz", "title": "Found"},
+        ]
+    )
     repo = KnowledgeBaseRepository(client)
     result = repo.find_by_id("kb_1", "biz")
 
@@ -103,14 +114,19 @@ def test_find_by_id_missing_returns_none():
 
 
 def test_find_active_by_ids_removes_duplicates_and_preserves_request_order():
-    client, collection = _mongo(rows=[
-        {"entry_id": "a", "business_id": "biz", "status": "active"},
-        {"entry_id": "b", "business_id": "biz", "status": "active"},
-        {"entry_id": "c", "business_id": "biz", "status": "inactive"},
-    ])
+    client, collection = _mongo(
+        rows=[
+            {"entry_id": "a", "business_id": "biz", "status": "active"},
+            {"entry_id": "b", "business_id": "biz", "status": "active"},
+            {"entry_id": "c", "business_id": "biz", "status": "inactive"},
+        ]
+    )
     repo = KnowledgeBaseRepository(client)
 
-    assert [doc["entry_id"] for doc in repo.find_active_by_ids("biz", ["a", "missing", "a", "", "b", "c"])] == ["a", "b"]
+    assert [doc["entry_id"] for doc in repo.find_active_by_ids("biz", ["a", "missing", "a", "", "b", "c"])] == [
+        "a",
+        "b",
+    ]
 
     last_call = collection.calls[-1]
     assert last_call[0] == "find"
@@ -120,8 +136,12 @@ def test_find_active_by_ids_removes_duplicates_and_preserves_request_order():
 
 
 def test_find_by_business_builds_filters_and_sort_fallback():
-    client, collection = _mongo(rows=[{"entry_id": "x", "business_id": "biz", "status": "active"},
-                                      {"entry_id": "y", "business_id": "biz", "status": "active"}])
+    client, collection = _mongo(
+        rows=[
+            {"entry_id": "x", "business_id": "biz", "status": "active"},
+            {"entry_id": "y", "business_id": "biz", "status": "active"},
+        ]
+    )
 
     # force a stable total to exercise total_pages calculation explicitly
     collection.count_documents = lambda query: 7
@@ -152,11 +172,14 @@ def test_find_by_business_builds_filters_and_sort_fallback():
     assert find_call[1]["tags"] == {"$in": ["tag1", "tag2"]}
     assert find_call[1]["$or"]
 
+
 def test_find_active_for_context_with_auto_apply_and_tools():
-    client, collection = _mongo(rows=[
-        {"scope": "business", "priority": 1, "status": "active", "business_id": "biz"},
-        {"scope": "document_context", "priority": 10, "status": "active", "business_id": "biz"},
-    ])
+    client, collection = _mongo(
+        rows=[
+            {"scope": "business", "priority": 1, "status": "active", "business_id": "biz"},
+            {"scope": "document_context", "priority": 10, "status": "active", "business_id": "biz"},
+        ]
+    )
     repo = KnowledgeBaseRepository(client)
 
     result = repo.find_active_for_context(
@@ -168,7 +191,10 @@ def test_find_active_for_context_with_auto_apply_and_tools():
         document_id="doc_1",
     )
 
-    assert [r["scope"] for r in result] == ["business", "document_context"] or [r["scope"] for r in result] == ["document_context", "business"]
+    assert [r["scope"] for r in result] == ["business", "document_context"] or [r["scope"] for r in result] == [
+        "document_context",
+        "business",
+    ]
 
     last_call = collection.calls[-1]
     assert last_call[0] == "find"
@@ -217,6 +243,7 @@ def test_insert_raises_when_duplicate():
 
     def _raise_duplicate(*_args, **_kwargs):
         from pymongo.errors import DuplicateKeyError
+
         raise DuplicateKeyError("dup")
 
     collection.insert_one = _raise_duplicate

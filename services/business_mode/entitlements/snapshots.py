@@ -31,25 +31,25 @@ class EntitlementSnapshotsMixin:
             "matter_usage": _SNAPSHOT_EXECUTOR.submit(
                 _timed_snapshot_read,
                 "matter_usage",
-                self._usage_repo.matter_usage,
+                self._resource_count_repo.matter_usage,
                 business_id,
             ),
             "document_usage": _SNAPSHOT_EXECUTOR.submit(
                 _timed_snapshot_read,
                 "document_usage",
-                self._usage_repo.document_usage,
+                self._resource_count_repo.document_usage,
                 business_id,
             ),
             "kb_entries": _SNAPSHOT_EXECUTOR.submit(
                 _timed_snapshot_read,
                 "kb_entries",
-                self._usage_repo.count_kb_entries,
+                self._resource_count_repo.count_kb_entries,
                 business_id,
             ),
             "custom_tools": _SNAPSHOT_EXECUTOR.submit(
                 _timed_snapshot_read,
                 "custom_tools",
-                self._usage_repo.count_custom_tools,
+                self._resource_count_repo.count_custom_tools,
                 business_id,
             ),
             "ai_actions": _SNAPSHOT_EXECUTOR.submit(
@@ -93,9 +93,7 @@ class EntitlementSnapshotsMixin:
         matter_usage = _read_result("matter_usage")
         document_usage = _read_result("document_usage")
         usage = {
-            "active_matters": self._limit(
-                "active_matters", matter_usage["active_matters"], plan
-            ),
+            "active_matters": self._limit("active_matters", matter_usage["active_matters"], plan),
             "ai_actions": _read_result("ai_actions"),
             "hearing_packets": _read_result("hearing_packets"),
             "ai_exports": _read_result("ai_exports"),
@@ -110,16 +108,10 @@ class EntitlementSnapshotsMixin:
                 plan,
             ),
             "kb_entries": self._limit("kb_entries", _read_result("kb_entries"), plan),
-            "custom_tools": self._limit(
-                "custom_tools", _read_result("custom_tools"), plan
-            ),
+            "custom_tools": self._limit("custom_tools", _read_result("custom_tools"), plan),
         }
         total_duration_ms = round((monotonic() - snapshot_started) * 1000, 2)
-        log_method = (
-            logger.warning
-            if total_duration_ms >= _SLOW_SNAPSHOT_THRESHOLD_MS
-            else logger.info
-        )
+        log_method = logger.warning if total_duration_ms >= _SLOW_SNAPSHOT_THRESHOLD_MS else logger.info
         log_method(
             "Business Mode entitlement snapshot assembled",
             business_id=business_id,
@@ -149,33 +141,17 @@ class EntitlementSnapshotsMixin:
         effective_plan_code: PlanCode,
         previous_plan_code: PlanCode,
     ) -> None:
-        if self._plan_service.plan_rank(
-            effective_plan_code
-        ) >= self._plan_service.plan_rank(previous_plan_code):
+        if self._plan_service.plan_rank(effective_plan_code) >= self._plan_service.plan_rank(previous_plan_code):
             return
         plan = self._plan_service.get_plan(effective_plan_code)
-        matter_limit = int(plan.limits.get("active_matters", 0))
-        kb_limit = int(plan.limits.get("kb_entries", 0))
-        custom_tool_limit = int(plan.limits.get("custom_tools", 0))
-        matters_marked = (
-            0
-            if matter_limit == -1
-            else self._usage_repo.mark_over_limit_matters(business_id, matter_limit)
+        changed = (
+            self._capacity_enforcement_service.enforce_limits(business_id, plan.limits)
+            if self._capacity_enforcement_service
+            else {}
         )
-        kb_deactivated = (
-            0
-            if kb_limit == -1
-            else self._usage_repo.deactivate_over_limit_kb_entries(
-                business_id, kb_limit
-            )
-        )
-        custom_tools_disabled = (
-            0
-            if custom_tool_limit == -1
-            else self._usage_repo.deactivate_over_limit_custom_tools(
-                business_id, custom_tool_limit
-            )
-        )
+        matters_marked = changed.get("active_matters", 0)
+        kb_deactivated = changed.get("kb_entries", 0)
+        custom_tools_disabled = changed.get("custom_tools", 0)
         if matters_marked or kb_deactivated or custom_tools_disabled:
             self._invalidate_capacity_caches(
                 business_id,

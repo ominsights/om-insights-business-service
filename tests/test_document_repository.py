@@ -1,4 +1,4 @@
-from repositories.document_repository import DocumentRepository
+from repositories.documents import DocumentRepository
 
 
 class _DeleteResult:
@@ -44,25 +44,32 @@ class _FakeMongoDB:
 
 
 def test_delete_chunks_removes_published_and_staged_chunks_for_document():
-    mongodb = _FakeMongoDB([
-        {"_id": "published", "document_id": "doc_1", "business_id": "biz_1"},
-        {
-            "_id": "staged",
-            "document_id": "doc_1",
-            "business_id": "__indexing__:biz_1",
-            "target_business_id": "biz_1",
-        },
-        {
-            "_id": "legacy_staged",
-            "metadata": {
+    mongodb = _FakeMongoDB(
+        [
+            {"_id": "published", "document_id": "doc_1", "business_id": "biz_1"},
+            {
+                "_id": "staged",
                 "document_id": "doc_1",
                 "business_id": "__indexing__:biz_1",
                 "target_business_id": "biz_1",
             },
-        },
-        {"_id": "other_doc", "document_id": "doc_2", "business_id": "__indexing__:biz_1", "target_business_id": "biz_1"},
-        {"_id": "other_business", "document_id": "doc_1", "business_id": "other_biz"},
-    ])
+            {
+                "_id": "legacy_staged",
+                "metadata": {
+                    "document_id": "doc_1",
+                    "business_id": "__indexing__:biz_1",
+                    "target_business_id": "biz_1",
+                },
+            },
+            {
+                "_id": "other_doc",
+                "document_id": "doc_2",
+                "business_id": "__indexing__:biz_1",
+                "target_business_id": "biz_1",
+            },
+            {"_id": "other_business", "document_id": "doc_1", "business_id": "other_biz"},
+        ]
+    )
     repository = DocumentRepository(mongodb)
 
     deleted = repository.delete_chunks("doc_1", "biz_1")

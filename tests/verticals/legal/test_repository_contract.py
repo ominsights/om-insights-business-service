@@ -2,11 +2,11 @@ from datetime import datetime, timezone
 from typing import Any
 
 from models.verticals.legal import LegalMatterDocumentLink
-from repositories.verticals.legal.repositories import (
+from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalMatterRepository,
-    _dedupe_legacy_post_hearing_directions,
 )
+from repositories.verticals.legal.common import _dedupe_legacy_post_hearing_directions
 
 
 class FakeLegalMatterCollection:
@@ -24,9 +24,7 @@ class FakeLegalMatterCollection:
         return len([matter for matter in self.matters if self._matches(matter, query)])
 
     def find(self, query: dict[str, Any]):
-        return FakeLegalMatterCursor(
-            [dict(matter) for matter in self.matters if self._matches(matter, query)]
-        )
+        return FakeLegalMatterCursor([dict(matter) for matter in self.matters if self._matches(matter, query)])
 
     def find_one(self, query: dict[str, Any]):
         return next(
@@ -34,9 +32,7 @@ class FakeLegalMatterCollection:
             None,
         )
 
-    def find_one_and_update(
-        self, query: dict[str, Any], update: dict[str, Any], return_document
-    ):
+    def find_one_and_update(self, query: dict[str, Any], update: dict[str, Any], return_document):
         self.last_update = update
         for matter in self.matters:
             if self._matches(matter, query):
@@ -132,8 +128,7 @@ class FakeTombstoneCollection:
         self.indexes = [index for index in self.indexes if index.get("name") != name]
         self.indexes.append(
             {
-                "name": name
-                or "_".join(f"{key}_{direction}" for key, direction in keys),
+                "name": name or "_".join(f"{key}_{direction}" for key, direction in keys),
                 "key": dict(keys),
                 "expireAfterSeconds": expireAfterSeconds,
             }
@@ -174,9 +169,7 @@ class FakeMongoDB:
         }
         self.db.update(extra_collections or {})
 
-    def ensure_collection_exists(
-        self, collection_name: str, indexes: list[dict[str, Any]]
-    ) -> None:
+    def ensure_collection_exists(self, collection_name: str, indexes: list[dict[str, Any]]) -> None:
         return None
 
 
@@ -218,9 +211,7 @@ def test_link_documents_replaces_current_set_and_allows_clearing():
     )
 
     assert updated["linked_document_ids"] == ["doc-2"]
-    assert updated["linked_document_links"] == [
-        {"document_id": "doc-2", "role": "evidence"}
-    ]
+    assert updated["linked_document_links"] == [{"document_id": "doc-2", "role": "evidence"}]
     assert "$addToSet" not in (collection.last_update or {})
 
     cleared = repository.link_documents("business-1", "matter-1", [])
@@ -235,19 +226,13 @@ def test_action_ledger_list_by_matter_hides_dismissed_unless_requested():
         [
             _action_doc("open-action", now, review_status="unreviewed"),
             _action_doc("dismissed-action", now, review_status="dismissed"),
-            _action_doc(
-                "other-matter", now, matter_id="matter-2", review_status="unreviewed"
-            ),
+            _action_doc("other-matter", now, matter_id="matter-2", review_status="unreviewed"),
         ]
     )
     repository = LegalActionLedgerRepository(
         FakeMongoDB(
-            FakeLegalMatterCollection(
-                _matter_doc("matter-1", now, status="active", is_active=True)
-            ),
-            extra_collections={
-                LegalActionLedgerRepository.COLLECTION_NAME: action_collection
-            },
+            FakeLegalMatterCollection(_matter_doc("matter-1", now, status="active", is_active=True)),
+            extra_collections={LegalActionLedgerRepository.COLLECTION_NAME: action_collection},
         )
     )
 
@@ -326,9 +311,7 @@ def test_list_search_matches_all_court_number_fields_and_parties():
         }
     )
     second = _matter_doc("other-matter", now, status="active", is_active=True)
-    repository = LegalMatterRepository(
-        FakeMongoDB(FakeLegalMatterCollection([first, second]))
-    )
+    repository = LegalMatterRepository(FakeMongoDB(FakeLegalMatterCollection([first, second])))
 
     by_filing, filing_total = repository.list(
         "business-1",
@@ -369,9 +352,7 @@ def test_list_filters_by_next_hearing_date_range():
     later = _matter_doc("later-matter", now, status="active", is_active=True)
     later.update({"next_date": "2026-06-01", "next_date_sort": "2026-06-01"})
     no_date = _matter_doc("no-date-matter", now, status="active", is_active=True)
-    repository = LegalMatterRepository(
-        FakeMongoDB(FakeLegalMatterCollection([later, no_date, week, today]))
-    )
+    repository = LegalMatterRepository(FakeMongoDB(FakeLegalMatterCollection([later, no_date, week, today])))
 
     listed, total = repository.list(
         "business-1",
@@ -389,19 +370,14 @@ def test_list_filters_by_next_hearing_date_range():
 
 def test_hard_delete_removes_matter_without_leaving_inactive_ghost():
     now = datetime.now(timezone.utc)
-    collection = FakeLegalMatterCollection(
-        _matter_doc("matter-1", now, status="active", is_active=True)
-    )
+    collection = FakeLegalMatterCollection(_matter_doc("matter-1", now, status="active", is_active=True))
     repository = LegalMatterRepository(FakeMongoDB(collection))
 
     deleted = repository.hard_delete("business-1", "matter-1")
 
     assert deleted
     assert deleted["matter_id"] == "matter-1"
-    assert (
-        collection.find_one({"business_id": "business-1", "matter_id": "matter-1"})
-        is None
-    )
+    assert collection.find_one({"business_id": "business-1", "matter_id": "matter-1"}) is None
 
 
 def test_create_deletion_tombstone_keeps_only_short_lived_cnr_safety_record():
@@ -424,9 +400,7 @@ def test_create_deletion_tombstone_keeps_only_short_lived_cnr_safety_record():
     assert tombstone["matter_id"] == "matter-1"
     assert tombstone["title"] == "Deleted matter"
     assert tombstone["expires_at"] > tombstone["deleted_at"]
-    ttl_index = next(
-        index for index in mongodb.tombstones.indexes if index["name"] == "expires_at_1"
-    )
+    ttl_index = next(index for index in mongodb.tombstones.indexes if index["name"] == "expires_at_1")
     assert ttl_index["expireAfterSeconds"] == 0
 
 

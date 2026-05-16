@@ -61,16 +61,13 @@ from models.verticals.legal import (
     UpdateLegalMatterRequest,
     normalize_court_status,
 )
-from repositories.document_repository import DocumentRepository
-from repositories.project_repository import ProjectRepository
-from repositories.verticals.legal.readiness_repository import (
-    LegalReadinessPacketRepository,
-)
-from repositories.verticals.legal.repositories import (
+from repositories.documents import DocumentRepository, ProjectRepository
+from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
     LegalCourtImportRepository,
     LegalMatterRepository,
+    LegalReadinessPacketRepository,
     LegalTimelineRepository,
 )
 from services.common.plan_tiers import ce_tier_for_plan

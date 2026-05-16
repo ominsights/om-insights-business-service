@@ -7,11 +7,12 @@ from typing import Any
 
 from models.business_mode.enums import GrantType, PlanCode, SubscriptionStatus
 from models.business_mode.models import AccessGrant, SubscriptionRecord
-from repositories.business_mode.repositories import (
+from repositories.business_mode import (
     AccessGrantRepository,
+    ResourceCountRepository,
     SubscriptionRepository,
-    UsageRepository,
 )
+from services.business_mode.capacity_service import CapacityEnforcementService
 from services.business_mode.plan_service import PlanService
 
 VALID_TRANSITIONS = {
@@ -41,15 +42,17 @@ class SubscriptionService:
         *,
         subscription_repo: SubscriptionRepository,
         grant_repo: AccessGrantRepository,
-        usage_repo: UsageRepository,
+        resource_count_repo: ResourceCountRepository,
         plan_service: PlanService,
+        capacity_enforcement_service: CapacityEnforcementService | None = None,
         context_engine_adapter: Any | None = None,
         mcp_server_adapter: Any | None = None,
     ):
         self._subscription_repo = subscription_repo
         self._grant_repo = grant_repo
-        self._usage_repo = usage_repo
+        self._resource_count_repo = resource_count_repo
         self._plan_service = plan_service
+        self._capacity_enforcement_service = capacity_enforcement_service
         self._context_engine_adapter = context_engine_adapter
         self._mcp_server_adapter = mcp_server_adapter
 
@@ -78,11 +81,7 @@ class SubscriptionService:
         start = starts_at or datetime.now(timezone.utc)
         grant = AccessGrant(
             business_id=business_id,
-            grant_type=(
-                grant_type
-                if isinstance(grant_type, GrantType)
-                else GrantType(str(grant_type))
-            ),
+            grant_type=(grant_type if isinstance(grant_type, GrantType) else GrantType(str(grant_type))),
             plan_code=self._plan_service.normalize_plan_code(plan_code),
             starts_at=start,
             expires_at=start + timedelta(days=duration_days),
@@ -110,25 +109,17 @@ class SubscriptionService:
         billing_cycle: str | None = None,
         is_test: bool | None = None,
     ) -> SubscriptionRecord:
-        target = (
-            new_status
-            if isinstance(new_status, SubscriptionStatus)
-            else SubscriptionStatus(str(new_status))
-        )
+        target = new_status if isinstance(new_status, SubscriptionStatus) else SubscriptionStatus(str(new_status))
         current = self.get_subscription(business_id)
         allowed = VALID_TRANSITIONS.get(current.status, set())
         if target != current.status and target not in allowed:
-            raise ValueError(
-                f"Invalid subscription transition: {current.status.value} -> {target.value}"
-            )
+            raise ValueError(f"Invalid subscription transition: {current.status.value} -> {target.value}")
         fields: dict[str, Any] = {
             "status": target.value,
             "created_by": current.created_by or updated_by,
         }
         if plan_code is not None:
-            fields["plan_code"] = self._plan_service.normalize_plan_code(
-                plan_code
-            ).value
+            fields["plan_code"] = self._plan_service.normalize_plan_code(plan_code).value
         if period_start is not None:
             fields["period_start"] = period_start
         if period_end is not None:
@@ -152,33 +143,12 @@ class SubscriptionService:
         payload.pop("_id", None)
         return SubscriptionRecord.model_validate(payload)
 
-    def handle_downgrade(
-        self, business_id: str, target_plan: str | PlanCode = PlanCode.FREE
-    ) -> dict[str, int]:
+    def handle_downgrade(self, business_id: str, target_plan: str | PlanCode = PlanCode.FREE) -> dict[str, int]:
         plan = self._plan_service.get_plan(target_plan)
-        matter_limit = int(plan.limits.get("active_matters", 0))
-        kb_limit = int(plan.limits.get("kb_entries", 0))
-        custom_tool_limit = int(plan.limits.get("custom_tools", 0))
-        matters_marked = (
-            0
-            if matter_limit == -1
-            else self._usage_repo.mark_over_limit_matters(business_id, matter_limit)
-        )
-        kb_deactivated = (
-            0
-            if kb_limit == -1
-            else self._usage_repo.deactivate_over_limit_kb_entries(
-                business_id,
-                kb_limit,
-            )
-        )
-        custom_tools_disabled = (
-            0
-            if custom_tool_limit == -1
-            else self._usage_repo.deactivate_over_limit_custom_tools(
-                business_id, custom_tool_limit
-            )
-        )
+        changed = self._enforce_capacity_limits(business_id, plan.limits)
+        matters_marked = changed.get("active_matters", 0)
+        kb_deactivated = changed.get("kb_entries", 0)
+        custom_tools_disabled = changed.get("custom_tools", 0)
         self._invalidate_capacity_caches(
             business_id,
             kb_changed=kb_deactivated > 0,
@@ -191,27 +161,17 @@ class SubscriptionService:
             "custom_tools_disabled": custom_tools_disabled,
         }
 
-    def handle_paid_activation(
-        self, business_id: str, target_plan: str | PlanCode
-    ) -> dict[str, int]:
+    def handle_paid_activation(self, business_id: str, target_plan: str | PlanCode) -> dict[str, int]:
         """Restore system-inactivated resources that now fit under a paid plan.
 
         Only resources marked inactive by downgrade are restored. User archived
         or deleted resources are intentionally untouched.
         """
         plan = self._plan_service.get_plan(target_plan)
-        matter_limit = int(plan.limits.get("active_matters", 0))
-        kb_limit = int(plan.limits.get("kb_entries", 0))
-        custom_tool_limit = int(plan.limits.get("custom_tools", 0))
-        matters_restored = self._usage_repo.restore_over_limit_matters(
-            business_id, matter_limit
-        )
-        kb_restored = self._usage_repo.restore_over_limit_kb_entries(
-            business_id, kb_limit
-        )
-        custom_tools_restored = self._usage_repo.restore_over_limit_custom_tools(
-            business_id, custom_tool_limit
-        )
+        restored = self._restore_capacity_limits(business_id, plan.limits)
+        matters_restored = restored.get("active_matters", 0)
+        kb_restored = restored.get("kb_entries", 0)
+        custom_tools_restored = restored.get("custom_tools", 0)
         self._invalidate_capacity_caches(
             business_id,
             kb_changed=kb_restored > 0,
@@ -223,6 +183,16 @@ class SubscriptionService:
             "kb_entries_restored": kb_restored,
             "custom_tools_restored": custom_tools_restored,
         }
+
+    def _enforce_capacity_limits(self, business_id: str, limits: dict[str, Any]) -> dict[str, int]:
+        if not self._capacity_enforcement_service:
+            return {"active_matters": 0, "kb_entries": 0, "custom_tools": 0}
+        return self._capacity_enforcement_service.enforce_limits(business_id, limits)
+
+    def _restore_capacity_limits(self, business_id: str, limits: dict[str, Any]) -> dict[str, int]:
+        if not self._capacity_enforcement_service:
+            return {"active_matters": 0, "kb_entries": 0, "custom_tools": 0}
+        return self._capacity_enforcement_service.restore_limits(business_id, limits)
 
     def _invalidate_capacity_caches(
         self,

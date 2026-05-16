@@ -9,17 +9,13 @@ from functools import cached_property, lru_cache
 
 from adapters.verticals.legal.ecourts_india_adapter import EcourtsIndiaCourtDataAdapter
 from container import get_container
-from repositories.verticals.legal.extraction_repository import (
-    LegalAIExtractionRunRepository,
-)
-from repositories.verticals.legal.readiness_repository import (
-    LegalReadinessPacketRepository,
-)
-from repositories.verticals.legal.repositories import (
+from repositories.verticals.legal import (
     LegalActionLedgerRepository,
+    LegalAIExtractionRunRepository,
     LegalChangeSignalRepository,
     LegalCourtImportRepository,
     LegalMatterRepository,
+    LegalReadinessPacketRepository,
     LegalTimelineRepository,
 )
 from services.verticals.legal.config import get_legal_settings

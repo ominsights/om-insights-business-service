@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from adapters.verticals.legal.contracts import LegalCourtDataProvider
-from repositories.verticals.legal.repositories import (
+from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
     LegalCourtImportRepository,

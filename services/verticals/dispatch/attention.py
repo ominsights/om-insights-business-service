@@ -6,6 +6,8 @@ letting vertical packages contribute already-normalized attention records.
 
 from typing import Any
 
+from services.ports.inbound.verticals import VerticalAttentionCollectorPort
+
 
 def collect_vertical_attention(
     domain: str | None, business_id: str, *, limit: int
@@ -13,18 +15,15 @@ def collect_vertical_attention(
     """Return normalized attention records for the current business domain."""
     # Explicit one-vertical registry for now. Promote this to registrar-based
     # discovery before adding the second production vertical collector.
-    collectors = {
-        "legal": _collect_legal_attention,
-    }
+    collectors = _attention_collectors()
     collector = collectors.get((domain or "").strip().lower())
     if not collector:
         return []
-    return collector(business_id, limit=limit)
+    return collector.collect_attention(business_id, limit=limit)
 
 
-def _collect_legal_attention(business_id: str, *, limit: int) -> list[dict[str, Any]]:
-    from services.verticals.legal.container import get_legal_container
+def _attention_collectors() -> dict[str, VerticalAttentionCollectorPort]:
+    from services.verticals.legal.ports import LegalAttentionCollector
 
-    return get_legal_container().service.list_dashboard_attention(
-        business_id, limit=limit
-    )
+    collector = LegalAttentionCollector()
+    return {collector.domain: collector}

@@ -19,15 +19,13 @@ from models.verticals.legal import (
     ReviewState,
     normalize_court_status,
 )
-from repositories.document_repository import DocumentRepository
-from repositories.verticals.legal.readiness_repository import (
-    LegalReadinessPacketRepository,
-)
-from repositories.verticals.legal.repositories import (
+from repositories.documents import DocumentRepository
+from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
     LegalCourtImportRepository,
     LegalMatterRepository,
+    LegalReadinessPacketRepository,
     LegalTimelineRepository,
 )
 from services.verticals.legal.policies.case_lifecycle import build_case_lifecycle_signal

@@ -20,22 +20,23 @@ from config.settings import Settings, get_settings
 
 if TYPE_CHECKING:
     from adapters.payments.razorpay_adapter import RazorpayAdapter
-    from repositories.business_mode.billing_repositories import (
+    from repositories.business_mode import (
+        AccessGrantRepository,
         BillingProfileRepository,
         CheckoutIntentRepository,
         EnterpriseInquiryRepository,
         InvoiceRecordRepository,
         PaymentRecordRepository,
         PlanChangeRequestRepository,
-        WebhookEventRepository,
-    )
-    from repositories.business_mode.repositories import (
-        AccessGrantRepository,
         PlanConfigRepository,
         RateLimitRepository,
+        ResourceCountRepository,
         SubscriptionRepository,
-        UsageRepository,
+        UsageEventRepository,
+        UsageSummaryRepository,
+        WebhookEventRepository,
     )
+    from services.business_mode.capacity_service import CapacityEnforcementService
     from services.business_mode.entitlement_service import EntitlementService
     from services.business_mode.payment_service import PaymentService
     from services.business_mode.plan_service import PlanService
@@ -83,7 +84,9 @@ class Container:
         self._business_mode_plan_config_repo = None
         self._business_mode_subscription_repo = None
         self._business_mode_access_grant_repo = None
-        self._business_mode_usage_repo = None
+        self._business_mode_usage_event_repo = None
+        self._business_mode_usage_summary_repo = None
+        self._business_mode_resource_count_repo = None
         self._business_mode_rate_limit_repo = None
         self._business_mode_checkout_intent_repo = None
         self._business_mode_payment_record_repo = None
@@ -115,6 +118,7 @@ class Container:
         self._business_mode_usage_service = None
         self._business_mode_rate_limit_service = None
         self._business_mode_resource_counter_service = None
+        self._business_mode_capacity_enforcement_service = None
         self._business_mode_entitlement_service = None
         self._business_mode_subscription_service = None
         self._business_mode_payment_service = None
@@ -203,7 +207,7 @@ class Container:
     @property
     def business_repo(self):
         if self._business_repo is None:
-            from repositories.business_repository import BusinessRepository
+            from repositories.business_profile import BusinessRepository
 
             self._business_repo = BusinessRepository(
                 self.mongodb,
@@ -214,7 +218,7 @@ class Container:
     @property
     def user_repo(self):
         if self._user_repo is None:
-            from repositories.user_repository import UserRepository
+            from repositories.identity import UserRepository
 
             self._user_repo = UserRepository(
                 self.mongodb,
@@ -225,7 +229,7 @@ class Container:
     @property
     def session_repo(self):
         if self._session_repo is None:
-            from repositories.user_repository import SessionRepository
+            from repositories.identity import SessionRepository
 
             self._session_repo = SessionRepository(
                 self.mongodb,
@@ -236,7 +240,7 @@ class Container:
     @property
     def otp_repo(self):
         if self._otp_repo is None:
-            from repositories.user_repository import OTPRepository
+            from repositories.identity import OTPRepository
 
             self._otp_repo = OTPRepository(
                 self.mongodb,
@@ -247,7 +251,7 @@ class Container:
     @property
     def tool_request_repo(self):
         if self._tool_request_repo is None:
-            from repositories.tool_request_repository import ToolRequestRepository
+            from repositories.tools import ToolRequestRepository
 
             self._tool_request_repo = ToolRequestRepository(self.mongodb)
         return self._tool_request_repo
@@ -255,7 +259,7 @@ class Container:
     @property
     def tool_catalog_repo(self):
         if self._tool_catalog_repo is None:
-            from repositories.tool_catalog_repository import ToolCatalogRepository
+            from repositories.tools import ToolCatalogRepository
 
             self._tool_catalog_repo = ToolCatalogRepository(self.mongodb)
         return self._tool_catalog_repo
@@ -263,7 +267,7 @@ class Container:
     @property
     def knowledge_base_repo(self):
         if self._knowledge_base_repo is None:
-            from repositories.knowledge_base_repository import KnowledgeBaseRepository
+            from repositories.knowledge_base import KnowledgeBaseRepository
 
             self._knowledge_base_repo = KnowledgeBaseRepository(self.mongodb)
         return self._knowledge_base_repo
@@ -271,7 +275,7 @@ class Container:
     @property
     def custom_tool_repo(self):
         if self._custom_tool_repo is None:
-            from repositories.custom_tool_repository import CustomToolRepository
+            from repositories.tools import CustomToolRepository
 
             self._custom_tool_repo = CustomToolRepository(self.mongodb)
         return self._custom_tool_repo
@@ -279,7 +283,7 @@ class Container:
     @property
     def custom_tool_draft_repo(self):
         if self._custom_tool_draft_repo is None:
-            from repositories.custom_tool_draft_repository import (
+            from repositories.tools import (
                 CustomToolDraftRepository,
             )
 
@@ -289,7 +293,7 @@ class Container:
     @property
     def chat_session_repo(self):
         if self._chat_session_repo is None:
-            from repositories.chat_session_repository import ChatSessionRepository
+            from repositories.sessions import ChatSessionRepository
 
             self._chat_session_repo = ChatSessionRepository(self.mongodb)
         return self._chat_session_repo
@@ -297,7 +301,7 @@ class Container:
     @property
     def turn_signal_repo(self):
         if self._turn_signal_repo is None:
-            from repositories.turn_signal_repository import TurnSignalRepository
+            from repositories.sessions import TurnSignalRepository
 
             self._turn_signal_repo = TurnSignalRepository(
                 self.mongodb,
@@ -309,7 +313,7 @@ class Container:
     @property
     def document_repo(self):
         if self._document_repo is None:
-            from repositories.document_repository import DocumentRepository
+            from repositories.documents import DocumentRepository
 
             self._document_repo = DocumentRepository(self.mongodb)
         return self._document_repo
@@ -317,7 +321,7 @@ class Container:
     @property
     def project_repo(self):
         if self._project_repo is None:
-            from repositories.project_repository import ProjectRepository
+            from repositories.documents import ProjectRepository
 
             self._project_repo = ProjectRepository(self.mongodb)
         return self._project_repo
@@ -327,7 +331,7 @@ class Container:
     @property
     def business_mode_plan_config_repo(self) -> "PlanConfigRepository":
         if self._business_mode_plan_config_repo is None:
-            from repositories.business_mode.repositories import PlanConfigRepository
+            from repositories.business_mode import PlanConfigRepository
 
             self._business_mode_plan_config_repo = PlanConfigRepository(self.mongodb)
         return self._business_mode_plan_config_repo
@@ -335,7 +339,7 @@ class Container:
     @property
     def business_mode_subscription_repo(self) -> "SubscriptionRepository":
         if self._business_mode_subscription_repo is None:
-            from repositories.business_mode.repositories import SubscriptionRepository
+            from repositories.business_mode import SubscriptionRepository
 
             self._business_mode_subscription_repo = SubscriptionRepository(self.mongodb)
         return self._business_mode_subscription_repo
@@ -343,23 +347,39 @@ class Container:
     @property
     def business_mode_access_grant_repo(self) -> "AccessGrantRepository":
         if self._business_mode_access_grant_repo is None:
-            from repositories.business_mode.repositories import AccessGrantRepository
+            from repositories.business_mode import AccessGrantRepository
 
             self._business_mode_access_grant_repo = AccessGrantRepository(self.mongodb)
         return self._business_mode_access_grant_repo
 
     @property
-    def business_mode_usage_repo(self) -> "UsageRepository":
-        if self._business_mode_usage_repo is None:
-            from repositories.business_mode.repositories import UsageRepository
+    def business_mode_usage_event_repo(self) -> "UsageEventRepository":
+        if self._business_mode_usage_event_repo is None:
+            from repositories.business_mode import UsageEventRepository
 
-            self._business_mode_usage_repo = UsageRepository(self.mongodb)
-        return self._business_mode_usage_repo
+            self._business_mode_usage_event_repo = UsageEventRepository(self.mongodb)
+        return self._business_mode_usage_event_repo
+
+    @property
+    def business_mode_usage_summary_repo(self) -> "UsageSummaryRepository":
+        if self._business_mode_usage_summary_repo is None:
+            from repositories.business_mode import UsageSummaryRepository
+
+            self._business_mode_usage_summary_repo = UsageSummaryRepository(self.mongodb)
+        return self._business_mode_usage_summary_repo
+
+    @property
+    def business_mode_resource_count_repo(self) -> "ResourceCountRepository":
+        if self._business_mode_resource_count_repo is None:
+            from repositories.business_mode import ResourceCountRepository
+
+            self._business_mode_resource_count_repo = ResourceCountRepository(self.mongodb)
+        return self._business_mode_resource_count_repo
 
     @property
     def business_mode_rate_limit_repo(self) -> "RateLimitRepository":
         if self._business_mode_rate_limit_repo is None:
-            from repositories.business_mode.repositories import RateLimitRepository
+            from repositories.business_mode import RateLimitRepository
 
             self._business_mode_rate_limit_repo = RateLimitRepository(self.mongodb)
         return self._business_mode_rate_limit_repo
@@ -367,85 +387,71 @@ class Container:
     @property
     def business_mode_checkout_intent_repo(self) -> "CheckoutIntentRepository":
         if self._business_mode_checkout_intent_repo is None:
-            from repositories.business_mode.billing_repositories import (
+            from repositories.business_mode import (
                 CheckoutIntentRepository,
             )
 
-            self._business_mode_checkout_intent_repo = CheckoutIntentRepository(
-                self.mongodb
-            )
+            self._business_mode_checkout_intent_repo = CheckoutIntentRepository(self.mongodb)
         return self._business_mode_checkout_intent_repo
 
     @property
     def business_mode_payment_record_repo(self) -> "PaymentRecordRepository":
         if self._business_mode_payment_record_repo is None:
-            from repositories.business_mode.billing_repositories import (
+            from repositories.business_mode import (
                 PaymentRecordRepository,
             )
 
-            self._business_mode_payment_record_repo = PaymentRecordRepository(
-                self.mongodb
-            )
+            self._business_mode_payment_record_repo = PaymentRecordRepository(self.mongodb)
         return self._business_mode_payment_record_repo
 
     @property
     def business_mode_billing_profile_repo(self) -> "BillingProfileRepository":
         if self._business_mode_billing_profile_repo is None:
-            from repositories.business_mode.billing_repositories import (
+            from repositories.business_mode import (
                 BillingProfileRepository,
             )
 
-            self._business_mode_billing_profile_repo = BillingProfileRepository(
-                self.mongodb
-            )
+            self._business_mode_billing_profile_repo = BillingProfileRepository(self.mongodb)
         return self._business_mode_billing_profile_repo
 
     @property
     def business_mode_invoice_record_repo(self) -> "InvoiceRecordRepository":
         if self._business_mode_invoice_record_repo is None:
-            from repositories.business_mode.billing_repositories import (
+            from repositories.business_mode import (
                 InvoiceRecordRepository,
             )
 
-            self._business_mode_invoice_record_repo = InvoiceRecordRepository(
-                self.mongodb
-            )
+            self._business_mode_invoice_record_repo = InvoiceRecordRepository(self.mongodb)
         return self._business_mode_invoice_record_repo
 
     @property
     def business_mode_webhook_event_repo(self) -> "WebhookEventRepository":
         if self._business_mode_webhook_event_repo is None:
-            from repositories.business_mode.billing_repositories import (
+            from repositories.business_mode import (
                 WebhookEventRepository,
             )
 
-            self._business_mode_webhook_event_repo = WebhookEventRepository(
-                self.mongodb
-            )
+            self._business_mode_webhook_event_repo = WebhookEventRepository(self.mongodb)
         return self._business_mode_webhook_event_repo
 
     @property
     def business_mode_plan_change_request_repo(self) -> "PlanChangeRequestRepository":
         if self._business_mode_plan_change_request_repo is None:
-            from repositories.business_mode.billing_repositories import (
+            from repositories.business_mode import (
                 PlanChangeRequestRepository,
             )
 
-            self._business_mode_plan_change_request_repo = PlanChangeRequestRepository(
-                self.mongodb
-            )
+            self._business_mode_plan_change_request_repo = PlanChangeRequestRepository(self.mongodb)
         return self._business_mode_plan_change_request_repo
 
     @property
     def business_mode_enterprise_inquiry_repo(self) -> "EnterpriseInquiryRepository":
         if self._business_mode_enterprise_inquiry_repo is None:
-            from repositories.business_mode.billing_repositories import (
+            from repositories.business_mode import (
                 EnterpriseInquiryRepository,
             )
 
-            self._business_mode_enterprise_inquiry_repo = EnterpriseInquiryRepository(
-                self.mongodb
-            )
+            self._business_mode_enterprise_inquiry_repo = EnterpriseInquiryRepository(self.mongodb)
         return self._business_mode_enterprise_inquiry_repo
 
     # ── Services ──────────────────────────────────────────────────────
@@ -526,6 +532,7 @@ class Container:
                 settings=self.settings,
                 storage_adapter=self.document_storage_adapter,
                 context_engine_adapter=self.context_engine_adapter,
+                resource_counter_service=self.business_mode_resource_counter_service,
             )
         return self._document_service
 
@@ -536,11 +543,9 @@ class Container:
                 DocumentProcessingTriggerService,
             )
 
-            self._document_processing_trigger_service = (
-                DocumentProcessingTriggerService(
-                    self.file_processing_adapter,
-                    default_bucket=self.settings.s3_bucket_name,
-                )
+            self._document_processing_trigger_service = DocumentProcessingTriggerService(
+                self.file_processing_adapter,
+                default_bucket=self.settings.s3_bucket_name,
             )
         return self._document_processing_trigger_service
 
@@ -567,6 +572,7 @@ class Container:
                 settings=self.settings,
                 mcp_server_url=self.settings.mcp_server_url,
                 mcp_server_adapter=self.mcp_server_adapter,
+                resource_counter_service=self.business_mode_resource_counter_service,
             )
         return self._custom_tool_service
 
@@ -580,6 +586,7 @@ class Container:
                 settings=self.settings,
                 max_entries=getattr(self.settings, "max_kb_entries_per_business", 50),
                 context_engine_adapter=self.context_engine_adapter,
+                resource_counter_service=self.business_mode_resource_counter_service,
             )
         return self._knowledge_base_service
 
@@ -618,10 +625,12 @@ class Container:
     def query_proxy_service(self) -> "QueryProxyService":
         """Ask AI proxy orchestration service used by the thin `/v1/query` routes."""
         if self._query_proxy_service is None:
+            from services.query.dependencies import QueryProxyDependencies
             from services.query.query_proxy_service import QueryProxyService
 
             self._query_proxy_service = QueryProxyService(
-                settings=self.settings, container=self
+                settings=self.settings,
+                dependencies=QueryProxyDependencies.from_container(self),
             )
         return self._query_proxy_service
 
@@ -655,9 +664,7 @@ class Container:
         if self._business_mode_plan_service is None:
             from services.business_mode.plan_service import PlanService
 
-            self._business_mode_plan_service = PlanService(
-                self.business_mode_plan_config_repo
-            )
+            self._business_mode_plan_service = PlanService(self.business_mode_plan_config_repo)
         return self._business_mode_plan_service
 
     @property
@@ -666,7 +673,9 @@ class Container:
             from services.business_mode.usage_service import UsageService
 
             self._business_mode_usage_service = UsageService(
-                self.business_mode_usage_repo, self.business_mode_plan_service
+                self.business_mode_usage_event_repo,
+                self.business_mode_usage_summary_repo,
+                self.business_mode_plan_service,
             )
         return self._business_mode_usage_service
 
@@ -690,10 +699,37 @@ class Container:
                 BusinessModeResourceCounterService,
             )
 
-            self._business_mode_resource_counter_service = (
-                BusinessModeResourceCounterService(self.business_mode_usage_repo)
+            self._business_mode_resource_counter_service = BusinessModeResourceCounterService(
+                self.business_mode_resource_count_repo
             )
         return self._business_mode_resource_counter_service
+
+    @property
+    def business_mode_capacity_enforcement_service(
+        self,
+    ) -> "CapacityEnforcementService":
+        if self._business_mode_capacity_enforcement_service is None:
+            from services.business_mode.capacity_service import CapacityEnforcementService
+            from services.knowledge_base.capacity import KnowledgeBaseCapacityHandler
+            from services.tools.capacity import CustomToolCapacityHandler
+            from services.verticals.dispatch.capacity import (
+                build_vertical_capacity_handlers,
+            )
+
+            self._business_mode_capacity_enforcement_service = CapacityEnforcementService(
+                handlers=[
+                    *build_vertical_capacity_handlers(self),
+                    KnowledgeBaseCapacityHandler(
+                        self.knowledge_base_repo,
+                        self.business_mode_resource_counter_service,
+                    ),
+                    CustomToolCapacityHandler(
+                        self.custom_tool_repo,
+                        self.business_mode_resource_counter_service,
+                    ),
+                ]
+            )
+        return self._business_mode_capacity_enforcement_service
 
     @property
     def business_mode_entitlement_service(self) -> "EntitlementService":
@@ -703,7 +739,8 @@ class Container:
             self._business_mode_entitlement_service = EntitlementService(
                 plan_service=self.business_mode_plan_service,
                 usage_service=self.business_mode_usage_service,
-                usage_repo=self.business_mode_usage_repo,
+                resource_count_repo=self.business_mode_resource_count_repo,
+                capacity_enforcement_service=self.business_mode_capacity_enforcement_service,
                 subscription_repo=self.business_mode_subscription_repo,
                 grant_repo=self.business_mode_access_grant_repo,
                 business_repo=self.business_repo,
@@ -720,7 +757,8 @@ class Container:
             self._business_mode_subscription_service = SubscriptionService(
                 subscription_repo=self.business_mode_subscription_repo,
                 grant_repo=self.business_mode_access_grant_repo,
-                usage_repo=self.business_mode_usage_repo,
+                resource_count_repo=self.business_mode_resource_count_repo,
+                capacity_enforcement_service=self.business_mode_capacity_enforcement_service,
                 plan_service=self.business_mode_plan_service,
                 context_engine_adapter=self.context_engine_adapter,
                 mcp_server_adapter=self.mcp_server_adapter,

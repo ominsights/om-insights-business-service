@@ -9,7 +9,7 @@ from shared_layer.exceptions import api_handler
 
 from api.v1.auth.dependencies import get_current_user
 from api.v1.user.dependencies import get_knowledge_base_service as get_kb_service
-from models.kb_requests import StyleExtractionRequest
+from models.knowledge_base.schemas import StyleExtractionRequest
 from services.knowledge_base_service import KnowledgeBaseService
 
 router = APIRouter(prefix="/businesses", tags=["knowledge-base"])

@@ -17,7 +17,7 @@ from api.v1.user.dependencies import (
     get_profile_service,
     get_tool_catalog_service,
 )
-from models.custom_tools import VALID_TOOL_CATEGORIES
+from models.tools.custom_tools import VALID_TOOL_CATEGORIES
 from services.business_mode.config import mcp_tier_for_plan
 from services.profile_service import ProfileService
 from services.tool_catalog_service import ToolCatalogService

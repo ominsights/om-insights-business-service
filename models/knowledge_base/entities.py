@@ -55,11 +55,11 @@ class KBEntryResponse(BaseModel):
 	"""API response model for a Knowledge Base entry."""
 	
 	model_config=ConfigDict(json_schema_extra={
-		"example": {"entry_id": "kb_a1b2c3d4e5f6", "business_id": "kumar_law_mum_001", "entry_type": "template",
-			"title": "Demand Notice Template", "description": "Standard demand notice format for civil litigation",
-			"scope": "domain", "scope_ref": "legal", "content_preview": "TO: [Recipient Name]...", "token_count": 450,
-			"priority": 80, "status": "active", "auto_apply": False, "applicable_tools": ["draft_document"],
-			"tags": ["demand-notice", "litigation"], "source_filename": "demand_notice_template.docx", "version": 1,
+		"example": {"entry_id": "kb_a1b2c3d4e5f6", "business_id": "sharma_advisory_hyd_001", "entry_type": "style_guide",
+			"title": "Client Response Style Guide", "description": "Preferred tone and formatting for client responses",
+			"scope": "business", "scope_ref": None, "content_preview": "Use concise executive summaries...", "token_count": 450,
+			"priority": 80, "status": "active", "auto_apply": True, "applicable_tools": [],
+			"tags": ["style", "client-communication"], "source_filename": "client_response_style.md", "version": 1,
 			"usage_count": 42, "created_at": "2026-04-01T10:00:00Z", "updated_at": "2026-04-02T15:30:00Z", }})
 	
 	entry_id: str=Field(..., description="Unique entry identifier")

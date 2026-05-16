@@ -1,0 +1,128 @@
+"""Legal vertical runtime configuration.
+
+Core `config.settings.Settings` intentionally stays platform-owned. India Legal
+provider URLs, tokens, queue URLs, and worker timeouts live here so adding a new
+vertical means adding a new vertical-local config module, not editing core.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Optional
+
+from pydantic import AliasChoices, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from config.secrets import resolve_secret_env_value as _resolve_secret_env_value
+
+
+class LegalVerticalSettings(BaseSettings):
+    """Settings owned by the Legal vertical and its provider integrations."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+        populate_by_name=True,
+    )
+
+    # Shared runtime values consumed by Legal-owned workers/services.
+    environment: str = Field(default="dev", validation_alias="ENVIRONMENT")
+    aws_region: str = Field(
+        default="ap-south-1",
+        validation_alias=AliasChoices("AWS_REGION", "AWS_DEFAULT_REGION"),
+    )
+    max_file_size_mb: int = Field(default=10, validation_alias="MAX_FILE_SIZE_MB")
+
+    # Legal provider and worker configuration.
+    provider_sync_enabled: bool = Field(
+        default=True,
+        validation_alias="LEGAL_PROVIDER_SYNC_ENABLED",
+    )
+    ecourts_india_base_url: str = Field(
+        default="https://webapi.ecourtsindia.com",
+        validation_alias="LEGAL_ECOURTS_INDIA_BASE_URL",
+    )
+    ecourts_india_api_token: Optional[str] = Field(
+        default=None,
+        validation_alias="LEGAL_ECOURTS_INDIA_API_TOKEN",
+    )
+    ecourts_india_api_token_secret_name: Optional[str] = Field(
+        default=None,
+        validation_alias="LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME",
+    )
+    ecourts_india_auth_mode: str = Field(
+        default="bearer",
+        validation_alias="LEGAL_ECOURTS_INDIA_AUTH_MODE",
+    )
+    ecourts_india_api_key_query_param: str = Field(
+        default="api_key",
+        validation_alias="LEGAL_ECOURTS_INDIA_API_KEY_QUERY_PARAM",
+    )
+    ecourts_india_timeout_seconds: float = Field(
+        default=15.0,
+        validation_alias="LEGAL_ECOURTS_INDIA_TIMEOUT_SECONDS",
+    )
+    indian_kanoon_base_url: str = Field(
+        default="https://api.indiankanoon.org",
+        validation_alias="LEGAL_INDIAN_KANOON_BASE_URL",
+    )
+    indian_kanoon_api_token: Optional[str] = Field(
+        default=None,
+        validation_alias="LEGAL_INDIAN_KANOON_API_TOKEN",
+    )
+    indian_kanoon_api_token_secret_name: Optional[str] = Field(
+        default=None,
+        validation_alias="LEGAL_INDIAN_KANOON_API_TOKEN_SECRET_NAME",
+    )
+    indian_kanoon_timeout_seconds: float = Field(
+        default=15.0,
+        validation_alias="LEGAL_INDIAN_KANOON_TIMEOUT_SECONDS",
+    )
+    order_pdf_download_queue_url: Optional[str] = Field(
+        default=None,
+        validation_alias="LEGAL_ORDER_PDF_DOWNLOAD_QUEUE_URL",
+    )
+    order_pdf_conversion_timeout_seconds: int = Field(
+        default=300,
+        validation_alias="LEGAL_ORDER_PDF_CONVERSION_TIMEOUT_SECONDS",
+    )
+
+    @property
+    def is_production(self) -> bool:
+        """Whether Legal code is running with production runtime behavior."""
+        return self.environment.lower() in {"prod", "production"}
+
+    @property
+    def is_strict_environment(self) -> bool:
+        """Whether Legal provider credentials should fail fast on first use."""
+        return self.environment.lower() in {"stage", "staging", "prod", "production"}
+
+
+def _validate_legal_vertical_settings(settings: LegalVerticalSettings) -> None:
+    """Fail fast for Legal-only strict-environment provider requirements."""
+    if not settings.is_strict_environment:
+        return
+    if settings.provider_sync_enabled and not settings.ecourts_india_api_token:
+        raise ValueError(
+            "Missing required Legal vertical settings: "
+            "LEGAL_ECOURTS_INDIA_API_TOKEN or "
+            "LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME"
+        )
+
+
+@lru_cache
+def get_legal_settings() -> LegalVerticalSettings:
+    """Return cached Legal settings with vertical-owned secret resolution."""
+    settings = LegalVerticalSettings()
+    settings.ecourts_india_api_token = (
+        settings.ecourts_india_api_token
+        or _resolve_secret_env_value(settings.ecourts_india_api_token_secret_name)
+    )
+    settings.indian_kanoon_api_token = (
+        settings.indian_kanoon_api_token
+        or _resolve_secret_env_value(settings.indian_kanoon_api_token_secret_name)
+    )
+    _validate_legal_vertical_settings(settings)
+    return settings

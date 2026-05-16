@@ -8,7 +8,7 @@ Uses shared_layer for logging.
 from typing import Optional
 
 from models.business import Business
-from models.requests import UpdateBusinessRequest, BusinessResponse
+from models.business.profile import BusinessResponse, UpdateBusinessRequest
 from repositories.business_repository import BusinessRepository
 from shared_layer.logging import StructuredLogger
 
@@ -155,7 +155,7 @@ class ProfileService:
 		Returns:
 			Dictionary with businesses list and pagination info
 		"""
-		from models.requests import BusinessListItem
+		from models.business.admin import BusinessListItem
 		
 		businesses, total=self._business_repo.list_businesses(status=status, domain=domain, city=city, search=search,
 															  page=page, page_size=page_size, sort_by=sort_by,

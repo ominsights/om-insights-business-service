@@ -3,7 +3,7 @@
 import re
 from typing import Any, Dict, Iterable, List
 
-from models.custom_tools import CustomToolValidationResult, VALID_OUTPUT_FORMATS, VALID_TOOL_CATEGORIES, ValidationIssue
+from models.tools.custom_tools import CustomToolValidationResult, VALID_OUTPUT_FORMATS, VALID_TOOL_CATEGORIES, ValidationIssue
 
 
 _PROMPT_OVERRIDE_PATTERNS = (

@@ -30,8 +30,9 @@ def _valid_payload() -> dict:
 class FakeSettings:
 	mcp_server_url = "http://localhost:8001"
 
-	def custom_tool_limit_for_plan(self, _plan):
-		return 3
+	custom_tool_limit_free = 3
+	custom_tool_limit_pro = 5
+	custom_tool_limit_enterprise = None
 
 
 class FakeToolRepo:

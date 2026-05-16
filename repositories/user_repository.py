@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.logging import StructuredLogger
 
-from models.user import OTPCode, Session, User, UserStatus
+from models.identity.entities import OTPCode, Session, User, UserStatus
 
 logger = StructuredLogger.get_logger("business-service")
 

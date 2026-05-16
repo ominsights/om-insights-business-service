@@ -4,8 +4,8 @@ import bcrypt
 import pytest
 
 from config.settings import Settings
-from models.auth import LoginRequest
-from models.user import User, UserRole, UserStatus
+from models.identity.auth import LoginRequest
+from models.identity.entities import User, UserRole, UserStatus
 from services.auth_service import AuthService
 
 

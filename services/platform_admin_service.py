@@ -12,11 +12,9 @@ from typing import Any
 from shared_layer.logging import StructuredLogger
 
 from models.business import BusinessStatus
-from models.requests import (
-    ChangeStatusRequest,
-    ToolConfigRequest,
-    UpdateBusinessRequest,
-)
+from models.business.profile import UpdateBusinessRequest
+from models.business.status import ChangeStatusRequest
+from models.tools.config import ToolConfigRequest
 from repositories.user_repository import UserRepository
 from services.profile_service import ProfileService
 from services.status_service import StatusService

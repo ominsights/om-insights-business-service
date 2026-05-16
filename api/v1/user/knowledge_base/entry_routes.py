@@ -19,7 +19,7 @@ from api.v1.billing.dependencies import (
 )
 from api.v1.user.dependencies import get_knowledge_base_service as get_kb_service
 from models.business_mode.enums import ActionKey
-from models.kb_requests import CreateKBEntryRequest, UpdateKBEntryRequest
+from models.knowledge_base.schemas import CreateKBEntryRequest, UpdateKBEntryRequest
 from services.knowledge_base_service import KnowledgeBaseService
 
 logger = StructuredLogger.get_logger("business-service")

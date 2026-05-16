@@ -14,7 +14,7 @@ Design Decisions:
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any
 
-from models.tools.tool_request import ToolRequest, ToolRequestStatus
+from models.tools.tool_requests import ToolRequest, ToolRequestStatus
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.logging import StructuredLogger
 

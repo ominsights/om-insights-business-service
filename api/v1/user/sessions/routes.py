@@ -21,7 +21,7 @@ from shared_layer.logging import StructuredLogger
 
 from api.v1.auth.dependencies import get_current_admin, get_current_user
 from api.v1.user.dependencies import get_chat_session_service
-from models.chat_session import (
+from models.sessions.schemas import (
     ChatSessionModel,
     CreateSessionRequest,
     SaveSessionRequest,

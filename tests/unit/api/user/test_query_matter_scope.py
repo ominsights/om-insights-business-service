@@ -1,6 +1,6 @@
 import pytest
 
-from models.query_proxy import QueryProxyRequest
+from models.query.schemas import QueryProxyRequest
 from services.query_proxy_service import (
     QueryProxyServiceError,
     _append_matter_scope_metadata,

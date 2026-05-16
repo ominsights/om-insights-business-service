@@ -5,11 +5,10 @@ from __future__ import annotations
 import re
 from datetime import datetime, timezone
 from hashlib import sha256
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from config.settings import Settings
 from models.verticals.legal import (
     LegalAuthorityDocument,
     LegalAuthorityFragment,
@@ -22,6 +21,9 @@ from models.verticals.legal import (
 )
 
 from .exceptions import LegalProviderError
+
+if TYPE_CHECKING:
+    from services.verticals.legal.config import LegalVerticalSettings
 
 SECRET_KEY_PARTS = (
     "token",
@@ -39,10 +41,10 @@ class IndianKanoonLegalResearchAdapter:
 
     PROVIDER = LegalProviderSource.indian_kanoon
 
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: "LegalVerticalSettings"):
         self._settings = settings
-        self._base_url = settings.legal_indian_kanoon_base_url.rstrip("/")
-        self._timeout = settings.legal_indian_kanoon_timeout_seconds
+        self._base_url = settings.indian_kanoon_base_url.rstrip("/")
+        self._timeout = settings.indian_kanoon_timeout_seconds
 
     async def search_authorities(
         self,
@@ -190,7 +192,7 @@ class IndianKanoonLegalResearchAdapter:
         request_id: str,
         params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        token = self._settings.legal_indian_kanoon_api_token
+        token = self._settings.indian_kanoon_api_token
         if not token:
             raise LegalProviderError(
                 code="LEGAL_PROVIDER_NOT_CONFIGURED",

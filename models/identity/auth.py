@@ -10,7 +10,7 @@ from typing import Optional, Dict, Any
 
 from pydantic import BaseModel, Field, field_validator, ConfigDict
 
-from .user import UserRole, UserStatus
+from .entities import UserRole, UserStatus
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

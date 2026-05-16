@@ -1,0 +1,355 @@
+"""Legal matter registry models.
+
+Matter models own the lawyer-visible case profile, document linking contract,
+and provider-safe matter response shape. Provider import drafts live separately.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from enum import Enum
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from models.verticals.legal.common import LegalCaseLifecycleSignal
+from models.verticals.legal.enums import CourtType, MatterStatus, MatterType, normalize_cnr_number
+from models.verticals.legal.providers import LegalProviderWarning
+from models.verticals.legal.validators import (
+    _empty_string_to_none,
+    _normalize_document_ids,
+    _normalize_string_list,
+    _normalize_tags,
+    _trim_unique_document_ids,
+    _trim_unique_string_list,
+    _trim_unique_tags,
+)
+
+class LegalMatterDocumentRole(str, Enum):
+    pleading = "pleading"
+    order = "order"
+    evidence = "evidence"
+    correspondence = "correspondence"
+    note = "note"
+    other = "other"
+
+class ClientRole(str, Enum):
+    petitioner = "petitioner"
+    respondent = "respondent"
+    applicant = "applicant"
+    complainant = "complainant"
+    accused = "accused"
+    appellant = "appellant"
+    defendant = "defendant"
+    claimant = "claimant"
+    other = "other"
+
+class LegalMatterBase(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    title: str = Field(min_length=1, max_length=240)
+    matter_type: MatterType = MatterType.litigation
+    status: MatterStatus = MatterStatus.active
+
+    court_type: CourtType = CourtType.district_court
+    court_name: str = Field(min_length=1, max_length=240)
+    case_type: str | None = Field(default=None, max_length=160)
+    case_type_full: str | None = Field(default=None, max_length=300)
+    case_number: str | None = Field(default=None, max_length=120)
+    cnr_number: str | None = Field(default=None, max_length=80)
+    filing_number: str | None = Field(default=None, max_length=120)
+    registration_number: str | None = Field(default=None, max_length=120)
+    court_stage: str | None = Field(default=None, max_length=180)
+    current_purpose: str | None = Field(default=None, max_length=180)
+
+    client_name: str = Field(min_length=1, max_length=200)
+    client_role: ClientRole = ClientRole.petitioner
+    opponent_name: str | None = Field(default=None, max_length=200)
+    petitioners: list[str] = Field(default_factory=list, max_length=24)
+    respondents: list[str] = Field(default_factory=list, max_length=24)
+    advocates: list[str] = Field(default_factory=list, max_length=50)
+    respondent_advocates: list[str] = Field(default_factory=list, max_length=50)
+    acts_sections: list[str] = Field(default_factory=list, max_length=50)
+
+    next_date: date | None = None
+    limitation_date: date | None = None
+    filing_date: date | None = None
+    registration_date: date | None = None
+    decision_date: date | None = None
+    first_hearing_date: date | None = None
+    last_hearing_date: date | None = None
+    last_business_text: str | None = Field(default=None, max_length=2000)
+    provider_data_modified_at: datetime | None = None
+
+    linked_project_id: str | None = Field(default=None, max_length=120)
+    linked_document_ids: list[str] = Field(default_factory=list, max_length=100)
+
+    practice_area: str | None = Field(default=None, max_length=120)
+    notes: str | None = Field(default=None, max_length=4000)
+    tags: list[str] = Field(default_factory=list, max_length=24)
+    case_duration_days: int | None = Field(default=None, ge=0)
+    hearing_count: int | None = Field(default=None, ge=0)
+    order_count: int | None = Field(default=None, ge=0)
+    district: str | None = Field(default=None, max_length=120)
+    state: str | None = Field(default=None, max_length=80)
+    judges: list[str] = Field(default_factory=list, max_length=24)
+
+    _empty_string_to_none = field_validator(
+        "case_type",
+        "case_type_full",
+        "case_number",
+        "filing_number",
+        "registration_number",
+        "court_stage",
+        "current_purpose",
+        "opponent_name",
+        "linked_project_id",
+        "practice_area",
+        "notes",
+        "last_business_text",
+        "district",
+        "state",
+        mode="before",
+    )(_empty_string_to_none)
+    _normalize_cnr_number = field_validator("cnr_number", mode="before")(
+        normalize_cnr_number
+    )
+    _normalize_document_ids = field_validator("linked_document_ids", mode="before")(
+        _normalize_document_ids
+    )
+    _trim_unique_document_ids = field_validator("linked_document_ids")(
+        _trim_unique_document_ids
+    )
+    _normalize_petitioners = field_validator("petitioners", mode="before")(
+        _normalize_string_list
+    )
+    _trim_unique_petitioners = field_validator("petitioners")(_trim_unique_string_list)
+    _normalize_respondents = field_validator("respondents", mode="before")(
+        _normalize_string_list
+    )
+    _trim_unique_respondents = field_validator("respondents")(_trim_unique_string_list)
+    _normalize_advocates = field_validator("advocates", mode="before")(
+        _normalize_string_list
+    )
+    _trim_unique_advocates = field_validator("advocates")(_trim_unique_string_list)
+    _normalize_respondent_advocates = field_validator(
+        "respondent_advocates", mode="before"
+    )(_normalize_string_list)
+    _trim_unique_respondent_advocates = field_validator("respondent_advocates")(
+        _trim_unique_string_list
+    )
+    _normalize_acts_sections = field_validator("acts_sections", mode="before")(
+        _normalize_string_list
+    )
+    _trim_unique_acts_sections = field_validator("acts_sections")(
+        _trim_unique_string_list
+    )
+    _normalize_judges = field_validator("judges", mode="before")(_normalize_string_list)
+    _trim_unique_judges = field_validator("judges")(_trim_unique_string_list)
+    _normalize_tags = field_validator("tags", mode="before")(_normalize_tags)
+    _trim_unique_tags = field_validator("tags")(_trim_unique_tags)
+
+class CreateLegalMatterRequest(LegalMatterBase):
+    """Payload for creating a legal matter."""
+
+class UpdateLegalMatterRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    title: str | None = Field(default=None, min_length=1, max_length=240)
+    matter_type: MatterType | None = None
+    status: MatterStatus | None = None
+
+    court_type: CourtType | None = None
+    court_name: str | None = Field(default=None, min_length=1, max_length=240)
+    case_type: str | None = Field(default=None, max_length=160)
+    case_number: str | None = Field(default=None, max_length=120)
+    cnr_number: str | None = Field(default=None, max_length=80)
+    filing_number: str | None = Field(default=None, max_length=120)
+
+    client_name: str | None = Field(default=None, min_length=1, max_length=200)
+    client_role: ClientRole | None = None
+    opponent_name: str | None = Field(default=None, max_length=200)
+    petitioners: list[str] | None = Field(default=None, max_length=24)
+    respondents: list[str] | None = Field(default=None, max_length=24)
+
+    next_date: date | None = None
+    limitation_date: date | None = None
+    filing_date: date | None = None
+
+    linked_project_id: str | None = Field(default=None, max_length=120)
+    linked_document_ids: list[str] | None = Field(default=None, max_length=100)
+
+    practice_area: str | None = Field(default=None, max_length=120)
+    notes: str | None = Field(default=None, max_length=4000)
+    tags: list[str] | None = Field(default=None, max_length=24)
+
+    _empty_string_to_none = field_validator(
+        "case_type",
+        "case_number",
+        "filing_number",
+        "opponent_name",
+        "linked_project_id",
+        "practice_area",
+        "notes",
+        mode="before",
+    )(_empty_string_to_none)
+    _normalize_cnr_number = field_validator("cnr_number", mode="before")(
+        normalize_cnr_number
+    )
+    _normalize_document_ids = field_validator("linked_document_ids", mode="before")(
+        _normalize_document_ids
+    )
+    _trim_unique_document_ids = field_validator("linked_document_ids")(
+        _trim_unique_document_ids
+    )
+    _normalize_petitioners = field_validator("petitioners", mode="before")(
+        _normalize_string_list
+    )
+    _trim_unique_petitioners = field_validator("petitioners")(_trim_unique_string_list)
+    _normalize_respondents = field_validator("respondents", mode="before")(
+        _normalize_string_list
+    )
+    _trim_unique_respondents = field_validator("respondents")(_trim_unique_string_list)
+    _normalize_tags = field_validator("tags", mode="before")(_normalize_tags)
+    _trim_unique_tags = field_validator("tags")(_trim_unique_tags)
+
+class LegalMatterDocumentLink(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    document_id: str = Field(min_length=1, max_length=120)
+    role: LegalMatterDocumentRole = LegalMatterDocumentRole.other
+
+
+def _normalize_document_links(value: Any) -> Any:
+    if value is None:
+        return []
+    return value
+
+
+def _trim_unique_document_links(
+    value: list[LegalMatterDocumentLink] | None,
+) -> list[LegalMatterDocumentLink]:
+    seen: set[str] = set()
+    links: list[LegalMatterDocumentLink] = []
+    for link in value or []:
+        document_id = link.document_id.strip()
+        if document_id and document_id not in seen:
+            seen.add(document_id)
+            links.append(link)
+    return links
+
+class LegalMatterResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    matter_id: str
+    business_id: str
+    title: str
+    matter_type: str
+    status: str
+
+    court_type: str
+    court_name: str
+    case_type: str | None = None
+    case_type_full: str | None = None
+    case_number: str | None = None
+    cnr_number: str | None = None
+    filing_number: str | None = None
+    registration_number: str | None = None
+    court_stage: str | None = None
+    current_purpose: str | None = None
+
+    client_name: str
+    client_role: str
+    opponent_name: str | None = None
+    petitioners: list[str] = Field(default_factory=list)
+    respondents: list[str] = Field(default_factory=list)
+    advocates: list[str] = Field(default_factory=list)
+    respondent_advocates: list[str] = Field(default_factory=list)
+    acts_sections: list[str] = Field(default_factory=list)
+
+    next_date: str | None = None
+    limitation_date: str | None = None
+    filing_date: str | None = None
+    registration_date: str | None = None
+    decision_date: str | None = None
+    first_hearing_date: str | None = None
+    last_hearing_date: str | None = None
+    last_business_text: str | None = None
+    provider_data_modified_at: datetime | None = None
+
+    linked_project_id: str | None = None
+    linked_document_ids: list[str] = Field(default_factory=list)
+    linked_document_links: list[LegalMatterDocumentLink] = Field(default_factory=list)
+
+    practice_area: str | None = None
+    notes: str | None = None
+    tags: list[str] = Field(default_factory=list)
+
+    next_date_source: str | None = None
+    last_verified_at: datetime | None = None
+    import_snapshot_id: str | None = None
+    import_provider: str | None = None
+    provider: str | None = None
+    imported_at: datetime | None = None
+    last_synced_at: datetime | None = None
+    sync_status: str | None = None
+    last_refresh_snapshot_id: str | None = None
+    trust_state: str | None = None
+    unreviewed_change_signal_count: int = 0
+    latest_change_signal_at: datetime | None = None
+    case_lifecycle: LegalCaseLifecycleSignal | None = None
+    case_duration_days: int | None = None
+    hearing_count: int | None = None
+    order_count: int | None = None
+    district: str | None = None
+    state: str | None = None
+    judges: list[str] = Field(default_factory=list)
+
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+class LinkLegalMatterDocumentsRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    linked_document_ids: list[str] = Field(default_factory=list, max_length=100)
+    linked_documents: list[LegalMatterDocumentLink] = Field(
+        default_factory=list, max_length=100
+    )
+
+    _normalize_document_ids = field_validator("linked_document_ids", mode="before")(
+        _normalize_document_ids
+    )
+    _trim_unique_document_ids = field_validator("linked_document_ids")(
+        _trim_unique_document_ids
+    )
+    _normalize_document_links = field_validator("linked_documents", mode="before")(
+        _normalize_document_links
+    )
+    _trim_unique_document_links = field_validator("linked_documents")(
+        _trim_unique_document_links
+    )
+
+    def normalized_links(self) -> list[LegalMatterDocumentLink]:
+        if self.linked_documents:
+            return self.linked_documents
+        return [
+            LegalMatterDocumentLink(
+                document_id=document_id, role=LegalMatterDocumentRole.other
+            )
+            for document_id in self.linked_document_ids
+        ]
+
+class LegalMatterCheckUpdatesResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    status: str = Field(default="ok", max_length=80)
+    message: str | None = Field(default=None, max_length=300)
+    checked_at: datetime
+    matter: LegalMatterResponse
+    snapshot_id: str | None = None
+    created_timeline_count: int = 0
+    created_obligation_count: int = 0
+    created_change_signal_count: int = 0
+    changed: bool = False
+    warnings: list[LegalProviderWarning] = Field(default_factory=list)

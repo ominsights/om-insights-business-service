@@ -17,7 +17,7 @@ from config.settings import get_settings
 from container import get_container
 from exceptions import EntitlementDeniedException
 from models.business_mode.enums import ActionKey
-from models.query_proxy import QueryProxyRequest
+from models.query.schemas import QueryProxyRequest
 from services.verticals.record_scope_resolvers import (
     RecordScopeResolutionError,
     build_record_scope_context,

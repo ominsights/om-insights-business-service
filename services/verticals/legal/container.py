@@ -8,7 +8,6 @@ and service registries import this factory instead of rebuilding Legal wiring.
 from functools import cached_property, lru_cache
 
 from adapters.verticals.legal.ecourts_india_adapter import EcourtsIndiaCourtDataAdapter
-from config.settings import get_settings
 from container import get_container
 from repositories.verticals.legal.extraction_repository import (
     LegalAIExtractionRunRepository,
@@ -23,6 +22,7 @@ from repositories.verticals.legal.repositories import (
     LegalMatterRepository,
     LegalTimelineRepository,
 )
+from services.verticals.legal.config import get_legal_settings
 from services.verticals.legal.matter_service import LegalMatterService
 from services.verticals.legal.order_pdf_service import LegalOrderPdfDownloadService
 from services.verticals.legal.readiness_service import LegalReadinessService
@@ -34,7 +34,9 @@ class LegalVerticalContainer:
 
     def __init__(self):
         self._core = get_container()
-        self._settings = get_settings()
+        # Legal-owned provider config is intentionally separate from core
+        # settings so future verticals do not add their secrets to platform init.
+        self._settings = get_legal_settings()
 
     @cached_property
     def repository(self) -> LegalMatterRepository:

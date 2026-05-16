@@ -18,7 +18,7 @@ from typing import Optional, Dict, List
 
 from pydantic import BaseModel, Field
 
-from models.tools.tool_request import ToolRequest, ToolRequestStatus
+from models.tools.tool_requests import ToolRequest, ToolRequestStatus
 from repositories.business_repository import BusinessRepository
 from repositories.tool_request_repository import ToolRequestRepository
 from shared_layer.logging import StructuredLogger

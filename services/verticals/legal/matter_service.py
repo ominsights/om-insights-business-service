@@ -18,7 +18,6 @@ from adapters.context_engine_adapter import (
 )
 from adapters.verticals.legal.contracts import LegalCourtDataProvider
 from adapters.verticals.legal.exceptions import LegalProviderError
-from config.settings import Settings
 from models.business_mode.enums import PlanCode
 from models.verticals.legal import (
     AIReadinessAugmentationResult,
@@ -73,6 +72,7 @@ from repositories.verticals.legal.repositories import (
     LegalMatterRepository,
     LegalTimelineRepository,
 )
+from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.extraction_validator import (
     LegalAIExtractionValidator,
     ValidationOutcome,
@@ -132,7 +132,7 @@ class LegalMatterService:
         readiness_repository: LegalReadinessPacketRepository,
         document_repository: DocumentRepository,
         project_repository: ProjectRepository,
-        settings: Settings,
+        settings: LegalVerticalSettings,
         court_data_provider: LegalCourtDataProvider | None = None,
         readiness_service: LegalReadinessService | None = None,
         sync_service: LegalMatterSyncService | None = None,

@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from models.business import BusinessStatus
-from models.requests import ChangeStatusRequest, ChangeStatusResponse
+from models.business.status import ChangeStatusRequest, ChangeStatusResponse
 from repositories.business_repository import BusinessRepository
 from shared_layer.logging import StructuredLogger
 

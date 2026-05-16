@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from shared_layer.exceptions import api_handler
 
 from api.v1.auth.dependencies import get_auth_service
-from models.auth import (
+from models.identity.auth import (
     AuthResponse,
     RegisterUserRequest,
     ResendOTPRequest,

@@ -15,7 +15,6 @@ from urllib.parse import parse_qs, quote, urljoin, urlparse
 import httpx
 from shared_layer.logging import StructuredLogger
 
-from config.settings import Settings
 from models.verticals.legal import (
     LegalMatterDocumentLink,
     LegalMatterDocumentRole,
@@ -27,6 +26,7 @@ from repositories.verticals.legal.repositories import (
     LegalTimelineRepository,
 )
 from services.document_processing_trigger import trigger_document_processing
+from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.policies.provider_identity import (
     provider_filename_key,
     strip_cnr_filename_prefix,
@@ -79,7 +79,7 @@ class LegalOrderPdfDownloadService:
     def __init__(
         self,
         *,
-        settings: Settings,
+        settings: LegalVerticalSettings,
         document_service: Any,
         matter_repository: LegalMatterRepository,
         timeline_repository: LegalTimelineRepository,
@@ -486,14 +486,14 @@ class LegalOrderPdfDownloadService:
         safe_cnr = quote(cnr_number.strip().upper(), safe="")
         safe_filename = quote(self._validate_provider_filename(filename), safe="")
         url = urljoin(
-            f"{self.settings.legal_ecourts_india_base_url.rstrip('/')}/",
+            f"{self.settings.ecourts_india_base_url.rstrip('/')}/",
             f"api/partner/case/{safe_cnr}/order-md/{safe_filename}",
         )
         try:
             response = self._get_pdf_url(
                 url,
                 include_provider_auth=True,
-                timeout=self.settings.legal_order_pdf_conversion_timeout_seconds,
+                timeout=self.settings.order_pdf_conversion_timeout_seconds,
             )
         except httpx.TimeoutException as exc:
             raise ValueError(
@@ -546,7 +546,7 @@ class LegalOrderPdfDownloadService:
         if parsed.scheme and parsed.netloc:
             resolved_url = raw_url
         else:
-            base_url = self.settings.legal_ecourts_india_base_url.rstrip("/")
+            base_url = self.settings.ecourts_india_base_url.rstrip("/")
             resolved_url = urljoin(f"{base_url}/", raw_url.lstrip("/"))
         self._validate_download_url(resolved_url)
         return resolved_url
@@ -576,7 +576,7 @@ class LegalOrderPdfDownloadService:
             raise ValueError("Provider PDF URL points to an untrusted host")
 
         provider_host = (
-            urlparse(self.settings.legal_ecourts_india_base_url).hostname or ""
+            urlparse(self.settings.ecourts_india_base_url).hostname or ""
         ).lower()
         if provider_host and host == provider_host:
             return
@@ -597,26 +597,26 @@ class LegalOrderPdfDownloadService:
         }
         params: dict[str, Any] = {}
         if include_provider_auth:
-            token = self.settings.legal_ecourts_india_api_token
-            auth_mode = self.settings.legal_ecourts_india_auth_mode.strip().lower()
+            token = self.settings.ecourts_india_api_token
+            auth_mode = self.settings.ecourts_india_auth_mode.strip().lower()
             if token and auth_mode == "bearer":
                 headers["Authorization"] = f"Bearer {token}"
             elif token and auth_mode == "header":
                 headers["X-API-Key"] = str(token)
             elif token and auth_mode == "query_param":
-                params[self.settings.legal_ecourts_india_api_key_query_param] = token
+                params[self.settings.ecourts_india_api_key_query_param] = token
         return httpx.get(
             order_url,
             headers=headers,
             params=params,
             follow_redirects=True,
-            timeout=timeout or self.settings.legal_ecourts_india_timeout_seconds,
+            timeout=timeout or self.settings.ecourts_india_timeout_seconds,
         )
 
     def _can_retry_with_provider_auth(self, order_url: str) -> bool:
         if self._is_presigned_url(order_url):
             return False
-        provider_host = urlparse(self.settings.legal_ecourts_india_base_url).netloc
+        provider_host = urlparse(self.settings.ecourts_india_base_url).netloc
         order_host = urlparse(order_url).netloc
         return bool(provider_host and order_host and provider_host == order_host)
 
@@ -673,7 +673,7 @@ class LegalOrderPdfDownloadService:
         user_id: str | None,
         attempted_at: datetime,
     ) -> None:
-        if not self.settings.legal_order_pdf_download_queue_url:
+        if not self.settings.order_pdf_download_queue_url:
             self._record_production_queue_gap(
                 business_id=business_id,
                 matter_id=matter_id,
@@ -702,7 +702,7 @@ class LegalOrderPdfDownloadService:
         )
         try:
             _get_sqs_client(self.settings.aws_region).send_message(
-                QueueUrl=self.settings.legal_order_pdf_download_queue_url,
+                QueueUrl=self.settings.order_pdf_download_queue_url,
                 MessageBody=json.dumps(message, sort_keys=True),
                 MessageGroupId=f"legal-order-pdf:{business_id}:{matter_id}",
                 MessageDeduplicationId=message["idempotency_key"],

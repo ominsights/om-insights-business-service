@@ -12,11 +12,11 @@ from adapters.verticals.legal.indian_kanoon_adapter import (
 def test_ecourts_raw_snapshot_redaction_handles_secret_key_variants():
     adapter = EcourtsIndiaCourtDataAdapter(
         SimpleNamespace(
-            legal_ecourts_india_base_url="https://example.invalid",
-            legal_ecourts_india_timeout_seconds=1,
-            legal_ecourts_india_api_token=None,
-            legal_ecourts_india_auth_mode="bearer",
-            legal_ecourts_india_api_key_query_param="api_key",
+            ecourts_india_base_url="https://example.invalid",
+            ecourts_india_timeout_seconds=1,
+            ecourts_india_api_token=None,
+            ecourts_india_auth_mode="bearer",
+            ecourts_india_api_key_query_param="api_key",
         )
     )
 
@@ -39,9 +39,9 @@ def test_ecourts_raw_snapshot_redaction_handles_secret_key_variants():
 def test_indian_kanoon_raw_snapshot_redaction_handles_secret_key_variants():
     adapter = IndianKanoonLegalResearchAdapter(
         SimpleNamespace(
-            legal_indian_kanoon_base_url="https://example.invalid",
-            legal_indian_kanoon_timeout_seconds=1,
-            legal_indian_kanoon_api_token=None,
+            indian_kanoon_base_url="https://example.invalid",
+            indian_kanoon_timeout_seconds=1,
+            indian_kanoon_api_token=None,
         )
     )
 
@@ -64,11 +64,11 @@ def test_indian_kanoon_raw_snapshot_redaction_handles_secret_key_variants():
 async def test_ecourts_missing_token_uses_product_safe_message():
     adapter = EcourtsIndiaCourtDataAdapter(
         SimpleNamespace(
-            legal_ecourts_india_base_url="https://example.invalid",
-            legal_ecourts_india_timeout_seconds=1,
-            legal_ecourts_india_api_token=None,
-            legal_ecourts_india_auth_mode="bearer",
-            legal_ecourts_india_api_key_query_param="api_key",
+            ecourts_india_base_url="https://example.invalid",
+            ecourts_india_timeout_seconds=1,
+            ecourts_india_api_token=None,
+            ecourts_india_auth_mode="bearer",
+            ecourts_india_api_key_query_param="api_key",
         )
     )
 
@@ -87,9 +87,9 @@ async def test_ecourts_missing_token_uses_product_safe_message():
 async def test_indian_kanoon_missing_token_uses_product_safe_message():
     adapter = IndianKanoonLegalResearchAdapter(
         SimpleNamespace(
-            legal_indian_kanoon_base_url="https://example.invalid",
-            legal_indian_kanoon_timeout_seconds=1,
-            legal_indian_kanoon_api_token=None,
+            indian_kanoon_base_url="https://example.invalid",
+            indian_kanoon_timeout_seconds=1,
+            indian_kanoon_api_token=None,
         )
     )
 

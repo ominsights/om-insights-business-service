@@ -14,7 +14,7 @@ from api.v1.user.dependencies import (
     get_tool_service,
 )
 from exceptions import BusinessNotFoundException
-from models.requests import ToolConfigRequest
+from models.tools.config import ToolConfigRequest
 from services.tool_service import ToolService
 
 logger = StructuredLogger.get_logger("business-service")

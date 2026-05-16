@@ -12,7 +12,7 @@ from unittest.mock import Mock
 import pytest
 
 from models.business import BusinessStatus
-from models.requests import RegisterBusinessRequest
+from models.business.registration import RegisterBusinessRequest
 from services.registration_service import RegistrationService
 
 

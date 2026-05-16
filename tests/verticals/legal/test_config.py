@@ -1,0 +1,135 @@
+"""Legal vertical settings tests.
+
+These contracts intentionally live with Legal tests because provider secrets
+and worker config are vertical-owned, not platform settings.
+"""
+
+import pytest
+
+from services.verticals.legal import config as legal_config_module
+from services.verticals.legal.config import LegalVerticalSettings
+
+
+def _clear_legal_runtime_env(monkeypatch) -> None:
+    for key in [
+        "ENVIRONMENT",
+        "AWS_REGION",
+        "AWS_DEFAULT_REGION",
+        "MAX_FILE_SIZE_MB",
+        "LEGAL_PROVIDER_SYNC_ENABLED",
+        "LEGAL_ECOURTS_INDIA_BASE_URL",
+        "LEGAL_ECOURTS_INDIA_API_TOKEN",
+        "LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME",
+        "LEGAL_ECOURTS_INDIA_AUTH_MODE",
+        "LEGAL_ECOURTS_INDIA_API_KEY_QUERY_PARAM",
+        "LEGAL_ECOURTS_INDIA_TIMEOUT_SECONDS",
+        "LEGAL_INDIAN_KANOON_BASE_URL",
+        "LEGAL_INDIAN_KANOON_API_TOKEN",
+        "LEGAL_INDIAN_KANOON_API_TOKEN_SECRET_NAME",
+        "LEGAL_INDIAN_KANOON_TIMEOUT_SECONDS",
+        "LEGAL_ORDER_PDF_DOWNLOAD_QUEUE_URL",
+        "LEGAL_ORDER_PDF_CONVERSION_TIMEOUT_SECONDS",
+    ]:
+        monkeypatch.delenv(key, raising=False)
+
+
+def test_legal_settings_resolves_ecourts_token_from_secret_name(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    _clear_legal_runtime_env(monkeypatch)
+    monkeypatch.setenv(
+        "LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME", "ominsights/test/ecourts-token"
+    )
+    legal_config_module.get_legal_settings.cache_clear()
+
+    requested_secret_names: list[str | None] = []
+
+    def fake_resolve_secret(secret_name: str | None) -> str | None:
+        requested_secret_names.append(secret_name)
+        if secret_name == "ominsights/test/ecourts-token":
+            return "resolved-ecourts-token"
+        return None
+
+    monkeypatch.setattr(
+        legal_config_module, "_resolve_secret_env_value", fake_resolve_secret
+    )
+
+    try:
+        settings = legal_config_module.get_legal_settings()
+    finally:
+        legal_config_module.get_legal_settings.cache_clear()
+
+    assert settings.ecourts_india_api_token == "resolved-ecourts-token"
+    assert "ominsights/test/ecourts-token" in requested_secret_names
+
+
+def test_legal_settings_prefers_direct_ecourts_token_over_secret(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    _clear_legal_runtime_env(monkeypatch)
+    monkeypatch.setenv("LEGAL_ECOURTS_INDIA_API_TOKEN", "direct-ecourts-token")
+    monkeypatch.setenv(
+        "LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME", "ominsights/test/ecourts-token"
+    )
+    legal_config_module.get_legal_settings.cache_clear()
+
+    requested_secret_names: list[str | None] = []
+
+    def fake_resolve_secret(secret_name: str | None) -> str | None:
+        requested_secret_names.append(secret_name)
+        if secret_name == "ominsights/test/ecourts-token":
+            return "resolved-ecourts-token"
+        return None
+
+    monkeypatch.setattr(
+        legal_config_module, "_resolve_secret_env_value", fake_resolve_secret
+    )
+
+    try:
+        settings = legal_config_module.get_legal_settings()
+    finally:
+        legal_config_module.get_legal_settings.cache_clear()
+
+    assert settings.ecourts_india_api_token == "direct-ecourts-token"
+    assert "ominsights/test/ecourts-token" not in requested_secret_names
+
+
+def test_legal_settings_allows_strict_runtime_without_provider_when_disabled(
+    monkeypatch, tmp_path
+):
+    """Non-provider Legal deployments can still boot strict worker/service code."""
+    monkeypatch.chdir(tmp_path)
+    _clear_legal_runtime_env(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "prod")
+    monkeypatch.setenv("LEGAL_PROVIDER_SYNC_ENABLED", "false")
+    legal_config_module.get_legal_settings.cache_clear()
+
+    try:
+        settings = legal_config_module.get_legal_settings()
+    finally:
+        legal_config_module.get_legal_settings.cache_clear()
+
+    assert settings.is_strict_environment is True
+    assert settings.provider_sync_enabled is False
+    assert settings.ecourts_india_api_token is None
+
+
+def test_legal_settings_fails_fast_when_provider_sync_enabled_in_strict_env(
+    monkeypatch, tmp_path
+):
+    monkeypatch.chdir(tmp_path)
+    _clear_legal_runtime_env(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "prod")
+    legal_config_module.get_legal_settings.cache_clear()
+
+    try:
+        with pytest.raises(ValueError) as exc_info:
+            legal_config_module.get_legal_settings()
+    finally:
+        legal_config_module.get_legal_settings.cache_clear()
+
+    assert "LEGAL_ECOURTS_INDIA_API_TOKEN" in str(exc_info.value)
+
+
+def test_legal_pdf_timeout_accepts_explicit_legal_env_name():
+    settings = LegalVerticalSettings(LEGAL_ORDER_PDF_CONVERSION_TIMEOUT_SECONDS=45)
+
+    assert settings.order_pdf_conversion_timeout_seconds == 45

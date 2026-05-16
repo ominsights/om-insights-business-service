@@ -10,7 +10,7 @@ from typing import Optional, List
 
 from pydantic import BaseModel, Field, field_validator, ConfigDict
 
-from models.knowledge_base import KBEntryType, KBScope
+from models.knowledge_base.entities import KBEntryType, KBScope
 from shared_layer.model.kb_contracts import StyleExtractionRequest
 
 
@@ -21,11 +21,11 @@ from shared_layer.model.kb_contracts import StyleExtractionRequest
 class CreateKBEntryRequest(BaseModel):
 	"""Request to create a Knowledge Base entry."""
 	
-	model_config=ConfigDict(json_schema_extra={"example": {"entry_type": "template", "title": "Demand Notice Template",
-		"description": "Standard demand notice format for civil litigation",
-		"content": "TO: [Recipient Name]\\nRE: Demand for Payment\\n\\nDear [Name],\\n...", "scope": "domain",
-		"scope_ref": "legal", "priority": 80, "auto_apply": True, "applicable_tools": ["draft_document"],
-		"tags": ["demand-notice", "litigation"], }})
+	model_config=ConfigDict(json_schema_extra={"example": {"entry_type": "style_guide", "title": "Client Response Style Guide",
+		"description": "Preferred tone and formatting for client-facing responses",
+		"content": "Use concise executive summaries, clear action items, and cite source documents when available.",
+		"scope": "business", "priority": 80, "auto_apply": True, "applicable_tools": [],
+		"tags": ["style", "client-communication"], }})
 	
 	# Classification
 	entry_type: KBEntryType=Field(..., description="Type of KB entry")
@@ -147,8 +147,8 @@ class KBResolveRequest(BaseModel):
 	"""
 	
 	model_config=ConfigDict(json_schema_extra={
-		"example": {"domain": "legal", "subdomain": "litigation", "project_id": "project_abc",
-			"active_tools": ["draft_document"], "token_budget": 2000, }})
+		"example": {"domain": "consulting", "subdomain": "management", "project_id": "project_abc",
+			"active_tools": ["draft_generator"], "token_budget": 2000, }})
 	
 	domain: Optional[str]=Field(None, description="Business domain")
 	subdomain: Optional[str]=Field(None, description="Business subdomain")
@@ -213,4 +213,3 @@ class KBStatsResponse(BaseModel):
 	by_type: dict=Field(default_factory=dict)
 	by_scope: dict=Field(default_factory=dict)
 	total_usage_count: int=0
-

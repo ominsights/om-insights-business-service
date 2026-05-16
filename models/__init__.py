@@ -1,17 +1,61 @@
-"""Data models for Business Service."""
+"""Business Service model namespace.
 
-from .auth import (RegisterUserRequest, LoginRequest, UserResponse, AuthResponse, ChangePasswordRequest,
-				   UpdateProfileRequest, )
-from .business import Business, BusinessStatus, Location, Contact, ToolConfig
-from .requests import (RegisterBusinessRequest, RegisterBusinessResponse, UpdateBusinessRequest, BusinessResponse,
-					   ChangeStatusRequest, ToolConfigRequest, ToolsResponse, )
-from .user import User, UserRole, UserStatus, Session, OTPCode
-from .provenance import ContentProvenance
+Most callers should import from the focused subpackages below, for example
+``models.business.profile`` or ``models.tools.custom_tools``. This top-level
+namespace keeps only the long-standing convenience exports used by older code.
+"""
 
-__all__=[  # Business models
-	"Business", "BusinessStatus", "Location", "Contact", "ToolConfig",  # User models
-	"User", "UserRole", "UserStatus", "Session", "OTPCode",  # Request/Response models
-	"RegisterBusinessRequest", "RegisterBusinessResponse", "UpdateBusinessRequest", "BusinessResponse",
-	"ChangeStatusRequest", "ToolConfigRequest", "ToolsResponse",  # Auth models
-	"RegisterUserRequest", "LoginRequest", "UserResponse", "AuthResponse", "ChangePasswordRequest",
-	"UpdateProfileRequest", "ContentProvenance", ]
+from models.business import (
+	Business,
+	BusinessResponse,
+	BusinessStatus,
+	ChangeStatusRequest,
+	Contact,
+	Location,
+	RegisterBusinessRequest,
+	RegisterBusinessResponse,
+	ToolConfig,
+	UpdateBusinessRequest,
+)
+from models.core.provenance import ContentProvenance
+from models.identity import (
+	AuthResponse,
+	ChangePasswordRequest,
+	LoginRequest,
+	OTPCode,
+	RegisterUserRequest,
+	Session,
+	UpdateProfileRequest,
+	User,
+	UserResponse,
+	UserRole,
+	UserStatus,
+)
+from models.tools.config import ToolConfigRequest, ToolsResponse
+
+__all__ = [
+	"Business",
+	"BusinessStatus",
+	"Location",
+	"Contact",
+	"ToolConfig",
+	"User",
+	"UserRole",
+	"UserStatus",
+	"Session",
+	"OTPCode",
+	"RegisterBusinessRequest",
+	"RegisterBusinessResponse",
+	"UpdateBusinessRequest",
+	"BusinessResponse",
+	"ChangeStatusRequest",
+	"ToolConfigRequest",
+	"ToolsResponse",
+	"RegisterUserRequest",
+	"LoginRequest",
+	"UserResponse",
+	"AuthResponse",
+	"ChangePasswordRequest",
+	"UpdateProfileRequest",
+	"ContentProvenance",
+]

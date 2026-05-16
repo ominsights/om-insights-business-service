@@ -12,7 +12,6 @@ import pytest
 
 from adapters.context_engine_adapter import ContextEngineUnavailableError
 from adapters.verticals.legal.exceptions import LegalProviderError
-from config.settings import Settings
 from models.business_mode.enums import PlanCode
 from models.verticals.legal import (
     READINESS_CHANGE_SIGNAL_LIMIT,
@@ -43,6 +42,7 @@ from models.verticals.legal import (
     UpdateLegalMatterRequest,
     normalize_court_status,
 )
+from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.extraction_validator import (
     LegalAIExtractionValidator,
     ValidationOutcome,
@@ -1565,7 +1565,7 @@ def build_service(resource_counter_service=None):
         readiness_repository=readiness_repository,
         document_repository=FakeDocumentRepository(),
         project_repository=object(),
-        settings=Settings(),
+        settings=LegalVerticalSettings(),
         court_data_provider=court_provider,
         resource_counter_service=resource_counter_service,
         project_service=project_service,
@@ -2366,7 +2366,7 @@ async def test_prepare_readiness_packet_returns_phase_3_ready_contract():
     assert packet["timeline_event_ids"]
     assert packet["obligation_ids"]
     assert packet["change_signal_ids"] == []
-    assert packet["ai_sections"] == "pending_phase_3"
+    assert packet["ai_sections"] == "not_included"
     assert packet["model_metadata"]["ce_invoked"] is False
     assert packet["model_metadata"]["mcp_invoked"] is False
     assert packet["model_metadata"]["mode"] == "bs_deterministic_pre_phase_3"
@@ -2764,7 +2764,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     section_keys = {section["section_key"] for section in packet["sections"]}
     assert "matter_facts" in section_keys
     assert "open_obligations" in section_keys
-    assert packet["ai_sections"] == "pending_phase_3"
+    assert packet["ai_sections"] == "not_included"
     assert packet["model_metadata"]["ce_invoked"] is False
     assert packet["source_list"]
     assert {
@@ -3536,8 +3536,8 @@ def test_order_pdf_dispatch_claims_download_before_thread_start(monkeypatch):
         ],
     )
     service = LegalOrderPdfDownloadService(
-        settings=Settings(
-            environment="dev", legal_ecourts_india_base_url="https://provider.example"
+        settings=LegalVerticalSettings(
+            environment="dev", ecourts_india_base_url="https://provider.example"
         ),
         document_service=object(),
         matter_repository=FakeMatterRepository(),
@@ -3603,7 +3603,7 @@ def test_order_pdf_production_gap_keeps_order_retryable_without_attempt_timestam
         ],
     )
     service = LegalOrderPdfDownloadService(
-        settings=Settings(environment="prod"),
+        settings=LegalVerticalSettings(environment="prod"),
         document_service=object(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
@@ -3656,9 +3656,9 @@ def test_order_pdf_production_dispatch_queues_sqs_message(monkeypatch):
         lambda _region: FakeSqsClient(),
     )
     service = LegalOrderPdfDownloadService(
-        settings=Settings(
+        settings=LegalVerticalSettings(
             environment="prod",
-            legal_order_pdf_download_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-order-pdf.fifo",
+            order_pdf_download_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-order-pdf.fifo",
         ),
         document_service=object(),
         matter_repository=FakeMatterRepository(),
@@ -3694,8 +3694,8 @@ def test_order_pdf_production_dispatch_queues_sqs_message(monkeypatch):
 
 def test_order_pdf_download_rejects_non_pdf_provider_content(monkeypatch):
     service = LegalOrderPdfDownloadService(
-        settings=Settings(
-            environment="dev", legal_ecourts_india_base_url="https://provider.example"
+        settings=LegalVerticalSettings(
+            environment="dev", ecourts_india_base_url="https://provider.example"
         ),
         document_service=object(),
         matter_repository=FakeMatterRepository(),
@@ -3721,7 +3721,7 @@ def test_order_pdf_download_rejects_non_pdf_provider_content(monkeypatch):
 
 def test_order_pdf_download_rejects_untrusted_provider_url_before_http(monkeypatch):
     service = LegalOrderPdfDownloadService(
-        settings=Settings(environment="dev"),
+        settings=LegalVerticalSettings(environment="dev"),
         document_service=object(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
@@ -3743,10 +3743,10 @@ def test_order_pdf_download_uses_order_markdown_endpoint_for_provider_filename(
     monkeypatch,
 ):
     service = LegalOrderPdfDownloadService(
-        settings=Settings(
+        settings=LegalVerticalSettings(
             environment="dev",
-            legal_ecourts_india_base_url="https://webapi.ecourtsindia.com",
-            legal_ecourts_india_api_token="token",
+            ecourts_india_base_url="https://webapi.ecourtsindia.com",
+            ecourts_india_api_token="token",
         ),
         document_service=object(),
         matter_repository=FakeMatterRepository(),
@@ -3778,20 +3778,17 @@ def test_order_pdf_download_uses_order_markdown_endpoint_for_provider_filename(
         "https://webapi.ecourtsindia.com/api/partner/case/APGU000054682016/order-md/order-1.pdf"
     )
     assert calls[0]["headers"]["Authorization"] == "Bearer token"
-    assert (
-        calls[0]["timeout"]
-        == service.settings.legal_order_pdf_conversion_timeout_seconds
-    )
+    assert calls[0]["timeout"] == service.settings.order_pdf_conversion_timeout_seconds
 
 
 def test_order_pdf_download_strips_cnr_prefix_before_order_markdown_endpoint(
     monkeypatch,
 ):
     service = LegalOrderPdfDownloadService(
-        settings=Settings(
+        settings=LegalVerticalSettings(
             environment="dev",
-            legal_ecourts_india_base_url="https://webapi.ecourtsindia.com",
-            legal_ecourts_india_api_token="token",
+            ecourts_india_base_url="https://webapi.ecourtsindia.com",
+            ecourts_india_api_token="token",
         ),
         document_service=object(),
         matter_repository=FakeMatterRepository(),
@@ -3863,9 +3860,9 @@ def test_order_pdf_dispatch_reuses_existing_project_document_when_present(monkey
         ]
     )
     service = LegalOrderPdfDownloadService(
-        settings=Settings(
+        settings=LegalVerticalSettings(
             environment="dev",
-            legal_ecourts_india_base_url="https://webapi.ecourtsindia.com",
+            ecourts_india_base_url="https://webapi.ecourtsindia.com",
         ),
         document_service=document_service,
         matter_repository=matter_repository,
@@ -3922,9 +3919,9 @@ def test_order_pdf_download_stores_source_metadata_for_future_project_dedup(
     }
     document_service = FakeOrderDocumentService()
     service = LegalOrderPdfDownloadService(
-        settings=Settings(
+        settings=LegalVerticalSettings(
             environment="dev",
-            legal_ecourts_india_base_url="https://webapi.ecourtsindia.com",
+            ecourts_india_base_url="https://webapi.ecourtsindia.com",
         ),
         document_service=document_service,
         matter_repository=matter_repository,
@@ -3987,8 +3984,8 @@ def test_order_pdf_dispatch_dedupes_duplicate_provider_orders(monkeypatch):
         ],
     )
     service = LegalOrderPdfDownloadService(
-        settings=Settings(
-            environment="dev", legal_ecourts_india_base_url="https://provider.example"
+        settings=LegalVerticalSettings(
+            environment="dev", ecourts_india_base_url="https://provider.example"
         ),
         document_service=object(),
         matter_repository=FakeMatterRepository(),
@@ -4057,8 +4054,8 @@ def test_order_pdf_dispatch_dedupes_same_pdf_filename_with_different_provider_id
         ],
     )
     service = LegalOrderPdfDownloadService(
-        settings=Settings(
-            environment="dev", legal_ecourts_india_base_url="https://provider.example"
+        settings=LegalVerticalSettings(
+            environment="dev", ecourts_india_base_url="https://provider.example"
         ),
         document_service=object(),
         matter_repository=FakeMatterRepository(),
@@ -4155,9 +4152,9 @@ def test_order_pdf_concurrent_local_upload_rechecks_project_docs_before_duplicat
 
     document_service = RacingOrderDocumentService()
     service = LegalOrderPdfDownloadService(
-        settings=Settings(
+        settings=LegalVerticalSettings(
             environment="dev",
-            legal_ecourts_india_base_url="https://webapi.ecourtsindia.com",
+            ecourts_india_base_url="https://webapi.ecourtsindia.com",
         ),
         document_service=document_service,
         matter_repository=matter_repository,

@@ -119,15 +119,18 @@ CONTEXT_ENGINE_URL=http://localhost:8000
 MCP_SERVER_URL=http://localhost:8001
 S3_BUCKET_NAME=...
 LEGAL_ORDER_PDF_CONVERSION_TIMEOUT_SECONDS=300
+LEGAL_PROVIDER_SYNC_ENABLED=true
 LEGAL_ECOURTS_INDIA_API_TOKEN=...
 LEGAL_ECOURTS_INDIA_AUTH_MODE=bearer
 ```
 
-Production secrets and URLs are resolved through settings/CDK. The legal court-data provider reads
+Production secrets and URLs are resolved through core settings/CDK or the owning vertical-local
+settings module. The legal court-data provider reads
 `LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME`, which the production stack points at
 `ominsights/prod/legal/ecourts-india-api-token`; store the real token in Secrets Manager, not in source,
-shell history, or tracked `.env` examples. If adding a new outbound dependency, follow `bs-playbook.md`
-Section 10: add settings, create an adapter, wire it through the container or vertical-local DI, and use
+shell history, or tracked `.env` examples. Set `LEGAL_PROVIDER_SYNC_ENABLED=false` only for strict
+Legal deployments that intentionally run without live court-provider sync. If adding a new outbound dependency, follow `bs-playbook.md`
+Section 10: add config in the owning layer, create an adapter, wire it through the container or vertical-local DI, and use
 Secrets Manager/IAM where needed.
 
 ## API Contract Summary

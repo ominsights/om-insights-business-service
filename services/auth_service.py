@@ -16,13 +16,13 @@ from shared_layer.logging import StructuredLogger
 
 from adapters.email_adapter import EmailAdapter
 from config.settings import Settings
-from models.auth import (
+from models.identity.auth import (
     ChangePasswordRequest,
     LoginRequest,
     RegisterUserRequest,
     UpdateProfileRequest,
 )
-from models.user import OTPCode, Session, User, UserRole, UserStatus
+from models.identity.entities import OTPCode, Session, User, UserRole, UserStatus
 from repositories.business_repository import BusinessRepository
 from repositories.user_repository import (
     OTPRepository,

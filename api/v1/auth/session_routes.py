@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from shared_layer.exceptions import api_handler
 
 from api.v1.auth.dependencies import get_auth_service
-from models.auth import AuthResponse, LoginRequest, RefreshTokenRequest, SuccessResponse
+from models.identity.auth import AuthResponse, LoginRequest, RefreshTokenRequest, SuccessResponse
 from services.auth_service import AuthService
 
 router = APIRouter()

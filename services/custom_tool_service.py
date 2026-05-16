@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from config.settings import Settings
 from exceptions import CustomToolLimitExceededException, CustomToolNameConflictException
-from models.custom_tools import CustomToolValidationResult
+from models.tools.custom_tools import CustomToolValidationResult
 from repositories.custom_tool_draft_repository import CustomToolDraftRepository
 from repositories.custom_tool_repository import CustomToolRepository
 from services.custom_tools import CustomToolCompiler, CustomToolPublisher, ToolQualityValidator
@@ -57,7 +57,17 @@ class CustomToolService:
 		return ["search", "analysis", "generation", "lookup", "info"]
 
 	def get_tool_limit(self, business_plan: Optional[str]) -> Optional[int]:
-		return self._settings.custom_tool_limit_for_plan(business_plan)
+		"""Resolve the plan-specific custom-tool limit for this service.
+
+		Settings owns raw configured limits; CustomToolService owns how those
+		limits apply to business plans so plan behavior stays out of config.
+		"""
+		normalized = (business_plan or "").strip().lower()
+		if normalized == "enterprise":
+			return self._settings.custom_tool_limit_enterprise
+		if normalized in {"professional", "pro"}:
+			return self._settings.custom_tool_limit_pro
+		return self._settings.custom_tool_limit_free
 
 	# ── Draft lifecycle ────────────────────────────────────────────────
 

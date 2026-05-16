@@ -19,7 +19,7 @@ from api.v1.billing.dependencies import (
 from api.v1.user.dependencies import get_custom_tool_service, get_profile_service
 from api.v1.user.tools.authoring import ensure_custom_tool_authoring_enabled
 from models.business_mode.enums import ActionKey
-from models.custom_tools import (
+from models.tools.custom_tools import (
     CreateCustomToolDraftRequest,
     UpdateCustomToolDraftRequest,
 )

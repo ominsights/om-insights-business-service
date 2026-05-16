@@ -1,21 +1,34 @@
-"""
-Tools Models Package
-====================
+"""Tool control-plane model package.
 
-Data models for OmInsights intelligent tools platform.
-
-Collections:
-- users: User accounts & subscriptions
-- documents: Document metadata
-- document_chunks: Chunked & embedded content
-- tool_requests: User tool requests
+Only Business Service tool authoring, configuration, and request-feedback
+models belong here. User and document entities live in their own domains.
 """
 
-from models.tools.document import (Document, DocumentStatus, DocumentMetadata, DocumentChunk)
-from models.tools.tool_request import (ToolRequest, ToolRequestStatus)
-from models.tools.user import (User, UserRole, UserStatus, Subscription, SubscriptionTier, Usage, Session, OTPCode)
+from models.tools.config import ToolConfigRequest, ToolInfo, ToolsResponse
+from models.tools.custom_tools import (
+	CustomToolAuthoringPayload,
+	CustomToolDraftResponse,
+	CustomToolValidationResult,
+	CreateCustomToolDraftRequest,
+	CreateCustomToolRequest,
+	UpdateCustomToolDraftRequest,
+	UpdateCustomToolRequest,
+	ValidationIssue,
+)
+from models.tools.tool_requests import ToolRequest, ToolRequestStatus
 
-__all__=[  # User
-	"User", "UserRole", "UserStatus", "Subscription", "SubscriptionTier", "Usage", "Session", "OTPCode",  # Document
-	"Document", "DocumentStatus", "DocumentMetadata", "DocumentChunk",  # Tool Request
-	"ToolRequest", "ToolRequestStatus", ]
+__all__ = [
+	"ToolConfigRequest",
+	"ToolInfo",
+	"ToolsResponse",
+	"CreateCustomToolRequest",
+	"UpdateCustomToolRequest",
+	"CustomToolAuthoringPayload",
+	"CreateCustomToolDraftRequest",
+	"UpdateCustomToolDraftRequest",
+	"ValidationIssue",
+	"CustomToolValidationResult",
+	"CustomToolDraftResponse",
+	"ToolRequest",
+	"ToolRequestStatus",
+]

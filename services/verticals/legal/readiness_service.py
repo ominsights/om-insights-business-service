@@ -8,7 +8,7 @@ from typing import Any, Callable, TypeVar
 from uuid import uuid4
 
 from adapters.verticals.legal.exceptions import LegalProviderError
-from models.provenance import ContentProvenance
+from models.core.provenance import ContentProvenance
 from models.verticals.legal import (
     AIReadinessAugmentationResult,
     AIReadinessSectionCandidate,
@@ -260,7 +260,7 @@ class LegalReadinessService:
             "change_signal_ids": [
                 item["change_id"] for item in change_signals if item.get("change_id")
             ],
-            "ai_sections": "included" if ai_sections_included else "pending_phase_3",
+            "ai_sections": "included" if ai_sections_included else "not_included",
             "step_trace": step_trace,
             "degradation_level": degradation_level,
             "degraded_sections": degraded_sections,

@@ -12,7 +12,7 @@ from shared_layer.logging import StructuredLogger
 from api.v1.auth.dependencies import get_current_user
 from api.v1.user.dependencies import get_registration_service
 from exceptions import BusinessAlreadyExistsException
-from models.requests import RegisterBusinessRequest
+from models.business.registration import RegisterBusinessRequest
 from services.domain_catalog_service import get_domain_catalog
 from services.registration_service import (
     RegistrationService,

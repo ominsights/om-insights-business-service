@@ -4,14 +4,15 @@ Application settings using Pydantic Settings.
 Loads configuration from environment variables with sensible defaults.
 """
 
-import json
 import os
 from functools import lru_cache
 from typing import Dict, Optional
 
-import boto3
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from config.secrets import resolve_secret_env_value as _resolve_secret_env_value
+from config.validation import validate_runtime_settings
 
 
 class Settings(BaseSettings):
@@ -82,7 +83,6 @@ class Settings(BaseSettings):
     # AWS Configuration (for Lambda)
     aws_region: str = "ap-south-1"
     document_processing_input_queue_url: Optional[str] = None
-    legal_order_pdf_download_queue_url: Optional[str] = None
 
     # Frontend / public ingress configuration
     frontend_url: Optional[str] = None
@@ -103,13 +103,6 @@ class Settings(BaseSettings):
     annual_renewal_reminder_offsets_days: str = "30,14,7,1"
     ominsights_gst_state_code: str = "29"
 
-    # Legal order PDF conversion/download timeout for the dedicated SQS worker.
-    # Keep this name explicit so the old enrichment/crawling product language
-    # does not leak back into runtime configuration.
-    legal_order_pdf_conversion_timeout_seconds: int = Field(
-        default=300,
-        validation_alias="LEGAL_ORDER_PDF_CONVERSION_TIMEOUT_SECONDS",
-    )
     max_file_size_mb: int = 10
     max_files_per_business: int = 5
     custom_tool_limit_free: int = 3
@@ -147,18 +140,6 @@ class Settings(BaseSettings):
 
     # MCP Server (for cache invalidation on tool changes)
     mcp_server_url: str = "http://localhost:8001"
-
-    # Legal vertical providers
-    legal_ecourts_india_base_url: str = "https://webapi.ecourtsindia.com"
-    legal_ecourts_india_api_token: Optional[str] = None
-    legal_ecourts_india_api_token_secret_name: Optional[str] = None
-    legal_ecourts_india_auth_mode: str = "bearer"
-    legal_ecourts_india_api_key_query_param: str = "api_key"
-    legal_ecourts_india_timeout_seconds: float = 15.0
-    legal_indian_kanoon_base_url: str = "https://api.indiankanoon.org"
-    legal_indian_kanoon_api_token: Optional[str] = None
-    legal_indian_kanoon_api_token_secret_name: Optional[str] = None
-    legal_indian_kanoon_timeout_seconds: float = 15.0
 
     @property
     def is_production(self) -> bool:
@@ -235,15 +216,6 @@ class Settings(BaseSettings):
         )
         return min(configured, edge_budget)
 
-    def custom_tool_limit_for_plan(self, plan: Optional[str]) -> Optional[int]:
-        """Return the configured custom-tool limit for a business plan."""
-        normalized = (plan or "").strip().lower()
-        if normalized in {"enterprise"}:
-            return self.custom_tool_limit_enterprise
-        if normalized in {"professional", "pro"}:
-            return self.custom_tool_limit_pro
-        return self.custom_tool_limit_free
-
 
 @lru_cache
 def get_settings() -> Settings:
@@ -275,14 +247,6 @@ def get_settings() -> Settings:
         or _resolve_secret_env_value(settings.internal_service_api_key_secret_name)
         or os.getenv("INTERNAL_SERVICE_API_KEY")
     )
-    settings.legal_ecourts_india_api_token = (
-        settings.legal_ecourts_india_api_token
-        or _resolve_secret_env_value(settings.legal_ecourts_india_api_token_secret_name)
-    )
-    settings.legal_indian_kanoon_api_token = (
-        settings.legal_indian_kanoon_api_token
-        or _resolve_secret_env_value(settings.legal_indian_kanoon_api_token_secret_name)
-    )
     settings.razorpay_key_secret = (
         settings.razorpay_key_secret
         or _resolve_secret_env_value(settings.razorpay_key_secret_name)
@@ -291,74 +255,5 @@ def get_settings() -> Settings:
         settings.razorpay_webhook_secret
         or _resolve_secret_env_value(settings.razorpay_webhook_secret_name)
     )
-    _validate_runtime_settings(settings)
+    validate_runtime_settings(settings)
     return settings
-
-
-def _validate_runtime_settings(settings: Settings) -> None:
-    """Fail startup on missing strict-environment credentials without logging values."""
-    if not settings.is_strict_environment:
-        return
-
-    missing: list[str] = []
-
-    if not settings.mongodb_uri:
-        missing.append("MONGODB_URI or MONGODB_SECRET_NAME")
-
-    jwt_algorithm = (settings.jwt_algorithm or "").upper()
-    if jwt_algorithm.startswith("HS") and not settings.jwt_secret_key:
-        missing.append("JWT_SECRET_KEY or JWT_SECRET_NAME")
-    if jwt_algorithm.startswith("RS"):
-        if not settings.jwt_private_key:
-            missing.append("JWT_PRIVATE_KEY")
-        if not settings.jwt_public_key:
-            missing.append("JWT_PUBLIC_KEY")
-
-    if not settings.frontend_url:
-        missing.append("FRONTEND_URL")
-    if not settings.context_engine_url:
-        missing.append("CONTEXT_ENGINE_URL")
-    if not settings.context_engine_api_key:
-        missing.append("CONTEXT_ENGINE_API_KEY or CONTEXT_ENGINE_API_KEY_SECRET_NAME")
-    if not settings.internal_service_api_key:
-        missing.append(
-            "INTERNAL_SERVICE_API_KEY or INTERNAL_SERVICE_API_KEY_SECRET_NAME"
-        )
-
-    if not settings.legal_ecourts_india_api_token:
-        missing.append(
-            "LEGAL_ECOURTS_INDIA_API_TOKEN or LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME"
-        )
-
-    if settings.file_storage_type.lower() == "s3" and not settings.s3_bucket_name:
-        missing.append("S3_BUCKET_NAME")
-
-    if not settings.razorpay_test_mode:
-        if not settings.razorpay_key_id:
-            missing.append("RAZORPAY_KEY_ID")
-        if not settings.razorpay_key_secret:
-            missing.append("RAZORPAY_KEY_SECRET or RAZORPAY_KEY_SECRET_NAME")
-        if not settings.razorpay_webhook_secret:
-            missing.append("RAZORPAY_WEBHOOK_SECRET or RAZORPAY_WEBHOOK_SECRET_NAME")
-
-    if missing:
-        keys = ", ".join(dict.fromkeys(missing))
-        raise ValueError(f"Missing required strict-environment settings: {keys}")
-
-
-@lru_cache
-def _resolve_secret_env_value(secret_name: Optional[str]) -> Optional[str]:
-    if not secret_name:
-        return None
-    region = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "ap-south-1"
-    client = boto3.client("secretsmanager", region_name=region)
-    payload = client.get_secret_value(SecretId=secret_name).get("SecretString", "")
-    if not payload:
-        return None
-    try:
-        data = json.loads(payload)
-        if isinstance(data, dict):
-            return data.get("value") or data.get("secret") or payload
-    except json.JSONDecodeError:
-        pass
-    return payload

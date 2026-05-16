@@ -18,9 +18,3 @@ def test_effective_query_timeout_uses_configured_value_locally():
     settings = Settings(environment="dev", context_engine_query_timeout_seconds=55)
 
     assert settings.effective_context_engine_query_timeout_seconds == 55
-
-
-def test_legal_pdf_timeout_accepts_explicit_legal_env_name():
-    settings = Settings(LEGAL_ORDER_PDF_CONVERSION_TIMEOUT_SECONDS=45)
-
-    assert settings.legal_order_pdf_conversion_timeout_seconds == 45

@@ -23,7 +23,7 @@ from api.v1.user.dependencies import get_custom_tool_service, get_profile_servic
 from api.v1.user.tools.authoring import ensure_custom_tool_authoring_enabled
 from config.settings import get_settings
 from models.business_mode.enums import ActionKey
-from models.requests import CreateCustomToolRequest, UpdateCustomToolRequest
+from models.tools.custom_tools import CreateCustomToolRequest, UpdateCustomToolRequest
 from services.business_mode.config import mcp_tier_for_plan
 from services.custom_tool_service import CustomToolService, CustomToolValidationFailed
 from services.profile_service import ProfileService

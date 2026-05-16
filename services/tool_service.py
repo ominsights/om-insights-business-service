@@ -8,7 +8,7 @@ Uses shared_layer for logging.
 from typing import Optional, List
 
 from models.business import Business
-from models.requests import ToolConfigRequest, ToolsResponse, ToolInfo
+from models.tools.config import ToolConfigRequest, ToolInfo, ToolsResponse
 from repositories.business_repository import BusinessRepository
 from exceptions import CustomToolAuthoringDisabledException
 from shared_layer.logging import StructuredLogger

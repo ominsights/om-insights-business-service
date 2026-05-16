@@ -6,12 +6,11 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 from hashlib import sha256
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
 
-from config.settings import Settings
 from models.verticals.legal import (
     CourtType,
     LegalChangeSignalDraft,
@@ -36,6 +35,9 @@ from services.verticals.legal.policies.timeline_intelligence import (
 )
 
 from .exceptions import LegalProviderError
+
+if TYPE_CHECKING:
+    from services.verticals.legal.config import LegalVerticalSettings
 
 logger = logging.getLogger(__name__)
 
@@ -82,10 +84,10 @@ class EcourtsIndiaCourtDataAdapter:
     REFRESH_POLL_ATTEMPTS = 3
     REFRESH_POLL_DELAY_SECONDS = 10
 
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: "LegalVerticalSettings"):
         self._settings = settings
-        self._base_url = settings.legal_ecourts_india_base_url.rstrip("/")
-        self._timeout = settings.legal_ecourts_india_timeout_seconds
+        self._base_url = settings.ecourts_india_base_url.rstrip("/")
+        self._timeout = settings.ecourts_india_timeout_seconds
 
     async def fetch_case_by_cnr(
         self,
@@ -348,7 +350,7 @@ class EcourtsIndiaCourtDataAdapter:
     ) -> Any:
         headers = {"Accept": "application/json", "X-Correlation-Id": request_id}
         request_params = dict(params or {})
-        token = self._settings.legal_ecourts_india_api_token
+        token = self._settings.ecourts_india_api_token
         if auth_required and not token:
             raise LegalProviderError(
                 code="LEGAL_PROVIDER_NOT_CONFIGURED",
@@ -358,11 +360,9 @@ class EcourtsIndiaCourtDataAdapter:
             )
 
         if auth_required:
-            auth_mode = self._settings.legal_ecourts_india_auth_mode.strip().lower()
+            auth_mode = self._settings.ecourts_india_auth_mode.strip().lower()
             if auth_mode == "query_param":
-                request_params[
-                    self._settings.legal_ecourts_india_api_key_query_param
-                ] = token
+                request_params[self._settings.ecourts_india_api_key_query_param] = token
             elif auth_mode == "header":
                 headers["X-API-Key"] = str(token)
             else:

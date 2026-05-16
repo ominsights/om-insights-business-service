@@ -25,8 +25,8 @@ from models.tools.tool_requests import (
     ToolRequestResponse,
     ToolRequestStatus,
 )
-from repositories.business_repository import BusinessRepository
-from repositories.tool_request_repository import ToolRequestRepository
+from repositories.business_profile import BusinessRepository
+from repositories.tools import ToolRequestRepository
 
 logger = StructuredLogger.get_logger("business-service")
 

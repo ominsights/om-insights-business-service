@@ -7,7 +7,7 @@ from typing import Any
 
 from models.business_mode.enums import PlanCode
 from models.business_mode.models import PlanConfig
-from repositories.business_mode.repositories import PlanConfigRepository
+from repositories.business_mode import PlanConfigRepository
 from services.business_mode.config import (
     ACTION_KEYS,
     COST_UNIT_WEIGHTS,
@@ -33,9 +33,7 @@ class PlanService:
 
     def get_catalog(self) -> list[PlanConfig]:
         docs = self._repo.list_active() if self._repo else []
-        plans = (
-            [self._from_doc(doc) for doc in docs] if docs else self._fallback_catalog()
-        )
+        plans = [self._from_doc(doc) for doc in docs] if docs else self._fallback_catalog()
         return sorted(plans, key=lambda plan: plan.sort_order)
 
     def get_plan(self, plan_code: str | PlanCode | None) -> PlanConfig:
@@ -57,22 +55,11 @@ class PlanService:
     def get_limit(self, plan_code: str | PlanCode | None, limit_key: str) -> int | bool:
         return self.get_plan(plan_code).limits.get(limit_key, 0)
 
-    def get_cost_weight(
-        self, action_or_weight_key: str, plan_code: str | PlanCode | None = None
-    ) -> int:
-        catalog = (
-            self.get_plan(plan_code or PlanCode.FREE).cost_unit_weights
-            or COST_UNIT_WEIGHTS
-        )
-        return int(
-            catalog.get(
-                action_or_weight_key, COST_UNIT_WEIGHTS.get(action_or_weight_key, 1)
-            )
-        )
+    def get_cost_weight(self, action_or_weight_key: str, plan_code: str | PlanCode | None = None) -> int:
+        catalog = self.get_plan(plan_code or PlanCode.FREE).cost_unit_weights or COST_UNIT_WEIGHTS
+        return int(catalog.get(action_or_weight_key, COST_UNIT_WEIGHTS.get(action_or_weight_key, 1)))
 
-    def recommended_plan_for(
-        self, limit_key: str, current_plan: str | PlanCode | None
-    ) -> PlanCode | None:
+    def recommended_plan_for(self, limit_key: str, current_plan: str | PlanCode | None) -> PlanCode | None:
         current = self.normalize_plan_code(current_plan)
         current_rank = PLAN_ORDER[current.value]
         for plan in self.get_catalog():
@@ -84,11 +71,7 @@ class PlanService:
         return None
 
     def normalize_plan_code(self, plan_code: str | PlanCode | None) -> PlanCode:
-        value = (
-            plan_code.value
-            if isinstance(plan_code, PlanCode)
-            else str(plan_code or "").strip().lower()
-        )
+        value = plan_code.value if isinstance(plan_code, PlanCode) else str(plan_code or "").strip().lower()
         aliases = {
             "pro": "professional",
             "professional_plus": "chambers",
@@ -123,9 +106,7 @@ class PlanService:
             limit_display_keys=list(LIMIT_DISPLAY_KEYS.get(plan_code.value, [])),
             plan_promise=PLAN_PROMISES.get(plan_code.value),
             sort_order=payload["sort_order"],
-            self_serve_checkout_enabled=bool(
-                payload.get("self_serve_checkout_enabled", False)
-            ),
+            self_serve_checkout_enabled=bool(payload.get("self_serve_checkout_enabled", False)),
         )
 
     def _from_doc(self, doc: dict[str, Any]) -> PlanConfig:
@@ -149,9 +130,7 @@ class PlanService:
         if not payload.get("rate_limits"):
             payload["rate_limits"] = RATE_LIMITS.get(plan_code, RATE_LIMITS["free"])
         if "self_serve_checkout_enabled" not in payload:
-            payload["self_serve_checkout_enabled"] = (
-                self._default_self_serve_checkout_enabled(payload)
-            )
+            payload["self_serve_checkout_enabled"] = self._default_self_serve_checkout_enabled(payload)
         return PlanConfig.model_validate(payload)
 
     def _default_self_serve_checkout_enabled(self, payload: dict[str, Any]) -> bool:
@@ -160,6 +139,4 @@ class PlanService:
             annual_price = int(payload.get("price_annual_inr") or 0)
         except (TypeError, ValueError):
             annual_price = 0
-        return (
-            plan_code not in {PlanCode.FREE, PlanCode.ENTERPRISE} and annual_price > 0
-        )
+        return plan_code not in {PlanCode.FREE, PlanCode.ENTERPRISE} and annual_price > 0

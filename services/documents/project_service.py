@@ -12,6 +12,8 @@ from typing import Any, Dict, List, Optional
 
 from shared_layer.logging import StructuredLogger
 
+from services.ports.outbound.documents import DocumentCleanupPort
+
 logger = StructuredLogger.get_logger("business-service")
 
 
@@ -20,7 +22,12 @@ class ProjectService:
     Service for project management.
     """
 
-    def __init__(self, project_repo, document_repo=None, document_service=None):
+    def __init__(
+        self,
+        project_repo,
+        document_repo=None,
+        document_service: DocumentCleanupPort | None = None,
+    ):
         """
         Initialize project service.
 

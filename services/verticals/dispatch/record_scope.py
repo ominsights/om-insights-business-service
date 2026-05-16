@@ -2,18 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
-
-@dataclass(slots=True)
-class RecordScopeResolutionError(Exception):
-    """Typed resolver failure safe for generic query routes to translate."""
-
-    code: str
-    message: str
-    status_code: int = 503
-    status: str = "resolver_error"
+from services.ports.inbound.verticals import (
+    RecordScopeResolutionError,
+    RecordScopeResolverPort,
+)
 
 
 def build_record_scope_context(
@@ -26,9 +20,11 @@ def build_record_scope_context(
     normalized_scope = str(scope_type or "").strip().lower()
     # Keep this explicit while Legal is the only record-backed vertical scope.
     # Before adding another production scope, replace it with a registrar map.
-    if normalized_scope == "matter":
-        return _build_legal_matter_record_scope(
-            business_id=business_id, matter_id=record_id
+    resolver = _record_scope_resolvers().get(normalized_scope)
+    if resolver:
+        return resolver.build_context(
+            business_id=business_id,
+            record_id=record_id,
         )
     raise RecordScopeResolutionError(
         code="UNSUPPORTED_RECORD_SCOPE",
@@ -38,25 +34,8 @@ def build_record_scope_context(
     )
 
 
-def _build_legal_matter_record_scope(
-    *, business_id: str, matter_id: str
-) -> dict[str, Any]:
-    from adapters.verticals.legal.exceptions import LegalProviderError
-    from services.verticals.legal.container import get_legal_container
+def _record_scope_resolvers() -> dict[str, RecordScopeResolverPort]:
+    from services.verticals.legal.ports import LegalMatterRecordScopeResolver
 
-    try:
-        return get_legal_container().service.build_matter_record_ask_context(
-            business_id, matter_id
-        )
-    except LegalProviderError as exc:
-        raise RecordScopeResolutionError(
-            code=getattr(exc, "code", "LEGAL_PROVIDER_ERROR"),
-            message=getattr(exc, "user_message", None)
-            or getattr(
-                exc,
-                "message",
-                "The legal data provider is temporarily unavailable. Please try again later.",
-            ),
-            status_code=int(getattr(exc, "status_code", 503) or 503),
-            status=getattr(exc, "status", "provider_error"),
-        ) from exc
+    resolver = LegalMatterRecordScopeResolver()
+    return {resolver.scope_type: resolver}

@@ -8,7 +8,7 @@ from typing import Any
 
 from models.business_mode.enums import ActionKey, PlanCode
 from models.business_mode.models import UsageEvent, UsageSummary
-from repositories.business_mode.repositories import UsageRepository
+from repositories.business_mode import UsageEventRepository, UsageSummaryRepository
 from services.business_mode.plan_service import PlanService
 
 ACTION_WEIGHT_KEY = {
@@ -34,8 +34,14 @@ def _usage_idempotency_key(
 class UsageService:
     """Records immutable usage events and returns current-cycle summaries."""
 
-    def __init__(self, repo: UsageRepository, plan_service: PlanService):
-        self._repo = repo
+    def __init__(
+        self,
+        event_repo: UsageEventRepository,
+        summary_repo: UsageSummaryRepository,
+        plan_service: PlanService,
+    ):
+        self._event_repo = event_repo
+        self._summary_repo = summary_repo
         self._plan_service = plan_service
 
     def cycle_key_for(
@@ -45,14 +51,9 @@ class UsageService:
         now: datetime | None = None,
     ) -> str:
         current = now or datetime.now(timezone.utc)
-        action = (
-            action_key.value if isinstance(action_key, ActionKey) else str(action_key)
-        )
+        action = action_key.value if isinstance(action_key, ActionKey) else str(action_key)
         plan = self._plan_service.normalize_plan_code(plan_code)
-        if (
-            action in {ActionKey.QUERY.value, ActionKey.EXTRACT_LEGAL_OBLIGATIONS.value}
-            and plan == PlanCode.FREE
-        ):
+        if action in {ActionKey.QUERY.value, ActionKey.EXTRACT_LEGAL_OBLIGATIONS.value} and plan == PlanCode.FREE:
             return current.strftime("%Y-%m-%d")
         return current.strftime("%Y-%m")
 
@@ -67,18 +68,10 @@ class UsageService:
         metadata: dict[str, Any] | None = None,
         now: datetime | None = None,
     ) -> UsageEvent:
-        action = (
-            action_key
-            if isinstance(action_key, ActionKey)
-            else ActionKey(str(action_key))
-        )
+        action = action_key if isinstance(action_key, ActionKey) else ActionKey(str(action_key))
         cycle_key = self.cycle_key_for(action, plan_code, now)
         weight_key = ACTION_WEIGHT_KEY.get(action.value, action.value)
-        units = int(
-            cost_units
-            if cost_units is not None
-            else self._plan_service.get_cost_weight(weight_key, plan_code)
-        )
+        units = int(cost_units if cost_units is not None else self._plan_service.get_cost_weight(weight_key, plan_code))
         event = UsageEvent(
             business_id=business_id,
             user_id=user_id,
@@ -98,7 +91,8 @@ class UsageService:
                 action_key=action.value,
                 idempotency_key=raw_idempotency_key,
             )
-        self._repo.insert_event_and_increment(event_payload)
+        if self._event_repo.insert_once(event_payload):
+            self._summary_repo.increment_for_event(event_payload)
         return event
 
     def get_cycle_summary(
@@ -110,7 +104,7 @@ class UsageService:
         now: datetime | None = None,
     ) -> UsageSummary:
         cycle_key = self.cycle_key_for(action_key or ActionKey.QUERY, plan_code, now)
-        doc = self._repo.get_summary(business_id, cycle_key)
+        doc = self._summary_repo.get_summary(business_id, cycle_key)
         if not doc:
             return UsageSummary(business_id=business_id, cycle_key=cycle_key)
         payload = dict(doc)
@@ -130,7 +124,5 @@ class UsageService:
             plan_code=plan_code,
             now=now,
         )
-        action = (
-            action_key.value if isinstance(action_key, ActionKey) else str(action_key)
-        )
+        action = action_key.value if isinstance(action_key, ActionKey) else str(action_key)
         return int(summary.counters.get(action, 0)), summary.cycle_key

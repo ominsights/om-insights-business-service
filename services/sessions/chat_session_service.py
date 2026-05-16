@@ -13,8 +13,8 @@ from typing import Any, Dict, List, Optional
 
 from shared_layer.logging import StructuredLogger
 
-from repositories.chat_session_repository import ChatSessionRepository
-from repositories.document_repository import DocumentRepository
+from repositories.documents import DocumentRepository
+from repositories.sessions import ChatSessionRepository
 
 logger = StructuredLogger.get_logger("business-service")
 

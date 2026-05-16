@@ -13,6 +13,7 @@ Public mental model:
 - `readiness_service.py`: facade for source-backed readiness packet assembly.
 - `sync_service.py`: facade for provider refresh/diff workflows.
 - `order_pdf_service.py`: facade for order PDF queue/download workflows.
+- `ports/`: adapters that expose Legal to generic core dispatchers.
 
 Everything else belongs in a focused subpackage. External callers should use the
 facades or container, not deep workflow modules.

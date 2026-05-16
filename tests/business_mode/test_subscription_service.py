@@ -5,7 +5,12 @@ import pytest
 from services.business_mode.plan_service import PlanService
 from services.business_mode.subscription_service import SubscriptionService
 
-from .fakes import FakeGrantRepo, FakeSubscriptionRepo, FakeUsageRepo
+from .fakes import (
+    FakeCapacityEnforcementService,
+    FakeGrantRepo,
+    FakeSubscriptionRepo,
+    FakeUsageRepo,
+)
 
 
 def make_service(repo=None, grants=None):
@@ -14,8 +19,9 @@ def make_service(repo=None, grants=None):
         SubscriptionService(
             subscription_repo=FakeSubscriptionRepo(),
             grant_repo=FakeGrantRepo(grants),
-            usage_repo=usage,
+            resource_count_repo=usage,
             plan_service=PlanService(),
+            capacity_enforcement_service=FakeCapacityEnforcementService(usage),
         ),
         usage,
     )

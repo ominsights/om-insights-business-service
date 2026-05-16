@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from repositories.business_mode.repositories import UsageRepository
+from repositories.business_mode import ResourceCountRepository
 
 
 class BusinessModeResourceCounterService:
     """Owns mutation-updated resource counts used by paid entitlement checks."""
 
-    def __init__(self, usage_repo: UsageRepository):
-        self._usage_repo = usage_repo
+    def __init__(self, resource_count_repo: ResourceCountRepository):
+        self._resource_count_repo = resource_count_repo
 
     def record_delta(
         self,
@@ -23,7 +23,7 @@ class BusinessModeResourceCounterService:
         idempotency_key: str,
         metadata: dict[str, Any] | None = None,
     ) -> int:
-        doc = self._usage_repo.record_resource_delta(
+        doc = self._resource_count_repo.record_resource_delta(
             business_id=business_id,
             resource=resource,
             delta=delta,
@@ -33,10 +33,8 @@ class BusinessModeResourceCounterService:
         )
         return int(doc.get("count") or 0)
 
-    def repair_count(
-        self, *, business_id: str, resource: str, count: int, source: str
-    ) -> int:
-        doc = self._usage_repo.set_resource_count(
+    def repair_count(self, *, business_id: str, resource: str, count: int, source: str) -> int:
+        doc = self._resource_count_repo.set_resource_count(
             business_id=business_id,
             resource=resource,
             count=count,

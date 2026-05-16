@@ -12,7 +12,7 @@ from shared_layer.logging import StructuredLogger
 
 from models.business import Business, BusinessStatus, Contact, Location, ToolConfig
 from models.business.registration import RegisterBusinessRequest, RegisterBusinessResponse
-from repositories.business_repository import BusinessRepository
+from repositories.business_profile import BusinessRepository
 from services.business_profile.domain_catalog_service import map_category, normalize_subdomain
 
 logger = StructuredLogger.get_logger("business-service")
@@ -61,9 +61,7 @@ class RegistrationService:
         if current_user.get("business_id"):
             raise UserAlreadyHasBusinessError("You already have a registered business")
         if not (self._user_repo and self._project_service and self._auth_service):
-            raise RuntimeError(
-                "RegistrationService is missing authenticated-flow dependencies"
-            )
+            raise RuntimeError("RegistrationService is missing authenticated-flow dependencies")
 
         response = await self.register(request)
         user_id = current_user["sub"]
@@ -110,8 +108,7 @@ class RegistrationService:
         existing = self._business_repo.get_by_phone(request.phone)
         if existing:
             raise ValueError(
-                f"Phone number {request.phone} is already registered "
-                f"to business: {existing.business_name}"
+                f"Phone number {request.phone} is already registered to business: {existing.business_name}"
             )
 
         # Generate business_id
@@ -148,9 +145,7 @@ class RegistrationService:
         address = getattr(request, "address", None)
 
         # Use email or owner_email
-        owner_email = getattr(request, "email", None) or getattr(
-            request, "owner_email", None
-        )
+        owner_email = getattr(request, "email", None) or getattr(request, "owner_email", None)
 
         business = Business(
             business_id=business_id,

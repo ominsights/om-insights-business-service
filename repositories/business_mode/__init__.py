@@ -1,9 +1,44 @@
-"""Business Mode MongoDB repositories.
+"""Business Mode repository public surface.
 
-Repository code owns collection names and query semantics; FastAPI routes should
-reach this package only through services wired by the main container.
-
-Use this package for subscriptions, plans, grants, usage, rate limits, invoices,
-and payment records. Entitlement decisions belong in services; durable lookup
-and mutation shapes belong here.
+Business Mode persistence is grouped by product lifecycle:
+plans, subscriptions, metering, and payments. Callers should import repository
+classes from this package instead of reaching into those internal folders.
 """
+
+from repositories.business_mode.metering import (
+    RateLimitRepository,
+    ResourceCountRepository,
+    UsageEventRepository,
+    UsageSummaryRepository,
+)
+from repositories.business_mode.payments import (
+    BillingProfileRepository,
+    CheckoutIntentRepository,
+    EnterpriseInquiryRepository,
+    InvoiceRecordRepository,
+    PaymentRecordRepository,
+    WebhookEventRepository,
+)
+from repositories.business_mode.plans import PlanConfigRepository
+from repositories.business_mode.subscriptions import (
+    AccessGrantRepository,
+    PlanChangeRequestRepository,
+    SubscriptionRepository,
+)
+
+__all__ = [
+    "AccessGrantRepository",
+    "BillingProfileRepository",
+    "CheckoutIntentRepository",
+    "EnterpriseInquiryRepository",
+    "InvoiceRecordRepository",
+    "PaymentRecordRepository",
+    "PlanChangeRequestRepository",
+    "PlanConfigRepository",
+    "RateLimitRepository",
+    "ResourceCountRepository",
+    "SubscriptionRepository",
+    "UsageEventRepository",
+    "UsageSummaryRepository",
+    "WebhookEventRepository",
+]

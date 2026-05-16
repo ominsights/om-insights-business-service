@@ -12,7 +12,7 @@ from shared_layer.logging import StructuredLogger
 
 from models.business import BusinessStatus
 from models.business.status import ChangeStatusRequest, ChangeStatusResponse
-from repositories.business_repository import BusinessRepository
+from repositories.business_profile import BusinessRepository
 
 logger = StructuredLogger.get_logger("business-service")
 
@@ -73,9 +73,7 @@ class StatusService:
         )
 
         if updated:
-            logger.info(
-                f"Business {business_id} status changed: " f"{previous_status.value} → {request.new_status.value}"
-            )
+            logger.info(f"Business {business_id} status changed: {previous_status.value} → {request.new_status.value}")
 
             return ChangeStatusResponse(
                 business_id=business_id,

@@ -11,28 +11,28 @@ from typing import Any, Dict
 from shared_layer.logging import StructuredLogger
 
 from models.turn_signals import TurnSignalRequest
-from repositories.knowledge_base_repository import KnowledgeBaseRepository
-from repositories.turn_signal_repository import TurnSignalRepository
+from repositories.knowledge_base import KnowledgeBaseRepository
+from repositories.sessions import TurnSignalRepository
 
-logger=StructuredLogger.get_logger("business-service")
+logger = StructuredLogger.get_logger("business-service")
 
 
 class TurnSignalService:
     """Business logic for CE-emitted turn analytics signals."""
 
     def __init__(self, repo: TurnSignalRepository, kb_repo: KnowledgeBaseRepository):
-        self._repo=repo
-        self._kb_repo=kb_repo
+        self._repo = repo
+        self._kb_repo = kb_repo
 
     def track_turn(self, business_id: str, request: TurnSignalRequest) -> Dict[str, Any]:
         """Persist one raw turn signal and fold in KB usage increments."""
-        doc=request.model_dump()
-        doc["business_id"]=business_id
-        doc["timestamp"]=datetime.now(timezone.utc)
+        doc = request.model_dump()
+        doc["business_id"] = business_id
+        doc["timestamp"] = datetime.now(timezone.utc)
 
         self._repo.insert(doc)
 
-        kb_entry_ids=list(request.kb_entry_ids or [])
+        kb_entry_ids = list(request.kb_entry_ids or [])
         if kb_entry_ids:
             self._kb_repo.bulk_increment_usage(kb_entry_ids)
 

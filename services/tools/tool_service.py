@@ -12,7 +12,7 @@ from shared_layer.logging import StructuredLogger
 from exceptions import CustomToolAuthoringDisabledException
 from models.business import Business
 from models.tools.config import ToolConfigRequest, ToolInfo, ToolsResponse
-from repositories.business_repository import BusinessRepository
+from repositories.business_profile import BusinessRepository
 
 logger = StructuredLogger.get_logger("business-service")
 

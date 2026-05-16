@@ -16,7 +16,7 @@ from models.verticals.legal import (
     LegalMatterDocumentRole,
     LegalOrderPdfStatus,
 )
-from repositories.verticals.legal.repositories import (
+from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalMatterRepository,
     LegalTimelineRepository,

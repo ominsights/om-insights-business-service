@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from repositories.document_repository import DocumentRepository
+from repositories.documents import DocumentRepository
 
 
 class FakeCursor(list):

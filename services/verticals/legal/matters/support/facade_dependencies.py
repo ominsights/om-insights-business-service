@@ -13,20 +13,22 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from adapters.verticals.legal.contracts import LegalCourtDataProvider
-from repositories.document_repository import DocumentRepository
-from repositories.project_repository import ProjectRepository
-from repositories.verticals.legal.readiness_repository import (
-    LegalReadinessPacketRepository,
-)
-from repositories.verticals.legal.repositories import (
+from repositories.documents import DocumentRepository, ProjectRepository
+from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
     LegalCourtImportRepository,
     LegalMatterRepository,
+    LegalReadinessPacketRepository,
     LegalTimelineRepository,
 )
+from services.ports.outbound.ai import StructuredExtractionPort
+from services.ports.outbound.business_mode import ResourceCounterPort
+from services.ports.outbound.documents import DocumentLibraryPort
+from services.ports.outbound.projects import ProjectWorkspacePort
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.matters.ai_extraction.validator import LegalAIExtractionValidator
+from services.verticals.legal.order_pdf_service import LegalOrderPdfDownloadService
 from services.verticals.legal.readiness_service import LegalReadinessService
 from services.verticals.legal.sync_service import LegalMatterSyncService
 
@@ -52,11 +54,11 @@ class LegalMatterCollaborators:
 
     readiness: LegalReadinessService | None = None
     sync: LegalMatterSyncService | None = None
-    resource_counter: Any | None = None
-    projects: Any | None = None
-    documents: Any | None = None
-    order_pdfs: Any | None = None
-    context_engine: Any | None = None
+    resource_counter: ResourceCounterPort | None = None
+    projects: ProjectWorkspacePort | None = None
+    documents: DocumentLibraryPort | None = None
+    order_pdfs: LegalOrderPdfDownloadService | None = None
+    context_engine: StructuredExtractionPort | None = None
     extraction_validator: LegalAIExtractionValidator | None = None
 
 
@@ -67,6 +69,4 @@ class LegalMatterDependencies:
     repositories: LegalMatterRepositories
     settings: LegalVerticalSettings
     court_data_provider: LegalCourtDataProvider | None = None
-    collaborators: LegalMatterCollaborators = field(
-        default_factory=LegalMatterCollaborators
-    )
+    collaborators: LegalMatterCollaborators = field(default_factory=LegalMatterCollaborators)

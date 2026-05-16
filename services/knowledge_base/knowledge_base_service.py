@@ -32,7 +32,8 @@ from adapters.context_engine_adapter import (
     ContextEngineTimeoutError,
     ContextEngineUnavailableError,
 )
-from repositories.knowledge_base_repository import KnowledgeBaseRepository
+from repositories.knowledge_base import KnowledgeBaseRepository
+from services.ports.outbound.business_mode import ResourceCounterPort
 
 logger = StructuredLogger.get_logger("business-service")
 
@@ -55,11 +56,13 @@ class KnowledgeBaseService:
         settings: Any = None,
         max_entries: int = _MAX_ENTRIES_PER_BUSINESS,
         context_engine_adapter=None,
+        resource_counter_service: ResourceCounterPort | None = None,
     ):
         self._repo = repo
         self._settings = settings
         self._max_entries = max_entries
         self._context_engine_adapter = context_engine_adapter
+        self._resource_counter_service = resource_counter_service
 
     # ══════════════════════════════════════════════════════════════════════
     # CREATE
@@ -89,8 +92,7 @@ class KnowledgeBaseService:
         count = self._repo.count_by_business(business_id)
         if count >= self._max_entries:
             raise ValueError(
-                f"Knowledge base limit reached ({self._max_entries} entries). "
-                f"Delete unused entries to add new ones."
+                f"Knowledge base limit reached ({self._max_entries} entries). Delete unused entries to add new ones."
             )
 
         content = data.get("content", "")
@@ -170,6 +172,12 @@ class KnowledgeBaseService:
         }
 
         self._repo.insert(doc)
+        self._record_kb_delta(
+            business_id=business_id,
+            entry_id=entry_id,
+            delta=1,
+            source="kb_entry_create",
+        )
 
         logger.info(
             "KB entry created",
@@ -337,6 +345,13 @@ class KnowledgeBaseService:
         )
 
         if existing.get("status") == "active" or status == "active":
+            self._record_kb_transition(
+                business_id=business_id,
+                entry_id=entry_id,
+                before=existing.get("status"),
+                after=status,
+                source="kb_entry_status_update",
+            )
             self._invalidate_context_cache(business_id)
 
         return self.get_entry(entry_id, business_id)
@@ -359,6 +374,12 @@ class KnowledgeBaseService:
             update_fields["disabled_by_plan"] = False
 
         self._repo.update_fields(entry_id, business_id, update_fields)
+        self._record_kb_delta(
+            business_id=business_id,
+            entry_id=entry_id,
+            delta=1 if new_active else -1,
+            source="kb_entry_toggle",
+        )
 
         self._invalidate_context_cache(business_id)
 
@@ -375,8 +396,16 @@ class KnowledgeBaseService:
 
     def delete_entry(self, entry_id: str, business_id: str) -> bool:
         """Delete a KB entry. Returns True if deleted."""
+        existing = self._repo.find_by_id(entry_id, business_id)
         deleted = self._repo.delete(entry_id, business_id)
         if deleted:
+            if (existing or {}).get("status") == "active" and (existing or {}).get("is_active") is not False:
+                self._record_kb_delta(
+                    business_id=business_id,
+                    entry_id=entry_id,
+                    delta=-1,
+                    source="kb_entry_delete",
+                )
             logger.info(
                 "KB entry deleted",
                 component="KnowledgeBaseService",
@@ -386,6 +415,45 @@ class KnowledgeBaseService:
             )
             self._invalidate_context_cache(business_id)
         return deleted
+
+    def _record_kb_transition(
+        self,
+        *,
+        business_id: str,
+        entry_id: str,
+        before: str | None,
+        after: str | None,
+        source: str,
+    ) -> None:
+        before_active = before == "active"
+        after_active = after == "active"
+        if before_active == after_active:
+            return
+        self._record_kb_delta(
+            business_id=business_id,
+            entry_id=entry_id,
+            delta=1 if after_active else -1,
+            source=source,
+        )
+
+    def _record_kb_delta(
+        self,
+        *,
+        business_id: str,
+        entry_id: str,
+        delta: int,
+        source: str,
+    ) -> None:
+        if not self._resource_counter_service:
+            return
+        self._resource_counter_service.record_delta(
+            business_id=business_id,
+            resource="kb_entries",
+            delta=delta,
+            source=source,
+            idempotency_key=f"{source}:{entry_id}",
+            metadata={"entry_id": entry_id},
+        )
 
     # ══════════════════════════════════════════════════════════════════════
     # RESOLVE (for Context Engine)

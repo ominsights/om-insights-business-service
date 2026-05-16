@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from adapters.payments.payment_adapters import PaymentProviderAdapter
 from config.settings import Settings
-from repositories.business_mode.billing_repositories import (
+from repositories.business_mode import (
     BillingProfileRepository,
     CheckoutIntentRepository,
     EnterpriseInquiryRepository,

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 from models.business_mode.enums import ActionKey, PlanCode
 from models.business_mode.models import RateLimitDecision
-from repositories.business_mode.repositories import RateLimitRepository
+from repositories.business_mode import RateLimitRepository
 from services.business_mode.plan_service import PlanService
 
 
@@ -31,9 +31,7 @@ class RateLimitService:
     ) -> RateLimitDecision:
         current = now or datetime.now(timezone.utc)
         plan = self._plan_service.get_plan(plan_code)
-        normalized_action = (
-            action_key.value if isinstance(action_key, ActionKey) else str(action_key)
-        )
+        normalized_action = action_key.value if isinstance(action_key, ActionKey) else str(action_key)
         scope = "query" if normalized_action == ActionKey.QUERY.value else "general"
         limit_key = f"{scope}_per_minute"
         limit = int(plan.rate_limits.get(limit_key, 0))
@@ -50,9 +48,7 @@ class RateLimitService:
         window_start = current.replace(second=0, microsecond=0)
         expires_at = window_start + timedelta(seconds=self.WINDOW_SECONDS + 5)
         subject = user_id or "business"
-        window_key = (
-            f"{business_id}:{subject}:{scope}:{window_start.strftime('%Y%m%d%H%M')}"
-        )
+        window_key = f"{business_id}:{subject}:{scope}:{window_start.strftime('%Y%m%d%H%M')}"
         used = self._repo.increment_window(
             window_key=window_key,
             business_id=business_id,

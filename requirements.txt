@@ -4,7 +4,7 @@
 # Shared Layer (OmInsights common utilities)
 # Install from AWS CodeArtifact. For local shared-layer development, install
 # `-e ../ominsights-shared` after this file in the active virtualenv.
-ominsights-shared==0.6.2
+ominsights-shared==0.6.3
 
 # Web Framework
 fastapi==0.136.1

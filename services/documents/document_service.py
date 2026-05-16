@@ -20,6 +20,7 @@ from services.common.document_uploads import (
     document_content_identity,
     validate_document_bytes,
 )
+from services.ports.outbound.business_mode import ResourceCounterPort
 
 logger = StructuredLogger.get_logger("business-service")
 
@@ -37,11 +38,13 @@ class DocumentService:
         settings: Settings,
         storage_adapter,
         context_engine_adapter=None,
+        resource_counter_service: ResourceCounterPort | None = None,
     ):
         self._repo = document_repo
         self._settings = settings
         self._storage = storage_adapter
         self._context_engine_adapter = context_engine_adapter
+        self._resource_counter_service = resource_counter_service
 
     def upload_document(
         self,
@@ -101,6 +104,22 @@ class DocumentService:
         self._repo.insert(document)
         if project_id:
             self._repo.update_project_timestamp(project_id, business_id)
+        self._record_resource_delta(
+            business_id=business_id,
+            resource="linked_documents",
+            delta=1,
+            source="document_upload",
+            idempotency_key=f"document_upload:{document_id}:count",
+            metadata={"document_id": document_id},
+        )
+        self._record_resource_delta(
+            business_id=business_id,
+            resource="storage_bytes",
+            delta=len(content),
+            source="document_upload",
+            idempotency_key=f"document_upload:{document_id}:bytes",
+            metadata={"document_id": document_id},
+        )
 
         logger.info(
             "Document uploaded",
@@ -118,13 +137,9 @@ class DocumentService:
         """List documents attached to a project for service-level orchestration."""
         return self._repo.find_by_project(project_id, business_id)
 
-    def list_documents(
-        self, business_id: str, page: int = 1, page_size: int = 20
-    ) -> dict[str, Any]:
+    def list_documents(self, business_id: str, page: int = 1, page_size: int = 20) -> dict[str, Any]:
         """List documents for a business."""
-        docs, total = self._repo.find_by_business(
-            business_id, page=page, page_size=page_size
-        )
+        docs, total = self._repo.find_by_business(business_id, page=page, page_size=page_size)
         documents = [
             {
                 "document_id": doc.get("document_id"),
@@ -244,6 +259,24 @@ class DocumentService:
             ) from exc
 
         self._repo.delete(document_id, business_id)
+        size_bytes = int(doc.get("size_bytes") or 0)
+        self._record_resource_delta(
+            business_id=business_id,
+            resource="linked_documents",
+            delta=-1,
+            source="document_delete",
+            idempotency_key=f"document_delete:{document_id}:count",
+            metadata={"document_id": document_id},
+        )
+        if size_bytes:
+            self._record_resource_delta(
+                business_id=business_id,
+                resource="storage_bytes",
+                delta=-size_bytes,
+                source="document_delete",
+                idempotency_key=f"document_delete:{document_id}:bytes",
+                metadata={"document_id": document_id},
+            )
         project_id = doc.get("project_id")
         if project_id:
             try:
@@ -325,10 +358,29 @@ class DocumentService:
             created_after=datetime.now(timezone.utc) - timedelta(minutes=window_minutes),
         )
 
+    def _record_resource_delta(
+        self,
+        *,
+        business_id: str,
+        resource: str,
+        delta: int,
+        source: str,
+        idempotency_key: str,
+        metadata: dict[str, Any],
+    ) -> None:
+        if not self._resource_counter_service:
+            return
+        self._resource_counter_service.record_delta(
+            business_id=business_id,
+            resource=resource,
+            delta=delta,
+            source=source,
+            idempotency_key=idempotency_key,
+            metadata=metadata,
+        )
+
     @staticmethod
-    def _upload_response(
-        document: dict[str, Any], *, idempotent_replay: bool = False
-    ) -> dict[str, Any]:
+    def _upload_response(document: dict[str, Any], *, idempotent_replay: bool = False) -> dict[str, Any]:
         """Return the stable upload response used by routes and workers."""
         return {
             "document_id": document["document_id"],
@@ -340,9 +392,7 @@ class DocumentService:
             "idempotent_replay": idempotent_replay,
         }
 
-    def _parsed_content_from_chunks(
-        self, document_id: str, business_id: str
-    ) -> Optional[str]:
+    def _parsed_content_from_chunks(self, document_id: str, business_id: str) -> Optional[str]:
         """Fallback for older processed documents that have chunks but no extracted.md."""
         chunk_reader = getattr(self._repo, "find_chunks_by_document", None)
         if not callable(chunk_reader):

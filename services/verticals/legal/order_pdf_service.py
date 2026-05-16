@@ -6,13 +6,15 @@ internal modules under `services.verticals.legal.order_pdfs`.
 
 from __future__ import annotations
 
-from typing import Any
-
 from adapters.verticals.legal.order_pdf_adapter import LegalOrderPdfTransportAdapter
-from repositories.verticals.legal.repositories import (
+from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalMatterRepository,
     LegalTimelineRepository,
+)
+from services.ports.outbound.documents import (
+    DocumentLibraryPort,
+    DocumentProcessingPort,
 )
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.order_pdfs.dedupe import LegalOrderPdfDedupeMixin
@@ -35,8 +37,8 @@ class LegalOrderPdfDownloadService(
         self,
         *,
         settings: LegalVerticalSettings,
-        document_service: Any,
-        processing_trigger_service: Any,
+        document_service: DocumentLibraryPort,
+        processing_trigger_service: DocumentProcessingPort,
         matter_repository: LegalMatterRepository,
         timeline_repository: LegalTimelineRepository,
         action_repository: LegalActionLedgerRepository,
@@ -48,6 +50,4 @@ class LegalOrderPdfDownloadService(
         self.matter_repository = matter_repository
         self.timeline_repository = timeline_repository
         self.action_repository = action_repository
-        self.transport_adapter = transport_adapter or LegalOrderPdfTransportAdapter(
-            settings
-        )
+        self.transport_adapter = transport_adapter or LegalOrderPdfTransportAdapter(settings)

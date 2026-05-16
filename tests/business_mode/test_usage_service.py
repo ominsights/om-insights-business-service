@@ -9,7 +9,8 @@ from .fakes import FakePlanRepo, FakeUsageRepo
 
 
 def test_free_query_uses_daily_cycle_key():
-    usage = UsageService(FakeUsageRepo(), PlanService())
+    repo = FakeUsageRepo()
+    usage = UsageService(repo, repo, PlanService())
     now = datetime(2026, 5, 5, 1, 2, tzinfo=timezone.utc)
 
     assert usage.cycle_key_for(ActionKey.QUERY, "free", now) == "2026-05-05"
@@ -18,7 +19,7 @@ def test_free_query_uses_daily_cycle_key():
 
 def test_record_usage_creates_event_and_summary():
     repo = FakeUsageRepo()
-    usage = UsageService(repo, PlanService())
+    usage = UsageService(repo, repo, PlanService())
     now = datetime(2026, 5, 5, tzinfo=timezone.utc)
 
     event = usage.record_usage(
@@ -32,16 +33,14 @@ def test_record_usage_creates_event_and_summary():
     assert event.cost_units == 5
     assert len(repo.events) == 1
     assert repo.events[0]["action_key"] == "generate_hearing_packet"
-    count, cycle_key = usage.get_action_count(
-        "biz_1", ActionKey.GENERATE_HEARING_PACKET, "professional", now
-    )
+    count, cycle_key = usage.get_action_count("biz_1", ActionKey.GENERATE_HEARING_PACKET, "professional", now)
     assert count == 1
     assert cycle_key == "2026-05"
 
 
 def test_record_usage_idempotency_key_dedupes_query_retries():
     repo = FakeUsageRepo()
-    usage = UsageService(repo, PlanService())
+    usage = UsageService(repo, repo, PlanService())
     now = datetime(2026, 5, 5, tzinfo=timezone.utc)
 
     for _ in range(2):
@@ -62,7 +61,7 @@ def test_record_usage_idempotency_key_dedupes_query_retries():
 
 def test_record_usage_idempotency_key_dedupes_retry_across_cycle_boundary():
     repo = FakeUsageRepo()
-    usage = UsageService(repo, PlanService())
+    usage = UsageService(repo, repo, PlanService())
 
     usage.record_usage(
         business_id="biz_1",
@@ -112,7 +111,7 @@ def test_record_usage_reads_cost_weight_from_plan_config():
             ]
         )
     )
-    usage = UsageService(repo, plan_service)
+    usage = UsageService(repo, repo, plan_service)
     now = datetime(2026, 5, 5, tzinfo=timezone.utc)
 
     event = usage.record_usage(
@@ -124,10 +123,7 @@ def test_record_usage_reads_cost_weight_from_plan_config():
     )
 
     assert event.cost_units == 9
-    assert (
-        repo.summaries[("biz_1", "2026-05")]["cost_units"]["generate_hearing_packet"]
-        == 9
-    )
+    assert repo.summaries[("biz_1", "2026-05")]["cost_units"]["generate_hearing_packet"] == 9
 
 
 def test_usage_summary_normalizes_legacy_enum_counter_shape():

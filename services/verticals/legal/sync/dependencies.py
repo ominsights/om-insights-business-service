@@ -21,7 +21,7 @@ from models.verticals.legal import (
     LegalTimelineEventDraft,
     normalize_court_status,
 )
-from repositories.verticals.legal.repositories import (
+from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
     LegalCourtImportRepository,

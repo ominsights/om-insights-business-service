@@ -15,7 +15,7 @@ from models.business import BusinessStatus
 from models.business.profile import UpdateBusinessRequest
 from models.business.status import ChangeStatusRequest
 from models.tools.config import ToolConfigRequest
-from repositories.user_repository import UserRepository
+from repositories.identity import UserRepository
 from services.business_profile.profile_service import ProfileService
 from services.business_profile.status_service import StatusService
 from services.tools.tool_service import ToolService
@@ -102,13 +102,9 @@ class PlatformAdminBusinessService:
                 if response:
                     results["success"].append(business_id)
                 else:
-                    results["failed"].append(
-                        {"business_id": business_id, "error": "Business not found"}
-                    )
+                    results["failed"].append({"business_id": business_id, "error": "Business not found"})
             except Exception as exc:
-                results["failed"].append(
-                    {"business_id": business_id, "error": str(exc)}
-                )
+                results["failed"].append({"business_id": business_id, "error": str(exc)})
         return results
 
     def delete_business(self, business_id: str) -> bool:

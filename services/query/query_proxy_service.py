@@ -21,6 +21,7 @@ from exceptions import EntitlementDeniedException
 from models.business_mode.enums import ActionKey
 from models.query.schemas import QueryProxyRequest
 from services.common.plan_tiers import ce_tier_for_plan
+from services.query.dependencies import QueryProxyDependencies, RecordScopeBuilder
 from services.query.document_scope import _resolve_single_document_scope
 from services.query.observability import (
     _ce_response_counts,
@@ -52,14 +53,29 @@ class QueryProxyService:
         self,
         *,
         settings: Any,
-        container: Any,
-        scope_context_builder: Any | None = None,
+        dependencies: QueryProxyDependencies | None = None,
+        container: Any | None = None,
+        scope_context_builder: RecordScopeBuilder | None = None,
     ):
         """Initialize with explicit dependencies from the application container."""
         self.settings = settings
-        self.container = container
-        self.context_engine_adapter = container.context_engine_adapter
-        self.scope_context_builder = scope_context_builder or build_record_scope_context
+        if dependencies is None:
+            if container is None:
+                raise ValueError("QueryProxyService requires dependencies")
+            dependencies = QueryProxyDependencies.from_container(
+                container,
+                scope_context_builder=scope_context_builder,
+            )
+        elif scope_context_builder is not None:
+            dependencies.scope_context_builder = scope_context_builder
+        self.dependencies = dependencies
+        # Helper modules still expect a container-shaped object with only the
+        # query ports above; this is intentionally not the root app container.
+        self.container = dependencies
+        self.context_engine_adapter = dependencies.context_engine_adapter
+        self.scope_context_builder = (
+            dependencies.scope_context_builder or build_record_scope_context
+        )
 
     def _check_query_entitlement(
         self,

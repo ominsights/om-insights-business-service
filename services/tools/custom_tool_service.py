@@ -17,8 +17,8 @@ from shared_layer.logging import StructuredLogger
 from config.settings import Settings
 from exceptions import CustomToolLimitExceededException, CustomToolNameConflictException
 from models.tools.custom_tools import CustomToolValidationResult
-from repositories.custom_tool_draft_repository import CustomToolDraftRepository
-from repositories.custom_tool_repository import CustomToolRepository
+from repositories.tools import CustomToolDraftRepository, CustomToolRepository
+from services.ports.outbound.business_mode import ResourceCounterPort
 from services.tools.authoring import (
     CustomToolCompiler,
     CustomToolPublisher,
@@ -46,12 +46,14 @@ class CustomToolService:
         settings: Settings,
         mcp_server_url: str = "http://localhost:8001",
         mcp_server_adapter=None,
+        resource_counter_service: ResourceCounterPort | None = None,
     ):
         self._repo = repo
         self._draft_repo = draft_repo
         self._settings = settings
         self._mcp_server_url = mcp_server_url
         self._mcp_server_adapter = mcp_server_adapter
+        self._resource_counter_service = resource_counter_service
         self._validator = ToolQualityValidator()
         self._compiler = CustomToolCompiler()
         self._publisher = CustomToolPublisher(repo)
@@ -198,6 +200,12 @@ class CustomToolService:
             )
             self._publisher.publish_new(doc)
             published_tool_id = doc["_id"]
+            self._record_custom_tool_delta(
+                business_id=business_id,
+                tool_id=published_tool_id,
+                delta=1,
+                source="custom_tool_publish_draft",
+            )
 
         now = datetime.now(timezone.utc)
         self._draft_repo.update_fields(
@@ -245,6 +253,12 @@ class CustomToolService:
             payload=payload,
         )
         self._publisher.publish_new(doc)
+        self._record_custom_tool_delta(
+            business_id=business_id,
+            tool_id=doc["_id"],
+            delta=1,
+            source="custom_tool_create",
+        )
         self._invalidate_mcp_cache(business_id, tool_id=doc["_id"], action="create_tool")
         logger.info("Custom tool created", business_id=business_id, user_id=user_id, tool_id=doc["_id"])
         return self._doc_to_response(doc)
@@ -275,6 +289,12 @@ class CustomToolService:
     def delete_tool(self, tool_id: str, business_id: str) -> bool:
         deleted = self._repo.delete_custom(tool_id, business_id)
         if deleted:
+            self._record_custom_tool_delta(
+                business_id=business_id,
+                tool_id=tool_id,
+                delta=-1,
+                source="custom_tool_delete",
+            )
             logger.info("Custom tool deleted", business_id=business_id, tool_id=tool_id)
             self._invalidate_mcp_cache(business_id, tool_id=tool_id, action="delete_tool")
         return deleted
@@ -329,6 +349,25 @@ class CustomToolService:
             )
             return
         self._mcp_server_adapter.invalidate_tool_cache(business_id, tool_id=tool_id, action=action)
+
+    def _record_custom_tool_delta(
+        self,
+        *,
+        business_id: str,
+        tool_id: str,
+        delta: int,
+        source: str,
+    ) -> None:
+        if not self._resource_counter_service:
+            return
+        self._resource_counter_service.record_delta(
+            business_id=business_id,
+            resource="custom_tools",
+            delta=delta,
+            source=source,
+            idempotency_key=f"{source}:{tool_id}",
+            metadata={"tool_id": tool_id},
+        )
 
     @staticmethod
     def _clean_payload(data: Dict[str, Any], *, apply_defaults: bool = True) -> Dict[str, Any]:

@@ -33,6 +33,7 @@ EXPLICIT_DOCUMENT_SCOPE_ORIGINS = {
     "explicit_user_selection",
     "explicit_document",
 }
+SUPPORTED_RECORD_SCOPE_KINDS = {"matter", "project"}
 
 
 @dataclass(frozen=True)
@@ -175,6 +176,58 @@ def _normalize_string_values(values: Any) -> list[str]:
 
 def _normalize_document_ids(values: Any) -> list[str]:
     return _normalize_string_values(values)
+
+
+def _record_scope_selector(request: "QueryProxyRequest") -> dict[str, str] | None:
+    scope = getattr(request, "record_scope", None)
+    if not scope:
+        return None
+    kind = str(getattr(scope, "kind", "") or "").strip().lower()
+    record_id = str(getattr(scope, "id", "") or "").strip()
+    if not kind or not record_id:
+        return None
+    domain = str(getattr(scope, "domain", "") or "").strip().lower()
+    return {"kind": kind, "id": record_id, "domain": domain}
+
+
+def _ensure_supported_record_scope(request: "QueryProxyRequest") -> None:
+    selector = _record_scope_selector(request)
+    if selector and selector["kind"] not in SUPPORTED_RECORD_SCOPE_KINDS:
+        raise QueryProxyServiceError(
+            400,
+            {
+                "code": "UNSUPPORTED_RECORD_SCOPE",
+                "message": "This record scope is not supported for Ask AI.",
+            },
+        )
+
+
+def _record_scope_id_for_kind(
+    request: "QueryProxyRequest", *, kind: str, legacy_id: Any
+) -> str:
+    selector = _record_scope_selector(request)
+    legacy = str(legacy_id or "").strip()
+    if not selector:
+        return legacy
+    if selector["kind"] != kind:
+        if legacy:
+            raise QueryProxyServiceError(
+                400,
+                {
+                    "code": "CONFLICTING_RECORD_SCOPE",
+                    "message": "Use one record scope selector for a query.",
+                },
+            )
+        return ""
+    if legacy and legacy != selector["id"]:
+        raise QueryProxyServiceError(
+            400,
+            {
+                "code": "CONFLICTING_RECORD_SCOPE",
+                "message": "Legacy and generic record scope selectors do not match.",
+            },
+        )
+    return selector["id"]
 
 
 def _record_scope_active_tools(values: Any) -> list[str]:
@@ -350,6 +403,7 @@ def _strip_client_scope_metadata(ce_body: Dict[str, Any]) -> None:
         "document_id",
         "document_ids",
         "retrieval_query",
+        "record_scope",
         "matter_id",
         "matter_scope",
         "project_id",
@@ -446,8 +500,10 @@ def _apply_matter_record_scope(
     container: Any | None = None,
     scope_context_builder: Any | None = None,
 ) -> Dict[str, Any] | None:
-    """Constrain a query to one Legal matter's linked record when matter_id is present."""
-    matter_id = str(request.matter_id or "").strip()
+    """Constrain a query to one matter record when a matter selector is present."""
+    matter_id = _record_scope_id_for_kind(
+        request, kind="matter", legacy_id=request.matter_id
+    )
     if not matter_id:
         return None
 
@@ -534,8 +590,13 @@ def _apply_project_record_scope(
     container: Any | None = None,
 ) -> Dict[str, Any] | None:
     """Constrain a query to one workspace project's linked document record."""
-    project_id = str(request.project_id or "").strip()
-    if not project_id or request.matter_id:
+    matter_id = _record_scope_id_for_kind(
+        request, kind="matter", legacy_id=request.matter_id
+    )
+    project_id = _record_scope_id_for_kind(
+        request, kind="project", legacy_id=request.project_id
+    )
+    if not project_id or matter_id:
         return None
 
     scope_context = _build_project_record_ask_context(
@@ -774,6 +835,8 @@ class QueryProxyService:
 
         # Build CE request from trusted server context; client-supplied tenant fields are ignored.
         ce_body = request.model_dump(exclude_none=True)
+        _ensure_supported_record_scope(request)
+        ce_body.pop("record_scope", None)
         if request.idempotency_key:
             metadata = dict(ce_body.get("metadata") or {})
             metadata["idempotency_key"] = request.idempotency_key

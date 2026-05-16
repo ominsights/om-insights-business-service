@@ -7,6 +7,7 @@ from services.query_proxy_service import (
     _append_project_scope_metadata,
     _apply_matter_record_scope,
     _apply_project_record_scope,
+    _ensure_supported_record_scope,
     _resolve_single_document_scope,
 )
 from services.verticals.record_scope_resolvers import RecordScopeResolutionError
@@ -178,6 +179,59 @@ def test_matter_scope_overrides_client_supplied_document_filters():
     assert ce_body["metadata"]["idempotency_key_present"] is True
 
 
+def test_generic_record_scope_applies_matter_scope():
+    request = QueryProxyRequest(
+        query="What did the last order say?",
+        record_scope={"domain": "legal", "kind": "matter", "id": "matter-a"},
+    )
+    ce_body = request.model_dump(exclude_none=True)
+    ce_body.pop("record_scope", None)
+
+    result = _apply_matter_record_scope(
+        business_id="biz-1",
+        request=request,
+        ce_body=ce_body,
+        scope_context_builder=_matter_scope_builder(["doc-a"]),
+    )
+
+    assert result["document_ids"] == ["doc-a"]
+    assert ce_body["session_id"] == "matter_chat_matter-a"
+    assert ce_body["metadata"]["matter_id"] == "matter-a"
+
+
+def test_conflicting_generic_and_legacy_record_scope_is_rejected():
+    request = QueryProxyRequest(
+        query="What did the last order say?",
+        record_scope={"domain": "legal", "kind": "matter", "id": "matter-a"},
+        matter_id="matter-b",
+    )
+    ce_body = request.model_dump(exclude_none=True)
+
+    with pytest.raises(QueryProxyServiceError) as exc_info:
+        _apply_matter_record_scope(
+            business_id="biz-1",
+            request=request,
+            ce_body=ce_body,
+            scope_context_builder=_matter_scope_builder(["doc-a"]),
+        )
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail["code"] == "CONFLICTING_RECORD_SCOPE"
+
+
+def test_unsupported_generic_record_scope_is_rejected_before_ce():
+    request = QueryProxyRequest(
+        query="What needs review?",
+        record_scope={"domain": "ca", "kind": "engagement", "id": "eng-1"},
+    )
+
+    with pytest.raises(QueryProxyServiceError) as exc_info:
+        _ensure_supported_record_scope(request)
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail["code"] == "UNSUPPORTED_RECORD_SCOPE"
+
+
 def test_matter_scope_overrides_explicit_session_to_prevent_memory_bleed():
     request = QueryProxyRequest(
         query="Any costs?",
@@ -347,6 +401,26 @@ def test_project_scope_overrides_client_supplied_document_and_kb_filters():
     assert "matter_id" not in ce_body["metadata"]
     assert "matter_scope" not in ce_body["metadata"]
     assert ce_body["metadata"]["idempotency_key_present"] is True
+
+
+def test_generic_record_scope_applies_project_scope():
+    request = QueryProxyRequest(
+        query="Summarize this project",
+        record_scope={"domain": "workspace", "kind": "project", "id": "project-a"},
+    )
+    ce_body = request.model_dump(exclude_none=True)
+    ce_body.pop("record_scope", None)
+
+    result = _apply_project_record_scope(
+        business_id="biz-1",
+        request=request,
+        ce_body=ce_body,
+        container=_FakeContainer(),
+    )
+
+    assert result["document_ids"] == ["doc-a", "doc-b"]
+    assert ce_body["session_id"] == "project_chat_project-a"
+    assert ce_body["metadata"]["project_id"] == "project-a"
 
 
 def test_project_scope_with_no_documents_returns_safe_payload():

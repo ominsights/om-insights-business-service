@@ -78,15 +78,15 @@ class ToolConfig(BaseModel):
 
 
 class DataSources(BaseModel):
-	"""Data source tracking for a business."""
+	"""Legacy source URL hints kept for backward-compatible business documents.
+
+	The retired enrichment/crawling product used to track crawl/sync/manual flags
+	here. New product code must not write those flags; document and vertical state
+	now live in their owning collections.
+	"""
 	
 	website_url: Optional[str]=Field(None, description="Business website URL")
 	google_business_url: Optional[str]=Field(None, description="Google Business URL")
-	website_crawled: bool=Field(default=False, description="Website data crawled")
-	google_maps_synced: bool=Field(default=False, description="Google Maps data synced")
-	manual_entry: bool=Field(default=False, description="Manual data entry")
-	last_crawl: Optional[datetime]=Field(None, description="Last crawl timestamp")
-	documents: List[Dict[str, Any]]=Field(default_factory=list, description="Uploaded documents")
 
 
 class Business(MongoModel):

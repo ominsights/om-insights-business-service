@@ -17,7 +17,7 @@ from models.business.admin import BusinessStatsResponse
 from models.business.profile import UpdateBusinessRequest
 from models.business.status import ChangeStatusRequest
 from models.tools.config import ToolConfigRequest
-from services.platform_admin_service import PlatformAdminBusinessService
+from services.platform_admin.platform_admin_service import PlatformAdminBusinessService
 
 logger = StructuredLogger.get_logger("business-service")
 

@@ -8,7 +8,7 @@ from shared_layer.exceptions import api_handler
 
 from api.v1.auth.dependencies import get_current_user
 from api.v1.user.dependencies import get_project_service
-from services.project_service import ProjectService
+from services.documents.project_service import ProjectService
 
 router = APIRouter(prefix="/businesses", tags=["business-projects"])
 

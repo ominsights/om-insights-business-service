@@ -10,8 +10,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from shared_layer.exceptions import api_handler
 
 from api.v1.auth.dependencies import get_auth_service, get_current_user
+from api.v1.auth.service_errors import raise_auth_http_error
 from models.identity.auth import ChangePasswordRequest, SuccessResponse, UpdateProfileRequest
-from services.auth_service import AuthService
+from services.common.exceptions import ServiceDomainError
+from services.identity.auth_service import AuthService
 
 router = APIRouter()
 
@@ -50,15 +52,10 @@ async def update_profile(
     service: AuthService = Depends(get_auth_service),
 ):
     """Update identity-owned user profile fields."""
-    result = await service.update_profile(current_user["sub"], request)
-
-    if not result["success"]:
-        error = result["error"]
-        if error["code"] == "PHONE_EXISTS":
-            raise HTTPException(status_code=409, detail=error)
-        raise HTTPException(status_code=400, detail=error)
-
-    return result
+    try:
+        return await service.update_profile(current_user["sub"], request)
+    except ServiceDomainError as exc:
+        raise_auth_http_error(exc)
 
 
 @router.delete(
@@ -72,14 +69,19 @@ async def delete_me(
     service: AuthService = Depends(get_auth_service),
 ):
     """Soft-delete the authenticated user account and linked workspace."""
-    result = await service.delete_account(current_user["sub"])
-
-    if not result["success"]:
-        error = result["error"]
-        if error["code"] == "USER_NOT_FOUND":
-            raise HTTPException(status_code=404, detail=error)
-        raise HTTPException(status_code=400, detail=error)
-
+    try:
+        result = await service.delete_account(current_user["sub"])
+    except ServiceDomainError as exc:
+        raise_auth_http_error(exc)
+    if isinstance(result, dict) and result.get("success") is False:
+        error = result.get("error") if isinstance(result.get("error"), dict) else {}
+        raise HTTPException(
+            status_code=404 if error.get("code") == "USER_NOT_FOUND" else 400,
+            detail={
+                "code": error.get("code") or "ACCOUNT_DELETE_FAILED",
+                "message": error.get("message") or "Account deletion failed",
+            },
+        )
     return result
 
 
@@ -96,12 +98,7 @@ async def change_password(
     service: AuthService = Depends(get_auth_service),
 ):
     """Change the authenticated user's password after checking the current one."""
-    result = await service.change_password(current_user["sub"], request)
-
-    if not result["success"]:
-        error = result["error"]
-        if error["code"] == "INVALID_PASSWORD":
-            raise HTTPException(status_code=400, detail=error)
-        raise HTTPException(status_code=400, detail=error)
-
-    return result
+    try:
+        return await service.change_password(current_user["sub"], request)
+    except ServiceDomainError as exc:
+        raise_auth_http_error(exc)

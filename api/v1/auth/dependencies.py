@@ -14,6 +14,11 @@ from container import get_container
 logger = StructuredLogger.get_logger("business-service")
 
 
+def _fresh_current_user(claims: dict) -> dict | None:
+    """Hydrate token claims from current BS identity/workspace state."""
+    return get_auth_service().refresh_principal_claims(claims)
+
+
 def get_auth_container():
     """Get the unified container (kept for backward compat in routes)."""
     return get_container()
@@ -50,10 +55,24 @@ async def get_current_user(
         # HTTP API JWT authorizer puts claims under "jwt.claims"
         jwt_claims = authorizer.get("jwt", {}).get("claims", {})
         if jwt_claims and jwt_claims.get("sub"):
-            return jwt_claims
+            fresh_claims = _fresh_current_user(jwt_claims)
+            if fresh_claims:
+                return fresh_claims
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"code": "INVALID_TOKEN", "message": "Invalid or expired token"},
+                headers={"WWW-Authenticate": "Bearer"},
+            )
         # Lambda authorizer or ALB puts claims directly
         if authorizer.get("sub"):
-            return authorizer
+            fresh_claims = _fresh_current_user(authorizer)
+            if fresh_claims:
+                return fresh_claims
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"code": "INVALID_TOKEN", "message": "Invalid or expired token"},
+                headers={"WWW-Authenticate": "Bearer"},
+            )
 
     # ── Path 2: Bearer token from Authorization header (local dev) ────
     if not authorization:
@@ -88,7 +107,15 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    return payload
+    fresh_claims = _fresh_current_user(payload)
+    if not fresh_claims:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"code": "INVALID_TOKEN", "message": "Invalid or expired token"},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    return fresh_claims
 
 
 async def get_current_admin(

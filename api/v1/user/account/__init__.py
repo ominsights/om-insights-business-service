@@ -3,6 +3,10 @@
 This package owns the authenticated owner identity lifecycle around business
 registration and `/v1/businesses/me` profile reads/writes. Workspace resources,
 tools, KB, sessions, and query routes live in sibling packages.
+
+Use this when the route is about "who owns this business and what is the
+business profile?" Do not add uploaded-resource, tool, KB, session, or vertical
+workflow endpoints here just because they need a business.
 """
 
 from fastapi import APIRouter

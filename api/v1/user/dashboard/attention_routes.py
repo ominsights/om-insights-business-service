@@ -7,8 +7,8 @@ from shared_layer.exceptions import api_handler
 
 from api.v1.auth.dependencies import get_current_user
 from api.v1.user.dependencies import get_profile_service
-from services.profile_service import ProfileService
-from services.verticals.attention import collect_vertical_attention
+from services.business_profile.profile_service import ProfileService
+from services.verticals.dispatch.attention import collect_vertical_attention
 
 router = APIRouter(prefix="/businesses", tags=["dashboard"])
 

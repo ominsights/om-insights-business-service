@@ -15,7 +15,7 @@ from api.v1.user.dependencies import (
 )
 from exceptions import BusinessNotFoundException
 from models.business.profile import UpdateBusinessRequest
-from services.profile_service import ProfileService
+from services.business_profile.profile_service import ProfileService
 
 logger = StructuredLogger.get_logger("business-service")
 router = APIRouter(prefix="/businesses", tags=["business-profile"])

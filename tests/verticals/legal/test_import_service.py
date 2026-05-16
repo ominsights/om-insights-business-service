@@ -43,11 +43,16 @@ from models.verticals.legal import (
     normalize_court_status,
 )
 from services.verticals.legal.config import LegalVerticalSettings
-from services.verticals.legal.extraction_validator import (
+from services.verticals.legal.matter_service import LegalMatterService
+from services.verticals.legal.matters.ai_extraction.validator import (
     LegalAIExtractionValidator,
     ValidationOutcome,
 )
-from services.verticals.legal.matter_service import LegalMatterService
+from services.verticals.legal.matters.support.facade_dependencies import (
+    LegalMatterCollaborators,
+    LegalMatterDependencies,
+    LegalMatterRepositories,
+)
 from services.verticals.legal.order_pdf_service import LegalOrderPdfDownloadService
 
 BASELINE_SIGNAL_KINDS = {"next_date_seen", "orders_seen", "provider_warnings"}
@@ -1352,6 +1357,14 @@ class FakeOrderDocumentService:
         return {"document_id": document_id}
 
 
+class FakeDocumentProcessingTrigger:
+    def __init__(self):
+        self.calls = []
+
+    def trigger_document_processing(self, payload):
+        self.calls.append(payload)
+
+
 class FakeExtractionRunRepository:
     def __init__(self):
         self.runs = []
@@ -1557,20 +1570,26 @@ def build_service(resource_counter_service=None):
     project_service = FakeProjectService()
     order_pdf_service = FakeOrderPdfService()
     service = LegalMatterService(
-        repository=matter_repository,
-        import_repository=import_repository,
-        timeline_repository=timeline_repository,
-        action_repository=action_repository,
-        change_signal_repository=change_signal_repository,
-        readiness_repository=readiness_repository,
-        document_repository=FakeDocumentRepository(),
-        project_repository=object(),
-        settings=LegalVerticalSettings(),
-        court_data_provider=court_provider,
-        resource_counter_service=resource_counter_service,
-        project_service=project_service,
-        document_service=None,
-        order_pdf_service=order_pdf_service,
+        LegalMatterDependencies(
+            repositories=LegalMatterRepositories(
+                matter=matter_repository,
+                imports=import_repository,
+                timeline=timeline_repository,
+                actions=action_repository,
+                change_signals=change_signal_repository,
+                readiness=readiness_repository,
+                documents=FakeDocumentRepository(),
+                projects=object(),
+            ),
+            settings=LegalVerticalSettings(),
+            court_data_provider=court_provider,
+            collaborators=LegalMatterCollaborators(
+                resource_counter=resource_counter_service,
+                projects=project_service,
+                documents=None,
+                order_pdfs=order_pdf_service,
+            ),
+        )
     )
     return (
         service,
@@ -3540,24 +3559,13 @@ def test_order_pdf_dispatch_claims_download_before_thread_start(monkeypatch):
             environment="dev", ecourts_india_base_url="https://provider.example"
         ),
         document_service=object(),
+        processing_trigger_service=FakeDocumentProcessingTrigger(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=action_repository,
     )
     calls = []
 
-    class ImmediateThread:
-        def __init__(self, *, target, kwargs, daemon):
-            self.target = target
-            self.kwargs = kwargs
-            self.daemon = daemon
-
-        def start(self):
-            self.target(**self.kwargs)
-
-    monkeypatch.setattr(
-        "services.verticals.legal.order_pdf_service.threading.Thread", ImmediateThread
-    )
     monkeypatch.setattr(
         service, "_download_and_store_order_pdf", lambda **kwargs: calls.append(kwargs)
     )
@@ -3605,6 +3613,7 @@ def test_order_pdf_production_gap_keeps_order_retryable_without_attempt_timestam
     service = LegalOrderPdfDownloadService(
         settings=LegalVerticalSettings(environment="prod"),
         document_service=object(),
+        processing_trigger_service=FakeDocumentProcessingTrigger(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=action_repository,
@@ -3645,25 +3654,21 @@ def test_order_pdf_production_dispatch_queues_sqs_message(monkeypatch):
         ],
     )
     sent_messages = []
-
-    class FakeSqsClient:
-        def send_message(self, **kwargs):
-            sent_messages.append(kwargs)
-            return {"MessageId": "msg-1"}
-
-    monkeypatch.setattr(
-        "services.verticals.legal.order_pdf_service._get_sqs_client",
-        lambda _region: FakeSqsClient(),
-    )
     service = LegalOrderPdfDownloadService(
         settings=LegalVerticalSettings(
             environment="prod",
             order_pdf_download_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-order-pdf.fifo",
         ),
         document_service=object(),
+        processing_trigger_service=FakeDocumentProcessingTrigger(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=action_repository,
+    )
+    monkeypatch.setattr(
+        service.transport_adapter,
+        "send_download_message",
+        lambda **kwargs: sent_messages.append(kwargs),
     )
 
     service.dispatch_order_pdf_downloads(
@@ -3681,13 +3686,13 @@ def test_order_pdf_production_dispatch_queues_sqs_message(monkeypatch):
     )
 
     assert len(sent_messages) == 1
-    assert sent_messages[0]["QueueUrl"].endswith("legal-order-pdf.fifo")
-    assert sent_messages[0]["MessageGroupId"] == "legal-order-pdf:business-1:matter-1"
+    assert sent_messages[0]["queue_url"].endswith("legal-order-pdf.fifo")
+    assert sent_messages[0]["message_group_id"] == "legal-order-pdf:business-1:matter-1"
     assert (
-        sent_messages[0]["MessageDeduplicationId"]
+        sent_messages[0]["deduplication_id"]
         == "legal-order-pdf:business-1:proj-1:order-1.pdf"
     )
-    assert '"action": "download_legal_order_pdf"' in sent_messages[0]["MessageBody"]
+    assert sent_messages[0]["message"]["action"] == "download_legal_order_pdf"
     assert action_repository.rows[0]["source_order_pdf_status"] == "downloading"
     assert action_repository.rows[0]["source_order_download_attempted_at"]
 
@@ -3698,6 +3703,7 @@ def test_order_pdf_download_rejects_non_pdf_provider_content(monkeypatch):
             environment="dev", ecourts_india_base_url="https://provider.example"
         ),
         document_service=object(),
+        processing_trigger_service=FakeDocumentProcessingTrigger(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=FakeWorkflowRepository("action_id"),
@@ -3712,7 +3718,7 @@ def test_order_pdf_download_rejects_non_pdf_provider_content(monkeypatch):
         )
 
     monkeypatch.setattr(
-        "services.verticals.legal.order_pdf_service.httpx.get", fake_get
+        "adapters.verticals.legal.order_pdf_adapter.httpx.get", fake_get
     )
 
     with pytest.raises(ValueError, match="Provider returned non-PDF content"):
@@ -3723,6 +3729,7 @@ def test_order_pdf_download_rejects_untrusted_provider_url_before_http(monkeypat
     service = LegalOrderPdfDownloadService(
         settings=LegalVerticalSettings(environment="dev"),
         document_service=object(),
+        processing_trigger_service=FakeDocumentProcessingTrigger(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=FakeWorkflowRepository("action_id"),
@@ -3732,7 +3739,7 @@ def test_order_pdf_download_rejects_untrusted_provider_url_before_http(monkeypat
         raise AssertionError("untrusted provider URL must not reach httpx")
 
     monkeypatch.setattr(
-        "services.verticals.legal.order_pdf_service.httpx.get", fail_if_called
+        "adapters.verticals.legal.order_pdf_adapter.httpx.get", fail_if_called
     )
 
     with pytest.raises(ValueError, match="untrusted host"):
@@ -3749,6 +3756,7 @@ def test_order_pdf_download_uses_order_markdown_endpoint_for_provider_filename(
             ecourts_india_api_token="token",
         ),
         document_service=object(),
+        processing_trigger_service=FakeDocumentProcessingTrigger(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=FakeWorkflowRepository("action_id"),
@@ -3765,7 +3773,7 @@ def test_order_pdf_download_uses_order_markdown_endpoint_for_provider_filename(
         )
 
     monkeypatch.setattr(
-        "services.verticals.legal.order_pdf_service.httpx.get", fake_get
+        "adapters.verticals.legal.order_pdf_adapter.httpx.get", fake_get
     )
 
     content = service._download_order_pdf(
@@ -3791,6 +3799,7 @@ def test_order_pdf_download_strips_cnr_prefix_before_order_markdown_endpoint(
             ecourts_india_api_token="token",
         ),
         document_service=object(),
+        processing_trigger_service=FakeDocumentProcessingTrigger(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=FakeWorkflowRepository("action_id"),
@@ -3807,7 +3816,7 @@ def test_order_pdf_download_strips_cnr_prefix_before_order_markdown_endpoint(
         )
 
     monkeypatch.setattr(
-        "services.verticals.legal.order_pdf_service.httpx.get", fake_get
+        "adapters.verticals.legal.order_pdf_adapter.httpx.get", fake_get
     )
 
     content = service._download_order_pdf(
@@ -3865,19 +3874,10 @@ def test_order_pdf_dispatch_reuses_existing_project_document_when_present(monkey
             ecourts_india_base_url="https://webapi.ecourtsindia.com",
         ),
         document_service=document_service,
+        processing_trigger_service=FakeDocumentProcessingTrigger(),
         matter_repository=matter_repository,
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=action_repository,
-    )
-
-    def fail_if_download_starts(*args, **kwargs):
-        raise AssertionError(
-            "existing project order document should be linked, not downloaded again"
-        )
-
-    monkeypatch.setattr(
-        "services.verticals.legal.order_pdf_service.threading.Thread",
-        fail_if_download_starts,
     )
 
     service.dispatch_order_pdf_downloads(
@@ -3924,6 +3924,7 @@ def test_order_pdf_download_stores_source_metadata_for_future_project_dedup(
             ecourts_india_base_url="https://webapi.ecourtsindia.com",
         ),
         document_service=document_service,
+        processing_trigger_service=FakeDocumentProcessingTrigger(),
         matter_repository=matter_repository,
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=action_repository,
@@ -3931,11 +3932,6 @@ def test_order_pdf_download_stores_source_metadata_for_future_project_dedup(
     monkeypatch.setattr(
         service, "_download_order_pdf", lambda order, matter: b"%PDF-1.4\norder"
     )
-    monkeypatch.setattr(
-        "services.verticals.legal.order_pdf_service.trigger_document_processing",
-        lambda _payload: None,
-    )
-
     service._download_and_store_order_pdf(
         business_id="business-1",
         matter_id="matter-1",
@@ -3988,24 +3984,13 @@ def test_order_pdf_dispatch_dedupes_duplicate_provider_orders(monkeypatch):
             environment="dev", ecourts_india_base_url="https://provider.example"
         ),
         document_service=object(),
+        processing_trigger_service=FakeDocumentProcessingTrigger(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=action_repository,
     )
     calls = []
 
-    class ImmediateThread:
-        def __init__(self, *, target, kwargs, daemon):
-            self.target = target
-            self.kwargs = kwargs
-            self.daemon = daemon
-
-        def start(self):
-            self.target(**self.kwargs)
-
-    monkeypatch.setattr(
-        "services.verticals.legal.order_pdf_service.threading.Thread", ImmediateThread
-    )
     monkeypatch.setattr(
         service, "_download_and_store_order_pdf", lambda **kwargs: calls.append(kwargs)
     )
@@ -4058,24 +4043,13 @@ def test_order_pdf_dispatch_dedupes_same_pdf_filename_with_different_provider_id
             environment="dev", ecourts_india_base_url="https://provider.example"
         ),
         document_service=object(),
+        processing_trigger_service=FakeDocumentProcessingTrigger(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=action_repository,
     )
     calls = []
 
-    class ImmediateThread:
-        def __init__(self, *, target, kwargs, daemon):
-            self.target = target
-            self.kwargs = kwargs
-            self.daemon = daemon
-
-        def start(self):
-            self.target(**self.kwargs)
-
-    monkeypatch.setattr(
-        "services.verticals.legal.order_pdf_service.threading.Thread", ImmediateThread
-    )
     monkeypatch.setattr(
         service, "_download_and_store_order_pdf", lambda **kwargs: calls.append(kwargs)
     )
@@ -4157,6 +4131,7 @@ def test_order_pdf_concurrent_local_upload_rechecks_project_docs_before_duplicat
             ecourts_india_base_url="https://webapi.ecourtsindia.com",
         ),
         document_service=document_service,
+        processing_trigger_service=FakeDocumentProcessingTrigger(),
         matter_repository=matter_repository,
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=action_repository,
@@ -4164,11 +4139,6 @@ def test_order_pdf_concurrent_local_upload_rechecks_project_docs_before_duplicat
     monkeypatch.setattr(
         service, "_download_order_pdf", lambda order, matter: b"%PDF-1.4\norder"
     )
-    monkeypatch.setattr(
-        "services.verticals.legal.order_pdf_service.trigger_document_processing",
-        lambda _payload: None,
-    )
-
     kwargs = {
         "business_id": "business-1",
         "matter_id": "matter-1",
@@ -4732,7 +4702,7 @@ def test_legal_ai_extraction_validator_accepts_downgrades_and_rejects_candidates
 
 
 def test_legal_order_extraction_query_includes_bounded_timeline_and_role_guidance():
-    from services.verticals.legal.prompts import build_legal_order_extraction_query
+    from services.verticals.legal.matters.ai_extraction.prompts import build_legal_order_extraction_query
 
     query = build_legal_order_extraction_query(
         matter_context={

@@ -24,6 +24,11 @@ from repositories.verticals.legal.repositories import (
 )
 from services.verticals.legal.config import get_legal_settings
 from services.verticals.legal.matter_service import LegalMatterService
+from services.verticals.legal.matters.support.facade_dependencies import (
+    LegalMatterCollaborators,
+    LegalMatterDependencies,
+    LegalMatterRepositories,
+)
 from services.verticals.legal.order_pdf_service import LegalOrderPdfDownloadService
 from services.verticals.legal.readiness_service import LegalReadinessService
 from services.verticals.legal.sync_service import LegalMatterSyncService
@@ -98,6 +103,7 @@ class LegalVerticalContainer:
         return LegalOrderPdfDownloadService(
             settings=self._settings,
             document_service=self._core.document_service,
+            processing_trigger_service=self._core.document_processing_trigger_service,
             matter_repository=self.repository,
             timeline_repository=self.timeline_repository,
             action_repository=self.action_repository,
@@ -106,24 +112,30 @@ class LegalVerticalContainer:
     @cached_property
     def service(self) -> LegalMatterService:
         return LegalMatterService(
-            self.repository,
-            self.import_repository,
-            self.timeline_repository,
-            self.action_repository,
-            self.change_signal_repository,
-            self.readiness_repository,
-            self._core.document_repo,
-            self._core.project_repo,
-            self._settings,
-            self.court_data_provider,
-            self.readiness_service,
-            self.sync_service,
-            get_container().business_mode_resource_counter_service,
-            self.extraction_run_repository,
-            self._core.project_service,
-            self._core.document_service,
-            self.order_pdf_service,
-            self._core.context_engine_adapter,
+            LegalMatterDependencies(
+                repositories=LegalMatterRepositories(
+                    matter=self.repository,
+                    imports=self.import_repository,
+                    timeline=self.timeline_repository,
+                    actions=self.action_repository,
+                    change_signals=self.change_signal_repository,
+                    readiness=self.readiness_repository,
+                    documents=self._core.document_repo,
+                    projects=self._core.project_repo,
+                    extraction_runs=self.extraction_run_repository,
+                ),
+                settings=self._settings,
+                court_data_provider=self.court_data_provider,
+                collaborators=LegalMatterCollaborators(
+                    readiness=self.readiness_service,
+                    sync=self.sync_service,
+                    resource_counter=self._core.business_mode_resource_counter_service,
+                    projects=self._core.project_service,
+                    documents=self._core.document_service,
+                    order_pdfs=self.order_pdf_service,
+                    context_engine=self._core.context_engine_adapter,
+                ),
+            )
         )
 
 

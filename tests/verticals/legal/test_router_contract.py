@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from api.verticals.legal.router import router
 from api.verticals.legal.routes.common import OPAQUE_ID_PATH_PATTERN
 from models.verticals.legal import MatterStatus
-from services.verticals.legal.matter_status_policy import (
+from services.verticals.legal.policies.matter_status_policy import (
     activates_matter_capacity,
     is_system_managed_matter_status,
 )

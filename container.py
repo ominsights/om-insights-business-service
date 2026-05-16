@@ -45,11 +45,11 @@ if TYPE_CHECKING:
     )
     from services.business_mode.subscription_service import SubscriptionService
     from services.business_mode.usage_service import UsageService
-    from services.platform_admin_service import (
+    from services.platform_admin.platform_admin_service import (
         PlatformAdminBusinessService,
         PlatformAdminUserService,
     )
-    from services.query_proxy_service import QueryProxyService
+    from services.query.query_proxy_service import QueryProxyService
 
 logger = StructuredLogger.get_logger("business-service")
 
@@ -72,6 +72,7 @@ class Container:
         self._session_repo = None
         self._otp_repo = None
         self._tool_request_repo = None
+        self._tool_catalog_repo = None
         self._custom_tool_repo = None
         self._custom_tool_draft_repo = None
         self._chat_session_repo = None
@@ -100,6 +101,7 @@ class Container:
         self._tool_service = None
         self._tool_request_service = None
         self._document_service = None
+        self._document_processing_trigger_service = None
         self._project_service = None
         self._custom_tool_service = None
         self._knowledge_base_service = None
@@ -121,6 +123,8 @@ class Container:
         self._email_adapter = None
         self._context_engine_adapter = None
         self._mcp_server_adapter = None
+        self._document_storage_adapter = None
+        self._file_processing_adapter = None
         self._razorpay_adapter = None
 
     # ── Infrastructure ────────────────────────────────────────────────
@@ -160,6 +164,24 @@ class Container:
 
             self._mcp_server_adapter = McpServerAdapter(self.settings)
         return self._mcp_server_adapter
+
+    @property
+    def document_storage_adapter(self):
+        """Raw document storage transport for local files and S3."""
+        if self._document_storage_adapter is None:
+            from adapters.document_storage_adapter import DocumentStorageAdapter
+
+            self._document_storage_adapter = DocumentStorageAdapter(self.settings)
+        return self._document_storage_adapter
+
+    @property
+    def file_processing_adapter(self):
+        """Outbound handoff adapter for document parsing/chunking."""
+        if self._file_processing_adapter is None:
+            from adapters.file_processing_adapter import FileProcessingAdapter
+
+            self._file_processing_adapter = FileProcessingAdapter(self.settings)
+        return self._file_processing_adapter
 
     @property
     def razorpay_adapter(self) -> "RazorpayAdapter":
@@ -229,6 +251,14 @@ class Container:
 
             self._tool_request_repo = ToolRequestRepository(self.mongodb)
         return self._tool_request_repo
+
+    @property
+    def tool_catalog_repo(self):
+        if self._tool_catalog_repo is None:
+            from repositories.tool_catalog_repository import ToolCatalogRepository
+
+            self._tool_catalog_repo = ToolCatalogRepository(self.mongodb)
+        return self._tool_catalog_repo
 
     @property
     def knowledge_base_repo(self):
@@ -423,7 +453,7 @@ class Container:
     @property
     def auth_service(self):
         if self._auth_service is None:
-            from services.auth_service import AuthService
+            from services.identity.auth_service import AuthService
 
             self._auth_service = AuthService(
                 user_repo=self.user_repo,
@@ -438,7 +468,7 @@ class Container:
     @property
     def registration_service(self):
         if self._registration_service is None:
-            from services.registration_service import RegistrationService
+            from services.identity.registration_service import RegistrationService
 
             self._registration_service = RegistrationService(
                 business_repo=self.business_repo,
@@ -451,7 +481,7 @@ class Container:
     @property
     def profile_service(self):
         if self._profile_service is None:
-            from services.profile_service import ProfileService
+            from services.business_profile.profile_service import ProfileService
 
             self._profile_service = ProfileService(self.business_repo)
         return self._profile_service
@@ -459,7 +489,7 @@ class Container:
     @property
     def status_service(self):
         if self._status_service is None:
-            from services.status_service import StatusService
+            from services.business_profile.status_service import StatusService
 
             self._status_service = StatusService(self.business_repo)
         return self._status_service
@@ -467,7 +497,7 @@ class Container:
     @property
     def tool_service(self):
         if self._tool_service is None:
-            from services.tool_service import ToolService
+            from services.tools.tool_service import ToolService
 
             self._tool_service = ToolService(
                 self.business_repo,
@@ -478,7 +508,7 @@ class Container:
     @property
     def tool_request_service(self):
         if self._tool_request_service is None:
-            from services.tool_request_service import ToolRequestService
+            from services.tools.tool_request_service import ToolRequestService
 
             self._tool_request_service = ToolRequestService(
                 tool_request_repo=self.tool_request_repo,
@@ -489,19 +519,35 @@ class Container:
     @property
     def document_service(self):
         if self._document_service is None:
-            from services.document_service import DocumentService
+            from services.documents.document_service import DocumentService
 
             self._document_service = DocumentService(
                 document_repo=self.document_repo,
                 settings=self.settings,
+                storage_adapter=self.document_storage_adapter,
                 context_engine_adapter=self.context_engine_adapter,
             )
         return self._document_service
 
     @property
+    def document_processing_trigger_service(self):
+        if self._document_processing_trigger_service is None:
+            from services.documents.processing_trigger import (
+                DocumentProcessingTriggerService,
+            )
+
+            self._document_processing_trigger_service = (
+                DocumentProcessingTriggerService(
+                    self.file_processing_adapter,
+                    default_bucket=self.settings.s3_bucket_name,
+                )
+            )
+        return self._document_processing_trigger_service
+
+    @property
     def project_service(self):
         if self._project_service is None:
-            from services.project_service import ProjectService
+            from services.documents.project_service import ProjectService
 
             self._project_service = ProjectService(
                 project_repo=self.project_repo,
@@ -513,7 +559,7 @@ class Container:
     @property
     def custom_tool_service(self):
         if self._custom_tool_service is None:
-            from services.custom_tool_service import CustomToolService
+            from services.tools.custom_tool_service import CustomToolService
 
             self._custom_tool_service = CustomToolService(
                 repo=self.custom_tool_repo,
@@ -527,7 +573,7 @@ class Container:
     @property
     def knowledge_base_service(self):
         if self._knowledge_base_service is None:
-            from services.knowledge_base_service import KnowledgeBaseService
+            from services.knowledge_base.knowledge_base_service import KnowledgeBaseService
 
             self._knowledge_base_service = KnowledgeBaseService(
                 repo=self.knowledge_base_repo,
@@ -540,7 +586,7 @@ class Container:
     @property
     def turn_signal_service(self):
         if self._turn_signal_service is None:
-            from services.turn_signal_service import TurnSignalService
+            from services.sessions.turn_signal_service import TurnSignalService
 
             self._turn_signal_service = TurnSignalService(
                 repo=self.turn_signal_repo,
@@ -551,17 +597,17 @@ class Container:
     @property
     def tool_catalog_service(self):
         if self._tool_catalog_service is None:
-            from services.tool_catalog_service import ToolCatalogService
+            from services.tools.tool_catalog_service import ToolCatalogService
 
             self._tool_catalog_service = ToolCatalogService(
-                self.mongodb.client["mcp-server"]
+                self.tool_catalog_repo,
             )
         return self._tool_catalog_service
 
     @property
     def chat_session_service(self):
         if self._chat_session_service is None:
-            from services.chat_session_service import ChatSessionService
+            from services.sessions.chat_session_service import ChatSessionService
 
             self._chat_session_service = ChatSessionService(
                 repo=self.chat_session_repo, document_repo=self.document_repo
@@ -572,7 +618,7 @@ class Container:
     def query_proxy_service(self) -> "QueryProxyService":
         """Ask AI proxy orchestration service used by the thin `/v1/query` routes."""
         if self._query_proxy_service is None:
-            from services.query_proxy_service import QueryProxyService
+            from services.query.query_proxy_service import QueryProxyService
 
             self._query_proxy_service = QueryProxyService(
                 settings=self.settings, container=self
@@ -583,7 +629,7 @@ class Container:
     def platform_admin_business_service(self) -> "PlatformAdminBusinessService":
         """Internal operator use cases for `/v1/admin/businesses*` routes."""
         if self._platform_admin_business_service is None:
-            from services.platform_admin_service import PlatformAdminBusinessService
+            from services.platform_admin.platform_admin_service import PlatformAdminBusinessService
 
             self._platform_admin_business_service = PlatformAdminBusinessService(
                 profile_service=self.profile_service,
@@ -597,7 +643,7 @@ class Container:
     def platform_admin_user_service(self) -> "PlatformAdminUserService":
         """Internal operator use cases for `/v1/admin/users*` routes."""
         if self._platform_admin_user_service is None:
-            from services.platform_admin_service import PlatformAdminUserService
+            from services.platform_admin.platform_admin_service import PlatformAdminUserService
 
             self._platform_admin_user_service = PlatformAdminUserService(self.user_repo)
         return self._platform_admin_user_service

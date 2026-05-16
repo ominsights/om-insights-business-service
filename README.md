@@ -202,8 +202,9 @@ Use `/docs` locally for exact request/response schemas.
 | `api/v1/user/sessions/` | Ask AI session persistence routes |
 | `api/v1/user/query/` | Thin Ask AI query and session-summary proxy routes |
 | `container.py` | Lazy DI root for core services/repositories/adapters |
-| `services/platform_admin_service.py` | Internal operator use cases for `/v1/admin/*` |
-| `services/query_proxy_service.py` | Context Engine query proxy orchestration |
+| `services/platform_admin/` | Internal operator use cases for `/v1/admin/*` |
+| `services/query/` | Context Engine query proxy orchestration, scope resolution, observability, and persistence helpers |
+| `services/business_profile/` | Business profile, status, and domain-catalog use cases |
 | `services/business_mode/` | Business Mode plan, entitlement, usage, rate-limit, subscription, and payment logic |
 | `repositories/business_mode/` | Business Mode MongoDB persistence |
 | `models/business_mode/` | Business Mode entities and DTOs |
@@ -211,7 +212,7 @@ Use `/docs` locally for exact request/response schemas.
 | `services/` | Business logic and orchestration |
 | `repositories/` | MongoDB access and tenant-scoped persistence |
 | `models/` | Pydantic entities and request/response models |
-| `services/custom_tools/` | Custom tool validation, compile, publish helpers |
+| `services/tools/authoring/` | Custom tool validation, compile, publish helpers |
 | `infra/` | CDK deployment stack for the Mangum Lambda |
 
 ## Development Rules

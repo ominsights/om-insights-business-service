@@ -13,7 +13,7 @@ from api.v1.internal.dependencies import (
     verify_internal_service_key,
 )
 from models.turn_signals import TurnSignalRequest
-from services.turn_signal_service import TurnSignalService
+from services.sessions.turn_signal_service import TurnSignalService
 
 internal_analytics_router = APIRouter(
     prefix="/business",

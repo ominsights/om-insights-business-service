@@ -15,7 +15,7 @@ from api.v1.user.dependencies import (
     get_business_owner,
     get_tool_request_service,
 )
-from services.tool_request_service import (
+from services.tools.tool_request_service import (
     CreateToolRequestInput,
     ToolRequestListResponse,
     ToolRequestService,

@@ -26,12 +26,17 @@ from api.v1.billing.dependencies import (
     check_entitlement,
     record_entitled_usage,
 )
-from api.v1.user.dependencies import get_document_service, get_project_service
+from api.v1.user.dependencies import (
+    get_document_processing_trigger_service,
+    get_document_service,
+    get_project_service,
+)
 from config.settings import get_settings
 from models.business_mode.enums import ActionKey
-from services.document_processing_trigger import trigger_document_processing
-from services.document_service import DocumentDeletionCleanupError, DocumentService
-from services.project_service import ProjectService
+from services.common.document_uploads import DocumentUploadError
+from services.documents.document_service import DocumentDeletionCleanupError, DocumentService
+from services.documents.processing_trigger import DocumentProcessingTriggerService
+from services.documents.project_service import ProjectService
 
 logger = StructuredLogger.get_logger("business-service")
 router = APIRouter(prefix="/businesses", tags=["business-documents"])
@@ -50,6 +55,9 @@ async def upload_document(
     current_user: dict = Depends(get_current_user),
     service: DocumentService = Depends(get_document_service),
     project_service: ProjectService = Depends(get_project_service),
+    processing_trigger: DocumentProcessingTriggerService = Depends(
+        get_document_processing_trigger_service
+    ),
 ):
     """Upload a document for the current business and trigger processing."""
     business_id = current_user.get("business_id")
@@ -122,6 +130,8 @@ async def upload_document(
             mime_type=file.content_type or "application/octet-stream",
             project_id=project_id,
         )
+    except DocumentUploadError as exc:
+        raise HTTPException(status_code=400, detail=exc.to_error())
     except Exception as exc:
         logger.error(
             "Document storage/metadata creation failed",
@@ -135,16 +145,22 @@ async def upload_document(
             detail={"code": "UPLOAD_FAILED", "message": "Failed to upload document"},
         )
 
+    if result.get("idempotent_replay"):
+        return {
+            "success": True,
+            "message": "Document upload already received. Processing is in progress.",
+            "data": result,
+        }
+
     try:
-        storage_ext = filename.rsplit(".", 1)[-1] if "." in filename else "bin"
-        trigger_document_processing(
+        processing_trigger.trigger_document_processing(
             {
                 "document_id": result["document_id"],
                 "user_id": current_user.get("sub"),
                 "business_id": business_id,
                 "filename": filename,
                 "mime_type": file.content_type or "application/octet-stream",
-                "storage_key": f"documents/{business_id}/{result['document_id']}.{storage_ext}",
+                "storage_key": result["storage_key"],
                 "file_size": len(content),
                 "vertical": current_user.get("vertical", "all"),
             }

@@ -15,7 +15,7 @@ from api.v1.user.dependencies import (
     get_query_proxy_service,
 )
 from models.query.schemas import QueryProxyRequest
-from services.query_proxy_service import (
+from services.query.query_proxy_service import (
     QueryProxyIdentity,
     QueryProxyService,
     QueryProxyServiceError,

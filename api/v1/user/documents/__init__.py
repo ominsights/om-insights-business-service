@@ -3,6 +3,10 @@
 Documents, projects, and storage usage are mounted together because they share
 the uploaded-workspace resource model. Parsing and indexing remain owned by File
 Processing and are triggered through services.
+
+Think of these routes as the metadata and handoff counter: Business Service owns
+document/project records and storage location; File Processing owns parsing,
+chunking, embeddings, and corpus state.
 """
 
 from fastapi import APIRouter

@@ -11,7 +11,7 @@ Services should NEVER receive MongoDBAdapter directly.
 
 import re
 from datetime import datetime, timezone
-from typing import Optional, Dict, Any, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.logging import StructuredLogger
@@ -40,6 +40,7 @@ class DocumentRepository:
             {"keys": [("business_id", 1)], "unique": False},
             {"keys": [("business_id", 1), ("project_id", 1)], "unique": False},
             {"keys": [("document_id", 1)], "unique": True},
+            {"keys": [("business_id", 1), ("content_sha256", 1), ("created_at", -1)], "unique": False},
         ]
         try:
             self._mongodb.ensure_collection_exists(self._collection, indexes)
@@ -112,6 +113,43 @@ class DocumentRepository:
             .limit(limit)
         )
         return list(cursor)
+
+    def find_recent_duplicate_upload(
+        self,
+        *,
+        business_id: str,
+        filename: str,
+        content_sha256: str,
+        created_after: datetime,
+        project_id: str | None = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Find a likely browser retry/double-submit for the same uploaded file.
+
+        The idempotency window is intentionally short and project-scoped. A
+        retry for a project upload must not replay a same-content document from
+        another project, and a projectless caller may only replay projectless
+        legacy records.
+        """
+        query: Dict[str, Any] = {
+            "business_id": business_id,
+            "filename": filename,
+            "content_sha256": content_sha256,
+            "created_at": {"$gte": created_after},
+        }
+        if project_id:
+            query["project_id"] = project_id
+        else:
+            query["$or"] = [
+                {"project_id": {"$exists": False}},
+                {"project_id": None},
+            ]
+        cursor = (
+            self._mongodb.db[self._collection]
+            .find(query)
+            .sort("created_at", -1)
+            .limit(1)
+        )
+        return next(iter(cursor), None)
 
     def find_chunks_by_document(self, document_id: str, business_id: str) -> List[Dict[str, Any]]:
         """Find parsed chunks for a document with a strict business ownership check."""

@@ -16,9 +16,16 @@ class _AuthService:
 	def validate_access_token(self, _token: str):
 		return self.payload
 
+	def refresh_principal_claims(self, claims: dict):
+		return claims
+
 
 @pytest.mark.asyncio
-async def test_get_current_user_prefers_lambda_gateway_jwt_claims():
+async def test_get_current_user_prefers_lambda_gateway_jwt_claims(monkeypatch):
+	monkeypatch.setattr(
+		"api.v1.auth.dependencies.get_auth_service",
+		lambda: _AuthService({"sub": "unused"}),
+	)
 	request = _Request({
 		"aws.event": {
 			"requestContext": {
@@ -35,7 +42,11 @@ async def test_get_current_user_prefers_lambda_gateway_jwt_claims():
 
 
 @pytest.mark.asyncio
-async def test_get_current_user_prefers_lambda_authorizer_claims():
+async def test_get_current_user_prefers_lambda_authorizer_claims(monkeypatch):
+	monkeypatch.setattr(
+		"api.v1.auth.dependencies.get_auth_service",
+		lambda: _AuthService({"sub": "unused"}),
+	)
 	request = _Request({
 		"aws.event": {
 			"requestContext": {

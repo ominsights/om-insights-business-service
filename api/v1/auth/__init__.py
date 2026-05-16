@@ -1,9 +1,12 @@
-"""
-Auth API Package.
+"""Authentication API package.
 
-Exports the stable `/v1/auth/*` router. Concrete auth endpoints live in
-purpose-named route modules so identity, token-session, and registration
-concerns can grow independently without changing the public mount.
+This package is the public `/v1/auth/*` doorway. It aggregates small route files
+for signup/OTP, login/logout/refresh, and current-user account lifecycle.
+
+Routes here answer "who is this user and can they get a token?" They should call
+`services.identity` through dependencies and never reach into repositories or
+JWT internals directly. Business-owner profile routes live under
+`api.v1.user.account`, not here.
 """
 
 from .routes import router

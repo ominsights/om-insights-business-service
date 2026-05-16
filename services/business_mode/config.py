@@ -117,25 +117,6 @@ PLAN_ORDER = {
     PlanCode.ENTERPRISE.value: 4,
 }
 
-PLAN_TO_MCP_TIER = {
-    PlanCode.FREE.value: "free",
-    PlanCode.STARTER.value: "free",
-    PlanCode.PROFESSIONAL.value: "pro",
-    PlanCode.CHAMBERS.value: "pro",
-    PlanCode.ENTERPRISE.value: "enterprise",
-}
-
-
-def mcp_tier_for_plan(plan_code: str | PlanCode | None) -> str:
-    """Map Business Mode plan codes to MCP tool catalog tier labels."""
-    normalized = (
-        plan_code.value
-        if isinstance(plan_code, PlanCode)
-        else str(plan_code or "").strip().lower()
-    )
-    return PLAN_TO_MCP_TIER.get(normalized, "free")
-
-
 ACTION_LIMIT_FIELD = {
     ActionKey.QUERY.value: "ai_actions",
     ActionKey.CREATE_LEGAL_MATTER.value: "active_matters",

@@ -4,6 +4,21 @@ Callers should keep importing from ``models.verticals.legal``. The concrete
 modules are split by workflow so future agents can edit matter, import,
 timeline, obligation, readiness, or authority contracts without scanning a
 single monster schema file.
+
+Mental model:
+- `matter`: lawyer-owned matter profile, documents, and check-update response.
+- `imports`: court-provider preview/confirm/refresh drafts and snapshots.
+- `timeline`: hearing events and timeline document links.
+- `obligations`: AI-suggested action items, review, restore, and proof links.
+- `change_signals`: provider-detected changes that need lawyer review.
+- `readiness`: matter-readiness packet, source limits, AI augmentation, feedback.
+- `authority`: legal research/citation result contracts.
+- `dashboard`: Legal summary cards for the owner dashboard.
+- `enums`, `common`, `providers`, `validators`: shared Legal vocabulary only.
+
+This file is intentionally a re-export surface. External callers should not need
+to know the internal model file path; editors should still change the focused
+workflow module that owns the contract.
 """
 
 from models.verticals.legal.authority import (
@@ -87,6 +102,12 @@ from models.verticals.legal.obligations import (
 )
 from models.verticals.legal.providers import LegalProviderWarning
 from models.verticals.legal.readiness import (
+    READINESS_CHANGE_SIGNAL_LIMIT,
+    READINESS_HEARING_NOTE_LIMIT,
+    READINESS_LINKED_DOCUMENT_LIMIT,
+    READINESS_MISSING_INPUT_LIMIT,
+    READINESS_TIMELINE_HIGHLIGHT_LIMIT,
+    READINESS_VERIFIED_OBLIGATION_LIMIT,
     AIReadinessAugmentationResult,
     AIReadinessSectionCandidate,
     AIReadinessSectionKey,
@@ -95,12 +116,6 @@ from models.verticals.legal.readiness import (
     LegalReadinessPacketResponse,
     LegalReadinessSection,
     MatterReadinessContext,
-    READINESS_CHANGE_SIGNAL_LIMIT,
-    READINESS_HEARING_NOTE_LIMIT,
-    READINESS_LINKED_DOCUMENT_LIMIT,
-    READINESS_MISSING_INPUT_LIMIT,
-    READINESS_TIMELINE_HIGHLIGHT_LIMIT,
-    READINESS_VERIFIED_OBLIGATION_LIMIT,
 )
 from models.verticals.legal.timeline import (
     LegalHearingOutcomeResponse,

@@ -1,4 +1,4 @@
-from services.knowledge_base_service import KnowledgeBaseService
+from services.knowledge_base.knowledge_base_service import KnowledgeBaseService
 from adapters.context_engine_adapter import (
 	ContextEngineAdapterError,
 	ContextEngineTimeoutError,

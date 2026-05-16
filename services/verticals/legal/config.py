@@ -25,68 +25,87 @@ class LegalVerticalSettings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
         populate_by_name=True,
+        validate_by_name=True,
     )
 
     # Shared runtime values consumed by Legal-owned workers/services.
-    environment: str = Field(default="dev", validation_alias="ENVIRONMENT")
+    environment: str = Field(
+        default="dev",
+        validation_alias=AliasChoices("environment", "ENVIRONMENT"),
+    )
     aws_region: str = Field(
         default="ap-south-1",
-        validation_alias=AliasChoices("AWS_REGION", "AWS_DEFAULT_REGION"),
+        validation_alias=AliasChoices("aws_region", "AWS_REGION", "AWS_DEFAULT_REGION"),
     )
-    max_file_size_mb: int = Field(default=10, validation_alias="MAX_FILE_SIZE_MB")
+    max_file_size_mb: int = Field(
+        default=10,
+        validation_alias=AliasChoices("max_file_size_mb", "MAX_FILE_SIZE_MB"),
+    )
 
     # Legal provider and worker configuration.
     provider_sync_enabled: bool = Field(
         default=True,
-        validation_alias="LEGAL_PROVIDER_SYNC_ENABLED",
+        validation_alias=AliasChoices("provider_sync_enabled", "LEGAL_PROVIDER_SYNC_ENABLED"),
     )
     ecourts_india_base_url: str = Field(
         default="https://webapi.ecourtsindia.com",
-        validation_alias="LEGAL_ECOURTS_INDIA_BASE_URL",
+        validation_alias=AliasChoices("ecourts_india_base_url", "LEGAL_ECOURTS_INDIA_BASE_URL"),
     )
     ecourts_india_api_token: Optional[str] = Field(
         default=None,
-        validation_alias="LEGAL_ECOURTS_INDIA_API_TOKEN",
+        validation_alias=AliasChoices("ecourts_india_api_token", "LEGAL_ECOURTS_INDIA_API_TOKEN"),
     )
     ecourts_india_api_token_secret_name: Optional[str] = Field(
         default=None,
-        validation_alias="LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME",
+        validation_alias=AliasChoices(
+            "ecourts_india_api_token_secret_name",
+            "LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME",
+        ),
     )
     ecourts_india_auth_mode: str = Field(
         default="bearer",
-        validation_alias="LEGAL_ECOURTS_INDIA_AUTH_MODE",
+        validation_alias=AliasChoices("ecourts_india_auth_mode", "LEGAL_ECOURTS_INDIA_AUTH_MODE"),
     )
     ecourts_india_api_key_query_param: str = Field(
         default="api_key",
-        validation_alias="LEGAL_ECOURTS_INDIA_API_KEY_QUERY_PARAM",
+        validation_alias=AliasChoices(
+            "ecourts_india_api_key_query_param",
+            "LEGAL_ECOURTS_INDIA_API_KEY_QUERY_PARAM",
+        ),
     )
     ecourts_india_timeout_seconds: float = Field(
         default=15.0,
-        validation_alias="LEGAL_ECOURTS_INDIA_TIMEOUT_SECONDS",
+        validation_alias=AliasChoices("ecourts_india_timeout_seconds", "LEGAL_ECOURTS_INDIA_TIMEOUT_SECONDS"),
     )
     indian_kanoon_base_url: str = Field(
         default="https://api.indiankanoon.org",
-        validation_alias="LEGAL_INDIAN_KANOON_BASE_URL",
+        validation_alias=AliasChoices("indian_kanoon_base_url", "LEGAL_INDIAN_KANOON_BASE_URL"),
     )
     indian_kanoon_api_token: Optional[str] = Field(
         default=None,
-        validation_alias="LEGAL_INDIAN_KANOON_API_TOKEN",
+        validation_alias=AliasChoices("indian_kanoon_api_token", "LEGAL_INDIAN_KANOON_API_TOKEN"),
     )
     indian_kanoon_api_token_secret_name: Optional[str] = Field(
         default=None,
-        validation_alias="LEGAL_INDIAN_KANOON_API_TOKEN_SECRET_NAME",
+        validation_alias=AliasChoices(
+            "indian_kanoon_api_token_secret_name",
+            "LEGAL_INDIAN_KANOON_API_TOKEN_SECRET_NAME",
+        ),
     )
     indian_kanoon_timeout_seconds: float = Field(
         default=15.0,
-        validation_alias="LEGAL_INDIAN_KANOON_TIMEOUT_SECONDS",
+        validation_alias=AliasChoices("indian_kanoon_timeout_seconds", "LEGAL_INDIAN_KANOON_TIMEOUT_SECONDS"),
     )
     order_pdf_download_queue_url: Optional[str] = Field(
         default=None,
-        validation_alias="LEGAL_ORDER_PDF_DOWNLOAD_QUEUE_URL",
+        validation_alias=AliasChoices("order_pdf_download_queue_url", "LEGAL_ORDER_PDF_DOWNLOAD_QUEUE_URL"),
     )
     order_pdf_conversion_timeout_seconds: int = Field(
         default=300,
-        validation_alias="LEGAL_ORDER_PDF_CONVERSION_TIMEOUT_SECONDS",
+        validation_alias=AliasChoices(
+            "order_pdf_conversion_timeout_seconds",
+            "LEGAL_ORDER_PDF_CONVERSION_TIMEOUT_SECONDS",
+        ),
     )
 
     @property

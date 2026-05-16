@@ -1,7 +1,7 @@
 import pytest
 
 from models.query.schemas import QueryProxyRequest
-from services.query_proxy_service import (
+from services.query.query_proxy_service import (
     QueryProxyServiceError,
     _append_matter_scope_metadata,
     _append_project_scope_metadata,
@@ -10,7 +10,7 @@ from services.query_proxy_service import (
     _ensure_supported_record_scope,
     _resolve_single_document_scope,
 )
-from services.verticals.record_scope_resolvers import RecordScopeResolutionError
+from services.verticals.dispatch.record_scope import RecordScopeResolutionError
 
 
 class _FakeLegalService:

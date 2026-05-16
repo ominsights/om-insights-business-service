@@ -2,6 +2,10 @@
 
 Static utility endpoints are mounted before entry-id routes so paths like
 `/knowledge-base/stats` cannot be captured by `/knowledge-base/{entry_id}`.
+
+KB entries are owner-written context for CE, not uploaded document chunks. Put
+entry lifecycle and KB utility routes here; document parsing and legal matter
+knowledge stay in their owning packages.
 """
 
 from fastapi import APIRouter

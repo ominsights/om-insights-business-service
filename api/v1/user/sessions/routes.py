@@ -30,7 +30,7 @@ from models.sessions.schemas import (
     SessionListResponse,
     SessionResponse,
 )
-from services.chat_session_service import ChatSessionService
+from services.sessions.chat_session_service import ChatSessionService
 
 logger = StructuredLogger.get_logger("business-service")
 

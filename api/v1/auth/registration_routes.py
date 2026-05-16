@@ -10,13 +10,15 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from shared_layer.exceptions import api_handler
 
 from api.v1.auth.dependencies import get_auth_service
+from api.v1.auth.service_errors import raise_auth_http_error
 from models.identity.auth import (
     AuthResponse,
     RegisterUserRequest,
     ResendOTPRequest,
     VerifyUserOTPRequest,
 )
-from services.auth_service import AuthService
+from services.common.exceptions import ServiceDomainError
+from services.identity.auth_service import AuthService
 
 router = APIRouter()
 
@@ -34,15 +36,10 @@ async def register(
     service: AuthService = Depends(get_auth_service),
 ):
     """Create a pending user account and send the verification OTP."""
-    result = await service.register(request)
-
-    if not result["success"]:
-        error = result["error"]
-        if error["code"] in {"EMAIL_EXISTS", "PHONE_EXISTS"}:
-            raise HTTPException(status_code=409, detail=error)
-        raise HTTPException(status_code=400, detail=error)
-
-    return result
+    try:
+        return await service.register(request)
+    except ServiceDomainError as exc:
+        raise_auth_http_error(exc)
 
 
 @router.post(
@@ -62,15 +59,10 @@ async def verify_otp(
             detail={"code": "EMAIL_REQUIRED", "message": "Email is required"},
         )
 
-    result = await service.verify_otp(email=request.email, otp=request.otp)
-
-    if not result["success"]:
-        error = result["error"]
-        if error["code"] == "TOO_MANY_ATTEMPTS":
-            raise HTTPException(status_code=429, detail=error)
-        raise HTTPException(status_code=400, detail=error)
-
-    return result
+    try:
+        return await service.verify_otp(email=request.email, otp=request.otp)
+    except ServiceDomainError as exc:
+        raise_auth_http_error(exc)
 
 
 @router.post(
@@ -90,12 +82,7 @@ async def resend_otp(
             detail={"code": "EMAIL_REQUIRED", "message": "Email is required"},
         )
 
-    result = await service.resend_otp(email=request.email)
-
-    if not result["success"]:
-        error = result["error"]
-        if error["code"] == "RATE_LIMITED":
-            raise HTTPException(status_code=429, detail=error)
-        raise HTTPException(status_code=400, detail=error)
-
-    return result
+    try:
+        return await service.resend_otp(email=request.email)
+    except ServiceDomainError as exc:
+        raise_auth_http_error(exc)

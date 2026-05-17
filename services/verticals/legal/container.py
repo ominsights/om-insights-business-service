@@ -36,7 +36,7 @@ from services.verticals.legal.sync_service import LegalMatterSyncService
 
 
 class LegalVerticalContainer:
-    """Small vertical-local container backed by core Business Service adapters."""
+    """Small vertical-local container backed by owner-local core boundaries."""
 
     def __init__(self):
         self._core = get_container()
@@ -93,7 +93,7 @@ class LegalVerticalContainer:
             self.action_repository,
             self.change_signal_repository,
             self.readiness_repository,
-            self._core.document_repo,
+            self._core.documents.document_repo,
         )
 
     @cached_property
@@ -111,8 +111,8 @@ class LegalVerticalContainer:
     def order_pdf_service(self) -> LegalOrderPdfDownloadService:
         return LegalOrderPdfDownloadService(
             settings=self._settings,
-            document_service=self._core.document_service,
-            processing_trigger_service=self._core.document_processing_trigger_service,
+            document_service=self._core.documents.document_service,
+            processing_trigger_service=self._core.documents.document_processing_trigger_service,
             matter_repository=self.repository,
             timeline_repository=self.timeline_repository,
             action_repository=self.action_repository,
@@ -130,8 +130,8 @@ class LegalVerticalContainer:
                     actions=self.action_repository,
                     change_signals=self.change_signal_repository,
                     readiness=self.readiness_repository,
-                    documents=self._core.document_repo,
-                    projects=self._core.project_repo,
+                    documents=self._core.documents.document_repo,
+                    projects=self._core.documents.project_repo,
                     extraction_runs=self.extraction_run_repository,
                 ),
                 settings=self._settings,
@@ -139,9 +139,9 @@ class LegalVerticalContainer:
                 collaborators=LegalMatterCollaborators(
                     readiness=self.readiness_service,
                     sync=self.sync_service,
-                    resource_counter=self._core.business_mode_resource_counter_service,
-                    projects=self._core.project_service,
-                    documents=self._core.document_service,
+                    resource_counter=self._core.billing_entitlements.resource_counter_service,
+                    projects=self._core.documents.project_service,
+                    documents=self._core.documents.document_service,
                     order_pdfs=self.order_pdf_service,
                     context_engine=self._core.context_engine_adapter,
                 ),

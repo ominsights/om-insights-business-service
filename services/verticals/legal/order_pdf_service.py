@@ -11,16 +11,13 @@ from repositories.verticals.legal import (
     LegalMatterRepository,
     LegalTimelineRepository,
 )
-from services.documents.ports import (
-    DocumentLibraryPort,
-    DocumentProcessingPort,
-)
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.order_pdfs.dedupe import LegalOrderPdfDedupeMixin
 from services.verticals.legal.order_pdfs.dispatch import LegalOrderPdfDispatchMixin
 from services.verticals.legal.order_pdfs.download import LegalOrderPdfDownloadMixin
 from services.verticals.legal.order_pdfs.filenames import LegalOrderPdfFilenamesMixin
 from services.verticals.legal.order_pdfs.queue import LegalOrderPdfQueueMixin
+from services.verticals.legal.ports import LegalDocumentLibraryPort, LegalDocumentProcessingPort
 from services.verticals.legal.ports.outbound import LegalOrderPdfTransportPort
 
 
@@ -37,8 +34,8 @@ class LegalOrderPdfDownloadService(
         self,
         *,
         settings: LegalVerticalSettings,
-        document_service: DocumentLibraryPort,
-        processing_trigger_service: DocumentProcessingPort,
+        document_service: LegalDocumentLibraryPort,
+        processing_trigger_service: LegalDocumentProcessingPort,
         matter_repository: LegalMatterRepository,
         timeline_repository: LegalTimelineRepository,
         action_repository: LegalActionLedgerRepository,

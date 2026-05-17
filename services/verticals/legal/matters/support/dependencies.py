@@ -54,7 +54,6 @@ from models.verticals.legal import (
     UpdateLegalMatterRequest,
     normalize_court_status,
 )
-from repositories.documents import DocumentRepository, ProjectRepository
 from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
@@ -85,6 +84,7 @@ from services.verticals.legal.policies.court_practitioner_signals import (
 from services.verticals.legal.policies.matter_status_policy import (
     counts_against_active_matter_limit,
 )
+from services.verticals.legal.ports import LegalDocumentMetadataPort, LegalProjectMetadataPort
 from services.verticals.legal.ports.outbound import LegalCourtDataProvider
 from services.verticals.legal.providers.observability import (
     log_provider_failure,

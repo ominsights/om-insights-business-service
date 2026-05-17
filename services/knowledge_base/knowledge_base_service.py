@@ -19,13 +19,10 @@ Design Decisions:
   - Max 50 entries per business (configurable) to prevent abuse
 """
 
-import hashlib
-import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from shared_layer.logging import StructuredLogger
-from shared_layer.utils import estimate_text_tokens
 
 from repositories.knowledge_base import KnowledgeBaseRepository
 from services.ai.errors import (
@@ -34,27 +31,21 @@ from services.ai.errors import (
     ContextEngineUnavailableError,
 )
 from services.business_mode.ports import ResourceCounterPort
+from services.knowledge_base.content import MAX_ENTRIES_PER_BUSINESS, build_content_update, build_entry_doc
+from services.knowledge_base.responses import doc_to_response
+from services.knowledge_base.side_effects import KnowledgeBaseSideEffectsMixin
 
 logger = StructuredLogger.get_logger("business-service")
 
-# Max entries per business
-_MAX_ENTRIES_PER_BUSINESS = 50
 
-# Max content preview length
-_PREVIEW_LENGTH = 200
-
-# Protect against payload bombs disrupting the vector datastore
-_MAX_TOKENS_PER_ENTRY = 2500
-
-
-class KnowledgeBaseService:
+class KnowledgeBaseService(KnowledgeBaseSideEffectsMixin):
     """Business logic for KB entry CRUD and resolution."""
 
     def __init__(
         self,
         repo: KnowledgeBaseRepository,
         settings: Any = None,
-        max_entries: int = _MAX_ENTRIES_PER_BUSINESS,
+        max_entries: int = MAX_ENTRIES_PER_BUSINESS,
         context_engine_adapter=None,
         resource_counter_service: ResourceCounterPort | None = None,
     ):
@@ -95,86 +86,21 @@ class KnowledgeBaseService:
                 f"Knowledge base limit reached ({self._max_entries} entries). Delete unused entries to add new ones."
             )
 
-        content = data.get("content", "")
-
         # Compute content hash for dedup
-        content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        doc = build_entry_doc(business_id=business_id, user_id=user_id, data=data)
 
         # Check for duplicate content
-        existing = self._repo.find_by_content_hash(business_id, content_hash)
+        existing = self._repo.find_by_content_hash(business_id, doc["content_hash"])
         if existing:
             raise ValueError(
                 f"An entry with identical content already exists: "
                 f"'{existing.get('title', 'Untitled')}' (ID: {existing.get('entry_id')})"
             )
 
-        # Compute token count
-        token_count = estimate_text_tokens(content, use_tiktoken=True)
-        if token_count > _MAX_TOKENS_PER_ENTRY:
-            raise ValueError(
-                f"Knowledge Base entry too large ({token_count} tokens). "
-                f"Limit is {_MAX_TOKENS_PER_ENTRY} tokens per entry to ensure AI stability."
-            )
-
-        # Generate entry ID
-        entry_id = f"kb_{uuid.uuid4().hex[:12]}"
-
-        now = datetime.now(timezone.utc)
-
-        # KB entries are prompt context, not retrievable document blobs. Keep
-        # content inline until a real storage adapter is introduced.
-        content_inline = content
-        content_storage_key = None
-
-        # Content preview for list views
-        content_preview = content[:_PREVIEW_LENGTH].strip()
-        if len(content) > _PREVIEW_LENGTH:
-            content_preview += "..."
-
-        doc = {
-            "_id": entry_id,
-            "entry_id": entry_id,
-            "business_id": business_id,
-            # Classification
-            "entry_type": data.get("entry_type"),
-            "title": data.get("title", "").strip(),
-            "description": data.get("description", "").strip(),
-            # Scope
-            "scope": data.get("scope", "business"),
-            "scope_ref": data.get("scope_ref"),
-            # Content
-            "content_inline": content_inline,
-            "content_storage_key": content_storage_key,
-            "content_hash": content_hash,
-            "content_preview": content_preview,
-            "token_count": token_count,
-            "content_format": data.get("content_format", "markdown"),
-            # Behavior & State
-            "priority": data.get("priority", 50),
-            "status": "active",
-            # Text entries are active immediately (no processing needed)
-            "is_active": True,
-            "auto_apply": data.get("auto_apply", False),
-            "applicable_tools": data.get("applicable_tools", []),
-            # Metadata
-            "tags": data.get("tags", []),
-            "source_filename": data.get("source_filename"),
-            "source_document_id": None,
-            "mime_type": "text/markdown",
-            # Lifecycle
-            "created_at": now,
-            "updated_at": now,
-            "created_by": user_id,
-            "version": 1,
-            # Analytics
-            "usage_count": 0,
-            "last_used_at": None,
-        }
-
         self._repo.insert(doc)
         self._record_kb_delta(
             business_id=business_id,
-            entry_id=entry_id,
+            entry_id=doc["entry_id"],
             delta=1,
             source="kb_entry_create",
         )
@@ -184,14 +110,14 @@ class KnowledgeBaseService:
             component="KnowledgeBaseService",
             operation="create_entry",
             business_id=business_id,
-            entry_id=entry_id,
+            entry_id=doc["entry_id"],
             entry_type=doc["entry_type"],
             scope=doc["scope"],
-            token_count=token_count,
+            token_count=doc["token_count"],
         )
 
         self._invalidate_context_cache(business_id)
-        return self._doc_to_response(doc)
+        return doc_to_response(doc)
 
     # ══════════════════════════════════════════════════════════════════════
     # READ
@@ -202,7 +128,7 @@ class KnowledgeBaseService:
         doc = self._repo.find_by_id(entry_id, business_id)
         if not doc:
             return None
-        return self._doc_to_response(doc, include_content=True)
+        return doc_to_response(doc, include_content=True)
 
     def list_entries(
         self,
@@ -233,7 +159,7 @@ class KnowledgeBaseService:
         )
 
         return {
-            "items": [self._doc_to_response(doc) for doc in result["items"]],
+            "items": [doc_to_response(doc) for doc in result["items"]],
             "total": result["total"],
             "page": result["page"],
             "page_size": result["page_size"],
@@ -283,24 +209,7 @@ class KnowledgeBaseService:
         # Content update (triggers version bump + hash recomputation)
         if "content" in data and data["content"] is not None:
             new_content = data["content"]
-
-            token_count = estimate_text_tokens(new_content, use_tiktoken=True)
-            if token_count > _MAX_TOKENS_PER_ENTRY:
-                raise ValueError(
-                    f"Knowledge Base entry too large ({token_count} tokens). "
-                    f"Limit is {_MAX_TOKENS_PER_ENTRY} tokens per entry to ensure AI stability."
-                )
-
-            update_fields["content_hash"] = hashlib.sha256(new_content.encode("utf-8")).hexdigest()
-            update_fields["token_count"] = token_count
-            update_fields["content_preview"] = new_content[:_PREVIEW_LENGTH].strip()
-            if len(new_content) > _PREVIEW_LENGTH:
-                update_fields["content_preview"] += "..."
-
-            update_fields["content_inline"] = new_content
-            update_fields["content_storage_key"] = None
-
-            update_fields["version"] = existing.get("version", 1) + 1
+            update_fields.update(build_content_update(existing, new_content))
 
         self._repo.update_fields(entry_id, business_id, update_fields)
 
@@ -415,45 +324,6 @@ class KnowledgeBaseService:
             )
             self._invalidate_context_cache(business_id)
         return deleted
-
-    def _record_kb_transition(
-        self,
-        *,
-        business_id: str,
-        entry_id: str,
-        before: str | None,
-        after: str | None,
-        source: str,
-    ) -> None:
-        before_active = before == "active"
-        after_active = after == "active"
-        if before_active == after_active:
-            return
-        self._record_kb_delta(
-            business_id=business_id,
-            entry_id=entry_id,
-            delta=1 if after_active else -1,
-            source=source,
-        )
-
-    def _record_kb_delta(
-        self,
-        *,
-        business_id: str,
-        entry_id: str,
-        delta: int,
-        source: str,
-    ) -> None:
-        if not self._resource_counter_service:
-            return
-        self._resource_counter_service.record_delta(
-            business_id=business_id,
-            resource="kb_entries",
-            delta=delta,
-            source=source,
-            idempotency_key=f"{source}:{entry_id}",
-            metadata={"entry_id": entry_id},
-        )
 
     # ══════════════════════════════════════════════════════════════════════
     # RESOLVE (for Context Engine)
@@ -590,54 +460,3 @@ class KnowledgeBaseService:
     # ══════════════════════════════════════════════════════════════════════
     # HELPERS
     # ══════════════════════════════════════════════════════════════════════
-
-    @staticmethod
-    def _doc_to_response(doc: dict, include_content: bool = False) -> dict:
-        """Convert MongoDB document to API response dict."""
-        response = {
-            "entry_id": doc.get("entry_id", str(doc.get("_id", ""))),
-            "business_id": doc.get("business_id", ""),
-            "entry_type": doc.get("entry_type", ""),
-            "title": doc.get("title", ""),
-            "description": doc.get("description", ""),
-            "scope": doc.get("scope", "business"),
-            "scope_ref": doc.get("scope_ref"),
-            "content_preview": doc.get("content_preview", ""),
-            "token_count": doc.get("token_count", 0),
-            "content_format": doc.get("content_format", "markdown"),
-            "priority": doc.get("priority", 50),
-            "status": doc.get("status", "active"),
-            "is_active": doc.get("is_active", True),
-            "disabled_by_plan": doc.get("disabled_by_plan", False),
-            "auto_apply": doc.get("auto_apply", True),
-            "applicable_tools": doc.get("applicable_tools", []),
-            "tags": doc.get("tags", []),
-            "source_filename": doc.get("source_filename"),
-            "version": doc.get("version", 1),
-            "usage_count": doc.get("usage_count", 0),
-            "last_used_at": doc.get("last_used_at"),
-            "created_at": doc.get("created_at"),
-            "updated_at": doc.get("updated_at"),
-            "created_by": doc.get("created_by"),
-        }
-
-        # Include full content only when requested (single entry view)
-        if include_content:
-            response["content"] = doc.get("content_inline", "")
-
-        return response
-
-    def _invalidate_context_cache(self, business_id: str) -> None:
-        """
-        Notify Context Engine to clear cached answers for this business.
-        If KB entries change, prior exact/semantic cache hits might ignore them.
-        """
-        if not self._context_engine_adapter:
-            logger.warning(
-                "Skipping cache invalidation — ContextEngineAdapter missing.",
-                component="KnowledgeBaseService",
-                operation="invalidate_context_cache",
-                business_id=business_id,
-            )
-            return
-        self._context_engine_adapter.invalidate_cache(business_id, source="KnowledgeBaseService")

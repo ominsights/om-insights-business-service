@@ -12,7 +12,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from repositories.documents import DocumentRepository, ProjectRepository
 from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
@@ -22,11 +21,16 @@ from repositories.verticals.legal import (
     LegalTimelineRepository,
 )
 from services.ai.ports import StructuredExtractionPort
-from services.business_mode.ports import ResourceCounterPort
-from services.documents.ports import DocumentLibraryPort, ProjectWorkspacePort
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.matters.ai_extraction.validator import LegalAIExtractionValidator
 from services.verticals.legal.order_pdf_service import LegalOrderPdfDownloadService
+from services.verticals.legal.ports import (
+    LegalDocumentLibraryPort,
+    LegalDocumentMetadataPort,
+    LegalProjectMetadataPort,
+    LegalProjectWorkspacePort,
+    LegalResourceCounterPort,
+)
 from services.verticals.legal.ports.outbound import LegalCourtDataProvider
 from services.verticals.legal.readiness_service import LegalReadinessService
 from services.verticals.legal.sync_service import LegalMatterSyncService
@@ -42,8 +46,8 @@ class LegalMatterRepositories:
     actions: LegalActionLedgerRepository
     change_signals: LegalChangeSignalRepository
     readiness: LegalReadinessPacketRepository
-    documents: DocumentRepository
-    projects: ProjectRepository
+    documents: LegalDocumentMetadataPort
+    projects: LegalProjectMetadataPort
     extraction_runs: Any | None = None
 
 
@@ -53,9 +57,9 @@ class LegalMatterCollaborators:
 
     readiness: LegalReadinessService | None = None
     sync: LegalMatterSyncService | None = None
-    resource_counter: ResourceCounterPort | None = None
-    projects: ProjectWorkspacePort | None = None
-    documents: DocumentLibraryPort | None = None
+    resource_counter: LegalResourceCounterPort | None = None
+    projects: LegalProjectWorkspacePort | None = None
+    documents: LegalDocumentLibraryPort | None = None
     order_pdfs: LegalOrderPdfDownloadService | None = None
     context_engine: StructuredExtractionPort | None = None
     extraction_validator: LegalAIExtractionValidator | None = None

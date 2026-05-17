@@ -25,18 +25,24 @@ class EcourtsIndiaOrderMixin:
     """Order methods used by the eCourts normalizer."""
 
     def _orders(self, data: dict[str, Any]) -> list[LegalCourtOrderDraft]:
-        raw_orders: list[Any] = []
+        raw_orders: list[tuple[str, int, dict[str, Any]]] = []
         for key in ("judgmentOrders", "interimOrders", "orders", "orderDetails"):
             value = data.get(key)
             if isinstance(value, list):
-                raw_orders.extend(value)
+                raw_orders.extend(
+                    (key, index, item)
+                    for index, item in enumerate(value)
+                    if isinstance(item, dict)
+                )
 
         # The provider's files.files section contains enriched versions of the same
         # orders (with markdown content and CNR-prefixed filenames). Merge this data
         # INTO the existing orders rather than creating duplicates.
-        files_by_base_name: dict[str, dict[str, Any]] = {}
-        if isinstance(data.get("files"), dict) and isinstance(data["files"].get("files"), list):
-            for file_item in data["files"]["files"]:
+        files_by_base_name: dict[str, tuple[int, dict[str, Any]]] = {}
+        if isinstance(data.get("files"), dict) and isinstance(
+            data["files"].get("files"), list
+        ):
+            for file_index, file_item in enumerate(data["files"]["files"]):
                 if not isinstance(file_item, dict):
                     continue
                 pdf_file = self._string(file_item.get("pdfFile"))
@@ -44,20 +50,26 @@ class EcourtsIndiaOrderMixin:
                     # Strip CNR prefix to get the base order filename
                     # e.g. "APGU000054682016-order-1.pdf" → "order-1.pdf"
                     base_name = self._strip_cnr_prefix(pdf_file)
-                    files_by_base_name[base_name.lower()] = file_item
+                    files_by_base_name[base_name.lower()] = (file_index, file_item)
 
         if not raw_orders and not files_by_base_name:
             return []
 
         # If we have NO raw_orders but DO have files, use files as the source
         if not raw_orders and files_by_base_name:
-            raw_orders = list(files_by_base_name.values())
+            raw_orders = [
+                ("files.files", file_index, file_item)
+                for file_index, file_item in files_by_base_name.values()
+            ]
 
         orders: list[LegalCourtOrderDraft] = []
         seen_order_keys: set[str] = set()
-        for index, item in enumerate(raw_orders):
-            if not isinstance(item, dict):
-                continue
+        for index, (source_key, source_index, item) in enumerate(raw_orders):
+            source_raw_paths = [
+                self._source_raw_path(
+                    f"{'files.files' if source_key == 'files.files' else 'courtCaseData.' + source_key}[{source_index}]"
+                )
+            ]
             order_url_source = self._first_present(
                 item,
                 [
@@ -80,7 +92,10 @@ class EcourtsIndiaOrderMixin:
 
             # Try to merge enriched data from files.files section
             if filename and filename.lower() in files_by_base_name:
-                enriched = files_by_base_name[filename.lower()]
+                file_index, enriched = files_by_base_name[filename.lower()]
+                source_raw_paths.append(
+                    self._source_raw_path(f"files.files[{file_index}]")
+                )
                 # Merge markdown content from the enriched version
                 if not item.get("markdownContent") and enriched.get("markdownContent"):
                     item = {**item, "markdownContent": enriched["markdownContent"]}
@@ -103,20 +118,38 @@ class EcourtsIndiaOrderMixin:
                 continue
             seen_order_keys.add(dedup_key)
 
-            text = self._first_present(item, ["markdownContent", "markdown", "text", "orderText"])
+            text = self._first_present(
+                item, ["markdownContent", "markdown", "text", "orderText"]
+            )
 
             orders.append(
                 LegalCourtOrderDraft(
                     provider=self.PROVIDER,
                     order_id=order_id,
-                    order_date=self._string(self._first_present(item, ["orderDate", "order_date", "date"])),
-                    title=self._string(self._first_present(item, ["title", "orderType", "description"])),
+                    order_date=self._string(
+                        self._first_present(item, ["orderDate", "order_date", "date"])
+                    ),
+                    title=self._string(
+                        self._first_present(item, ["title", "orderType", "description"])
+                    ),
                     filename=filename,
                     order_url=order_url,
                     text_available=bool(text),
                     text_excerpt=self._excerpt(text),
-                    markdown_available=bool(self._first_present(item, ["markdownContent", "markdown"])),
+                    markdown_available=bool(
+                        self._first_present(item, ["markdownContent", "markdown"])
+                    ),
                     source_ref=f"orders[{index}]",
+                    source_raw_path=next(
+                        (path for path in source_raw_paths if path), None
+                    ),
+                    source_raw_paths=[path for path in source_raw_paths if path],
+                    source_raw_keys=list(item.keys()),
+                    source_value_excerpt=self._excerpt(text)
+                    or self._string(
+                        self._first_present(item, ["title", "orderType", "description"])
+                    )
+                    or filename,
                     trust_state=LegalProviderTrustState.ai_extracted_needs_review,
                 )
             )
@@ -167,7 +200,9 @@ class EcourtsIndiaOrderMixin:
             return True
         return "amazonaws.com" in parsed.netloc.lower() and bool(parsed.query)
 
-    def _order_filename(self, item: dict[str, Any], order_url_source: Any) -> str | None:
+    def _order_filename(
+        self, item: dict[str, Any], order_url_source: Any
+    ) -> str | None:
         for value in [
             self._first_present(item, ["filename", "fileName", "pdfFile"]),
             order_url_source,

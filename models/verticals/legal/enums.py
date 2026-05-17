@@ -172,6 +172,7 @@ class LegalProviderTrustState(str, Enum):
     user_verified = "user_verified"
     verified = "verified"
     ai_extracted_needs_review = "ai_extracted_needs_review"
+    provider_ai_needs_review = "provider_ai_needs_review"
     cannot_determine = "cannot_determine"
     conflicting_sources = "conflicting_sources"
     manual = "manual"

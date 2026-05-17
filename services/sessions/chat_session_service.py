@@ -15,6 +15,7 @@ from shared_layer.logging import StructuredLogger
 
 from repositories.documents import DocumentRepository
 from repositories.sessions import ChatSessionRepository
+from services.sessions.ports import QueryTurnRecorderPort
 
 logger = StructuredLogger.get_logger("business-service")
 
@@ -92,7 +93,7 @@ def _normalize_tool_names(tools: Any) -> List[str]:
     return names
 
 
-class ChatSessionService:
+class ChatSessionService(QueryTurnRecorderPort):
     """
     Stateless service for chat session operations.
 

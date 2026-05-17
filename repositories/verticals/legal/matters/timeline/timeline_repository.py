@@ -12,7 +12,6 @@ from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from models.verticals.legal import (
     LegalObligationReviewStatus,
     LegalTimelineEventResponse,
-    ReviewState,
 )
 from repositories.verticals.legal.common._helpers import (
     _append_unique_strings,
@@ -346,20 +345,16 @@ class LegalTimelineRepository:
             return None
         return self._to_response_doc(result)
 
-    def annotate_event_note(
+    def find_active_event(
         self,
         *,
         business_id: str,
         matter_id: str,
         event_id: str,
-        note: str,
-        directions: list[str],
-        document_ids: list[str],
-        updated_by: str,
     ) -> dict[str, Any] | None:
-        """Attach a lawyer note and evidence links to an existing timeline event."""
+        """Fetch an active timeline event for service-owned workflow decisions."""
         self._ensure_indexes()
-        current = self.collection.find_one(
+        result = self.collection.find_one(
             {
                 "business_id": business_id,
                 "matter_id": matter_id,
@@ -367,20 +362,20 @@ class LegalTimelineRepository:
                 "is_active": True,
             }
         )
-        if not current:
+        if not result:
             return None
-        prior_note_document_ids = set(_append_unique_strings(current.get("note_document_ids")))
-        retained_non_note_links = [
-            existing_id
-            for existing_id in _append_unique_strings(
-                current.get("linked_document_ids") or [current.get("linked_document_id")]
-            )
-            if existing_id not in prior_note_document_ids
-        ]
-        note_document_ids = _append_unique_strings(document_ids)
-        linked_document_ids = _append_unique_strings(retained_non_note_links, *note_document_ids)
-        primary_linked_document_id = linked_document_ids[0] if linked_document_ids else None
-        now = datetime.now(timezone.utc)
+        return self._to_response_doc(result)
+
+    def update_event_note_fields(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        event_id: str,
+        updates: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Apply service-built hearing-note fields to an active timeline event."""
+        self._ensure_indexes()
         result = self.collection.find_one_and_update(
             {
                 "business_id": business_id,
@@ -388,21 +383,7 @@ class LegalTimelineRepository:
                 "event_id": event_id,
                 "is_active": True,
             },
-            {
-                "$set": {
-                    "hearing_note": note,
-                    "note_directions": directions,
-                    "note_document_ids": note_document_ids,
-                    "linked_document_id": primary_linked_document_id,
-                    "linked_document_ids": linked_document_ids,
-                    "note_updated_at": now,
-                    "note_updated_by": updated_by,
-                    "review_status": "verified",
-                    "review_state": ReviewState.CONFIRMED.value,
-                    "trust_state": "user_verified",
-                    "updated_at": now,
-                }
-            },
+            {"$set": updates},
             return_document=ReturnDocument.AFTER,
         )
         if not result:

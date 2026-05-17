@@ -8,9 +8,10 @@ from models.business_mode.enums import ActionKey, PlanCode
 from models.business_mode.models import RateLimitDecision
 from repositories.business_mode import RateLimitRepository
 from services.business_mode.plan_service import PlanService
+from services.business_mode.ports import QueryRateLimitPort
 
 
-class RateLimitService:
+class RateLimitService(QueryRateLimitPort):
     """Atomic one-minute limiter backed by a replaceable repository adapter."""
 
     WINDOW_SECONDS = 60

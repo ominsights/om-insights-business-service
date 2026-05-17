@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from adapters.verticals.legal.contracts import LegalCourtDataProvider
+from services.verticals.legal.ports.outbound import LegalCourtDataProvider
 from repositories.documents import DocumentRepository, ProjectRepository
 from repositories.verticals.legal import (
     LegalActionLedgerRepository,
@@ -22,10 +22,10 @@ from repositories.verticals.legal import (
     LegalReadinessPacketRepository,
     LegalTimelineRepository,
 )
-from services.ports.outbound.ai import StructuredExtractionPort
-from services.ports.outbound.business_mode import ResourceCounterPort
-from services.ports.outbound.documents import DocumentLibraryPort
-from services.ports.outbound.projects import ProjectWorkspacePort
+from services.ai.ports import StructuredExtractionPort
+from services.business_mode.ports import ResourceCounterPort
+from services.documents.ports import DocumentLibraryPort
+from services.documents.ports import ProjectWorkspacePort
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.matters.ai_extraction.validator import LegalAIExtractionValidator
 from services.verticals.legal.order_pdf_service import LegalOrderPdfDownloadService

@@ -3,7 +3,55 @@
 # ruff: noqa: F401,F403,F405
 from __future__ import annotations
 
+from models.verticals.legal import ReviewState
 from services.verticals.legal.matters.support.dependencies import *
+
+
+def _append_unique_strings(existing: list[str] | None, *values: str | None) -> list[str]:
+    """Return a stable list of non-empty string ids without duplicates."""
+    seen: set[str] = set()
+    items: list[str] = []
+    for value in [*(existing or []), *values]:
+        item = value.strip() if isinstance(value, str) else ""
+        if item and item not in seen:
+            seen.add(item)
+            items.append(item)
+    return items
+
+
+def _hearing_note_updates_for_event(
+    *,
+    current: dict[str, Any],
+    note: str,
+    directions: list[str],
+    document_ids: list[str],
+    updated_by: str,
+) -> dict[str, Any]:
+    """Build the lawyer-note and review-state updates for a timeline event."""
+    prior_note_document_ids = set(_append_unique_strings(current.get("note_document_ids")))
+    retained_non_note_links = [
+        existing_id
+        for existing_id in _append_unique_strings(
+            current.get("linked_document_ids") or [current.get("linked_document_id")]
+        )
+        if existing_id not in prior_note_document_ids
+    ]
+    note_document_ids = _append_unique_strings(document_ids)
+    linked_document_ids = _append_unique_strings(retained_non_note_links, *note_document_ids)
+    now = datetime.now(timezone.utc)
+    return {
+        "hearing_note": note,
+        "note_directions": directions,
+        "note_document_ids": note_document_ids,
+        "linked_document_id": linked_document_ids[0] if linked_document_ids else None,
+        "linked_document_ids": linked_document_ids,
+        "note_updated_at": now,
+        "note_updated_by": updated_by,
+        "review_status": "verified",
+        "review_state": ReviewState.CONFIRMED.value,
+        "trust_state": "user_verified",
+        "updated_at": now,
+    }
 
 
 class LegalMatterTimelineMixin:
@@ -94,14 +142,29 @@ class LegalMatterTimelineMixin:
 
         source_ref = f"post_hearing:{datetime.now(timezone.utc).isoformat()}"
         if payload.event_id:
-            event = self.timeline_repository.annotate_event_note(
+            current_event = self.timeline_repository.find_active_event(
                 business_id=business_id,
                 matter_id=matter_id,
                 event_id=payload.event_id,
-                note=payload.outcome,
-                directions=payload.directions,
-                document_ids=payload.document_ids,
-                updated_by=created_by,
+            )
+            if not current_event:
+                raise LegalProviderError(
+                    code="LEGAL_TIMELINE_EVENT_NOT_FOUND",
+                    message="Legal timeline event was not found",
+                    provider="legal",
+                    status_code=404,
+                )
+            event = self.timeline_repository.update_event_note_fields(
+                business_id=business_id,
+                matter_id=matter_id,
+                event_id=payload.event_id,
+                updates=_hearing_note_updates_for_event(
+                    current=current_event,
+                    note=payload.outcome,
+                    directions=payload.directions,
+                    document_ids=payload.document_ids,
+                    updated_by=created_by,
+                ),
             )
             if not event:
                 raise LegalProviderError(

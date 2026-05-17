@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from adapters.payments.payment_adapters import PaymentProviderAdapter
 from config.settings import Settings
 from repositories.business_mode import (
     BillingProfileRepository,
@@ -16,6 +15,7 @@ from repositories.business_mode import (
 from services.business_mode.payments.activation import PaymentActivationMixin
 from services.business_mode.payments.billing_profile import PaymentBillingProfileMixin
 from services.business_mode.payments.checkout import PaymentCheckoutMixin
+from services.business_mode.payments.ports import PaymentProviderAdapter
 from services.business_mode.payments.webhooks import PaymentWebhooksMixin
 from services.business_mode.plan_service import PlanService
 from services.business_mode.subscription_service import SubscriptionService

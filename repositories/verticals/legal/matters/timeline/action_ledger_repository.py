@@ -23,7 +23,6 @@ from repositories.verticals.legal.common._helpers import (
     _default_provenance,
     _normalized_action_text,
     _review_state_from_provenance,
-    _truncate_at_word_boundary,
 )
 
 
@@ -290,22 +289,16 @@ class LegalActionLedgerRepository:
         ).sort([("created_at", 1)])
         return [self._to_response_doc(doc) for doc in cursor]
 
-    def review_action(
+    def find_active_action(
         self,
         *,
         business_id: str,
         matter_id: str,
         action_id: str,
-        review_status: str | None,
-        reviewed_by: str,
-        description: str | None = None,
-        review_note: str | None = None,
-        lifecycle_status: str | None = None,
     ) -> dict[str, Any] | None:
+        """Fetch an active action row for service-owned workflow decisions."""
         self._ensure_indexes()
-
-        now = datetime.now(timezone.utc)
-        current = self.collection.find_one(
+        result = self.collection.find_one(
             {
                 "business_id": business_id,
                 "matter_id": matter_id,
@@ -313,82 +306,26 @@ class LegalActionLedgerRepository:
                 "is_active": True,
             }
         )
-        if not current:
+        if not result:
             return None
+        return self._to_response_doc(result)
 
-        updates: dict[str, Any] = {
-            "updated_at": now,
-        }
-        if lifecycle_status:
-            updates["lifecycle_status"] = lifecycle_status
-
-        if review_note is not None:
-            updates["review_note"] = review_note
-        if description and review_status != "edited":
-            updates["description"] = description
-
-        if review_status is None:
-            pass
-        elif review_status == "verified":
-            updates = {
-                **updates,
-                "status": "accepted",
-                "review_status": "verified",
-                "review_state": ReviewState.CONFIRMED.value,
-                "trust_state": "user_verified",
-                "reviewed_at": now,
-                "reviewed_by": reviewed_by,
-            }
-        elif review_status == "dismissed":
-            updates = {
-                **updates,
-                "status": "dismissed",
-                "review_status": "dismissed",
-                "review_state": ReviewState.DISMISSED.value,
-                "trust_state": "user_verified",
-                "reviewed_at": now,
-                "reviewed_by": reviewed_by,
-            }
-        elif review_status == "edited":
-            review_metadata = dict(current.get("review_metadata") or {})
-            review_metadata.setdefault("original_description", current.get("description"))
-            review_metadata.setdefault("original_ai_text", current.get("description"))
-            review_metadata.setdefault("original_lawyer_action", current.get("lawyer_action"))
-            provenance = dict(current.get("provenance") or {})
-            metadata = dict(provenance.get("metadata") or {})
-            metadata.setdefault("original_description", current.get("description"))
-            metadata.setdefault("original_ai_text", current.get("description"))
-            metadata.setdefault("original_lawyer_action", current.get("lawyer_action"))
-            provenance["metadata"] = metadata
-            updates = {
-                **updates,
-                "description": description,
-                "lawyer_action": _truncate_at_word_boundary(description, 80),
-                "status": "accepted",
-                "review_status": "edited",
-                "review_state": ReviewState.USER_MODIFIED.value,
-                "trust_state": "user_verified",
-                "provenance": provenance,
-                "review_metadata": {
-                    **review_metadata,
-                    "edited_at": now,
-                    "edited_by": reviewed_by,
-                },
-                "reviewed_at": now,
-                "reviewed_by": reviewed_by,
-            }
-        else:
-            updates = {
-                **updates,
-                "status": "needs_review",
-                "review_status": "cannot_determine",
-                "review_state": ReviewState.CONFIRMED.value,
-                "trust_state": "cannot_determine",
-                "confidence_label": LegalConfidenceLabel.cannot_determine.value,
-                "reviewed_at": now,
-                "reviewed_by": reviewed_by,
-            }
-
+    def update_action_fields(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        action_id: str,
+        updates: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Apply service-owned field updates to an active action row."""
+        self._ensure_indexes()
+        if not updates:
+            return self.find_active_action(
+                business_id=business_id,
+                matter_id=matter_id,
+                action_id=action_id,
+            )
         result = self.collection.find_one_and_update(
             {
                 "business_id": business_id,
@@ -397,41 +334,6 @@ class LegalActionLedgerRepository:
                 "is_active": True,
             },
             {"$set": updates},
-            return_document=ReturnDocument.AFTER,
-        )
-        if not result:
-            return None
-        return self._to_response_doc(result)
-
-    def restore_dismissed_action(
-        self,
-        *,
-        business_id: str,
-        matter_id: str,
-        action_id: str,
-        restored_by: str,
-    ) -> dict[str, Any] | None:
-        self._ensure_indexes()
-        now = datetime.now(timezone.utc)
-        result = self.collection.find_one_and_update(
-            {
-                "business_id": business_id,
-                "matter_id": matter_id,
-                "action_id": action_id,
-                "is_active": True,
-                "review_status": "dismissed",
-            },
-            {
-                "$set": {
-                    "status": "needs_review",
-                    "review_status": LegalObligationReviewStatus.unreviewed.value,
-                    "review_state": ReviewState.AI_SUGGESTED.value,
-                    "trust_state": "ai_extracted_needs_review",
-                    "restored_at": now,
-                    "restored_by": restored_by,
-                    "updated_at": now,
-                }
-            },
             return_document=ReturnDocument.AFTER,
         )
         if not result:

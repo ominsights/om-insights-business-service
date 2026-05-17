@@ -197,7 +197,12 @@ class AuthRegistrationMixin:
         )
         self._otp_repo.create(otp_record)
 
-        await self._email_adapter.send_otp(email, otp, user_name)
+        sent = await self._email_adapter.send_otp(email, otp, user_name)
+        if not sent:
+            raise ServiceDomainError(
+                "OTP_SEND_FAILED",
+                "Failed to send verification OTP. Please try again.",
+            )
 
         logger.info("Email OTP sent", email=email[:3] + "***", purpose=purpose)
 

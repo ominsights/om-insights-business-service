@@ -1,12 +1,61 @@
-"""Provider contracts for legal court data and legal research."""
+"""Provider contracts for Legal court data and legal research.
+
+The contract returns Legal-normalized provider results because Legal services
+own what provider payloads mean. Transport adapters should return raw payloads;
+Legal provider services compose those adapters with normalizers to implement
+these ports.
+"""
 
 from __future__ import annotations
 
 from typing import Any, Protocol
 
 
+class EcourtsIndiaRawClientPort(Protocol):
+    """Raw eCourts transport client consumed by Legal provider services."""
+
+    @property
+    def base_url(self) -> str:
+        """Provider base URL used for source links."""
+
+    async def fetch_case_by_cnr_raw(
+        self,
+        cnr_number: str,
+        *,
+        request_id: str,
+    ) -> dict[str, Any] | list[Any]: ...
+
+    async def search_cases_raw(
+        self,
+        query: str,
+        *,
+        request_id: str,
+        page: int = 1,
+    ) -> dict[str, Any] | list[Any]: ...
+
+    async def refresh_case_raw(
+        self,
+        cnr_number: str,
+        *,
+        request_id: str,
+    ) -> dict[str, Any] | list[Any]: ...
+
+    async def fetch_cause_list_raw(
+        self,
+        params: dict[str, Any],
+        *,
+        request_id: str,
+    ) -> dict[str, Any] | list[Any]: ...
+
+    async def fetch_court_structure_raw(
+        self,
+        *,
+        request_id: str,
+    ) -> dict[str, Any] | list[Any]: ...
+
+
 class LegalCourtDataProvider(Protocol):
-    """Contract for court/case lifecycle providers."""
+    """Service-owned contract for court/case lifecycle providers."""
 
     async def fetch_case_by_cnr(
         self,
@@ -75,7 +124,7 @@ class LegalCourtDataProvider(Protocol):
 
 
 class LegalResearchProvider(Protocol):
-    """Contract for legal research and authority providers."""
+    """Service-owned contract for legal research and authority providers."""
 
     async def search_authorities(
         self,

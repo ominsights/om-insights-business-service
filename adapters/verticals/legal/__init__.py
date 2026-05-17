@@ -1,24 +1,18 @@
-"""Legal vertical provider adapters.
+"""Legal vertical raw transport adapters.
 
-This is the Legal integration boundary for court data, legal research, and
-provider-specific failures. Services ask for court/research behavior through
-contracts; adapters own the external API shape, auth mode, timeout, and response
-normalization.
-
-Keep raw provider payload debugging, HTTP details, and provider errors here or
-in Legal provider support modules. Matter services should receive normalized,
-source-labeled data.
+Adapters in this package only speak to external systems: provider URLs, auth
+headers, timeouts, retries, HTTP status mapping, and JSON/binary parsing. Legal
+meaning, normalization, trust labels, and snapshots belong to
+``services.verticals.legal.providers``.
 """
 
-from .contracts import LegalCourtDataProvider, LegalResearchProvider
-from .ecourts_india_adapter import EcourtsIndiaCourtDataAdapter
-from .exceptions import LegalProviderError
+from .ecourts_india import EcourtsIndiaCourtDataAdapter
 from .indian_kanoon_adapter import IndianKanoonLegalResearchAdapter
+from .order_pdf_adapter import LegalOrderPdfTransportAdapter, LegalOrderPdfTransportError
 
 __all__ = [
     "EcourtsIndiaCourtDataAdapter",
     "IndianKanoonLegalResearchAdapter",
-    "LegalCourtDataProvider",
-    "LegalProviderError",
-    "LegalResearchProvider",
+    "LegalOrderPdfTransportAdapter",
+    "LegalOrderPdfTransportError",
 ]

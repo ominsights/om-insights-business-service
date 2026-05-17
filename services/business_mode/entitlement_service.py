@@ -15,12 +15,14 @@ from services.business_mode.entitlements.resolution import EntitlementResolution
 from services.business_mode.entitlements.snapshots import EntitlementSnapshotsMixin
 from services.business_mode.plan_service import PlanService
 from services.business_mode.usage_service import UsageService
+from services.business_mode.ports import EntitlementDecisionPort
 
 
 class EntitlementService(
     EntitlementResolutionMixin,
     EntitlementDecisionsMixin,
     EntitlementSnapshotsMixin,
+    EntitlementDecisionPort,
 ):
     """Resolves effective plan and answers can/cannot decisions."""
 

@@ -5,9 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from repositories.business_mode import ResourceCountRepository
+from services.business_mode.ports import ResourceCounterPort
 
 
-class BusinessModeResourceCounterService:
+class BusinessModeResourceCounterService(ResourceCounterPort):
     """Owns mutation-updated resource counts used by paid entitlement checks."""
 
     def __init__(self, resource_count_repo: ResourceCountRepository):

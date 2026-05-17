@@ -260,7 +260,10 @@ def test_matter_capacity_methods_ignore_disposed_matters():
     )
     repo = LegalMatterRepository(adapter)
 
-    modified = repo.mark_over_limit_matters(BIZ, keep_limit=1)
+    candidates = repo.find_active_matter_lock_candidates(
+        BIZ, statuses=("active", "stayed"), keep_limit=1
+    )
+    modified = repo.mark_matters_plan_locked(BIZ, candidates)
 
     matters = {doc["matter_id"]: doc for doc in adapter.db["vertical_legal_matters"].docs}
     assert modified == 1
@@ -291,8 +294,12 @@ def test_matter_capacity_restore_preserves_original_capacity_status():
     )
     repo = LegalMatterRepository(adapter)
 
-    marked = repo.mark_over_limit_matters(BIZ, keep_limit=0)
-    restored = repo.restore_over_limit_matters(BIZ, target_limit=2)
+    candidates = repo.find_active_matter_lock_candidates(
+        BIZ, statuses=("active", "stayed"), keep_limit=0
+    )
+    marked = repo.mark_matters_plan_locked(BIZ, candidates)
+    restore_candidates = repo.find_plan_locked_matter_candidates(BIZ, limit=2)
+    restored = repo.restore_plan_locked_matters(BIZ, restore_candidates)
 
     matters = {doc["matter_id"]: doc for doc in adapter.db["vertical_legal_matters"].docs}
     assert marked == 2
@@ -339,8 +346,10 @@ def test_kb_capacity_methods_touch_only_active_plan_disabled_entries():
     repo = KnowledgeBaseRepository(adapter)
 
     assert repo.count_active(BIZ) == 3
-    deactivated = repo.deactivate_over_limit_entries(BIZ, keep_limit=1)
-    restored = repo.restore_over_limit_entries(BIZ, target_limit=2)
+    entry_ids = repo.find_active_entry_ids_after_limit(BIZ, keep_limit=1)
+    deactivated = repo.mark_entries_plan_disabled(BIZ, entry_ids)
+    restore_ids = repo.find_plan_disabled_entry_ids(BIZ, limit=1)
+    restored = repo.restore_plan_disabled_entries(BIZ, restore_ids)
 
     entries = {doc["entry_id"]: doc for doc in adapter.db["knowledge_base_entries"].docs}
     active_entries = [
@@ -402,8 +411,10 @@ def test_custom_tool_capacity_methods_skip_system_and_user_disabled_tools():
     )
     repo = McpCustomToolRepository(adapter)
 
-    disabled = repo.deactivate_over_limit_tools(BIZ, keep_limit=2)
-    restored = repo.restore_over_limit_tools(BIZ, target_limit=3)
+    tool_ids = repo.find_enabled_custom_tool_ids_after_limit(BIZ, keep_limit=2)
+    disabled = repo.mark_custom_tools_plan_disabled(BIZ, tool_ids)
+    restore_ids = repo.find_plan_disabled_custom_tool_ids(BIZ, limit=1)
+    restored = repo.restore_plan_disabled_custom_tools(BIZ, restore_ids)
 
     tools = {doc["_id"]: doc for doc in adapter.client["mcp-server"]["tools"].docs}
     enabled_custom = [

@@ -13,7 +13,7 @@ from typing import Any
 
 from shared_layer.logging import StructuredLogger
 
-from adapters.context_engine_adapter import (
+from services.ai.errors import (
     ContextEngineTimeoutError,
     ContextEngineUnavailableError,
 )

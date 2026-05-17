@@ -73,6 +73,16 @@ class McpCustomToolRepository:
             }
         )
 
+    def count_enabled_by_business(self, business_id: str) -> int:
+        """Count enabled custom tools for plan-capacity restoration slots."""
+        return self._collection.count_documents(
+            {
+                "business_id": business_id,
+                "created_by": {"$ne": "system"},
+                "enabled": {"$ne": False},
+            }
+        )
+
     def find_by_id(self, tool_id: str) -> Optional[Dict[str, Any]]:
         """Find a tool by _id. No ownership check — caller must verify."""
         return self._collection.find_one({"_id": tool_id})
@@ -144,8 +154,8 @@ class McpCustomToolRepository:
         )
         return result.deleted_count > 0
 
-    def deactivate_over_limit_tools(self, business_id: str, keep_limit: int) -> int:
-        """Disable enabled custom tools over the current plan limit."""
+    def find_enabled_custom_tool_ids_after_limit(self, business_id: str, keep_limit: int) -> List[str]:
+        """Return enabled custom tool ids after the kept capacity window."""
         cursor = (
             self._collection.find(
                 {
@@ -158,7 +168,25 @@ class McpCustomToolRepository:
             .sort([("updated_at", -1), ("created_at", -1)])
             .skip(max(keep_limit, 0))
         )
-        tool_ids = [doc["_id"] for doc in cursor if doc.get("_id")]
+        return [doc["_id"] for doc in cursor if doc.get("_id")]
+
+    def find_plan_disabled_custom_tool_ids(self, business_id: str, limit: int | None = None) -> List[str]:
+        """Return custom tool ids previously disabled by a plan-capacity decision."""
+        cursor = self._collection.find(
+            {
+                "business_id": business_id,
+                "created_by": {"$ne": "system"},
+                "enabled": False,
+                "disabled_by_plan": True,
+            },
+            {"_id": 1},
+        ).sort([("updated_at", -1), ("created_at", -1)])
+        if limit is not None:
+            cursor = cursor.limit(max(limit, 0))
+        return [doc["_id"] for doc in cursor if doc.get("_id")]
+
+    def mark_custom_tools_plan_disabled(self, business_id: str, tool_ids: List[str]) -> int:
+        """Apply the persistence update for custom tools selected by the service layer."""
         if not tool_ids:
             return 0
         result = self._collection.update_many(
@@ -177,33 +205,8 @@ class McpCustomToolRepository:
         )
         return int(result.modified_count or 0)
 
-    def restore_over_limit_tools(self, business_id: str, target_limit: int) -> int:
-        """Re-enable plan-disabled custom tools that now fit."""
-        if target_limit == -1:
-            slots = None
-        else:
-            enabled_count = self._collection.count_documents(
-                {
-                    "business_id": business_id,
-                    "created_by": {"$ne": "system"},
-                    "enabled": {"$ne": False},
-                }
-            )
-            slots = max(int(target_limit) - int(enabled_count), 0)
-            if slots == 0:
-                return 0
-        cursor = self._collection.find(
-            {
-                "business_id": business_id,
-                "created_by": {"$ne": "system"},
-                "enabled": False,
-                "disabled_by_plan": True,
-            },
-            {"_id": 1},
-        ).sort([("updated_at", -1), ("created_at", -1)])
-        if slots is not None:
-            cursor = cursor.limit(slots)
-        tool_ids = [doc["_id"] for doc in cursor if doc.get("_id")]
+    def restore_plan_disabled_custom_tools(self, business_id: str, tool_ids: List[str]) -> int:
+        """Re-enable custom tools selected by the service layer after a plan change."""
         if not tool_ids:
             return 0
         result = self._collection.update_many(
@@ -211,6 +214,8 @@ class McpCustomToolRepository:
                 "business_id": business_id,
                 "_id": {"$in": tool_ids},
                 "created_by": {"$ne": "system"},
+                "enabled": False,
+                "disabled_by_plan": True,
             },
             {
                 "$set": {"enabled": True, "updated_at": datetime.now(timezone.utc)},

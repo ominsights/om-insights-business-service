@@ -6,6 +6,7 @@ headers, and transport error mapping for Context Engine calls.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,20 +14,14 @@ import httpx
 from shared_layer.logging import StructuredLogger
 
 from config.settings import Settings
+from services.ai.errors import (
+    ContextEngineAdapterError,
+    ContextEngineTimeoutError,
+    ContextEngineUnavailableError,
+)
+from services.ai.ports import ContextEngineQueryPort, StructuredExtractionPort
 
 logger = StructuredLogger.get_logger("business-service")
-
-
-class ContextEngineAdapterError(Exception):
-    """Base error for safe Context Engine adapter failures."""
-
-
-class ContextEngineTimeoutError(ContextEngineAdapterError):
-    """Raised when a critical Context Engine call times out."""
-
-
-class ContextEngineUnavailableError(ContextEngineAdapterError):
-    """Raised when Context Engine cannot be reached."""
 
 
 @dataclass(frozen=True)
@@ -39,7 +34,7 @@ class ContextEngineHttpResult:
     headers: dict[str, str]
 
 
-class ContextEngineAdapter:
+class ContextEngineAdapter(StructuredExtractionPort, ContextEngineQueryPort):
     """HTTP adapter for Context Engine operations used by Business Service."""
 
     def __init__(
@@ -47,11 +42,15 @@ class ContextEngineAdapter:
         settings: Settings,
         *,
         cache_timeout_seconds: float = 2.0,
+        cache_attempts: int = 2,
+        cache_retry_sleep_seconds: float = 0.05,
         style_timeout_seconds: float = 65.0,
     ):
         self._settings = settings
         self._base_url = settings.context_engine_url.rstrip("/")
         self._cache_timeout_seconds = cache_timeout_seconds
+        self._cache_attempts = max(int(cache_attempts or 1), 1)
+        self._cache_retry_sleep_seconds = max(float(cache_retry_sleep_seconds or 0), 0)
         query_budget = float(
             getattr(
                 settings,
@@ -61,6 +60,17 @@ class ContextEngineAdapter:
             or style_timeout_seconds
         )
         self._style_timeout_seconds = min(float(style_timeout_seconds), query_budget)
+        structured_timeout = getattr(
+            settings,
+            "context_engine_structured_extraction_timeout_seconds",
+            None,
+        )
+        self._structured_timeout_seconds = float(structured_timeout or query_budget)
+        if getattr(settings, "is_strict_environment", False):
+            self._structured_timeout_seconds = min(
+                self._structured_timeout_seconds,
+                query_budget,
+            )
 
     def invalidate_cache(
         self,
@@ -71,37 +81,38 @@ class ContextEngineAdapter:
     ) -> bool:
         """Best-effort cache invalidation. Never raises to callers."""
         headers = self._headers(request_id)
-        try:
-            with httpx.Client(timeout=self._cache_timeout_seconds) as client:
-                response = client.delete(
-                    f"{self._base_url}/v1/context-engine/cache/{business_id}",
-                    headers=headers,
-                )
-            if response.status_code == 200:
-                logger.info(
-                    "Context cache invalidated",
-                    component=source,
-                    operation="invalidate_context_cache",
-                    business_id=business_id,
-                )
-                return True
-            logger.warning(
-                "Context cache invalidation returned non-200",
-                component=source,
-                operation="invalidate_context_cache",
-                business_id=business_id,
-                status_code=response.status_code,
-            )
-            return False
-        except Exception as exc:
-            logger.warning(
-                "Context cache invalidation failed (non-fatal)",
-                component=source,
-                operation="invalidate_context_cache",
-                business_id=business_id,
-                error_type=type(exc).__name__,
-            )
-            return False
+        last_error_type: str | None = None
+        for attempt in range(1, self._cache_attempts + 1):
+            try:
+                with httpx.Client(timeout=self._cache_timeout_seconds) as client:
+                    response = client.delete(
+                        f"{self._base_url}/v1/context-engine/cache/{business_id}",
+                        headers=headers,
+                    )
+                if response.status_code == 200:
+                    logger.info(
+                        "Context cache invalidated",
+                        component=source,
+                        operation="invalidate_context_cache",
+                        business_id=business_id,
+                        attempt=attempt,
+                    )
+                    return True
+                last_error_type = f"HTTP_{response.status_code}"
+            except Exception as exc:
+                last_error_type = type(exc).__name__
+            if attempt < self._cache_attempts:
+                time.sleep(self._cache_retry_sleep_seconds)
+
+        logger.warning(
+            "Context cache invalidation failed (non-fatal)",
+            component=source,
+            operation="invalidate_context_cache",
+            business_id=business_id,
+            attempts=self._cache_attempts,
+            error_type=last_error_type,
+        )
+        return False
 
     def extract_style(
         self,
@@ -146,7 +157,7 @@ class ContextEngineAdapter:
                 f"{self._base_url}/v1/context-engine/extract",
                 json=payload,
                 headers=self._headers(request_id),
-                timeout=self._settings.effective_context_engine_query_timeout_seconds,
+                timeout=self._structured_timeout_seconds,
             )
             if response.status_code == 200:
                 data = response.json()

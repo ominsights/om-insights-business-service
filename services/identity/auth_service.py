@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from adapters.email_adapter import EmailAdapter
 from config.settings import Settings
 from repositories.business_profile import BusinessRepository
 from repositories.identity import OTPRepository, SessionRepository, UserRepository
@@ -13,6 +12,7 @@ from services.identity.auth.account import AuthAccountMixin
 from services.identity.auth.registration import AuthRegistrationMixin
 from services.identity.auth.sessions import AuthSessionsMixin
 from services.identity.auth.tokens import AuthTokensMixin
+from services.identity.ports import EmailPort
 
 
 class AuthService(
@@ -28,7 +28,7 @@ class AuthService(
         user_repo: UserRepository,
         session_repo: SessionRepository,
         otp_repo: OTPRepository,
-        email_adapter: EmailAdapter,
+        email_adapter: EmailPort,
         settings: Settings,
         business_repo: BusinessRepository,
     ):

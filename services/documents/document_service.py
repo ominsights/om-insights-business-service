@@ -20,7 +20,8 @@ from services.common.document_uploads import (
     document_content_identity,
     validate_document_bytes,
 )
-from services.ports.outbound.business_mode import ResourceCounterPort
+from services.business_mode.ports import ResourceCounterPort
+from services.documents.ports import DocumentCleanupPort, DocumentLibraryPort
 
 logger = StructuredLogger.get_logger("business-service")
 
@@ -29,7 +30,7 @@ class DocumentDeletionCleanupError(RuntimeError):
     """Raised when a delete cannot prove retrievable artifacts are gone."""
 
 
-class DocumentService:
+class DocumentService(DocumentLibraryPort, DocumentCleanupPort):
     """Business-owned document management use cases."""
 
     def __init__(

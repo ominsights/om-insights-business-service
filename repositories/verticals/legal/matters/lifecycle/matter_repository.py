@@ -11,15 +11,10 @@ from pymongo import ReturnDocument
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 
 from models.verticals.legal import (
-    CreateLegalMatterRequest,
     LegalMatterDocumentLink,
     LegalMatterDocumentRole,
     LegalMatterResponse,
-    UpdateLegalMatterRequest,
     normalize_cnr_number,
-)
-from services.verticals.legal.policies.matter_status_policy import (
-    counts_against_active_matter_limit,
 )
 
 MISSING_NEXT_DATE_SORT = "9999-12-31"
@@ -82,18 +77,18 @@ class LegalMatterRepository:
         tombstone_collection.create_index([("expires_at", 1)], name="expires_at_1", expireAfterSeconds=0)
         tombstone_collection.create_index([("business_id", 1), ("cnr_number", 1)])
 
-    def create(self, business_id: str, payload: CreateLegalMatterRequest) -> dict[str, Any]:
+    def create(self, business_id: str, matter_data: dict[str, Any]) -> dict[str, Any]:
         self._ensure_indexes()
 
         now = datetime.now(timezone.utc)
         matter_id = str(uuid4())
-        serialized_payload = self._serialize_payload(payload.model_dump(mode="json"))
+        serialized_payload = self._serialize_payload(matter_data)
         matter = {
             "_id": matter_id,
             "matter_id": matter_id,
             "business_id": business_id,
             **serialized_payload,
-            "linked_document_links": self._default_document_links(payload.linked_document_ids),
+            "linked_document_links": self._default_document_links(serialized_payload.get("linked_document_ids")),
             "next_date_source": "manual",
             "last_verified_at": None,
             "is_active": True,
@@ -109,7 +104,7 @@ class LegalMatterRepository:
     def create_from_import(
         self,
         business_id: str,
-        payload: CreateLegalMatterRequest,
+        matter_data: dict[str, Any],
         *,
         snapshot_id: str,
         provider: str,
@@ -118,13 +113,13 @@ class LegalMatterRepository:
 
         now = datetime.now(timezone.utc)
         matter_id = str(uuid4())
-        serialized_payload = self._serialize_payload(payload.model_dump(mode="json"))
+        serialized_payload = self._serialize_payload(matter_data)
         matter = {
             "_id": matter_id,
             "matter_id": matter_id,
             "business_id": business_id,
             **serialized_payload,
-            "linked_document_links": self._default_document_links(payload.linked_document_ids),
+            "linked_document_links": self._default_document_links(serialized_payload.get("linked_document_ids")),
             "next_date_source": provider,
             "last_verified_at": None,
             "import_snapshot_id": snapshot_id,
@@ -277,11 +272,11 @@ class LegalMatterRepository:
         self,
         business_id: str,
         matter_id: str,
-        payload: UpdateLegalMatterRequest,
+        update_data: dict[str, Any],
     ) -> dict[str, Any] | None:
         self._ensure_indexes()
 
-        updates = self._serialize_payload(payload.model_dump(exclude_unset=True, mode="json"))
+        updates = self._serialize_payload(update_data)
         if "linked_document_ids" in updates and "linked_document_links" not in updates:
             current = self.collection.find_one({"business_id": business_id, "matter_id": matter_id, "is_active": True})
             updates["linked_document_links"] = self._preserve_document_roles(
@@ -448,40 +443,55 @@ class LegalMatterRepository:
         matter.pop("_id", None)
         return matter
 
-    def count_active_capacity_matters(self, business_id: str) -> int:
-        """Count active legal matters that consume plan capacity."""
-
+    def count_active_matters_by_statuses(self, business_id: str, statuses: list[str] | tuple[str, ...]) -> int:
+        """Count active matters matching service-selected capacity statuses."""
+        if not statuses:
+            return 0
         return self.collection.count_documents(
             {
                 "business_id": business_id,
                 "is_active": True,
-                "status": {
-                    "$in": [status for status in ("active", "stayed") if counts_against_active_matter_limit(status)]
-                },
+                "status": {"$in": list(statuses)},
             }
         )
 
-    def mark_over_limit_matters(self, business_id: str, keep_limit: int) -> int:
-        """Lock active matters over a plan limit using Legal-owned query shapes."""
-
+    def find_active_matter_lock_candidates(
+        self,
+        business_id: str,
+        *,
+        statuses: list[str] | tuple[str, ...],
+        keep_limit: int,
+    ) -> list[dict[str, Any]]:
+        """Return active matter candidates after the kept capacity window."""
+        if not statuses:
+            return []
         cursor = (
             self.collection.find(
                 {
                     "business_id": business_id,
                     "is_active": True,
-                    "status": {"$in": ["active", "stayed"]},
+                    "status": {"$in": list(statuses)},
                 },
-                {"matter_id": 1},
+                {"matter_id": 1, "status": 1},
             )
             .sort([("next_date_sort", 1), ("updated_at", -1)])
             .skip(max(keep_limit, 0))
         )
-        matter_ids = [doc["matter_id"] for doc in cursor if doc.get("matter_id")]
-        if not matter_ids:
+        return [dict(doc) for doc in cursor if doc.get("matter_id")]
+
+    def mark_matters_plan_locked(self, business_id: str, candidates: list[dict[str, Any]]) -> int:
+        """Apply plan-lock updates for matter candidates selected by the service layer."""
+        ids_by_status: dict[str, list[str]] = {}
+        for candidate in candidates:
+            matter_id = candidate.get("matter_id")
+            status = candidate.get("status")
+            if isinstance(matter_id, str) and isinstance(status, str):
+                ids_by_status.setdefault(status, []).append(matter_id)
+        if not ids_by_status:
             return 0
         now = datetime.now(timezone.utc)
         modified_count = 0
-        for matter_status in ("active", "stayed"):
+        for matter_status, matter_ids in ids_by_status.items():
             result = self.collection.update_many(
                 {
                     "business_id": business_id,
@@ -500,52 +510,56 @@ class LegalMatterRepository:
             modified_count += int(result.modified_count or 0)
         return modified_count
 
-    def restore_over_limit_matters(self, business_id: str, target_limit: int) -> int:
-        """Restore plan-locked matters that fit under the new capacity."""
-
-        active_count = self.count_active_capacity_matters(business_id)
-        slots = None if target_limit == -1 else max(int(target_limit) - active_count, 0)
-        if slots == 0:
-            return 0
+    def find_plan_locked_matter_candidates(
+        self,
+        business_id: str,
+        *,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return matter candidates previously locked by a plan-capacity decision."""
         cursor = self.collection.find(
             {
                 "business_id": business_id,
                 "is_active": True,
                 "status": "inactive_over_limit",
             },
-            {"matter_id": 1},
+            {"matter_id": 1, "plan_locked_from_status": 1},
         ).sort([("next_date_sort", 1), ("updated_at", -1)])
-        if slots is not None:
-            cursor = cursor.limit(slots)
-        matter_ids = [doc["matter_id"] for doc in cursor if doc.get("matter_id")]
-        if not matter_ids:
+        if limit is not None:
+            cursor = cursor.limit(max(limit, 0))
+        return [dict(doc) for doc in cursor if doc.get("matter_id")]
+
+    def restore_plan_locked_matters(self, business_id: str, candidates: list[dict[str, Any]]) -> int:
+        """Restore plan-locked matters selected by the service layer."""
+        ids_by_status: dict[str, list[str]] = {"stayed": [], "active": []}
+        for candidate in candidates:
+            matter_id = candidate.get("matter_id")
+            if not isinstance(matter_id, str):
+                continue
+            if candidate.get("plan_locked_from_status") == "stayed":
+                ids_by_status["stayed"].append(matter_id)
+            else:
+                ids_by_status["active"].append(matter_id)
+        if not ids_by_status["stayed"] and not ids_by_status["active"]:
             return 0
         now = datetime.now(timezone.utc)
-        stayed_result = self.collection.update_many(
-            {
-                "business_id": business_id,
-                "matter_id": {"$in": matter_ids},
-                "status": "inactive_over_limit",
-                "plan_locked_from_status": "stayed",
-            },
-            {
-                "$set": {"status": "stayed", "updated_at": now},
-                "$unset": {"plan_locked_from_status": "", "plan_locked_at": ""},
-            },
-        )
-        active_result = self.collection.update_many(
-            {
-                "business_id": business_id,
-                "matter_id": {"$in": matter_ids},
-                "status": "inactive_over_limit",
-                "plan_locked_from_status": {"$ne": "stayed"},
-            },
-            {
-                "$set": {"status": "active", "updated_at": now},
-                "$unset": {"plan_locked_from_status": "", "plan_locked_at": ""},
-            },
-        )
-        return int(stayed_result.modified_count or 0) + int(active_result.modified_count or 0)
+        modified_count = 0
+        for restored_status, matter_ids in ids_by_status.items():
+            if not matter_ids:
+                continue
+            result = self.collection.update_many(
+                {
+                    "business_id": business_id,
+                    "matter_id": {"$in": matter_ids},
+                    "status": "inactive_over_limit",
+                },
+                {
+                    "$set": {"status": restored_status, "updated_at": now},
+                    "$unset": {"plan_locked_from_status": "", "plan_locked_at": ""},
+                },
+            )
+            modified_count += int(result.modified_count or 0)
+        return modified_count
 
     def create_deletion_tombstone(self, business_id: str, matter: dict[str, Any]) -> None:
         """Store a lightweight tombstone for 60-day dedup safety."""

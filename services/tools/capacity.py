@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from repositories.tools import CustomToolRepository
-from services.ports.outbound.business_mode import ResourceCounterPort
+from services.business_mode.ports import CapacityResourceHandlerPort, ResourceCounterPort
 
 
-class CustomToolCapacityHandler:
+class CustomToolCapacityHandler(CapacityResourceHandlerPort):
     """Owns plan-disable/restore behavior for MCP-backed custom tools."""
 
     resource = "custom_tools"
@@ -20,12 +20,23 @@ class CustomToolCapacityHandler:
         self._resource_counter = resource_counter
 
     def enforce_limit(self, business_id: str, limit: int) -> int:
-        changed = self._repo.deactivate_over_limit_tools(business_id, limit)
+        if limit == -1:
+            self._repair_count(business_id, "CustomToolCapacityHandler.enforce_limit")
+            return 0
+        tool_ids = self._repo.find_enabled_custom_tool_ids_after_limit(business_id, keep_limit=limit)
+        changed = self._repo.mark_custom_tools_plan_disabled(business_id, tool_ids)
         self._repair_count(business_id, "CustomToolCapacityHandler.enforce_limit")
         return changed
 
     def restore_limit(self, business_id: str, limit: int) -> int:
-        changed = self._repo.restore_over_limit_tools(business_id, limit)
+        slots = None
+        if limit != -1:
+            slots = max(int(limit) - int(self._repo.count_enabled_by_business(business_id)), 0)
+            if slots == 0:
+                self._repair_count(business_id, "CustomToolCapacityHandler.restore_limit")
+                return 0
+        tool_ids = self._repo.find_plan_disabled_custom_tool_ids(business_id, limit=slots)
+        changed = self._repo.restore_plan_disabled_custom_tools(business_id, tool_ids)
         self._repair_count(business_id, "CustomToolCapacityHandler.restore_limit")
         return changed
 

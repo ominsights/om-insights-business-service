@@ -26,7 +26,7 @@ if str(REPO_ROOT) not in sys.path:
 
 # These imports intentionally follow the repo-root path bootstrap above so the
 # script can run directly with `python scripts/backfill_legal_import_normalization.py`.
-from adapters.verticals.legal.ecourts_india_adapter import EcourtsIndiaCourtDataAdapter  # noqa: E402
+from adapters.verticals.legal.ecourts_india import EcourtsIndiaCourtDataAdapter  # noqa: E402
 from config.settings import get_settings  # noqa: E402
 from models.verticals.legal import LegalProviderTrustState  # noqa: E402
 

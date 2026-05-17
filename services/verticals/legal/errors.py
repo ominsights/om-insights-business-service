@@ -1,4 +1,9 @@
-"""Safe provider errors for legal integrations."""
+"""Safe domain errors for Legal vertical integrations and workflows.
+
+Adapters raise these when a downstream Legal provider cannot satisfy a request.
+Routes/services catch them without importing the adapter package, which keeps
+provider transport replaceable when Legal later moves behind HTTP/events.
+"""
 
 from __future__ import annotations
 

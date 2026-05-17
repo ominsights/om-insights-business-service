@@ -8,7 +8,7 @@ from time import perf_counter
 from typing import Any, Callable, TypeVar
 from uuid import uuid4
 
-from adapters.verticals.legal.exceptions import LegalProviderError
+from services.verticals.legal.errors import LegalProviderError
 from models.core.provenance import ContentProvenance
 from models.verticals.legal import (
     AIReadinessAugmentationResult,

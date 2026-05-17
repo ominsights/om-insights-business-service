@@ -10,7 +10,7 @@ from typing import Any
 
 from shared_layer.logging import StructuredLogger
 
-from adapters.payments.payment_adapters import (
+from services.business_mode.payments.ports import (
     AnnualOrderRequest,
     PaymentProviderAdapter,
     ProviderWebhookEvent,

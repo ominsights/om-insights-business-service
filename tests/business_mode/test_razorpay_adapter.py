@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 
-from adapters.payments.payment_adapters import AnnualOrderRequest
+from adapters.payments.payment_adapters import AnnualOrderRequest, PaymentProviderError
 from adapters.payments.razorpay_adapter import RazorpayAdapter
 
 
@@ -32,7 +32,7 @@ def test_razorpay_adapter_sanitizes_http_status_errors(monkeypatch):
         is_test_mode=True,
     )
 
-    with pytest.raises(ValueError) as exc:
+    with pytest.raises(PaymentProviderError) as exc:
         adapter.create_annual_order(
             AnnualOrderRequest(
                 business_id="biz_1",
@@ -45,7 +45,9 @@ def test_razorpay_adapter_sanitizes_http_status_errors(monkeypatch):
             )
         )
 
-    assert str(exc.value) == "Payment provider error: 500"
+    assert str(exc.value) == "Payment provider returned an error."
+    assert exc.value.code == "PAYMENT_PROVIDER_BAD_RESPONSE"
+    assert exc.value.status_code == 502
     assert "provider-secret-detail" not in str(exc.value)
 
 
@@ -72,7 +74,7 @@ def test_razorpay_adapter_sanitizes_request_errors(monkeypatch):
         is_test_mode=True,
     )
 
-    with pytest.raises(ValueError) as exc:
+    with pytest.raises(PaymentProviderError) as exc:
         adapter.create_annual_order(
             AnnualOrderRequest(
                 business_id="biz_1",
@@ -85,7 +87,9 @@ def test_razorpay_adapter_sanitizes_request_errors(monkeypatch):
             )
         )
 
-    assert str(exc.value) == "Payment provider request failed"
+    assert str(exc.value) == "Payment provider is temporarily unavailable."
+    assert exc.value.code == "PAYMENT_PROVIDER_UNAVAILABLE"
+    assert exc.value.status_code == 502
     assert "low-level network detail" not in str(exc.value)
 
 

@@ -3,12 +3,13 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 
-import adapters.verticals.legal.ecourts_india_adapter as ecourts_adapter_module
-from adapters.verticals.legal import (
-    EcourtsIndiaCourtDataAdapter,
-    IndianKanoonLegalResearchAdapter,
+import services.verticals.legal.providers.ecourts_india.provider as ecourts_provider_module
+from adapters.verticals.legal.ecourts_india import (
+    EcourtsIndiaCourtDataAdapter as RawEcourtsIndiaCourtDataAdapter,
 )
-from adapters.verticals.legal.exceptions import LegalProviderError
+from adapters.verticals.legal.indian_kanoon_adapter import (
+    IndianKanoonLegalResearchAdapter as RawIndianKanoonLegalResearchAdapter,
+)
 from models.verticals.legal import (
     LegalMatterImportDraft,
     LegalProviderSource,
@@ -18,6 +19,7 @@ from models.verticals.legal import (
     normalize_court_status,
 )
 from services.verticals.legal.config import LegalVerticalSettings
+from services.verticals.legal.errors import LegalProviderError
 from services.verticals.legal.policies.case_lifecycle import build_case_lifecycle_signal
 from services.verticals.legal.policies.court_practitioner_signals import (
     status_text_as_proceeding_stage,
@@ -29,11 +31,43 @@ from services.verticals.legal.policies.provider_identity import (
 from services.verticals.legal.policies.timeline_intelligence import (
     classify_timeline_context,
 )
+from services.verticals.legal.providers.ecourts_india import (
+    EcourtsIndiaCourtDataProvider,
+)
+from services.verticals.legal.providers.indian_kanoon import (
+    IndianKanoonLegalResearchProvider,
+)
 from services.verticals.legal.sync_service import LegalMatterSyncService
 
 
+def _ecourts_provider(
+    settings: LegalVerticalSettings,
+) -> EcourtsIndiaCourtDataProvider:
+    """Build the Legal-owned provider used by normalization tests."""
+    return EcourtsIndiaCourtDataProvider(RawEcourtsIndiaCourtDataAdapter(settings))
+
+
+def _raw_ecourts_adapter(settings: LegalVerticalSettings):
+    """Build the thin raw HTTP adapter for transport-only tests."""
+    return RawEcourtsIndiaCourtDataAdapter(settings)
+
+
+def _indian_kanoon_provider(
+    settings: LegalVerticalSettings,
+) -> IndianKanoonLegalResearchProvider:
+    """Build the Legal-owned research provider used by normalization tests."""
+    return IndianKanoonLegalResearchProvider(
+        RawIndianKanoonLegalResearchAdapter(settings)
+    )
+
+
+def _raw_indian_kanoon_adapter(settings: LegalVerticalSettings):
+    """Build the thin raw Indian Kanoon adapter for transport-only tests."""
+    return RawIndianKanoonLegalResearchAdapter(settings)
+
+
 def test_ecourts_case_detail_normalizes_sparse_payload_without_crashing():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -92,7 +126,7 @@ def test_timeline_response_exposes_next_hearing_date_for_ui():
 
 @pytest.mark.asyncio
 async def test_ecourts_refresh_case_fetches_detail_after_async_ack(monkeypatch):
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     calls: list[tuple[str, str | int]] = []
@@ -151,8 +185,8 @@ async def test_ecourts_refresh_case_fetches_detail_after_async_ack(monkeypatch):
             "meta": {"request_id": request_id},
         }
 
-    monkeypatch.setattr(ecourts_adapter_module.asyncio, "sleep", fake_sleep)
-    monkeypatch.setattr(adapter, "_request", fake_request)
+    monkeypatch.setattr(ecourts_provider_module.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(adapter._client, "_request", fake_request)
 
     result = await adapter.refresh_case(
         "APGU1E0015662025",
@@ -185,7 +219,7 @@ async def test_ecourts_refresh_case_fetches_detail_after_async_ack(monkeypatch):
 
 
 def test_ecourts_stage_prefers_specific_non_garbage_value():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
 
@@ -235,7 +269,7 @@ def test_ecourts_stage_prefers_specific_non_garbage_value():
 
 
 def test_ecourts_preserves_proceeding_status_as_stage_when_stage_missing():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
 
@@ -262,7 +296,7 @@ def test_ecourts_preserves_proceeding_status_as_stage_when_stage_missing():
 
 
 def test_ecourts_stage_and_disposal_dates_do_not_create_main_status_when_listing_exists():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -290,7 +324,7 @@ def test_ecourts_stage_and_disposal_dates_do_not_create_main_status_when_listing
 
 
 def test_ecourts_not_available_status_does_not_hide_meaningful_case_detail():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -317,7 +351,7 @@ def test_ecourts_not_available_status_does_not_hide_meaningful_case_detail():
 
 
 def test_ecourts_transport_status_is_not_treated_as_case_status():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -343,7 +377,7 @@ def test_ecourts_transport_status_is_not_treated_as_case_status():
 
 
 def test_ecourts_real_stage_is_preserved_without_becoming_status_when_status_empty():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -897,7 +931,7 @@ def test_timeline_context_flags_practitioner_readiness_signals(
 
 
 def test_ecourts_initial_import_does_not_emit_baseline_change_signals():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -923,7 +957,7 @@ def test_ecourts_initial_import_does_not_emit_baseline_change_signals():
 
 
 def test_ecourts_business_on_date_only_payload_is_not_treated_as_not_found():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -951,7 +985,7 @@ def test_ecourts_business_on_date_only_payload_is_not_treated_as_not_found():
 
 
 def test_ecourts_case_title_prefers_parties_over_generic_provider_title():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -973,7 +1007,7 @@ def test_ecourts_case_title_prefers_parties_over_generic_provider_title():
 
 
 def test_ecourts_order_url_normalization_drops_unsupported_provider_urls():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -998,13 +1032,16 @@ def test_ecourts_order_url_normalization_drops_unsupported_provider_urls():
         raw, request_kind="case_by_cnr", include_raw=False
     )
 
-    assert result["orders"][0].order_url == f"{adapter._base_url}/orders/safe.pdf"
+    assert (
+        result["orders"][0].order_url
+        == "https://webapi.ecourtsindia.com/orders/safe.pdf"
+    )
     assert result["orders"][1].order_url is None
     assert result["orders"][2].order_url is None
 
 
 def test_ecourts_bare_order_url_is_filename_not_openable_pdf_url():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -1034,7 +1071,7 @@ def test_ecourts_bare_order_url_is_filename_not_openable_pdf_url():
 
 
 def test_ecourts_disposed_case_preserves_reported_next_listing():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -1064,7 +1101,7 @@ def test_ecourts_disposed_case_preserves_reported_next_listing():
 
 
 def test_ecourts_dismissed_case_preserves_reported_next_listing():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -1091,7 +1128,7 @@ def test_ecourts_dismissed_case_preserves_reported_next_listing():
 
 
 def test_ecourts_stay_vacated_status_is_active_not_stayed():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -1115,7 +1152,7 @@ def test_ecourts_stay_vacated_status_is_active_not_stayed():
 
 
 def test_ecourts_stay_rejected_status_preserves_next_date():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -1139,7 +1176,7 @@ def test_ecourts_stay_rejected_status_preserves_next_date():
 
 
 def test_ecourts_case_status_prefers_court_status_over_provider_status():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -1166,7 +1203,7 @@ def test_ecourts_case_status_prefers_court_status_over_provider_status():
 
 
 def test_ecourts_timeline_merges_rich_business_with_compact_history():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -1211,7 +1248,7 @@ def test_ecourts_timeline_merges_rich_business_with_compact_history():
 
 
 def test_ecourts_order_dates_are_attached_to_matching_timeline_events():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -1251,7 +1288,7 @@ def test_ecourts_order_dates_are_attached_to_matching_timeline_events():
 
 
 def test_ecourts_multiple_orders_on_same_date_attach_to_one_timeline_row():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -1291,7 +1328,7 @@ def test_ecourts_multiple_orders_on_same_date_attach_to_one_timeline_row():
 
 
 def test_ecourts_order_only_payload_creates_timeline_events():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -1349,7 +1386,7 @@ def test_ecourts_order_only_payload_creates_timeline_events():
 
 
 def test_ecourts_order_date_without_hearing_row_is_not_lost():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -1385,7 +1422,7 @@ def test_ecourts_order_date_without_hearing_row_is_not_lost():
 
 
 def test_ecourts_timeline_context_flags_critical_generic_legal_markers():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -1419,7 +1456,7 @@ def test_ecourts_timeline_context_flags_critical_generic_legal_markers():
 
 
 def test_ecourts_rate_limit_maps_to_safe_provider_error():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _raw_ecourts_adapter(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     response = httpx.Response(
@@ -1435,7 +1472,7 @@ def test_ecourts_rate_limit_maps_to_safe_provider_error():
 
 
 def test_indian_kanoon_rate_limit_preserves_retry_after_without_leaking_body():
-    adapter = IndianKanoonLegalResearchAdapter(
+    adapter = _raw_indian_kanoon_adapter(
         LegalVerticalSettings(indian_kanoon_api_token="token")
     )
     response = httpx.Response(
@@ -1451,7 +1488,7 @@ def test_indian_kanoon_rate_limit_preserves_retry_after_without_leaking_body():
 
 
 def test_ecourts_case_detail_uses_live_next_hearing_alias_without_false_warning():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -1476,7 +1513,7 @@ def test_ecourts_case_detail_uses_live_next_hearing_alias_without_false_warning(
 
 
 def test_ecourts_empty_case_detail_maps_to_not_found():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
 
@@ -1491,7 +1528,7 @@ def test_ecourts_empty_case_detail_maps_to_not_found():
 
 
 def test_ecourts_refresh_request_snapshot_preserves_ack_payload():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     raw = {
@@ -1512,7 +1549,7 @@ def test_ecourts_refresh_request_snapshot_preserves_ack_payload():
 
 
 def test_ecourts_json_accepts_array_payloads_for_court_structure():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _raw_ecourts_adapter(
         LegalVerticalSettings(ecourts_india_api_token="token")
     )
     response = httpx.Response(200, json=[{"state": "Andhra Pradesh"}])
@@ -1523,7 +1560,7 @@ def test_ecourts_json_accepts_array_payloads_for_court_structure():
 
 
 def test_indian_kanoon_search_result_marks_missing_source_as_cannot_determine():
-    adapter = IndianKanoonLegalResearchAdapter(
+    adapter = _indian_kanoon_provider(
         LegalVerticalSettings(indian_kanoon_api_token="token")
     )
 
@@ -1537,7 +1574,7 @@ def test_indian_kanoon_search_result_marks_missing_source_as_cannot_determine():
 
 
 def test_indian_kanoon_document_normalizes_citations():
-    adapter = IndianKanoonLegalResearchAdapter(
+    adapter = _indian_kanoon_provider(
         LegalVerticalSettings(indian_kanoon_api_token="token")
     )
 
@@ -1562,7 +1599,7 @@ def test_indian_kanoon_document_normalizes_citations():
 
 
 def test_indian_kanoon_document_normalizes_live_cites_keys():
-    adapter = IndianKanoonLegalResearchAdapter(
+    adapter = _indian_kanoon_provider(
         LegalVerticalSettings(indian_kanoon_api_token="token")
     )
 
@@ -1583,7 +1620,7 @@ def test_indian_kanoon_document_normalizes_live_cites_keys():
 
 
 def test_provider_snapshot_redacts_secret_like_keys():
-    adapter = IndianKanoonLegalResearchAdapter(
+    adapter = _indian_kanoon_provider(
         LegalVerticalSettings(indian_kanoon_api_token="token")
     )
 

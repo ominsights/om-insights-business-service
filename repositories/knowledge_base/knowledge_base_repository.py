@@ -380,8 +380,8 @@ class KnowledgeBaseRepository:
         )
         return result.deleted_count > 0
 
-    def deactivate_over_limit_entries(self, business_id: str, keep_limit: int) -> int:
-        """Archive active entries over the current plan limit."""
+    def find_active_entry_ids_after_limit(self, business_id: str, keep_limit: int) -> List[str]:
+        """Return active entry ids after the kept capacity window."""
         cursor = (
             self._collection.find(
                 {
@@ -394,7 +394,20 @@ class KnowledgeBaseRepository:
             .sort([("updated_at", -1)])
             .skip(max(keep_limit, 0))
         )
-        entry_ids = [doc["entry_id"] for doc in cursor if doc.get("entry_id")]
+        return [doc["entry_id"] for doc in cursor if doc.get("entry_id")]
+
+    def find_plan_disabled_entry_ids(self, business_id: str, limit: int | None = None) -> List[str]:
+        """Return ids of entries previously disabled by a plan-capacity decision."""
+        cursor = self._collection.find(
+            {"business_id": business_id, "is_active": False, "disabled_by_plan": True},
+            {"entry_id": 1},
+        ).sort([("updated_at", -1)])
+        if limit is not None:
+            cursor = cursor.limit(max(limit, 0))
+        return [doc["entry_id"] for doc in cursor if doc.get("entry_id")]
+
+    def mark_entries_plan_disabled(self, business_id: str, entry_ids: List[str]) -> int:
+        """Apply the persistence update for entries selected by the service layer."""
         if not entry_ids:
             return 0
         result = self._collection.update_many(
@@ -410,19 +423,8 @@ class KnowledgeBaseRepository:
         )
         return int(result.modified_count or 0)
 
-    def restore_over_limit_entries(self, business_id: str, target_limit: int) -> int:
-        """Restore plan-disabled entries that now fit under the active limit."""
-        active_count = self.count_active(business_id)
-        slots = None if target_limit == -1 else max(int(target_limit) - active_count, 0)
-        if slots == 0:
-            return 0
-        cursor = self._collection.find(
-            {"business_id": business_id, "is_active": False, "disabled_by_plan": True},
-            {"entry_id": 1},
-        ).sort([("updated_at", -1)])
-        if slots is not None:
-            cursor = cursor.limit(slots)
-        entry_ids = [doc["entry_id"] for doc in cursor if doc.get("entry_id")]
+    def restore_plan_disabled_entries(self, business_id: str, entry_ids: List[str]) -> int:
+        """Restore entries selected by the service layer after a plan-capacity change."""
         if not entry_ids:
             return 0
         result = self._collection.update_many(

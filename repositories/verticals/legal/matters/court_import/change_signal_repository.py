@@ -9,14 +9,6 @@ from uuid import uuid4
 from pymongo import ReturnDocument
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 
-from models.verticals.legal import (
-    LegalChangeSignalResponse,
-)
-from services.verticals.legal.policies.change_signal_policy import (
-    BASELINE_PROVIDER_OBSERVATION_SIGNAL_KINDS,
-    is_non_material_change_signal,
-)
-
 
 class LegalChangeSignalRepository:
     """Persistence boundary for imported matter change signals."""
@@ -97,13 +89,12 @@ class LegalChangeSignalRepository:
                     "business_id": business_id,
                     "matter_id": matter_id,
                     "is_active": True,
-                    "change_kind": {"$nin": list(BASELINE_PROVIDER_OBSERVATION_SIGNAL_KINDS)},
                 }
             )
             .sort("detected_at", -1)
             .limit(200)
         )
-        return [self._to_response_doc(doc) for doc in cursor if not is_non_material_change_signal(doc)]
+        return [self._to_response_doc(doc) for doc in cursor]
 
     def soft_delete_by_matter(self, business_id: str, matter_id: str) -> int:
         self._ensure_indexes()
@@ -184,13 +175,10 @@ class LegalChangeSignalRepository:
                 "matter_id": {"$in": matter_ids},
                 "is_active": True,
                 "is_new_since_last_review": True,
-                "change_kind": {"$nin": list(BASELINE_PROVIDER_OBSERVATION_SIGNAL_KINDS)},
             }
         )
         counts: dict[str, dict[str, Any]] = {}
         for doc in cursor:
-            if is_non_material_change_signal(doc):
-                continue
             matter_id = doc["matter_id"]
             summary = counts.setdefault(
                 matter_id,
@@ -210,4 +198,4 @@ class LegalChangeSignalRepository:
     def _to_response_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
         response = dict(doc)
         response.pop("_id", None)
-        return LegalChangeSignalResponse.model_validate(response).model_dump(mode="json")
+        return response

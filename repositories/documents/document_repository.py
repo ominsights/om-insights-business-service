@@ -96,11 +96,11 @@ class DocumentRepository:
     def search_by_filename(
         self,
         business_id: str,
-        query_text: str,
+        filename: str,
         limit: int = 10,
     ) -> List[Dict[str, Any]]:
         """Search documents by filename (case-insensitive, regex-safe)."""
-        escaped = re.escape(query_text)
+        escaped = re.escape(filename)
         collection = self._mongodb.db[self._collection]
 
         cursor = (

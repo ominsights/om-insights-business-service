@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import pytest
+from botocore.exceptions import ClientError
 
 from adapters import document_storage_adapter as storage_adapter_module
 from adapters.document_storage_adapter import DocumentStorageAdapter
@@ -95,6 +96,11 @@ class FakeS3Client:
         return {}
 
 
+class MissingObjectS3Client:
+    def get_object(self, **_kwargs):
+        raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+
+
 def _document_service(repo, settings):
     """Build DocumentService with the real storage adapter boundary."""
     return DocumentService(
@@ -102,6 +108,30 @@ def _document_service(repo, settings):
         settings,
         storage_adapter=DocumentStorageAdapter(settings),
     )
+
+
+def test_storage_read_text_returns_none_for_missing_s3_object():
+    settings = SimpleNamespace(
+        file_storage_type="s3",
+        s3_bucket_name="bucket",
+        aws_region="us-east-1",
+    )
+    adapter = DocumentStorageAdapter(settings)
+    adapter._s3_client = MissingObjectS3Client()
+
+    assert adapter.read_text("processed/biz_1/doc_1/parsed.txt") is None
+
+
+def test_storage_rejects_local_path_traversal(tmp_path):
+    settings = SimpleNamespace(
+        file_storage_type="local",
+        local_upload_dir=str(tmp_path),
+        aws_region="us-east-1",
+    )
+    adapter = DocumentStorageAdapter(settings)
+
+    with pytest.raises(storage_adapter_module.DocumentStorageAdapterError):
+        adapter.upload_raw("../escape.txt", b"x", "text/plain")
 
 
 def test_get_parsed_content_falls_back_to_tenant_scoped_chunks(tmp_path):

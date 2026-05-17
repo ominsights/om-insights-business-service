@@ -6,20 +6,21 @@ from datetime import datetime, timezone
 
 import httpx
 
-from adapters.payments.payment_adapters import (
+from services.business_mode.payments.ports import (
     AnnualOrderRequest,
     MonthlySubscriptionRequest,
+    PaymentProviderError,
     ProviderCapabilities,
     ProviderCheckout,
     ProviderOrderDetails,
     ProviderPaymentDetails,
     ProviderRefund,
     RefundRequest,
-    _RazorpayWebhookMixin,
 )
+from adapters.payments.razorpay_webhooks import RazorpayWebhookMixin
 
 
-class RazorpayAdapter(_RazorpayWebhookMixin):
+class RazorpayAdapter(RazorpayWebhookMixin):
     """Razorpay Orders adapter.
 
     Webhook signature parsing and payload extraction reuse the base Razorpay
@@ -29,9 +30,6 @@ class RazorpayAdapter(_RazorpayWebhookMixin):
     BASE_URL = "https://api.razorpay.com/v1"
 
     def create_annual_order(self, request: AnnualOrderRequest) -> ProviderCheckout:
-        if not self.key_id or not self._key_secret:
-            raise ValueError("Razorpay credentials are not configured")
-
         # Live money note: keep provider notes minimal and non-sensitive. The
         # browser receives checkout_options only; key_secret and webhook_secret
         # must never leave server settings.
@@ -42,19 +40,8 @@ class RazorpayAdapter(_RazorpayWebhookMixin):
             "partial_payment": False,
             "notes": request.notes,
         }
-        with httpx.Client(timeout=15.0, auth=(self.key_id, self._key_secret)) as client:
-            try:
-                response = client.post(f"{self.BASE_URL}/orders", json=payload)
-                response.raise_for_status()
-            except httpx.HTTPStatusError as exc:
-                raise ValueError(
-                    f"Payment provider error: {exc.response.status_code}"
-                ) from exc
-            except httpx.RequestError as exc:
-                raise ValueError("Payment provider request failed") from exc
-            data = response.json()
-
-        provider_order_id = data["id"]
+        data = self._request_json("POST", "/orders", json_payload=payload)
+        provider_order_id = self._required_string(data, "id")
         return ProviderCheckout(
             provider="razorpay",
             provider_order_id=provider_order_id,
@@ -85,20 +72,7 @@ class RazorpayAdapter(_RazorpayWebhookMixin):
         )
 
     def fetch_payment(self, provider_payment_id: str) -> ProviderPaymentDetails:
-        if not self.key_id or not self._key_secret:
-            raise ValueError("Razorpay credentials are not configured")
-
-        with httpx.Client(timeout=15.0, auth=(self.key_id, self._key_secret)) as client:
-            try:
-                response = client.get(f"{self.BASE_URL}/payments/{provider_payment_id}")
-                response.raise_for_status()
-            except httpx.HTTPStatusError as exc:
-                raise ValueError(
-                    f"Payment provider error: {exc.response.status_code}"
-                ) from exc
-            except httpx.RequestError as exc:
-                raise ValueError("Payment provider request failed") from exc
-            data = response.json()
+        data = self._request_json("GET", f"/payments/{provider_payment_id}")
 
         amount = data.get("amount")
         created_at = data.get("created_at")
@@ -124,20 +98,7 @@ class RazorpayAdapter(_RazorpayWebhookMixin):
         )
 
     def fetch_order(self, provider_order_id: str) -> ProviderOrderDetails:
-        if not self.key_id or not self._key_secret:
-            raise ValueError("Razorpay credentials are not configured")
-
-        with httpx.Client(timeout=15.0, auth=(self.key_id, self._key_secret)) as client:
-            try:
-                response = client.get(f"{self.BASE_URL}/orders/{provider_order_id}")
-                response.raise_for_status()
-            except httpx.HTTPStatusError as exc:
-                raise ValueError(
-                    f"Payment provider error: {exc.response.status_code}"
-                ) from exc
-            except httpx.RequestError as exc:
-                raise ValueError("Payment provider request failed") from exc
-            data = response.json()
+        data = self._request_json("GET", f"/orders/{provider_order_id}")
 
         amount = data.get("amount")
         amount_paid = data.get("amount_paid")
@@ -166,3 +127,77 @@ class RazorpayAdapter(_RazorpayWebhookMixin):
 
     def refund_payment(self, request: RefundRequest) -> ProviderRefund:
         raise NotImplementedError("Refunds are not enabled in the MVP adapter")
+
+    def _request_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_payload: dict | None = None,
+    ) -> dict:
+        """Call Razorpay and return a safe dict payload or a typed provider error."""
+        self._ensure_configured()
+        try:
+            with httpx.Client(timeout=15.0, auth=(self.key_id, self._key_secret)) as client:
+                url = f"{self.BASE_URL}{path}"
+                if method.upper() == "POST":
+                    response = client.post(url, json=json_payload)
+                elif method.upper() == "GET":
+                    response = client.get(url)
+                else:
+                    response = client.request(method, url, json=json_payload)
+                response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise PaymentProviderError(
+                "PAYMENT_PROVIDER_BAD_RESPONSE",
+                "Payment provider returned an error.",
+                status_code=502,
+                provider="razorpay",
+            ) from exc
+        except httpx.RequestError as exc:
+            raise PaymentProviderError(
+                "PAYMENT_PROVIDER_UNAVAILABLE",
+                "Payment provider is temporarily unavailable.",
+                status_code=502,
+                provider="razorpay",
+            ) from exc
+
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise PaymentProviderError(
+                "PAYMENT_PROVIDER_BAD_RESPONSE",
+                "Payment provider returned an unreadable response.",
+                status_code=502,
+                provider="razorpay",
+            ) from exc
+        if not isinstance(data, dict):
+            raise PaymentProviderError(
+                "PAYMENT_PROVIDER_BAD_RESPONSE",
+                "Payment provider returned an unexpected response.",
+                status_code=502,
+                provider="razorpay",
+            )
+        return data
+
+    def _ensure_configured(self) -> None:
+        """Require live provider credentials before any outbound money call."""
+        if not self.key_id or not self._key_secret:
+            raise PaymentProviderError(
+                "PAYMENT_PROVIDER_NOT_CONFIGURED",
+                "Payment provider is not configured for this environment.",
+                status_code=503,
+                provider="razorpay",
+            )
+
+    @staticmethod
+    def _required_string(data: dict, key: str) -> str:
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+        raise PaymentProviderError(
+            "PAYMENT_PROVIDER_BAD_RESPONSE",
+            "Payment provider returned an incomplete response.",
+            status_code=502,
+            provider="razorpay",
+        )

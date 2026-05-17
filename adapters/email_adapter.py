@@ -1,187 +1,196 @@
-"""
-Email Adapter for OTP and notifications.
+"""SMTP email adapter for authentication and lightweight notifications.
 
-Sends OTP and notification emails via SMTP or AWS SES.
+Auth services decide when an OTP or welcome email is required. This adapter owns
+SMTP transport, local-development no-op behavior, and safe observability. It
+does not log full recipient addresses or OTP values.
 """
 
+from __future__ import annotations
+
+import asyncio
+import hashlib
 import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
-from config.settings import Settings
 from shared_layer.logging import StructuredLogger
 
-logger=StructuredLogger.get_logger("business-service")
+from config.settings import Settings
+
+logger = StructuredLogger.get_logger("business-service.email")
+
+
+class EmailAdapterError(RuntimeError):
+    """Raised when strict environments cannot deliver a required email."""
 
 
 class EmailAdapter:
-	"""
-	Email adapter for sending OTPs and notifications.
-	
-	Supports SMTP (for dev) and can be extended for AWS SES (production).
-	"""
-	
-	def __init__(self, settings: Settings):
-		"""Initialize email adapter."""
-		self.smtp_host=getattr(settings, 'smtp_host', 'smtp.gmail.com')
-		self.smtp_port=getattr(settings, 'smtp_port', 587)
-		self.smtp_user=getattr(settings, 'smtp_user', None)
-		self.smtp_password=getattr(settings, 'smtp_password', None)
-		self.from_email=getattr(settings, 'from_email', 'noreply@ominsights.in')
-		self.from_name=getattr(settings, 'from_name', 'OmInsights')
-		self._settings=settings
-	
-	async def send_otp(self, email: str, otp: str, user_name: str = "User", ) -> bool:
-		"""
-		Send OTP via email.
-		
-		Args:
-			email: Recipient email address
-			otp: The OTP to send
-			user_name: User's name for personalization
-			
-		Returns:
-			True if email was sent successfully
-		"""
-		subject=f"Your OmInsights Verification Code: {otp}"
-		
-		html_body=f"""
+    """Send product email through SMTP with explicit local-dev fallback."""
+
+    def __init__(self, settings: Settings):
+        self.smtp_host = getattr(settings, "smtp_host", "smtp.gmail.com")
+        self.smtp_port = int(getattr(settings, "smtp_port", 587))
+        self.smtp_user = getattr(settings, "smtp_user", None)
+        self.smtp_password = getattr(settings, "smtp_password", None)
+        self.from_email = getattr(settings, "from_email", "noreply@ominsights.in")
+        self.from_name = getattr(settings, "from_name", "OmInsights")
+        self._is_local_development = bool(
+            getattr(settings, "is_local_development", False)
+        ) or str(getattr(settings, "environment", "dev")).lower() in {
+            "local",
+            "dev",
+            "development",
+            "test",
+            "testing",
+        }
+        self._is_strict_environment = bool(
+            getattr(settings, "is_strict_environment", False)
+        )
+
+    async def send_otp(
+        self,
+        email: str,
+        otp: str,
+        user_name: str = "User",
+    ) -> bool:
+        """Send an email verification OTP."""
+        subject = f"Your OmInsights verification code: {otp}"
+        html_body = self._otp_html(user_name=user_name, otp=otp)
+        text_body = self._otp_text(user_name=user_name, otp=otp)
+        return await self._send_email(email, subject, html_body, text_body)
+
+    async def send_welcome_email(self, email: str, user_name: str) -> bool:
+        """Send a post-verification welcome email."""
+        subject = "Welcome to OmInsights"
+        html_body = self._welcome_html(user_name=user_name)
+        text_body = self._welcome_text(user_name=user_name)
+        return await self._send_email(email, subject, html_body, text_body)
+
+    async def _send_email(
+        self,
+        to_email: str,
+        subject: str,
+        html_body: str,
+        text_body: str,
+    ) -> bool:
+        """Deliver one email, returning False only for non-strict soft failures."""
+        if not self.smtp_user or not self.smtp_password:
+            if self._is_local_development:
+                logger.warning(
+                    "SMTP not configured; local email send skipped",
+                    to_hash=self._email_fingerprint(to_email),
+                    subject=subject,
+                )
+                return True
+            raise EmailAdapterError(
+                "SMTP credentials are required outside local development"
+            )
+
+        try:
+            await asyncio.to_thread(
+                self._send_email_sync,
+                to_email,
+                subject,
+                html_body,
+                text_body,
+            )
+        except Exception as exc:
+            logger.error(
+                "Email send failed",
+                to_hash=self._email_fingerprint(to_email),
+                error_type=type(exc).__name__,
+            )
+            if self._is_strict_environment:
+                raise EmailAdapterError("SMTP email delivery failed") from exc
+            return False
+
+        logger.info(
+            "Email sent",
+            to_hash=self._email_fingerprint(to_email),
+            subject=subject,
+        )
+        return True
+
+    def _send_email_sync(
+        self,
+        to_email: str,
+        subject: str,
+        html_body: str,
+        text_body: str,
+    ) -> None:
+        """Blocking SMTP work, isolated so async services can call to_thread."""
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = subject
+        msg["From"] = f"{self.from_name} <{self.from_email}>"
+        msg["To"] = to_email
+        msg.attach(MIMEText(text_body, "plain"))
+        msg.attach(MIMEText(html_body, "html"))
+
+        with smtplib.SMTP(self.smtp_host, self.smtp_port) as server:
+            server.starttls()
+            server.login(self.smtp_user, self.smtp_password)
+            server.sendmail(self.from_email, to_email, msg.as_string())
+
+    @staticmethod
+    def _email_fingerprint(email: str) -> str:
+        """Stable non-reversible recipient fingerprint for logs."""
+        normalized = str(email or "").strip().lower()
+        return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:12]
+
+    @staticmethod
+    def _otp_html(*, user_name: str, otp: str) -> str:
+        return f"""
         <!DOCTYPE html>
         <html>
-        <head>
-            <style>
-                body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
-                .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
-                .header {{ background: #4F46E5; color: white; padding: 20px; text-align: center; border-radius: 8px 8px 0 0; }}
-                .content {{ background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px; }}
-                .otp-box {{ background: white; border: 2px dashed #4F46E5; padding: 20px; text-align: center; margin: 20px 0; border-radius: 8px; }}
-                .otp-code {{ font-size: 32px; font-weight: bold; color: #4F46E5; letter-spacing: 8px; }}
-                .footer {{ text-align: center; margin-top: 20px; color: #666; font-size: 12px; }}
-            </style>
-        </head>
-        <body>
-            <div class="container">
-                <div class="header">
-                    <h1>🔐 OmInsights Verification</h1>
-                </div>
-                <div class="content">
-                    <p>Hi {user_name},</p>
-                    <p>Your verification code for OmInsights registration is:</p>
-                    <div class="otp-box">
-                        <div class="otp-code">{otp}</div>
-                    </div>
-                    <p><strong>This code expires in 10 minutes.</strong></p>
-                    <p>If you didn't request this code, please ignore this email.</p>
-                    <p>Best regards,<br>The OmInsights Team</p>
-                </div>
-                <div class="footer">
-                    <p>© 2025 OmInsights. All rights reserved.</p>
-                    <p>Do not share this code with anyone.</p>
-                </div>
+        <body style="font-family: Arial, sans-serif; color: #333;">
+            <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+                <h1>OmInsights Verification</h1>
+                <p>Hi {user_name},</p>
+                <p>Your verification code for OmInsights registration is:</p>
+                <p style="font-size: 32px; font-weight: bold; letter-spacing: 8px;">{otp}</p>
+                <p><strong>This code expires in 10 minutes.</strong></p>
+                <p>If you did not request this code, please ignore this email.</p>
             </div>
         </body>
         </html>
         """
-		
-		text_body=f"""
-        OmInsights Verification Code
-        
-        Hi {user_name},
-        
-        Your verification code is: {otp}
-        
-        This code expires in 10 minutes.
-        
-        If you didn't request this code, please ignore this email.
-        
-        Best regards,
-        The OmInsights Team
-        """
-		
-		return await self._send_email(email, subject, html_body, text_body)
-	
-	async def send_welcome_email(self, email: str, user_name: str, ) -> bool:
-		"""Send welcome email after successful verification."""
-		subject="Welcome to OmInsights! 🎉"
-		
-		html_body=f"""
+
+    @staticmethod
+    def _otp_text(*, user_name: str, otp: str) -> str:
+        return f"""OmInsights verification code
+
+Hi {user_name},
+
+Your verification code is: {otp}
+
+This code expires in 10 minutes.
+
+If you did not request this code, please ignore this email.
+"""
+
+    @staticmethod
+    def _welcome_html(*, user_name: str) -> str:
+        return f"""
         <!DOCTYPE html>
         <html>
-        <head>
-            <style>
-                body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
-                .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
-                .header {{ background: #4F46E5; color: white; padding: 20px; text-align: center; border-radius: 8px 8px 0 0; }}
-                .content {{ background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px; }}
-            </style>
-        </head>
-        <body>
-            <div class="container">
-                <div class="header">
-                    <h1>🎉 Welcome to OmInsights!</h1>
-                </div>
-                <div class="content">
-                    <p>Hi {user_name},</p>
-                    <p>Your account has been verified successfully!</p>
-                    <p>You can now:</p>
-                    <ul>
-                        <li>Register your business</li>
-                        <li>Set up your AI assistant</li>
-                        <li>Start serving customers 24/7</li>
-                    </ul>
-                    <p>Best regards,<br>The OmInsights Team</p>
-                </div>
+        <body style="font-family: Arial, sans-serif; color: #333;">
+            <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+                <h1>Welcome to OmInsights</h1>
+                <p>Hi {user_name},</p>
+                <p>Your account has been verified successfully.</p>
+                <p>You can now register your business and start using your workspace.</p>
             </div>
         </body>
         </html>
         """
-		
-		text_body=f"""
-        Welcome to OmInsights!
-        
-        Hi {user_name},
-        
-        Your account has been verified successfully!
-        
-        You can now register your business and start serving customers 24/7.
-        
-        Best regards,
-        The OmInsights Team
-        """
-		
-		return await self._send_email(email, subject, html_body, text_body)
-	
-	async def _send_email(self, to_email: str, subject: str, html_body: str, text_body: str, ) -> bool:
-		"""
-		Send email via SMTP.
-		
-		In production, this can be replaced with AWS SES.
-		"""
-		# If SMTP not configured, log and return success (dev mode)
-		if not self.smtp_user or not self.smtp_password:
-			logger.warning("SMTP not configured - email would be sent", to=to_email, subject=subject, )
-			# Return True in dev mode so registration continues
-			return True
-		
-		try:
-			msg=MIMEMultipart('alternative')
-			msg['Subject']=subject
-			msg['From']=f"{self.from_name} <{self.from_email}>"
-			msg['To']=to_email
-			
-			# Attach both plain text and HTML versions
-			msg.attach(MIMEText(text_body, 'plain'))
-			msg.attach(MIMEText(html_body, 'html'))
-			
-			# Send via SMTP
-			with smtplib.SMTP(self.smtp_host, self.smtp_port) as server:
-				server.starttls()
-				server.login(self.smtp_user, self.smtp_password)
-				server.sendmail(self.from_email, to_email, msg.as_string())
-			
-			logger.info("Email sent successfully", to=to_email, subject=subject)
-			return True
-		
-		except Exception as e:
-			logger.error("Failed to send email", to=to_email, error=str(e))
-			return False
+
+    @staticmethod
+    def _welcome_text(*, user_name: str) -> str:
+        return f"""Welcome to OmInsights
+
+Hi {user_name},
+
+Your account has been verified successfully.
+
+You can now register your business and start using your workspace.
+"""

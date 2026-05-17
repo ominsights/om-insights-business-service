@@ -13,8 +13,8 @@ from adapters.payments.payment_adapters import (
     ProviderPaymentDetails,
     ProviderRefund,
     RefundRequest,
-    _RazorpayWebhookMixin,
 )
+from adapters.payments.razorpay_webhooks import RazorpayWebhookMixin
 
 
 class FakePlanRepo:
@@ -290,7 +290,7 @@ class FakeRateLimitRepo:
         return self.windows[window_key]
 
 
-class UnitRazorpayAdapter(_RazorpayWebhookMixin):
+class UnitRazorpayAdapter(RazorpayWebhookMixin):
     """Deterministic Razorpay test double kept outside production packages."""
 
     def __init__(

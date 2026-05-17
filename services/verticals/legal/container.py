@@ -7,7 +7,8 @@ and service registries import this factory instead of rebuilding Legal wiring.
 
 from functools import cached_property, lru_cache
 
-from adapters.verticals.legal.ecourts_india_adapter import EcourtsIndiaCourtDataAdapter
+from adapters.verticals.legal.ecourts_india import EcourtsIndiaCourtDataAdapter
+from adapters.verticals.legal.order_pdf_adapter import LegalOrderPdfTransportAdapter
 from container import get_container
 from repositories.verticals.legal import (
     LegalActionLedgerRepository,
@@ -26,6 +27,10 @@ from services.verticals.legal.matters.support.facade_dependencies import (
     LegalMatterRepositories,
 )
 from services.verticals.legal.order_pdf_service import LegalOrderPdfDownloadService
+from services.verticals.legal.ports.outbound import LegalCourtDataProvider
+from services.verticals.legal.providers.ecourts_india import (
+    EcourtsIndiaCourtDataProvider,
+)
 from services.verticals.legal.readiness_service import LegalReadinessService
 from services.verticals.legal.sync_service import LegalMatterSyncService
 
@@ -68,8 +73,16 @@ class LegalVerticalContainer:
         return LegalAIExtractionRunRepository(self._core.mongodb)
 
     @cached_property
-    def court_data_provider(self) -> EcourtsIndiaCourtDataAdapter:
+    def court_data_adapter(self) -> EcourtsIndiaCourtDataAdapter:
         return EcourtsIndiaCourtDataAdapter(self._settings)
+
+    @cached_property
+    def court_data_provider(self) -> LegalCourtDataProvider:
+        return EcourtsIndiaCourtDataProvider(self.court_data_adapter)
+
+    @cached_property
+    def order_pdf_transport(self) -> LegalOrderPdfTransportAdapter:
+        return LegalOrderPdfTransportAdapter(self._settings)
 
     @cached_property
     def readiness_service(self) -> LegalReadinessService:
@@ -103,6 +116,7 @@ class LegalVerticalContainer:
             matter_repository=self.repository,
             timeline_repository=self.timeline_repository,
             action_repository=self.action_repository,
+            transport_adapter=self.order_pdf_transport,
         )
 
     @cached_property

@@ -14,7 +14,6 @@ import bcrypt
 import jwt
 from shared_layer.logging import StructuredLogger
 
-from adapters.email_adapter import EmailAdapter
 from config.settings import Settings
 from models.identity.auth import (
     ChangePasswordRequest,
@@ -38,6 +37,7 @@ from services.common.exceptions import (
     ServiceDomainError,
     UnauthorizedServiceError,
 )
+from services.identity.ports import EmailPort
 
 logger = StructuredLogger.get_logger("business-service")
 

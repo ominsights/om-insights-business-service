@@ -18,6 +18,10 @@ from shared_layer.logging import StructuredLogger
 logger = StructuredLogger.get_logger("business-service.document-storage")
 
 
+class DocumentStorageAdapterError(RuntimeError):
+    """Raised when storage transport cannot honor the adapter contract."""
+
+
 class DocumentStorageAdapter:
     """Store, read, and delete raw/processed document artifacts."""
 
@@ -36,10 +40,19 @@ class DocumentStorageAdapter:
     def read_text(self, key: str) -> str | None:
         """Read a UTF-8 text artifact, returning None when it is absent."""
         if self._settings.file_storage_type == "s3":
-            response = self._s3.get_object(Bucket=self._settings.s3_bucket_name, Key=key)
+            try:
+                response = self._s3.get_object(
+                    Bucket=self._settings.s3_bucket_name,
+                    Key=key,
+                )
+            except ClientError as exc:
+                if self._is_missing_s3_object(exc):
+                    return None
+                logger.error("S3 text read failed", key=key, error=str(exc))
+                raise DocumentStorageAdapterError("Failed to read from S3") from exc
             return response["Body"].read().decode("utf-8")
 
-        file_path = os.path.join(self._settings.local_upload_dir, key)
+        file_path = self._local_path(key)
         if not os.path.exists(file_path):
             return None
         with open(file_path, "r", encoding="utf-8") as handle:
@@ -76,7 +89,7 @@ class DocumentStorageAdapter:
             raise RuntimeError("Failed to upload to S3") from exc
 
     def _upload_to_local(self, key: str, content: bytes) -> str:
-        file_path = os.path.join(self._settings.local_upload_dir, key)
+        file_path = self._local_path(key)
         os.makedirs(os.path.dirname(file_path), exist_ok=True)
         with open(file_path, "wb") as handle:
             handle.write(content)
@@ -88,7 +101,7 @@ class DocumentStorageAdapter:
             self._s3.delete_object(Bucket=self._settings.s3_bucket_name, Key=key)
 
     def _delete_from_local(self, key: str) -> None:
-        file_path = os.path.join(self._settings.local_upload_dir, key)
+        file_path = self._local_path(key)
         if os.path.exists(file_path):
             os.remove(file_path)
 
@@ -130,15 +143,29 @@ class DocumentStorageAdapter:
                 )
 
     def _delete_local_prefix(self, prefix: str) -> None:
-        path = os.path.join(self._settings.local_upload_dir, prefix)
+        path = self._local_path(prefix)
         if os.path.isdir(path):
             shutil.rmtree(path, ignore_errors=True)
         elif os.path.exists(path):
             os.remove(path)
+
+    def _local_path(self, key: str) -> str:
+        """Resolve a storage key under local_upload_dir and reject traversal."""
+        base = os.path.abspath(self._settings.local_upload_dir)
+        path = os.path.abspath(os.path.join(base, key))
+        if path != base and not path.startswith(f"{base}{os.sep}"):
+            raise DocumentStorageAdapterError(
+                "Storage key escapes the local upload directory"
+            )
+        return path
+
+    @staticmethod
+    def _is_missing_s3_object(exc: ClientError) -> bool:
+        code = str(exc.response.get("Error", {}).get("Code") or "")
+        return code in {"NoSuchKey", "404", "NotFound"}
 
     @property
     def _s3(self):
         if self._s3_client is None:
             self._s3_client = boto3.client("s3", region_name=self._settings.aws_region)
         return self._s3_client
-

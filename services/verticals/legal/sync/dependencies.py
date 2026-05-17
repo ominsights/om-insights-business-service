@@ -6,8 +6,8 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from typing import Any
 
-from adapters.verticals.legal.contracts import LegalCourtDataProvider
-from adapters.verticals.legal.exceptions import LegalProviderError
+from services.verticals.legal.ports.outbound import LegalCourtDataProvider
+from services.verticals.legal.errors import LegalProviderError
 from models.verticals.legal import (
     LegalChangeSignalDraft,
     LegalCourtOrderDraft,

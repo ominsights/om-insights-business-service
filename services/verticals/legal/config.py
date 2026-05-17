@@ -107,6 +107,13 @@ class LegalVerticalSettings(BaseSettings):
             "LEGAL_ORDER_PDF_CONVERSION_TIMEOUT_SECONDS",
         ),
     )
+    order_pdf_presigned_host_allowlist: str = Field(
+        default="amazonaws.com",
+        validation_alias=AliasChoices(
+            "order_pdf_presigned_host_allowlist",
+            "LEGAL_ORDER_PDF_PRESIGNED_HOST_ALLOWLIST",
+        ),
+    )
 
     @property
     def is_production(self) -> bool:
@@ -117,6 +124,15 @@ class LegalVerticalSettings(BaseSettings):
     def is_strict_environment(self) -> bool:
         """Whether Legal provider credentials should fail fast on first use."""
         return self.environment.lower() in {"stage", "staging", "prod", "production"}
+
+    @property
+    def trusted_order_pdf_presigned_hosts(self) -> tuple[str, ...]:
+        """Host suffixes allowed for provider-issued presigned order PDF URLs."""
+        return tuple(
+            host.strip().lower()
+            for host in self.order_pdf_presigned_host_allowlist.split(",")
+            if host.strip()
+        )
 
 
 def _validate_legal_vertical_settings(settings: LegalVerticalSettings) -> None:

@@ -143,6 +143,7 @@ class Settings(BaseSettings):
     context_engine_query_edge_timeout_seconds: float = 30.0
     context_engine_query_timeout_safety_margin_seconds: float = 5.0
     context_engine_session_summary_timeout_seconds: float = 10.0
+    context_engine_structured_extraction_timeout_seconds: Optional[float] = None
 
     # MCP Server (for cache invalidation on tool changes)
     mcp_server_url: str = "http://localhost:8001"

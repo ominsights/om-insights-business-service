@@ -108,7 +108,7 @@ class LegalMatterImportConfirmMixin:
 
         matter = self.repository.create_from_import(
             business_id,
-            matter_payload,
+            matter_payload.model_dump(mode="json"),
             snapshot_id=payload.snapshot_id,
             provider=snapshot["provider"],
         )

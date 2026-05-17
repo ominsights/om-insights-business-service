@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends
 from shared_layer.exceptions import api_handler
 
-from adapters.verticals.legal.exceptions import LegalProviderError
+from services.verticals.legal.errors import LegalProviderError
 from api.verticals.legal.dependencies import (
     LegalScope,
     LegalVerticalContainer,

@@ -12,13 +12,13 @@ from uuid import uuid4
 
 from shared_layer.logging import StructuredLogger
 
-from adapters.context_engine_adapter import (
+from services.ai.errors import (
     ContextEngineAdapterError,
     ContextEngineTimeoutError,
     ContextEngineUnavailableError,
 )
-from adapters.verticals.legal.contracts import LegalCourtDataProvider
-from adapters.verticals.legal.exceptions import LegalProviderError
+from services.verticals.legal.ports.outbound import LegalCourtDataProvider
+from services.verticals.legal.errors import LegalProviderError
 from models.business_mode.enums import PlanCode
 from models.verticals.legal import (
     AIReadinessAugmentationResult,

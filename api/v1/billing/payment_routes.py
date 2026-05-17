@@ -31,6 +31,26 @@ from services.business_mode.rate_limit_service import RateLimitService
 router = APIRouter(prefix="/businesses", tags=["business-mode-payments"])
 
 
+def payment_http_exception(
+    exc: ValueError,
+    *,
+    default_code: str,
+    default_status_code: int = status.HTTP_422_UNPROCESSABLE_ENTITY,
+) -> HTTPException:
+    """Translate payment-domain/provider failures into the public error envelope."""
+    status_code = getattr(exc, "status_code", default_status_code)
+    try:
+        status_code = int(status_code)
+    except (TypeError, ValueError):
+        status_code = default_status_code
+    code = str(getattr(exc, "code", default_code) or default_code)
+    message = str(getattr(exc, "message", str(exc)) or str(exc))
+    return HTTPException(
+        status_code=status_code,
+        detail={"code": code, "message": message},
+    )
+
+
 @router.post(
     "/me/subscription/checkout",
     status_code=status.HTTP_201_CREATED,
@@ -65,10 +85,7 @@ def create_subscription_checkout(
             current_plan_code=plan_code,
         )
     except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"code": "CHECKOUT_NOT_AVAILABLE", "message": str(exc)},
-        ) from exc
+        raise payment_http_exception(exc, default_code="CHECKOUT_NOT_AVAILABLE") from exc
     return {"success": True, "data": {"checkout": intent.model_dump(mode="json")}}
 
 
@@ -91,9 +108,9 @@ def confirm_subscription_checkout(
             provider_signature=request.razorpay_signature,
         )
     except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"code": "CHECKOUT_CONFIRMATION_FAILED", "message": str(exc)},
+        raise payment_http_exception(
+            exc,
+            default_code="CHECKOUT_CONFIRMATION_FAILED",
         ) from exc
     return {"success": True, "data": result}
 
@@ -131,9 +148,9 @@ def request_subscription_downgrade(
             current_plan_code=plan_code,
         )
     except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"code": "DOWNGRADE_REQUEST_NOT_AVAILABLE", "message": str(exc)},
+        raise payment_http_exception(
+            exc,
+            default_code="DOWNGRADE_REQUEST_NOT_AVAILABLE",
         ) from exc
     return {
         "success": True,
@@ -174,9 +191,9 @@ def create_enterprise_inquiry(
             request=request,
         )
     except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"code": "ENTERPRISE_INQUIRY_INVALID", "message": str(exc)},
+        raise payment_http_exception(
+            exc,
+            default_code="ENTERPRISE_INQUIRY_INVALID",
         ) from exc
     return {
         "success": True,
@@ -214,10 +231,7 @@ def update_billing_profile(
             request.model_dump(exclude_unset=True),
         )
     except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"code": "INVALID_BILLING_PROFILE", "message": str(exc)},
-        ) from exc
+        raise payment_http_exception(exc, default_code="INVALID_BILLING_PROFILE") from exc
     return {
         "success": True,
         "data": {"billing_profile": profile.model_dump(mode="json")},

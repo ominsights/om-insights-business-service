@@ -9,15 +9,19 @@ from __future__ import annotations
 
 from typing import Any
 
-from adapters.file_processing_adapter import DocumentProcessingMessage, FileProcessingAdapter
+from services.documents.ports import (
+    DocumentProcessingMessage,
+    DocumentProcessingPort,
+    FileProcessingHandoffPort,
+)
 
 
-class DocumentProcessingTriggerService:
+class DocumentProcessingTriggerService(DocumentProcessingPort):
     """Build worker messages and delegate processing transport to the adapter."""
 
     def __init__(
         self,
-        adapter: FileProcessingAdapter,
+        adapter: FileProcessingHandoffPort,
         *,
         default_bucket: str,
     ) -> None:

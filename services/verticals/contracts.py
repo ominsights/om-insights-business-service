@@ -1,10 +1,4 @@
-"""Inbound vertical ports consumed by core services.
-
-Core workflows should depend on these contracts rather than Legal/Medical/CA
-service classes. Today Legal is the only implementation; when the second
-vertical arrives, register another implementation without changing core
-business logic.
-"""
+"""Generic vertical contracts consumed by core dispatchers."""
 
 from __future__ import annotations
 

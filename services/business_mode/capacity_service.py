@@ -8,7 +8,7 @@ does not query Legal, KB, Documents, or MCP collections directly.
 
 from __future__ import annotations
 
-from services.ports.inbound.capacity import CapacityResourceHandlerPort
+from services.business_mode.ports import CapacityResourceHandlerPort
 
 
 class CapacityEnforcementService:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from services.ports.inbound.verticals import (
+from services.verticals.contracts import (
     RecordScopeResolutionError,
     RecordScopeResolverPort,
 )
@@ -35,7 +35,7 @@ def build_record_scope_context(
 
 
 def _record_scope_resolvers() -> dict[str, RecordScopeResolverPort]:
-    from services.verticals.legal.ports import LegalMatterRecordScopeResolver
+    from services.verticals.legal.adapters import LegalMatterRecordScopeResolver
 
     resolver = LegalMatterRecordScopeResolver()
     return {resolver.scope_type: resolver}

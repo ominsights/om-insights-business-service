@@ -18,7 +18,7 @@ from config.settings import Settings
 from exceptions import CustomToolLimitExceededException, CustomToolNameConflictException
 from models.tools.custom_tools import CustomToolValidationResult
 from repositories.tools import CustomToolDraftRepository, CustomToolRepository
-from services.ports.outbound.business_mode import ResourceCounterPort
+from services.business_mode.ports import ResourceCounterPort
 from services.tools.authoring import (
     CustomToolCompiler,
     CustomToolPublisher,

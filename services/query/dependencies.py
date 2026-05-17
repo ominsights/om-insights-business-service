@@ -12,16 +12,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from services.ports.outbound.ai import ContextEngineQueryPort
-from services.ports.outbound.query import (
-    BusinessLookupPort,
+from services.ai.ports import ContextEngineQueryPort
+from services.business_mode.ports import (
     EntitlementDecisionPort,
-    QueryDocumentScopePort,
-    QueryProjectScopePort,
     QueryRateLimitPort,
-    QueryTurnRecorderPort,
     QueryUsageRecorderPort,
 )
+from services.business_profile.ports import BusinessLookupPort
+from services.documents.ports import QueryDocumentScopePort, QueryProjectScopePort
+from services.sessions.ports import QueryTurnRecorderPort
 
 RecordScopeBuilder = Callable[..., dict[str, Any]]
 

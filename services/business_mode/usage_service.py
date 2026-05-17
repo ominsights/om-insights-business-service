@@ -10,6 +10,7 @@ from models.business_mode.enums import ActionKey, PlanCode
 from models.business_mode.models import UsageEvent, UsageSummary
 from repositories.business_mode import UsageEventRepository, UsageSummaryRepository
 from services.business_mode.plan_service import PlanService
+from services.business_mode.ports import QueryUsageRecorderPort
 
 ACTION_WEIGHT_KEY = {
     ActionKey.QUERY.value: "query",
@@ -31,7 +32,7 @@ def _usage_idempotency_key(
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-class UsageService:
+class UsageService(QueryUsageRecorderPort):
     """Records immutable usage events and returns current-cycle summaries."""
 
     def __init__(

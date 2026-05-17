@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from models.query.schemas import QueryProxyRequest
-from services.ports.inbound.verticals import RecordScopeResolutionError
+from services.verticals.contracts import RecordScopeResolutionError
 from services.query.document_scope import (
     _normalize_document_ids,
     _normalize_string_values,

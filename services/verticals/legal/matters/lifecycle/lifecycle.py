@@ -77,7 +77,7 @@ class LegalMatterLifecycleMixin:
             linked_project_id=payload.linked_project_id,
             linked_document_ids=payload.linked_document_ids,
         )
-        matter = self.repository.create(business_id, payload)
+        matter = self.repository.create(business_id, payload.model_dump(mode="json"))
         if self._counts_against_active_matter_limit(matter.get("status")):
             self._record_active_matter_delta(
                 business_id=business_id,
@@ -112,7 +112,11 @@ class LegalMatterLifecycleMixin:
             linked_project_id=values.get("linked_project_id"),
             linked_document_ids=values.get("linked_document_ids"),
         )
-        updated_matter = self.repository.update(business_id, matter_id, payload)
+        updated_matter = self.repository.update(
+            business_id,
+            matter_id,
+            payload.model_dump(exclude_unset=True, mode="json"),
+        )
         self._record_active_matter_transition(
             business_id=business_id,
             matter_id=matter_id,
@@ -324,7 +328,7 @@ class LegalMatterLifecycleMixin:
                     updated = self.repository.update(
                         business_id,
                         matter["matter_id"],
-                        UpdateLegalMatterRequest(linked_project_id=project_id),
+                        {"linked_project_id": project_id},
                     )
                     if updated:
                         matter.update(updated)
@@ -341,7 +345,7 @@ class LegalMatterLifecycleMixin:
         updated = self.repository.update(
             business_id,
             matter["matter_id"],
-            UpdateLegalMatterRequest(linked_project_id=project_id),
+            {"linked_project_id": project_id},
         )
         if updated:
             matter.update(updated)

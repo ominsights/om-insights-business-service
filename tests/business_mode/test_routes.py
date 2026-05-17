@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from adapters.payments.payment_adapters import PaymentProviderError
 from api.v1.billing.dependencies import (
     BusinessModeScope,
     get_business_mode_scope,
@@ -134,6 +135,50 @@ def test_checkout_route_uses_authenticated_scope():
 
     assert response.status_code == 201
     assert response.json()["data"]["checkout"]["checkout_intent_id"] == "checkout_1"
+
+
+def test_checkout_route_preserves_provider_error_status():
+    from models.business_mode.enums import PlanCode
+
+    class FakeEntitlementService:
+        def resolve_effective_plan(self, business_id, *, user_id=None):
+            return PlanCode.FREE, None, None, None
+
+    class FakeRateLimitDecision:
+        allowed = True
+
+    class FakeRateLimitService:
+        def check_and_increment(self, **_kwargs):
+            return FakeRateLimitDecision()
+
+    class FakePaymentService:
+        def create_checkout(self, **_kwargs):
+            raise PaymentProviderError(
+                "PAYMENT_PROVIDER_NOT_CONFIGURED",
+                "Payment provider is not configured for this environment.",
+                status_code=503,
+                provider="razorpay",
+            )
+
+    app = FastAPI()
+    app.include_router(payment_router)
+    app.dependency_overrides[get_business_mode_scope] = lambda: BusinessModeScope(
+        business_id="biz_1",
+        user_id="user_1",
+        user_role="owner",
+        user={},
+    )
+    app.dependency_overrides[get_payment_service] = lambda: FakePaymentService()
+    app.dependency_overrides[get_entitlement_service] = lambda: FakeEntitlementService()
+    app.dependency_overrides[get_rate_limit_service] = lambda: FakeRateLimitService()
+
+    response = TestClient(app).post(
+        "/businesses/me/subscription/checkout",
+        json={"plan_code": "professional", "billing_cycle": "annual"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "PAYMENT_PROVIDER_NOT_CONFIGURED"
 
 
 def test_downgrade_request_route_records_authenticated_plan_change():

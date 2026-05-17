@@ -1,17 +1,21 @@
-"""Inbound adapters that expose Legal workflows to generic core dispatchers."""
+"""Dispatch adapters that expose Legal workflows to generic core code."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from adapters.verticals.legal.exceptions import LegalProviderError
-from services.ports.inbound.capacity import CapacityResourceHandlerPort
-from services.ports.inbound.verticals import RecordScopeResolutionError
+from services.verticals.legal.errors import LegalProviderError
+from services.business_mode.ports import CapacityResourceHandlerPort
+from services.verticals.contracts import (
+    RecordScopeResolutionError,
+    RecordScopeResolverPort,
+    VerticalAttentionCollectorPort,
+)
 from services.verticals.legal.capacity import LegalMatterCapacityHandler
 from services.verticals.legal.container import get_legal_container
 
 
-class LegalAttentionCollector:
+class LegalAttentionCollector(VerticalAttentionCollectorPort):
     """Expose Legal dashboard attention without leaking Legal service internals."""
 
     domain = "legal"
@@ -22,7 +26,7 @@ class LegalAttentionCollector:
         )
 
 
-class LegalMatterRecordScopeResolver:
+class LegalMatterRecordScopeResolver(RecordScopeResolverPort):
     """Expose Legal matter scope resolution through the generic query contract."""
 
     scope_type = "matter"

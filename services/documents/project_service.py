@@ -12,12 +12,13 @@ from typing import Any, Dict, List, Optional
 
 from shared_layer.logging import StructuredLogger
 
-from services.ports.outbound.documents import DocumentCleanupPort
+from services.documents.ports import DocumentCleanupPort
+from services.documents.ports import ProjectWorkspacePort
 
 logger = StructuredLogger.get_logger("business-service")
 
 
-class ProjectService:
+class ProjectService(ProjectWorkspacePort):
     """
     Service for project management.
     """
@@ -41,7 +42,12 @@ class ProjectService:
         self._document_service = document_service
 
     def create_project(
-        self, business_id: str, name: str, description: str = "", tags: List[str] = None, is_default: bool = False
+        self,
+        business_id: str,
+        name: str,
+        description: str = "",
+        tags: Optional[List[str]] = None,
+        is_default: bool = False,
     ) -> Dict[str, Any]:
         """Create a new project."""
         project_id = f"proj_{uuid.uuid4().hex[:12]}"

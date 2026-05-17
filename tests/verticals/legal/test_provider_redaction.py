@@ -2,15 +2,35 @@ from types import SimpleNamespace
 
 import pytest
 
-from adapters.verticals.legal.ecourts_india_adapter import EcourtsIndiaCourtDataAdapter
-from adapters.verticals.legal.exceptions import LegalProviderError
+from adapters.verticals.legal.ecourts_india import (
+    EcourtsIndiaCourtDataAdapter as RawEcourtsIndiaCourtDataAdapter,
+)
 from adapters.verticals.legal.indian_kanoon_adapter import (
-    IndianKanoonLegalResearchAdapter,
+    IndianKanoonLegalResearchAdapter as RawIndianKanoonLegalResearchAdapter,
+)
+from services.verticals.legal.errors import LegalProviderError
+from services.verticals.legal.providers.ecourts_india import (
+    EcourtsIndiaCourtDataProvider,
+)
+from services.verticals.legal.providers.indian_kanoon import (
+    IndianKanoonLegalResearchProvider,
 )
 
 
+def _ecourts_provider(settings) -> EcourtsIndiaCourtDataProvider:
+    """Build the Legal-owned eCourts provider used by redaction tests."""
+    return EcourtsIndiaCourtDataProvider(RawEcourtsIndiaCourtDataAdapter(settings))
+
+
+def _indian_kanoon_provider(settings) -> IndianKanoonLegalResearchProvider:
+    """Build the Legal-owned Indian Kanoon provider used by redaction tests."""
+    return IndianKanoonLegalResearchProvider(
+        RawIndianKanoonLegalResearchAdapter(settings)
+    )
+
+
 def test_ecourts_raw_snapshot_redaction_handles_secret_key_variants():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         SimpleNamespace(
             ecourts_india_base_url="https://example.invalid",
             ecourts_india_timeout_seconds=1,
@@ -37,7 +57,7 @@ def test_ecourts_raw_snapshot_redaction_handles_secret_key_variants():
 
 
 def test_indian_kanoon_raw_snapshot_redaction_handles_secret_key_variants():
-    adapter = IndianKanoonLegalResearchAdapter(
+    adapter = _indian_kanoon_provider(
         SimpleNamespace(
             indian_kanoon_base_url="https://example.invalid",
             indian_kanoon_timeout_seconds=1,
@@ -62,7 +82,7 @@ def test_indian_kanoon_raw_snapshot_redaction_handles_secret_key_variants():
 
 @pytest.mark.asyncio
 async def test_ecourts_missing_token_uses_product_safe_message():
-    adapter = EcourtsIndiaCourtDataAdapter(
+    adapter = _ecourts_provider(
         SimpleNamespace(
             ecourts_india_base_url="https://example.invalid",
             ecourts_india_timeout_seconds=1,
@@ -85,7 +105,7 @@ async def test_ecourts_missing_token_uses_product_safe_message():
 
 @pytest.mark.asyncio
 async def test_indian_kanoon_missing_token_uses_product_safe_message():
-    adapter = IndianKanoonLegalResearchAdapter(
+    adapter = _indian_kanoon_provider(
         SimpleNamespace(
             indian_kanoon_base_url="https://example.invalid",
             indian_kanoon_timeout_seconds=1,

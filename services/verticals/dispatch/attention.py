@@ -6,7 +6,7 @@ letting vertical packages contribute already-normalized attention records.
 
 from typing import Any
 
-from services.ports.inbound.verticals import VerticalAttentionCollectorPort
+from services.verticals.contracts import VerticalAttentionCollectorPort
 
 
 def collect_vertical_attention(
@@ -23,7 +23,7 @@ def collect_vertical_attention(
 
 
 def _attention_collectors() -> dict[str, VerticalAttentionCollectorPort]:
-    from services.verticals.legal.ports import LegalAttentionCollector
+    from services.verticals.legal.adapters import LegalAttentionCollector
 
     collector = LegalAttentionCollector()
     return {collector.domain: collector}

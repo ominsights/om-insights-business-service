@@ -8,8 +8,7 @@ Extracted from ProjectService to enforce the layered architecture:
   Route → Service → Repository → Adapter
 """
 
-from datetime import datetime, timezone
-from typing import Optional, Dict, Any, List
+from typing import Any, Dict, List, Optional
 
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.logging import StructuredLogger
@@ -62,7 +61,11 @@ class ProjectRepository:
             {"business_id": business_id, "is_default": True},
         )
 
-    def find_by_business_with_documents(self, business_id: str, documents_limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    def find_by_business_with_documents(
+        self,
+        business_id: str,
+        documents_limit: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
         """
         Get all projects with nested documents using $lookup aggregation.
         Single server-side join — O(1) round trips.

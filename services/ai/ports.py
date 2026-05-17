@@ -1,4 +1,4 @@
-"""Outbound AI/capability ports used by business services."""
+"""Ports for AI and Context Engine capabilities."""
 
 from __future__ import annotations
 

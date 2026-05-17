@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 from repositories.verticals.legal import LegalMatterRepository
-from services.ports.outbound.business_mode import ResourceCounterPort
+from services.business_mode.ports import CapacityResourceHandlerPort, ResourceCounterPort
+from services.verticals.legal.policies.matter_status_policy import counts_against_active_matter_limit
+
+_CAPACITY_STATUSES = tuple(
+    status for status in ("active", "stayed") if counts_against_active_matter_limit(status)
+)
 
 
-class LegalMatterCapacityHandler:
+class LegalMatterCapacityHandler(CapacityResourceHandlerPort):
     """Owns plan-lock/restore behavior for active Legal matters."""
 
     resource = "active_matters"
@@ -20,12 +25,28 @@ class LegalMatterCapacityHandler:
         self._resource_counter = resource_counter
 
     def enforce_limit(self, business_id: str, limit: int) -> int:
-        changed = self._repo.mark_over_limit_matters(business_id, limit)
+        if limit == -1:
+            self._repair_count(business_id, "LegalMatterCapacityHandler.enforce_limit")
+            return 0
+        candidates = self._repo.find_active_matter_lock_candidates(
+            business_id,
+            statuses=_CAPACITY_STATUSES,
+            keep_limit=limit,
+        )
+        changed = self._repo.mark_matters_plan_locked(business_id, candidates)
         self._repair_count(business_id, "LegalMatterCapacityHandler.enforce_limit")
         return changed
 
     def restore_limit(self, business_id: str, limit: int) -> int:
-        changed = self._repo.restore_over_limit_matters(business_id, limit)
+        slots = None
+        if limit != -1:
+            active_count = self._repo.count_active_matters_by_statuses(business_id, _CAPACITY_STATUSES)
+            slots = max(int(limit) - int(active_count), 0)
+            if slots == 0:
+                self._repair_count(business_id, "LegalMatterCapacityHandler.restore_limit")
+                return 0
+        candidates = self._repo.find_plan_locked_matter_candidates(business_id, limit=slots)
+        changed = self._repo.restore_plan_locked_matters(business_id, candidates)
         self._repair_count(business_id, "LegalMatterCapacityHandler.restore_limit")
         return changed
 
@@ -33,6 +54,6 @@ class LegalMatterCapacityHandler:
         self._resource_counter.repair_count(
             business_id=business_id,
             resource=self.resource,
-            count=self._repo.count_active_capacity_matters(business_id),
+            count=self._repo.count_active_matters_by_statuses(business_id, _CAPACITY_STATUSES),
             source=source,
         )

@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import HTTPException, Path, status
 
-from adapters.verticals.legal.exceptions import LegalProviderError
+from services.verticals.legal.errors import LegalProviderError
 from api.v1.billing.dependencies import BusinessModeScope
 from api.verticals.legal.dependencies import LegalScope
 from models.verticals.legal import MatterStatus

@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from adapters.context_engine_adapter import ContextEngineUnavailableError
-from adapters.verticals.legal.exceptions import LegalProviderError
+from adapters.verticals.legal.order_pdf_adapter import LegalOrderPdfTransportAdapter
 from models.business_mode.enums import PlanCode
 from models.verticals.legal import (
     READINESS_CHANGE_SIGNAL_LIMIT,
@@ -43,6 +43,7 @@ from models.verticals.legal import (
     normalize_court_status,
 )
 from services.verticals.legal.config import LegalVerticalSettings
+from services.verticals.legal.errors import LegalProviderError
 from services.verticals.legal.matter_service import LegalMatterService
 from services.verticals.legal.matters.ai_extraction.validator import (
     LegalAIExtractionValidator,
@@ -444,13 +445,13 @@ class FakeMatterRepository:
         ]
         return matters, len(matters)
 
-    def create(self, business_id: str, payload: CreateLegalMatterRequest):
+    def create(self, business_id: str, payload: dict):
         now = datetime.now(timezone.utc)
         matter_id = str(uuid4())
         matter = {
             "matter_id": matter_id,
             "business_id": business_id,
-            **payload.model_dump(mode="json"),
+            **payload,
             "next_date_source": "manual",
             "last_verified_at": None,
             "import_snapshot_id": None,
@@ -474,7 +475,7 @@ class FakeMatterRepository:
     def create_from_import(
         self,
         business_id: str,
-        payload: CreateLegalMatterRequest,
+        payload: dict,
         *,
         snapshot_id: str,
         provider: str,
@@ -484,7 +485,7 @@ class FakeMatterRepository:
         matter = {
             "matter_id": matter_id,
             "business_id": business_id,
-            **payload.model_dump(mode="json"),
+            **payload,
             "next_date_source": provider,
             "last_verified_at": None,
             "import_snapshot_id": snapshot_id,
@@ -509,8 +510,7 @@ class FakeMatterRepository:
         matter = self.find_by_id(business_id, matter_id)
         if not matter:
             return None
-        updates = payload.model_dump(exclude_unset=True, mode="json")
-        matter.update(updates)
+        matter.update(payload)
         matter["updated_at"] = datetime.now(timezone.utc)
         return matter
 
@@ -990,6 +990,31 @@ class FakeWorkflowRepository:
                 return row
         return None
 
+    def find_active_event(self, *, business_id: str, matter_id: str, event_id: str):
+        for row in self.rows:
+            if (
+                row["business_id"] == business_id
+                and row["matter_id"] == matter_id
+                and row.get("event_id") == event_id
+                and row["is_active"]
+            ):
+                return row
+        return None
+
+    def update_event_note_fields(
+        self, *, business_id: str, matter_id: str, event_id: str, updates: dict
+    ):
+        for row in self.rows:
+            if (
+                row["business_id"] == business_id
+                and row["matter_id"] == matter_id
+                and row.get("event_id") == event_id
+                and row["is_active"]
+            ):
+                row.update(updates)
+                return row
+        return None
+
     def review_action(
         self,
         *,
@@ -1045,6 +1070,38 @@ class FakeWorkflowRepository:
                 row["reviewed_at"] = datetime.now(timezone.utc)
                 row["reviewed_by"] = reviewed_by
                 row["review_note"] = review_note
+                return row
+        return None
+
+    def find_active_action(
+        self, *, business_id: str, matter_id: str, action_id: str
+    ):
+        for row in self.rows:
+            if (
+                row["business_id"] == business_id
+                and row["matter_id"] == matter_id
+                and row.get("action_id") == action_id
+                and row["is_active"]
+            ):
+                return row
+        return None
+
+    def update_action_fields(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        action_id: str,
+        updates: dict,
+    ):
+        for row in self.rows:
+            if (
+                row["business_id"] == business_id
+                and row["matter_id"] == matter_id
+                and row.get("action_id") == action_id
+                and row["is_active"]
+            ):
+                row.update(updates)
                 return row
         return None
 
@@ -1363,6 +1420,28 @@ class FakeDocumentProcessingTrigger:
 
     def trigger_document_processing(self, payload):
         self.calls.append(payload)
+
+
+class FakeLegalOrderPdfTransport:
+    def __init__(self):
+        self.messages = []
+        self.direct_downloads = []
+        self.markdown_downloads = []
+        self.direct_content = b"%PDF-1.4\nfake direct pdf"
+        self.markdown_content = b"%PDF-1.4\nfake markdown pdf"
+
+    def download_direct_pdf(self, order_url: str) -> bytes:
+        self.direct_downloads.append(order_url)
+        return self.direct_content
+
+    def download_order_markdown_pdf(self, *, cnr_number: str, filename: str) -> bytes:
+        self.markdown_downloads.append(
+            {"cnr_number": cnr_number, "filename": filename}
+        )
+        return self.markdown_content
+
+    def send_download_message(self, **kwargs):
+        self.messages.append(kwargs)
 
 
 class FakeExtractionRunRepository:
@@ -3563,6 +3642,7 @@ def test_order_pdf_dispatch_claims_download_before_thread_start(monkeypatch):
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=action_repository,
+        transport_adapter=FakeLegalOrderPdfTransport(),
     )
     calls = []
 
@@ -3617,6 +3697,7 @@ def test_order_pdf_production_gap_keeps_order_retryable_without_attempt_timestam
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=action_repository,
+        transport_adapter=FakeLegalOrderPdfTransport(),
     )
 
     service.dispatch_order_pdf_downloads(
@@ -3664,6 +3745,7 @@ def test_order_pdf_production_dispatch_queues_sqs_message(monkeypatch):
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=action_repository,
+        transport_adapter=FakeLegalOrderPdfTransport(),
     )
     monkeypatch.setattr(
         service.transport_adapter,
@@ -3698,15 +3780,17 @@ def test_order_pdf_production_dispatch_queues_sqs_message(monkeypatch):
 
 
 def test_order_pdf_download_rejects_non_pdf_provider_content(monkeypatch):
+    settings = LegalVerticalSettings(
+        environment="dev", ecourts_india_base_url="https://provider.example"
+    )
     service = LegalOrderPdfDownloadService(
-        settings=LegalVerticalSettings(
-            environment="dev", ecourts_india_base_url="https://provider.example"
-        ),
+        settings=settings,
         document_service=object(),
         processing_trigger_service=FakeDocumentProcessingTrigger(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=FakeWorkflowRepository("action_id"),
+        transport_adapter=LegalOrderPdfTransportAdapter(settings),
     )
 
     def fake_get(url, **kwargs):
@@ -3726,13 +3810,15 @@ def test_order_pdf_download_rejects_non_pdf_provider_content(monkeypatch):
 
 
 def test_order_pdf_download_rejects_untrusted_provider_url_before_http(monkeypatch):
+    settings = LegalVerticalSettings(environment="dev")
     service = LegalOrderPdfDownloadService(
-        settings=LegalVerticalSettings(environment="dev"),
+        settings=settings,
         document_service=object(),
         processing_trigger_service=FakeDocumentProcessingTrigger(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=FakeWorkflowRepository("action_id"),
+        transport_adapter=LegalOrderPdfTransportAdapter(settings),
     )
 
     def fail_if_called(*args, **kwargs):
@@ -3746,20 +3832,69 @@ def test_order_pdf_download_rejects_untrusted_provider_url_before_http(monkeypat
         service._download_pdf("http://169.254.169.254/latest/meta-data")
 
 
-def test_order_pdf_download_uses_order_markdown_endpoint_for_provider_filename(
+def test_order_pdf_download_validates_redirect_and_does_not_leak_provider_auth(
     monkeypatch,
 ):
+    settings = LegalVerticalSettings(
+        environment="dev",
+        ecourts_india_base_url="https://provider.example",
+        ecourts_india_api_token="secret-token",
+    )
     service = LegalOrderPdfDownloadService(
-        settings=LegalVerticalSettings(
-            environment="dev",
-            ecourts_india_base_url="https://webapi.ecourtsindia.com",
-            ecourts_india_api_token="token",
-        ),
+        settings=settings,
         document_service=object(),
         processing_trigger_service=FakeDocumentProcessingTrigger(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=FakeWorkflowRepository("action_id"),
+        transport_adapter=LegalOrderPdfTransportAdapter(settings),
+    )
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append({"url": url, **kwargs})
+        if len(calls) == 1:
+            return httpx.Response(403, request=httpx.Request("GET", url))
+        if len(calls) == 2:
+            return httpx.Response(
+                302,
+                headers={
+                    "location": "https://orders.s3.amazonaws.com/order.pdf?X-Amz-Signature=sig"
+                },
+                request=httpx.Request("GET", url),
+            )
+        return httpx.Response(
+            200,
+            content=b"%PDF-1.4\nprovider pdf",
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(
+        "adapters.verticals.legal.order_pdf_adapter.httpx.get", fake_get
+    )
+
+    assert service._download_pdf("https://provider.example/order.pdf").startswith(b"%PDF")
+    assert calls[1]["headers"]["Authorization"] == "Bearer secret-token"
+    assert "Authorization" not in calls[2]["headers"]
+    assert calls[2]["params"] == {}
+
+
+def test_order_pdf_download_uses_order_markdown_endpoint_for_provider_filename(
+    monkeypatch,
+):
+    settings = LegalVerticalSettings(
+        environment="dev",
+        ecourts_india_base_url="https://webapi.ecourtsindia.com",
+        ecourts_india_api_token="token",
+    )
+    service = LegalOrderPdfDownloadService(
+        settings=settings,
+        document_service=object(),
+        processing_trigger_service=FakeDocumentProcessingTrigger(),
+        matter_repository=FakeMatterRepository(),
+        timeline_repository=FakeWorkflowRepository("event_id"),
+        action_repository=FakeWorkflowRepository("action_id"),
+        transport_adapter=LegalOrderPdfTransportAdapter(settings),
     )
     pdf_bytes = b"%PDF-1.4\nreal provider pdf"
     calls = []
@@ -3792,17 +3927,19 @@ def test_order_pdf_download_uses_order_markdown_endpoint_for_provider_filename(
 def test_order_pdf_download_strips_cnr_prefix_before_order_markdown_endpoint(
     monkeypatch,
 ):
+    settings = LegalVerticalSettings(
+        environment="dev",
+        ecourts_india_base_url="https://webapi.ecourtsindia.com",
+        ecourts_india_api_token="token",
+    )
     service = LegalOrderPdfDownloadService(
-        settings=LegalVerticalSettings(
-            environment="dev",
-            ecourts_india_base_url="https://webapi.ecourtsindia.com",
-            ecourts_india_api_token="token",
-        ),
+        settings=settings,
         document_service=object(),
         processing_trigger_service=FakeDocumentProcessingTrigger(),
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=FakeWorkflowRepository("action_id"),
+        transport_adapter=LegalOrderPdfTransportAdapter(settings),
     )
     pdf_bytes = b"%PDF-1.4\nreal provider pdf"
     calls = []
@@ -3878,6 +4015,7 @@ def test_order_pdf_dispatch_reuses_existing_project_document_when_present(monkey
         matter_repository=matter_repository,
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=action_repository,
+        transport_adapter=FakeLegalOrderPdfTransport(),
     )
 
     service.dispatch_order_pdf_downloads(
@@ -3928,6 +4066,7 @@ def test_order_pdf_download_stores_source_metadata_for_future_project_dedup(
         matter_repository=matter_repository,
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=action_repository,
+        transport_adapter=FakeLegalOrderPdfTransport(),
     )
     monkeypatch.setattr(
         service, "_download_order_pdf", lambda order, matter: b"%PDF-1.4\norder"
@@ -3988,6 +4127,7 @@ def test_order_pdf_dispatch_dedupes_duplicate_provider_orders(monkeypatch):
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=action_repository,
+        transport_adapter=FakeLegalOrderPdfTransport(),
     )
     calls = []
 
@@ -4047,6 +4187,7 @@ def test_order_pdf_dispatch_dedupes_same_pdf_filename_with_different_provider_id
         matter_repository=FakeMatterRepository(),
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=action_repository,
+        transport_adapter=FakeLegalOrderPdfTransport(),
     )
     calls = []
 
@@ -4135,6 +4276,7 @@ def test_order_pdf_concurrent_local_upload_rechecks_project_docs_before_duplicat
         matter_repository=matter_repository,
         timeline_repository=FakeWorkflowRepository("event_id"),
         action_repository=action_repository,
+        transport_adapter=FakeLegalOrderPdfTransport(),
     )
     monkeypatch.setattr(
         service, "_download_order_pdf", lambda order, matter: b"%PDF-1.4\norder"

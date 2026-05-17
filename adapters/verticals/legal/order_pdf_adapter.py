@@ -12,12 +12,17 @@ import json
 from base64 import b64decode
 from binascii import Error as Base64DecodeError
 from ipaddress import ip_address
+from time import perf_counter
 from typing import Any
 from urllib.parse import parse_qs, quote, urljoin, urlparse
 
 import httpx
+from shared_layer.logging import StructuredLogger
 
+from services.common.observability import duration_ms, log_fingerprint
 from services.verticals.legal.config import LegalVerticalSettings
+
+logger = StructuredLogger.get_logger("business-service.legal-order-pdf-transport")
 
 
 class LegalOrderPdfTransportError(ValueError):
@@ -113,12 +118,34 @@ class LegalOrderPdfTransportAdapter:
         deduplication_id: str,
     ) -> None:
         """Send one production worker message to the Legal order-PDF FIFO queue."""
-        self._get_sqs_client().send_message(
-            QueueUrl=queue_url,
-            MessageBody=json.dumps(message, sort_keys=True),
-            MessageGroupId=message_group_id,
-            MessageDeduplicationId=deduplication_id,
-        )
+        body = json.dumps(message, sort_keys=True)
+        started_at = perf_counter()
+        try:
+            self._get_sqs_client().send_message(
+                QueueUrl=queue_url,
+                MessageBody=body,
+                MessageGroupId=message_group_id,
+                MessageDeduplicationId=deduplication_id,
+            )
+        except Exception as exc:  # noqa: BLE001 - adapter boundary adds transport context.
+            logger.warning(
+                "Legal order PDF queue send failed",
+                component="LegalOrderPdfTransportAdapter",
+                operation="send_download_message",
+                queue_name=self._queue_name(queue_url),
+                business_id=message.get("business_id"),
+                matter_id=message.get("matter_id"),
+                order_id=message.get("order_id"),
+                body_bytes=len(body.encode("utf-8")),
+                duration_ms=duration_ms(started_at),
+                deduplication_id_hash=log_fingerprint(deduplication_id),
+                error_type=exc.__class__.__name__,
+            )
+            raise
+
+    @staticmethod
+    def _queue_name(queue_url: str) -> str:
+        return str(queue_url).rstrip("/").rsplit("/", 1)[-1]
 
     def _get_sqs_client(self):
         if self._sqs_client is None:

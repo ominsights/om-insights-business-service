@@ -215,7 +215,16 @@ class PaymentCheckoutMixin:
             return False
         try:
             order = self._adapter.fetch_order(order_id)
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "Payment checkout provider order lookup failed; reusing local intent",
+                component="PaymentService",
+                operation="create_checkout",
+                checkout_intent_id=checkout_doc.get("checkout_intent_id"),
+                provider_order_id=order_id,
+                is_test=self._settings.razorpay_test_mode,
+                error_type=exc.__class__.__name__,
+            )
             return True
         return order.status in {"created", "attempted"} and not (order.amount_paid_inr and order.amount_paid_inr > 0)
 

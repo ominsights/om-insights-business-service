@@ -93,8 +93,10 @@ def _trusted_explicit_document_ids(container: Any | None, business_id: str, ce_b
     except Exception as exc:
         logger.warning(
             "explicit_document_scope_validation_failed",
+            component="AskAiDocumentScope",
+            operation="trusted_explicit_document_ids",
             business_id=business_id,
-            error=str(exc),
+            error_type=exc.__class__.__name__,
         )
         return []
 

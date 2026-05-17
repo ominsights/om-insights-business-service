@@ -224,6 +224,8 @@ class AskAiProxyService:
                 if resp.status_code != 200:
                     logger.warning(
                         "Context Engine error",
+                        component="AskAiProxyService",
+                        operation="execute_query",
                         status=resp.status_code,
                         ce_error_code=_safe_ce_error_code(payload),
                         payload_length=len(resp.text or ""),
@@ -241,6 +243,8 @@ class AskAiProxyService:
                         _append_project_scope_metadata(payload, project_scope_result.get("project_scope") or {})
                     logger.info(
                         "Context Engine query completed",
+                        component="AskAiProxyService",
+                        operation="execute_query",
                         status=resp.status_code,
                         business_id=business_id,
                         session_id=ce_body.get("session_id") or request.session_id,
@@ -252,6 +256,8 @@ class AskAiProxyService:
                     if document_scoped and counts["tool_count"] > 0 and counts["source_count"] == 0:
                         logger.warning(
                             "Context Engine document-scoped response missing source refs",
+                            component="AskAiProxyService",
+                            operation="execute_query",
                             business_id=business_id,
                             session_id=ce_body.get("session_id") or request.session_id,
                             request_id=ce_body.get("request_id"),
@@ -282,6 +288,8 @@ class AskAiProxyService:
 
             logger.warning(
                 "Context Engine returned non-JSON payload",
+                component="AskAiProxyService",
+                operation="execute_query",
                 status=resp.status_code,
                 payload_length=len(resp.text or ""),
                 business_id=business_id,
@@ -298,6 +306,8 @@ class AskAiProxyService:
             duration_ms = round((time.perf_counter() - request_started) * 1000, 2)
             logger.warning(
                 "Context Engine query timed out",
+                component="AskAiProxyService",
+                operation="execute_query",
                 business_id=business_id,
                 session_id=request.session_id,
                 request_id=ce_body.get("request_id"),
@@ -318,7 +328,9 @@ class AskAiProxyService:
             duration_ms = round((time.perf_counter() - request_started) * 1000, 2)
             logger.error(
                 "Context Engine proxy failed",
-                error=str(exc),
+                component="AskAiProxyService",
+                operation="execute_query",
+                error_type=exc.__class__.__name__,
                 business_id=business_id,
                 session_id=request.session_id,
                 request_id=ce_body.get("request_id"),
@@ -343,6 +355,7 @@ class AskAiProxyService:
         if not identity.business_id:
             raise AskAiProxyServiceError(404, {"code": "NO_BUSINESS", "message": "Register a business first"})
 
+        request_started = time.perf_counter()
         try:
             resp = await self.context_engine_adapter.get_session_summary_proxy(
                 session_id,
@@ -350,21 +363,44 @@ class AskAiProxyService:
                 user_id=identity.ce_user_id,
                 timeout_seconds=self.settings.context_engine_session_summary_timeout_seconds,
             )
+            elapsed_ms = round((time.perf_counter() - request_started) * 1000, 2)
             headers = _proxy_trace_headers(resp.headers)
             if resp.status_code == 200 and resp.payload is not None:
+                logger.info(
+                    "Context Engine session summary completed",
+                    component="AskAiProxyService",
+                    operation="get_session_summary",
+                    status=resp.status_code,
+                    business_id=identity.business_id,
+                    session_id=session_id,
+                    duration_ms=elapsed_ms,
+                )
                 return AskAiProxyResult(status_code=200, content=resp.payload, headers=headers)
             logger.warning(
                 "Context Engine session summary error",
+                component="AskAiProxyService",
+                operation="get_session_summary",
                 status=resp.status_code,
                 payload_length=len(resp.text or ""),
                 business_id=identity.business_id,
                 session_id=session_id,
+                duration_ms=elapsed_ms,
             )
             raise AskAiProxyServiceError(
                 resp.status_code,
                 {"code": "CE_ERROR", "message": "Could not load session summary"},
             )
         except ContextEngineTimeoutError:
+            elapsed_ms = round((time.perf_counter() - request_started) * 1000, 2)
+            logger.warning(
+                "Context Engine session summary timed out",
+                component="AskAiProxyService",
+                operation="get_session_summary",
+                business_id=identity.business_id,
+                session_id=session_id,
+                timeout_seconds=self.settings.context_engine_session_summary_timeout_seconds,
+                duration_ms=elapsed_ms,
+            )
             raise AskAiProxyServiceError(
                 504,
                 {
@@ -375,11 +411,15 @@ class AskAiProxyService:
         except AskAiProxyServiceError:
             raise
         except ContextEngineUnavailableError as exc:
+            elapsed_ms = round((time.perf_counter() - request_started) * 1000, 2)
             logger.error(
                 "Context Engine session summary proxy failed",
-                error=str(exc),
+                component="AskAiProxyService",
+                operation="get_session_summary",
+                error_type=exc.__class__.__name__,
                 business_id=identity.business_id,
                 session_id=session_id,
+                duration_ms=elapsed_ms,
             )
             raise AskAiProxyServiceError(
                 502,

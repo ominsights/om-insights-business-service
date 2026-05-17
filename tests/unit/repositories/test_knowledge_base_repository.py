@@ -274,14 +274,16 @@ def test_delete_returns_true_and_deletes():
 def test_bulk_increment_usage_skips_empty():
     client, collection = _mongo()
     repo = KnowledgeBaseRepository(client)
-    repo.bulk_increment_usage([])
+    repo.bulk_increment_usage("biz", [])
+    repo.bulk_increment_usage("", ["a"])
     assert not any(call[0] == "update_many" for call in collection.calls)
 
 
 def test_bulk_increment_usage_updates_usage_for_list():
     client, collection = _mongo()
     repo = KnowledgeBaseRepository(client)
-    repo.bulk_increment_usage(["a", "b", "c"])
+    repo.bulk_increment_usage("biz", ["a", "b", "c"])
     last_call = collection.calls[-1]
     assert last_call[0] == "update_many"
+    assert last_call[1]["business_id"] == "biz"
     assert last_call[1]["entry_id"]["$in"] == ["a", "b", "c"]

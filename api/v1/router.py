@@ -14,7 +14,6 @@ from api.v1.auth import router as auth_router
 from api.v1.billing.payment_routes import router as billing_entitlements_payment_router
 from api.v1.billing.subscription_routes import router as billing_entitlements_router
 from api.v1.billing.webhook_routes import router as billing_entitlements_webhook_router
-from api.v1.internal.analytics_routes import internal_analytics_router
 from api.v1.internal.knowledge_base_routes import router as internal_kb_router
 from api.v1.owner_workspace import router as owner_workspace_router
 from api.v1.platform_admin import router as platform_admin_router
@@ -28,6 +27,5 @@ api_router.include_router(billing_entitlements_router)  # /v1/businesses/me/subs
 api_router.include_router(billing_entitlements_payment_router)  # /v1/businesses/me/subscription/checkout
 api_router.include_router(billing_entitlements_webhook_router)  # /v1/webhooks/razorpay (signature-verified, no JWT)
 api_router.include_router(platform_admin_router)  # /v1/admin/*
-api_router.include_router(internal_kb_router)  # /v1/business/{id}/knowledge-base/resolve
-api_router.include_router(internal_analytics_router)  # /v1/business/{id}/turn-signals
+api_router.include_router(internal_kb_router)  # /v1/business/{id}/knowledge-base/*
 api_router.include_router(vertical_router)  # /v1/businesses/me/verticals/*

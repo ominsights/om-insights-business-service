@@ -2,8 +2,7 @@
 
 Session models describe stored Ask AI conversations: message arrays, session
 list items, cleanup responses, and save/create payloads. Live query request
-contracts live in `models.ask_ai`; turn-signal analytics live in
-`models.turn_signals`.
+contracts live in `models.ask_ai`.
 """
 
 from models.chat_sessions.schemas import (

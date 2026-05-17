@@ -45,8 +45,6 @@ class Settings(BaseSettings):
     users_collection: str = "users"
     sessions_collection: str = "sessions"
     otp_codes_collection: str = "otp_codes"
-    turn_signals_collection: str = "turn_signals"
-    turn_signals_ttl_days: int = 90
 
     # OTP Configuration (email OTP for auth)
     otp_length: int = 6

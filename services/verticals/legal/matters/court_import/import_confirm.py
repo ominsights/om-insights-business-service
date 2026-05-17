@@ -203,20 +203,15 @@ class LegalMatterImportConfirmMixin:
                 status_code=404,
             )
 
-        snapshot_id = matter.get("import_snapshot_id")
-        if not snapshot_id:
+        snapshot = self._latest_source_snapshot_for_matter(
+            business_id=business_id,
+            matter=matter,
+            matter_id=matter_id,
+        )
+        if not snapshot:
             raise LegalProviderError(
                 code="LEGAL_IMPORT_SNAPSHOT_NOT_FOUND",
                 message="No provider snapshot is linked to this matter",
-                provider="legal",
-                status_code=404,
-            )
-
-        snapshot = self.import_repository.find_by_id(business_id, snapshot_id, include_expired=True)
-        if not snapshot or snapshot.get("matter_id") not in {None, matter_id}:
-            raise LegalProviderError(
-                code="LEGAL_IMPORT_SNAPSHOT_NOT_FOUND",
-                message="The provider snapshot was not found or has expired",
                 provider="legal",
                 status_code=404,
             )
@@ -246,6 +241,24 @@ class LegalMatterImportConfirmMixin:
                 },
             ]
         return LegalMatterSourceSnapshotResponse.model_validate(safe_snapshot)
+
+    def _latest_source_snapshot_for_matter(
+        self,
+        *,
+        business_id: str,
+        matter: dict,
+        matter_id: str,
+    ) -> dict | None:
+        # The source drawer should explain the latest court evidence the matter is based on.
+        # A refresh snapshot supersedes the import baseline, while the import snapshot remains
+        # the fallback for matters that have never been refreshed.
+        for snapshot_id in (matter.get("last_refresh_snapshot_id"), matter.get("import_snapshot_id")):
+            if not snapshot_id:
+                continue
+            snapshot = self.import_repository.find_by_id(business_id, snapshot_id, include_expired=True)
+            if snapshot and snapshot.get("matter_id") in {None, matter_id}:
+                return snapshot
+        return None
 
     def _dispatch_order_pdf_downloads_from_snapshot(
         self,

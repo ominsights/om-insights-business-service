@@ -2729,6 +2729,9 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert refresh.matter.last_refresh_snapshot_id == refresh.snapshot_id
     assert refresh.matter.next_date == "2026-05-10"
     assert refresh.matter.next_date_source == LegalProviderSource.ecourts_india.value
+    latest_source_snapshot = service.get_source_snapshot("business-1", confirmed.matter_id)
+    assert latest_source_snapshot.snapshot_id == refresh.snapshot_id
+    assert latest_source_snapshot.request_kind == "case_refresh"
     assert {
         signal["trust_state"]
         for signal in change_signal_repository.list_by_matter(

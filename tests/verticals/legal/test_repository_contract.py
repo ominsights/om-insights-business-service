@@ -4,9 +4,37 @@ from typing import Any
 from models.verticals.legal import LegalMatterDocumentLink
 from repositories.verticals.legal import (
     LegalActionLedgerRepository,
+    LegalCourtImportRepository,
     LegalMatterRepository,
 )
 from repositories.verticals.legal.common import _dedupe_legacy_post_hearing_directions
+
+
+def test_court_import_repository_embeds_snapshot_metadata_in_source_index():
+    repository = LegalCourtImportRepository.__new__(LegalCourtImportRepository)
+    retained_until = datetime(2026, 8, 15, tzinfo=timezone.utc)
+    payload = {
+        "source_index": {
+            "matter:cnr_number": {
+                "source_ref": "matter:cnr_number",
+                "raw_path": "$.data.courtCaseData.cnr",
+                "raw_paths": ["$.data.courtCaseData.cnr"],
+            }
+        }
+    }
+
+    updated = repository._with_source_index_snapshot_metadata(
+        payload,
+        snapshot_id="snapshot-1",
+        retained_until=retained_until,
+        raw_payload_retained=True,
+    )
+
+    source = updated["source_index"]["matter:cnr_number"]
+    assert source["snapshot_id"] == "snapshot-1"
+    assert source["retained_until"] == retained_until.isoformat()
+    assert source["raw_payload_retained"] is True
+    assert "snapshot_id" not in payload["source_index"]["matter:cnr_number"]
 
 
 class FakeLegalMatterCollection:

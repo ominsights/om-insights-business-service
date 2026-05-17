@@ -82,6 +82,14 @@ class LegalCourtDataProvider(Protocol):
         include_raw: bool = False,
     ) -> dict[str, Any]: ...
 
+    async def refresh_case_detail(
+        self,
+        cnr_number: str,
+        *,
+        request_id: str,
+        include_raw: bool = False,
+    ) -> dict[str, Any]: ...
+
     async def request_case_refresh(
         self,
         cnr_number: str,

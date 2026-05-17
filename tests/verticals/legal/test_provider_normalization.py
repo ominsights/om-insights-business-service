@@ -90,6 +90,299 @@ def test_ecourts_case_detail_normalizes_sparse_payload_without_crashing():
     assert result["warnings"]
 
 
+def test_ecourts_normalizes_source_linked_evidence_families():
+    adapter = _ecourts_provider(
+        LegalVerticalSettings(ecourts_india_api_token="token")
+    )
+    raw = {
+        "data": {
+            "courtCaseData": {
+                "cnr": "DLND020047882015",
+                "cnrCourtCode": "DLND",
+                "cnrCaseNumber": "004788",
+                "cnrYear": "2015",
+                "caseNumber": "CC/24807/2016",
+                "internalCaseNo": "24807",
+                "district": "New Delhi",
+                "state": "DL",
+                "stateCode": "26",
+                "districtCode": "7",
+                "courtCode": "DLND02",
+                "courtName": "Chief Metropolitan Magistrate, New Delhi, PHC",
+                "courtNo": 2,
+                "caseType": "CC",
+                "caseTypeSub": "Criminal Procedure Code.",
+                "caseStatus": "PENDING",
+                "filingDate": "21-12-2015",
+                "registrationDate": "2015-12-21",
+                "firstHearingDate": "2016-01-05",
+                "nextHearingDate": "2018-07-07",
+                "filingToFirstHearingDays": 15,
+                "caseCategoryFacetPath": "Criminal Law/Other Criminal Matters",
+                "iaCount": 1,
+                "hearingCount": 1,
+                "orderCount": 1,
+                "petitioners": ["State"],
+                "petitionerAdvocates": ["APP"],
+                "respondents": ["Accused A"],
+                "respondentAdvocates": ["Defence Counsel"],
+                "acts": ["u/s 138 Negotiable Instruments Act"],
+                "firDetails": {
+                    "firNumber": "123/2024",
+                    "policeStation": "Connaught Place",
+                    "sections": ["420 IPC"],
+                },
+                "historyOfCaseHearings": [
+                    {
+                        "businessOnDate": "2016-01-05",
+                        "hearingDate": "2016-04-07",
+                        "purposeOfListing": "Misc./ Appearance",
+                    }
+                ],
+                "businessOnDateEntries": [
+                    {
+                        "businessOnDate": "2016-01-05",
+                        "business": (
+                            "Accused absent. File reply within 2 weeks. "
+                            "Costs of Rs.1000 imposed."
+                        ),
+                    }
+                ],
+                "interlocutoryApplications": [
+                    {
+                        "regNo": "IA/1/2025",
+                        "particular": "Application for exemption from personal appearance",
+                        "filedBy": "Respondent",
+                        "filingDate": "2025-01-02",
+                        "status": "Pending",
+                    }
+                ],
+                "processes": [
+                    {
+                        "processId": "PROC-1",
+                        "processDate": "2025-01-03",
+                        "processTitle": "Summons to accused",
+                        "status": "Issued",
+                    }
+                ],
+                "notices": [{"noticeId": "N-1", "status": "Served"}],
+                "filedDocuments": [
+                    {"documentName": "Vakalatnama", "status": "Filed"}
+                ],
+                "linkCases": [{"caseNumber": "CC/1/2016"}],
+                "taggedMatters": [{"caseNumber": "CC/2/2016"}],
+                "earlierCourtDetails": [
+                    {
+                        "courtName": "Trial Court",
+                        "caseNumber": "TC/1/2015",
+                        "decisionDate": "2015-12-20",
+                    }
+                ],
+                "subordinateCourt": {
+                    "courtName": "Lower Court",
+                    "caseNumber": "LC/1/2014",
+                },
+                "listingDates": [{"date": "2018-07-07", "listingNo": 14}],
+                "caveatDetails": [{"caveatNo": "CAV/1/2025"}],
+                "judgmentOrders": [
+                    {
+                        "orderDate": "2018-07-07",
+                        "orderType": "COPY OF ORDER",
+                        "orderUrl": "order-1.pdf",
+                    }
+                ],
+            },
+            "entityInfo": {"dateModified": "2026-05-01T09:38:35.670942Z"},
+            "files": {
+                "files": [
+                    {
+                        "pdfFile": "DLND020047882015-order-1.pdf",
+                        "markdownContent": "Order text with compensation direction.",
+                        "aiAnalysis": {"summary": "Provider summary"},
+                    }
+                ]
+            },
+            "descriptions": {
+                "enumLookup": {
+                    "caseType": {"CC": "Criminal Complaint Case"},
+                    "courtCode": {
+                        "DLND02": "Chief Metropolitan Magistrate, New Delhi, PHC"
+                    },
+                    "stateCode": {"26": "Delhi"},
+                }
+            },
+            "caseAiAnalysis": {"summary": "Provider case summary"},
+        },
+        "meta": {"requestId": "req_123"},
+    }
+
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=True
+    )
+    normalized = result["snapshot"].normalized_payload
+
+    assert result["matter"].case_type_full == "Criminal Procedure Code."
+    assert result["matter"].filing_to_first_hearing_days == 15
+    assert result["court_context"]["court_code_label"].startswith("Chief")
+    assert any(
+        item["identifier_type"] == "internal_case_number"
+        for item in result["alternate_identifiers"]
+    )
+    assert result["legal_provisions"][0]["raw_text"] == (
+        "u/s 138 Negotiable Instruments Act"
+    )
+    assert result["legal_provisions"][0]["provision_family"] == "special_statute"
+    assert {party["side"] for party in result["parties"]} == {
+        "petitioner",
+        "respondent",
+    }
+    assert result["applications"][0]["classification"] == "exemption"
+    assert result["process_events"][0]["service_outcome"] == "issued"
+    assert result["criminal_context"]["record"]["firNumber"] == "123/2024"
+    assert len(result["connected_matters"]) == 2
+    assert len(result["lower_court_context"]) == 2
+    assert result["lower_court_context"][1]["source_ref"] == (
+        "courtCaseData.subordinateCourt"
+    )
+    assert result["caveats"][0]["record"]["caveatNo"] == "CAV/1/2025"
+    assert result["cause_list_entries"][0]["listing_no"] == "14"
+    assert result["provider_analysis"]["count"] == 2
+    assert result["provider_analysis"]["items"][0]["trust_state"] == (
+        "provider_ai_needs_review"
+    )
+    assert any(
+        signal["signal_kind"] == "deadline_language"
+        for signal in result["procedural_signals"]
+    )
+    assert any(
+        hint["hint_kind"] == "costs"
+        for hint in result["monetary_direction_hints"]
+    )
+    assert result["quality"]["source_coverage"]["applications"] == 1
+    assert any(
+        check["check_id"] == "ia_count_consistent"
+        and check["status"] == "pass"
+        for check in result["quality"]["checks"]
+    )
+    source_index = result["source_index"]
+    application_source_ref = result["applications"][0]["source_ref"]
+    order_source = result["orders"][0]
+    timeline_source = result["timeline_events"][0]
+
+    assert source_index["matter:cnr_number"]["raw_path"] == (
+        "$.data.courtCaseData.cnr"
+    )
+    assert source_index["matter:cnr_number"]["raw_value_excerpt"] == (
+        "DLND020047882015"
+    )
+    assert result["applications"][0]["source_refs"] == [application_source_ref]
+    assert source_index[application_source_ref]["raw_path"] == (
+        "$.data.courtCaseData.interlocutoryApplications[0]"
+    )
+    assert source_index[result["lower_court_context"][1]["source_ref"]]["raw_path"] == (
+        "$.data.courtCaseData.subordinateCourt"
+    )
+    assert timeline_source.source_raw_path == (
+        "$.data.courtCaseData.businessOnDateEntries[0]"
+    )
+    assert source_index[timeline_source.source_ref]["raw_value_excerpt"].startswith(
+        "Accused absent."
+    )
+    assert "$.data.courtCaseData.judgmentOrders[0]" in order_source.source_raw_paths
+    assert "$.data.files.files[0]" in order_source.source_raw_paths
+    assert source_index[order_source.source_ref]["raw_paths"] == (
+        order_source.source_raw_paths
+    )
+    second_result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=True
+    )
+    assert second_result["snapshot"].request_hash == result["snapshot"].request_hash
+
+    assert "applications" in normalized
+    assert "quality" in normalized
+    assert "source_index" in normalized
+    assert normalized["source_index"]["matter:cnr_number"] == (
+        source_index["matter:cnr_number"]
+    )
+    assert normalized["provider_transport"]["request_id"] == "req_123"
+
+
+def test_ecourts_optional_evidence_absence_does_not_create_false_warnings():
+    adapter = _ecourts_provider(
+        LegalVerticalSettings(ecourts_india_api_token="token")
+    )
+    raw = {
+        "data": {
+            "courtCaseData": {
+                "cnr": "APGU1E0015662025",
+                "caseStatus": "PENDING",
+                "courtName": "PRL. JUNIOR CIVIL JUDGE COURT",
+                "caseType": "OS",
+                "petitioners": ["A"],
+                "respondents": ["B"],
+                "nextHearingDate": "2026-06-22",
+                "interlocutoryApplications": [],
+                "processes": [],
+                "firDetails": {},
+                "caveatDetails": [],
+                "notices": [],
+            }
+        }
+    }
+
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
+    quality_warnings = result["quality"]["warnings"]
+
+    assert result["applications"] == []
+    assert result["criminal_context"] == {}
+    assert result["process_events"] == []
+    assert result["warnings"] == []
+    assert not any(
+        "fir" in str(warning).lower()
+        or "caveat" in str(warning).lower()
+        or "process" in str(warning).lower()
+        for warning in quality_warnings
+    )
+
+
+def test_ecourts_quality_flags_provider_count_mismatch_without_fake_obligation():
+    adapter = _ecourts_provider(
+        LegalVerticalSettings(ecourts_india_api_token="token")
+    )
+    raw = {
+        "data": {
+            "courtCaseData": {
+                "cnr": "APGU1E0015662025",
+                "caseStatus": "PENDING",
+                "courtName": "District Court",
+                "caseType": "OS",
+                "petitioners": ["A"],
+                "respondents": ["B"],
+                "nextHearingDate": "2026-06-22",
+                "iaCount": 2,
+                "interlocutoryApplications": [
+                    {"regNo": "IA/1/2025", "particular": "Interim injunction"}
+                ],
+            }
+        }
+    }
+
+    result = adapter._normalize_case_detail(
+        raw, request_kind="case_by_cnr", include_raw=False
+    )
+
+    assert result["obligation_candidates"] == []
+    assert any(
+        check["check_id"] == "ia_count_consistent"
+        and check["status"] == "warning"
+        and check["expected"] == 2
+        and check["actual"] == 1
+        for check in result["quality"]["checks"]
+    )
+
+
 def test_timeline_response_exposes_next_hearing_date_for_ui():
     response = LegalTimelineEventResponse(
         event_id="event-1",
@@ -199,6 +492,65 @@ async def test_ecourts_refresh_case_fetches_detail_after_async_ack(monkeypatch):
     assert result["timeline_events"][0].business_text == "IA pending call on 22-06-2026."
     assert result["timeline_events"][0].court_officer == "PRL. JR. CIVIL JUDGE"
     assert "IA pending call" in result["timeline_events"][0].description
+
+
+@pytest.mark.asyncio
+async def test_ecourts_refresh_case_detail_returns_pending_when_detail_not_ready(
+    monkeypatch,
+):
+    adapter = _ecourts_provider(
+        LegalVerticalSettings(ecourts_india_api_token="token")
+    )
+    adapter.REFRESH_POLL_ATTEMPTS = 2
+    calls: list[tuple[str, str | int]] = []
+
+    async def fake_sleep(seconds: int):
+        calls.append(("sleep", seconds))
+
+    async def fake_request(
+        method: str,
+        path: str,
+        *,
+        request_id: str,
+        params: dict | None = None,
+        auth_required: bool = True,
+    ):
+        calls.append((method, path))
+        if method == "POST":
+            return {
+                "data": {
+                    "cnr": "APGU1E0015662025",
+                    "status": "QUEUED",
+                    "message": "Case refresh request queued",
+                    "estimatedTime": "5-10 seconds",
+                },
+                "meta": {"request_id": request_id},
+            }
+        return {
+            "data": {"message": "The court record was not found"},
+            "meta": {"request_id": request_id},
+        }
+
+    monkeypatch.setattr(ecourts_provider_module.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(adapter._client, "_request", fake_request)
+
+    result = await adapter.refresh_case_detail(
+        "APGU1E0015662025",
+        request_id="test-refresh",
+        include_raw=True,
+    )
+
+    assert calls == [
+        ("POST", "/api/partner/case/APGU1E0015662025/refresh"),
+        ("sleep", 10),
+        ("GET", "/api/partner/case/APGU1E0015662025"),
+        ("sleep", 10),
+        ("GET", "/api/partner/case/APGU1E0015662025"),
+    ]
+    assert result["status"] == "not_found_after_refresh"
+    assert result["snapshot"].request_kind == "case_refresh_request"
+    assert result["warnings"][0].code == "LEGAL_PROVIDER_NOT_FOUND"
+    assert "matter" not in result
 
 
 def test_ecourts_stage_prefers_specific_non_garbage_value():

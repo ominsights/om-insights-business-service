@@ -89,22 +89,81 @@ class EcourtsIndiaCourtDataProvider:
         request_id: str,
         include_raw: bool = False,
     ) -> dict[str, Any]:
+        result = await self.refresh_case_detail(
+            cnr_number,
+            request_id=request_id,
+            include_raw=include_raw,
+        )
+        if result.get("matter") is not None:
+            return result
+        raise LegalProviderError(
+            code="LEGAL_PROVIDER_REFRESH_PENDING",
+            message="Court data refresh was accepted, but refreshed case detail is not available yet.",
+            provider=self.PROVIDER.value,
+            status_code=202,
+        )
+
+    async def refresh_case_detail(
+        self,
+        cnr_number: str,
+        *,
+        request_id: str,
+        include_raw: bool = False,
+    ) -> dict[str, Any]:
+        """Request provider refresh, then normalize the refreshed Case Detail.
+
+        eCourtsIndia documents refresh as an async scrape request: the refresh
+        response is transport state, while Case Detail is the full case record to
+        normalize. This method preserves that distinction by returning either a
+        normalized Case Detail result or an explicit refresh-pending result with
+        the refresh-request snapshot.
+        """
         raw = await self._client.refresh_case_raw(
             cnr_number,
             request_id=request_id,
         )
         data = self._response_data(raw)
         if self._is_refresh_ack(data):
-            return await self._fetch_after_refresh_ack(
-                cnr_number,
-                request_id=request_id,
+            refresh_request = self._refresh_request_result(
+                raw=raw,
+                cnr_number=cnr_number,
                 include_raw=include_raw,
             )
-        return self._normalize_case_detail(
+            try:
+                result = await self._fetch_after_refresh_ack(
+                    cnr_number,
+                    request_id=request_id,
+                    include_raw=include_raw,
+                )
+            except LegalProviderError as exc:
+                if exc.code in {
+                    "LEGAL_PROVIDER_NOT_FOUND",
+                    "LEGAL_PROVIDER_UNAVAILABLE",
+                    "LEGAL_PROVIDER_REFRESH_PENDING",
+                }:
+                    status = (
+                        "not_found_after_refresh"
+                        if exc.code == "LEGAL_PROVIDER_NOT_FOUND"
+                        else "refresh_requested"
+                    )
+                    return self._refresh_request_result(
+                        raw=raw,
+                        cnr_number=cnr_number,
+                        include_raw=include_raw,
+                        status=status,
+                        warning=exc,
+                    )
+                raise
+            result["refresh_status"] = "refreshed_case_detail"
+            result["refresh_request"] = refresh_request
+            return result
+        result = self._normalize_case_detail(
             raw,
             request_kind="case_refresh",
             include_raw=include_raw,
         )
+        result["refresh_status"] = "refreshed_case_detail"
+        return result
 
     async def request_case_refresh(
         self,
@@ -117,6 +176,21 @@ class EcourtsIndiaCourtDataProvider:
             cnr_number,
             request_id=request_id,
         )
+        return self._refresh_request_result(
+            raw=raw,
+            cnr_number=cnr_number,
+            include_raw=include_raw,
+        )
+
+    def _refresh_request_result(
+        self,
+        *,
+        raw: dict[str, Any] | list[Any],
+        cnr_number: str,
+        include_raw: bool,
+        status: str = "refresh_requested",
+        warning: LegalProviderError | None = None,
+    ) -> dict[str, Any]:
         data = self._response_data(raw)
         retry_after_seconds = (
             self._positive_int(
@@ -128,20 +202,40 @@ class EcourtsIndiaCourtDataProvider:
             or 10
         )
         normalized = {
-            "status": "refresh_requested",
+            "status": status,
             "cnr_number": cnr_number.strip().upper(),
             "retry_after_seconds": retry_after_seconds,
+            "provider_transport": {
+                "operation": "case_refresh",
+                "provider_status": self._first_present(data, ["status", "state"]),
+                "provider_message": self._first_present(data, ["message", "detail"]),
+                "estimated_time": self._first_present(
+                    data,
+                    ["estimatedTime", "estimated_time", "eta"],
+                ),
+            },
         }
+        warnings = (
+            [
+                self._warning(
+                    warning.code,
+                    warning.message,
+                    "case_detail_after_refresh",
+                )
+            ]
+            if warning
+            else []
+        )
         return {
             **normalized,
             "accepted": True,
-            "warnings": [],
+            "warnings": warnings,
             "snapshot": self._snapshot(
                 raw=raw,
                 normalized=normalized,
                 request_kind="case_refresh_request",
                 include_raw=include_raw,
-                warnings=[],
+                warnings=warnings,
             ),
         }
 
@@ -251,7 +345,7 @@ class EcourtsIndiaCourtDataProvider:
         if last_error:
             raise last_error
         raise LegalProviderError(
-            code="LEGAL_PROVIDER_UNAVAILABLE",
+            code="LEGAL_PROVIDER_REFRESH_PENDING",
             message="Court data refresh was accepted, but refreshed case detail is not available yet.",
             provider=self.PROVIDER.value,
             status_code=202,
@@ -287,6 +381,9 @@ class EcourtsIndiaCourtDataProvider:
 
     def _positive_int(self, *args: Any, **kwargs: Any):
         return self._normalizer.positive_int(*args, **kwargs)
+
+    def _warning(self, *args: Any, **kwargs: Any):
+        return self._normalizer.warning(*args, **kwargs)
 
     def _redact(self, value: Any) -> Any:
         return self._normalizer.redact(value)

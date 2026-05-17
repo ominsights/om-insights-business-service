@@ -3,6 +3,9 @@
 # ruff: noqa: F401,F403,F405
 from __future__ import annotations
 
+from services.verticals.legal.providers.ecourts_india.evidence_shared import (
+    NORMALIZED_EVIDENCE_KEYS,
+)
 from services.verticals.legal.sync.dependencies import *
 
 
@@ -56,10 +59,9 @@ class LegalMatterSyncRefreshMixin:
             )
 
         try:
-            result = await self.court_data_provider.refresh_case(
+            result = await self._refresh_case_detail(
                 str(cnr_number),
                 request_id=request_id,
-                include_raw=True,
             )
         except LegalProviderError as exc:
             log_provider_failure(
@@ -98,6 +100,16 @@ class LegalMatterSyncRefreshMixin:
                 ),
             )
 
+        if result.get("matter") is None:
+            return await self._store_refresh_request_result(
+                business_id=business_id,
+                matter_id=matter_id,
+                matter=matter,
+                cnr_number=str(cnr_number),
+                request_id=request_id,
+                refresh_result=result,
+            )
+
         fresh_matter = result["matter"]
         warnings = result.get("warnings") or []
         orders = result.get("orders") or []
@@ -108,17 +120,24 @@ class LegalMatterSyncRefreshMixin:
             "timeline_events": [self._timeline_doc(event) for event in timeline_events],
             "orders": [self._dump_model(order) for order in orders],
             "obligation_candidates": [
-                self._action_doc_from_obligation(candidate) for candidate in obligation_candidates
+                self._action_doc_from_obligation(candidate)
+                for candidate in obligation_candidates
             ],
             "change_signals": [],
         }
+        for key in NORMALIZED_EVIDENCE_KEYS:
+            value = result.get(key)
+            if value not in (None, [], {}):
+                normalized_payload[key] = value
 
         snapshot_model = result["snapshot"]
         snapshot = self.import_repository.create_snapshot(
             business_id=business_id,
             provider=LegalProviderSource.ecourts_india.value,
             request_kind="case_refresh",
-            provider_request_id=self._snapshot_value(snapshot_model, "provider_request_id"),
+            provider_request_id=self._snapshot_value(
+                snapshot_model, "provider_request_id"
+            ),
             request_hash=self._snapshot_value(snapshot_model, "request_hash"),
             raw_payload=self._snapshot_value(snapshot_model, "raw_payload"),
             normalized_payload=normalized_payload,
@@ -138,7 +157,9 @@ class LegalMatterSyncRefreshMixin:
             business_id=business_id,
             matter_id=matter_id,
         )
-        new_pdf_available_count = self._new_pdf_available_count(existing_obligations, orders)
+        new_pdf_available_count = self._new_pdf_available_count(
+            existing_obligations, orders
+        )
 
         new_timeline_docs = self._new_timeline_docs(existing_timeline, timeline_events)
         created_timeline = self.timeline_repository.create_many(
@@ -148,7 +169,9 @@ class LegalMatterSyncRefreshMixin:
             events=new_timeline_docs,
         )
 
-        new_obligation_docs = self._new_obligation_docs(existing_obligations, obligation_candidates)
+        new_obligation_docs = self._new_obligation_docs(
+            existing_obligations, obligation_candidates
+        )
         created_obligations = self.action_repository.create_many(
             business_id=business_id,
             matter_id=matter_id,
@@ -190,7 +213,12 @@ class LegalMatterSyncRefreshMixin:
             provider_status=fresh_status,
         )
         matter_state_changed = self._matter_state_changed(matter, provider_state)
-        changed = bool(created_timeline or created_obligations or created_signals or matter_state_changed)
+        changed = bool(
+            created_timeline
+            or created_obligations
+            or created_signals
+            or matter_state_changed
+        )
         updated_matter = self.matter_repository.mark_checked(
             business_id,
             matter_id,
@@ -223,7 +251,11 @@ class LegalMatterSyncRefreshMixin:
 
         return LegalMatterCheckUpdatesResponse(
             status="changes_found" if changed else "no_changes",
-            message=("New court activity was detected." if changed else "No new court activity found."),
+            message=(
+                "New court activity was detected."
+                if changed
+                else "No new court activity found."
+            ),
             checked_at=checked_at,
             matter=updated_matter or matter,
             snapshot_id=snapshot_id,
@@ -232,6 +264,29 @@ class LegalMatterSyncRefreshMixin:
             created_change_signal_count=len(created_signals),
             changed=changed,
             warnings=warnings,
+        )
+
+    async def _refresh_case_detail(
+        self,
+        cnr_number: str,
+        *,
+        request_id: str,
+    ) -> dict[str, Any]:
+        refresh_case_detail = getattr(
+            self.court_data_provider,
+            "refresh_case_detail",
+            None,
+        )
+        if callable(refresh_case_detail):
+            return await refresh_case_detail(
+                cnr_number,
+                request_id=request_id,
+                include_raw=True,
+            )
+        return await self.court_data_provider.refresh_case(
+            cnr_number,
+            request_id=request_id,
+            include_raw=True,
         )
 
     async def _request_missing_case_refresh(
@@ -249,52 +304,118 @@ class LegalMatterSyncRefreshMixin:
             request_id=f"{request_id}-missing-refresh",
             include_raw=True,
         )
+        return await self._store_refresh_request_result(
+            business_id=business_id,
+            matter_id=matter_id,
+            matter=matter,
+            cnr_number=cnr_number,
+            request_id=f"{request_id}-missing-refresh",
+            refresh_result=refresh_result,
+            warning=warning,
+        )
+
+    async def _store_refresh_request_result(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        matter: dict[str, Any],
+        cnr_number: str,
+        request_id: str,
+        refresh_result: dict[str, Any],
+        warning: LegalProviderError | None = None,
+    ) -> LegalMatterCheckUpdatesResponse:
         snapshot_model = refresh_result.get("snapshot")
+        status = str(refresh_result.get("status") or "refresh_requested")
+        retry_after_seconds = refresh_result.get("retry_after_seconds") or 10
+        normalized_payload = {
+            "status": status,
+            "cnr_number": cnr_number.strip().upper(),
+            "retry_after_seconds": retry_after_seconds,
+        }
+        provider_transport = refresh_result.get("provider_transport")
+        if isinstance(provider_transport, dict):
+            normalized_payload["provider_transport"] = provider_transport
+        refresh_warnings = [
+            self._dump_model(item) for item in refresh_result.get("warnings") or []
+        ]
+        if warning:
+            refresh_warnings.append(
+                {
+                    "code": warning.code,
+                    "message": warning.message,
+                    "field": "provider",
+                    "trust_state": LegalProviderTrustState.cannot_determine.value,
+                }
+            )
+        request_kind = (
+            "case_refresh_not_found"
+            if status == "not_found_after_refresh"
+            else "case_refresh_request"
+        )
         snapshot = self.import_repository.create_snapshot(
             business_id=business_id,
             provider=LegalProviderSource.ecourts_india.value,
-            request_kind="case_refresh_request",
-            provider_request_id=self._snapshot_value(snapshot_model, "provider_request_id"),
+            request_kind=request_kind,
+            provider_request_id=self._snapshot_value(
+                snapshot_model, "provider_request_id"
+            ),
             request_hash=self._snapshot_value(snapshot_model, "request_hash"),
             raw_payload=self._snapshot_value(snapshot_model, "raw_payload"),
-            normalized_payload={
-                "status": "refresh_requested",
-                "cnr_number": cnr_number.strip().upper(),
-                "retry_after_seconds": refresh_result.get("retry_after_seconds") or 10,
-            },
-            warnings=[self._dump_model(item) for item in refresh_result.get("warnings") or []],
-            status="refresh_requested",
+            normalized_payload=normalized_payload,
+            warnings=refresh_warnings,
+            status=status,
         )
         log_provider_snapshot(
             operation="legal_refresh_request_snapshot_stored",
             business_id=business_id,
             matter_id=matter_id,
             provider=LegalProviderSource.ecourts_india.value,
-            request_kind="case_refresh_request",
-            request_id=f"{request_id}-missing-refresh",
+            request_kind=request_kind,
+            request_id=request_id,
             snapshot=snapshot,
             cnr_hash=stable_log_id(cnr_number),
             counts={
                 "refresh_requested": True,
-                "retry_after_seconds": refresh_result.get("retry_after_seconds") or 10,
+                "retry_after_seconds": retry_after_seconds,
             },
         )
         updated_matter = self.matter_repository.mark_checked(
             business_id,
             matter_id,
-            sync_status="refresh_requested",
+            sync_status=status,
             snapshot_id=snapshot["snapshot_id"],
         )
-        return self._empty_response(
-            status="refresh_requested",
-            message="Court record is being refreshed. Try checking again in 10-30 seconds.",
-            matter=updated_matter or matter,
-            warning=LegalProviderWarning(
+        message = (
+            "Court refresh completed, but refreshed case detail is still not available."
+            if status == "not_found_after_refresh"
+            else "Court refresh was requested. Updated case detail is still being prepared."
+        )
+        response_warning: LegalProviderWarning | None
+        if warning:
+            response_warning = LegalProviderWarning(
                 code=warning.code,
                 message=warning.message,
                 field="provider",
                 trust_state=LegalProviderTrustState.cannot_determine,
-            ),
+            )
+        else:
+            first_warning = (refresh_result.get("warnings") or [None])[0]
+            response_warning = (
+                first_warning
+                if isinstance(first_warning, LegalProviderWarning)
+                else (
+                    LegalProviderWarning.model_validate(first_warning)
+                    if isinstance(first_warning, dict)
+                    else None
+                )
+            )
+        return self._empty_response(
+            status=status,
+            message=message,
+            matter=updated_matter or matter,
+            snapshot_id=snapshot["snapshot_id"],
+            warning=response_warning,
         )
 
     def _empty_response(
@@ -303,6 +424,7 @@ class LegalMatterSyncRefreshMixin:
         status: str,
         message: str,
         matter: dict[str, Any],
+        snapshot_id: str | None = None,
         warning: LegalProviderWarning | None = None,
     ) -> LegalMatterCheckUpdatesResponse:
         checked_at = matter.get("last_synced_at")
@@ -313,6 +435,7 @@ class LegalMatterSyncRefreshMixin:
             message=message,
             checked_at=checked_at,
             matter=matter,
+            snapshot_id=snapshot_id,
             changed=False,
             warnings=[warning] if warning else [],
         )

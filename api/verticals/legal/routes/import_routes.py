@@ -52,7 +52,11 @@ async def preview_import_from_cnr(
         result = await container.service.preview_import_from_cnr(scope.business_id, request)
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
-    if getattr(result, "status", None) in {"refresh_requested", "refresh_pending"}:
+    if getattr(result, "status", None) in {
+        "refresh_requested",
+        "refresh_pending",
+        "not_found_after_refresh",
+    }:
         response.status_code = status.HTTP_202_ACCEPTED
     return {"success": True, "data": result.model_dump(mode="json")}
 

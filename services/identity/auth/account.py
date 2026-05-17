@@ -23,9 +23,7 @@ class AuthAccountMixin:
 
         # Verify current password
         if not self._verify_password(request.current_password, user.password_hash):
-            raise ServiceDomainError(
-                "INVALID_PASSWORD", "Current password is incorrect"
-            )
+            raise ServiceDomainError("INVALID_PASSWORD", "Current password is incorrect")
 
         # Update password
         new_hash = self._hash_password(request.new_password)
@@ -73,9 +71,7 @@ class AuthAccountMixin:
             # Check if phone is already taken
             existing = self._user_repo.get_by_phone(request.phone)
             if existing and existing.user_id != user_id:
-                raise ConflictServiceError(
-                    "PHONE_EXISTS", "This phone number is already in use"
-                )
+                raise ConflictServiceError("PHONE_EXISTS", "This phone number is already in use")
             updates["phone"] = request.phone
         if request.avatar_url is not None:
             updates["avatar_url"] = request.avatar_url

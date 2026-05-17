@@ -56,9 +56,7 @@ async def update_my_business(
     profile = service.update_profile(owner.business_id, request)
     if not profile:
         raise BusinessNotFoundException(owner.business_id)
-    logger.info(
-        "User updated business", user_id=owner.user_id, business_id=owner.business_id
-    )
+    logger.info("User updated business", user_id=owner.user_id, business_id=owner.business_id)
     return {
         "success": True,
         "data": profile.model_dump() if hasattr(profile, "model_dump") else profile,

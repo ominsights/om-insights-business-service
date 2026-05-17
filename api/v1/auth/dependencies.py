@@ -48,9 +48,7 @@ async def get_current_user(
     """
     # ── Path 1: API Gateway JWT Authorizer (prod) ──────────────────────
     if request is not None:
-        aws_event = (
-            request.scope.get("aws.event", {}) if hasattr(request, "scope") else {}
-        )
+        aws_event = request.scope.get("aws.event", {}) if hasattr(request, "scope") else {}
         authorizer = aws_event.get("requestContext", {}).get("authorizer", {})
         # HTTP API JWT authorizer puts claims under "jwt.claims"
         jwt_claims = authorizer.get("jwt", {}).get("claims", {})

@@ -43,19 +43,13 @@ class LegalOrderPdfTransportAdapter:
             } and self._can_retry_with_provider_auth(download_url):
                 response = self._get_pdf_url(download_url, include_provider_auth=True)
         except httpx.TimeoutException as exc:
-            raise LegalOrderPdfTransportError(
-                "Provider PDF URL timed out before download completed"
-            ) from exc
+            raise LegalOrderPdfTransportError("Provider PDF URL timed out before download completed") from exc
         except httpx.RequestError as exc:
-            raise LegalOrderPdfTransportError(
-                "Provider PDF URL could not be downloaded"
-            ) from exc
+            raise LegalOrderPdfTransportError("Provider PDF URL could not be downloaded") from exc
         try:
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
-            raise LegalOrderPdfTransportError(
-                f"Provider PDF URL returned HTTP {response.status_code}"
-            ) from exc
+            raise LegalOrderPdfTransportError(f"Provider PDF URL returned HTTP {response.status_code}") from exc
         content = response.content
         self._validate_pdf_size(content, label="Provider PDF")
         if b"%PDF" not in content[:1024]:
@@ -64,9 +58,7 @@ class LegalOrderPdfTransportAdapter:
                 raise LegalOrderPdfTransportError(
                     f"Provider returned non-PDF content ({content_type}; URL may have expired)"
                 )
-            raise LegalOrderPdfTransportError(
-                "Provider returned non-PDF content; URL may have expired"
-            )
+            raise LegalOrderPdfTransportError("Provider returned non-PDF content; URL may have expired")
         return content
 
     def download_order_markdown_pdf(self, *, cnr_number: str, filename: str) -> bytes:
@@ -84,13 +76,9 @@ class LegalOrderPdfTransportAdapter:
                 timeout=self._settings.order_pdf_conversion_timeout_seconds,
             )
         except httpx.TimeoutException as exc:
-            raise LegalOrderPdfTransportError(
-                "Provider order markdown PDF conversion timed out"
-            ) from exc
+            raise LegalOrderPdfTransportError("Provider order markdown PDF conversion timed out") from exc
         except httpx.RequestError as exc:
-            raise LegalOrderPdfTransportError(
-                "Provider order markdown PDF could not be downloaded"
-            ) from exc
+            raise LegalOrderPdfTransportError("Provider order markdown PDF could not be downloaded") from exc
         try:
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
@@ -100,15 +88,11 @@ class LegalOrderPdfTransportAdapter:
         try:
             payload = response.json()
         except ValueError as exc:
-            raise LegalOrderPdfTransportError(
-                "Provider order markdown PDF response was unreadable"
-            ) from exc
+            raise LegalOrderPdfTransportError("Provider order markdown PDF response was unreadable") from exc
         data = payload.get("data") if isinstance(payload, dict) else None
         pdf_base64 = data.get("pdfBase64") if isinstance(data, dict) else None
         if not isinstance(pdf_base64, str) or not pdf_base64.strip():
-            raise LegalOrderPdfTransportError(
-                "Provider order markdown PDF response did not include pdfBase64"
-            )
+            raise LegalOrderPdfTransportError("Provider order markdown PDF response did not include pdfBase64")
         try:
             content = b64decode(pdf_base64, validate=True)
         except (Base64DecodeError, ValueError) as exc:
@@ -117,9 +101,7 @@ class LegalOrderPdfTransportAdapter:
             ) from exc
         self._validate_pdf_size(content, label="Provider order markdown PDF")
         if b"%PDF" not in content[:1024]:
-            raise LegalOrderPdfTransportError(
-                "Provider order markdown PDF response did not decode to a PDF"
-            )
+            raise LegalOrderPdfTransportError("Provider order markdown PDF response did not decode to a PDF")
         return content
 
     def send_download_message(
@@ -142,9 +124,7 @@ class LegalOrderPdfTransportAdapter:
         if self._sqs_client is None:
             import boto3
 
-            self._sqs_client = boto3.client(
-                "sqs", region_name=self._settings.aws_region
-            )
+            self._sqs_client = boto3.client("sqs", region_name=self._settings.aws_region)
         return self._sqs_client
 
     def _absolute_order_url(self, order_url: str) -> str:
@@ -163,20 +143,14 @@ class LegalOrderPdfTransportAdapter:
     def _validate_download_url(self, order_url: str) -> None:
         parsed = urlparse(order_url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise LegalOrderPdfTransportError(
-                "Provider PDF URL uses an unsupported scheme"
-            )
+            raise LegalOrderPdfTransportError("Provider PDF URL uses an unsupported scheme")
         if parsed.username or parsed.password:
-            raise LegalOrderPdfTransportError(
-                "Provider PDF URL must not include credentials"
-            )
+            raise LegalOrderPdfTransportError("Provider PDF URL must not include credentials")
         host = (parsed.hostname or "").lower()
         if not host:
             raise LegalOrderPdfTransportError("Provider PDF URL is missing a host")
         if host == "localhost" or host.endswith(".local"):
-            raise LegalOrderPdfTransportError(
-                "Provider PDF URL points to an untrusted host"
-            )
+            raise LegalOrderPdfTransportError("Provider PDF URL points to an untrusted host")
         try:
             parsed_ip = ip_address(host)
         except ValueError:
@@ -188,13 +162,9 @@ class LegalOrderPdfTransportAdapter:
             or parsed_ip.is_multicast
             or parsed_ip.is_unspecified
         ):
-            raise LegalOrderPdfTransportError(
-                "Provider PDF URL points to an untrusted host"
-            )
+            raise LegalOrderPdfTransportError("Provider PDF URL points to an untrusted host")
 
-        provider_host = (
-            urlparse(self._settings.ecourts_india_base_url).hostname or ""
-        ).lower()
+        provider_host = (urlparse(self._settings.ecourts_india_base_url).hostname or "").lower()
         if provider_host and host == provider_host:
             return
         if self._is_presigned_url(order_url):
@@ -240,9 +210,7 @@ class LegalOrderPdfTransportAdapter:
             if not location:
                 return response
             current_url = urljoin(current_url, location)
-        raise LegalOrderPdfTransportError(
-            "Provider PDF URL redirected too many times"
-        )
+        raise LegalOrderPdfTransportError("Provider PDF URL redirected too many times")
 
     def _can_retry_with_provider_auth(self, order_url: str) -> bool:
         if self._is_presigned_url(order_url):
@@ -255,14 +223,10 @@ class LegalOrderPdfTransportAdapter:
         if not self._host_is_trusted_presigned_host(host):
             return False
         query = {key.lower() for key in parse_qs(parsed.query)}
-        return bool(
-            {"x-amz-signature", "x-amz-credential", "x-amz-algorithm"} & query
-        )
+        return bool({"x-amz-signature", "x-amz-credential", "x-amz-algorithm"} & query)
 
     def _is_provider_url(self, order_url: str) -> bool:
-        provider_host = (
-            urlparse(self._settings.ecourts_india_base_url).hostname or ""
-        ).lower()
+        provider_host = (urlparse(self._settings.ecourts_india_base_url).hostname or "").lower()
         order_host = (urlparse(order_url).hostname or "").lower()
         return bool(provider_host and order_host and provider_host == order_host)
 
@@ -281,14 +245,10 @@ class LegalOrderPdfTransportAdapter:
             or bare_filename in {".", ".."}
             or not bare_filename.lower().endswith(".pdf")
         ):
-            raise LegalOrderPdfTransportError(
-                "Provider order filename is not a bare PDF filename"
-            )
+            raise LegalOrderPdfTransportError("Provider order filename is not a bare PDF filename")
         return bare_filename
 
     def _validate_pdf_size(self, content: bytes, *, label: str) -> None:
         max_bytes = self._settings.max_file_size_mb * 1024 * 1024
         if len(content) > max_bytes:
-            raise LegalOrderPdfTransportError(
-                f"{label} exceeds {self._settings.max_file_size_mb}MB limit"
-            )
+            raise LegalOrderPdfTransportError(f"{label} exceeds {self._settings.max_file_size_mb}MB limit")

@@ -147,9 +147,7 @@ def disposition_kind(text: Any) -> str | None:
         return None
     if any(pattern in normalized for pattern in RESTORED_PATTERNS):
         return None
-    if "dismiss" in normalized and any(
-        pattern in normalized for pattern in _DEFAULT_DISMISSAL_SUPPORT_PATTERNS
-    ):
+    if "dismiss" in normalized and any(pattern in normalized for pattern in _DEFAULT_DISMISSAL_SUPPORT_PATTERNS):
         return "default_dismissal"
     for kind, patterns in _DISPOSITION_PATTERNS:
         if any(pattern in normalized for pattern in patterns):
@@ -173,6 +171,4 @@ def next_action_for_kind(kind: str) -> str:
         "acquitted": "Check release/compliance steps and any appeal window.",
         "convicted": "Check sentencing, appeal, and suspension-of-sentence steps.",
         "discharged": "Confirm discharge order and any further proceedings.",
-    }.get(
-        kind, "Case is disposed. Check the order to confirm closure or further remedy."
-    )
+    }.get(kind, "Case is disposed. Check the order to confirm closure or further remedy.")

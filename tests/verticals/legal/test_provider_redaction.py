@@ -24,9 +24,7 @@ def _ecourts_provider(settings) -> EcourtsIndiaCourtDataProvider:
 
 def _indian_kanoon_provider(settings) -> IndianKanoonLegalResearchProvider:
     """Build the Legal-owned Indian Kanoon provider used by redaction tests."""
-    return IndianKanoonLegalResearchProvider(
-        RawIndianKanoonLegalResearchAdapter(settings)
-    )
+    return IndianKanoonLegalResearchProvider(RawIndianKanoonLegalResearchAdapter(settings))
 
 
 def test_ecourts_raw_snapshot_redaction_handles_secret_key_variants():
@@ -96,10 +94,7 @@ async def test_ecourts_missing_token_uses_product_safe_message():
         await adapter.fetch_case_by_cnr("DLHC010001232026", request_id="test-request")
 
     assert exc_info.value.code == "LEGAL_PROVIDER_NOT_CONFIGURED"
-    assert (
-        exc_info.value.message
-        == "Court data provider is not configured for this environment."
-    )
+    assert exc_info.value.message == "Court data provider is not configured for this environment."
     assert "credentials" not in exc_info.value.message.lower()
 
 
@@ -117,8 +112,5 @@ async def test_indian_kanoon_missing_token_uses_product_safe_message():
         await adapter.search_authorities("contract", request_id="test-request")
 
     assert exc_info.value.code == "LEGAL_PROVIDER_NOT_CONFIGURED"
-    assert (
-        exc_info.value.message
-        == "Legal research provider is not configured for this environment."
-    )
+    assert exc_info.value.message == "Legal research provider is not configured for this environment."
     assert "credentials" not in exc_info.value.message.lower()

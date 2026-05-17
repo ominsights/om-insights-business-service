@@ -42,4 +42,3 @@ def document_content_identity(content: bytes) -> DocumentContentIdentity:
         sha256=hashlib.sha256(content).hexdigest(),
         size_bytes=len(content),
     )
-

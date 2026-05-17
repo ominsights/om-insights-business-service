@@ -6,8 +6,8 @@ from typing import Any
 
 from services.verticals.contracts import (
     RecordScopeResolutionError,
-    RecordScopeResolverPort,
 )
+from services.verticals.dispatch.registry import record_scope_resolvers
 
 
 def build_record_scope_context(
@@ -18,9 +18,7 @@ def build_record_scope_context(
 ) -> dict[str, Any]:
     """Resolve a scoped record context without exposing vertical internals to core routes."""
     normalized_scope = str(scope_type or "").strip().lower()
-    # Keep this explicit while Legal is the only record-backed vertical scope.
-    # Before adding another production scope, replace it with a registrar map.
-    resolver = _record_scope_resolvers().get(normalized_scope)
+    resolver = record_scope_resolvers().get(normalized_scope)
     if resolver:
         return resolver.build_context(
             business_id=business_id,
@@ -32,10 +30,3 @@ def build_record_scope_context(
         status_code=400,
         status="unsupported_scope",
     )
-
-
-def _record_scope_resolvers() -> dict[str, RecordScopeResolverPort]:
-    from services.verticals.legal.adapters import LegalMatterRecordScopeResolver
-
-    resolver = LegalMatterRecordScopeResolver()
-    return {resolver.scope_type: resolver}

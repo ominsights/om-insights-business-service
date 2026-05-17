@@ -63,19 +63,11 @@ def build_client(monkeypatch, document_service, processing_trigger=None):
         "role": "owner",
         "vertical": "all",
     }
-    app.dependency_overrides[user_routes.get_document_service] = (
-        lambda: document_service
-    )
-    app.dependency_overrides[user_routes.get_project_service] = (
-        lambda: FakeProjectService()
-    )
-    app.dependency_overrides[user_routes.get_document_processing_trigger_service] = (
-        lambda: processing_trigger
-    )
+    app.dependency_overrides[user_routes.get_document_service] = lambda: document_service
+    app.dependency_overrides[user_routes.get_project_service] = lambda: FakeProjectService()
+    app.dependency_overrides[user_routes.get_document_processing_trigger_service] = lambda: processing_trigger
     monkeypatch.setattr(user_routes, "check_entitlement", lambda **_kwargs: None)
-    monkeypatch.setattr(
-        user_routes, "get_settings", lambda: SimpleNamespace(max_file_size_mb=10)
-    )
+    monkeypatch.setattr(user_routes, "get_settings", lambda: SimpleNamespace(max_file_size_mb=10))
     return TestClient(app)
 
 
@@ -187,9 +179,7 @@ def test_upload_storage_failure_does_not_trigger_processing(monkeypatch):
 def test_upload_size_limit_uses_settings(monkeypatch):
     document_service = FakeDocumentService()
     client = build_client(monkeypatch, document_service)
-    monkeypatch.setattr(
-        user_routes, "get_settings", lambda: SimpleNamespace(max_file_size_mb=1)
-    )
+    monkeypatch.setattr(user_routes, "get_settings", lambda: SimpleNamespace(max_file_size_mb=1))
 
     response = client.post(
         "/businesses/me/documents",
@@ -256,9 +246,7 @@ def test_upload_rejects_legacy_doc_until_secure_parser_support_exists(monkeypatc
 
 
 def test_delete_document_cleanup_failure_returns_500(monkeypatch):
-    document_service = FakeDocumentService(
-        cleanup_error=DocumentDeletionCleanupError("chunks remain searchable")
-    )
+    document_service = FakeDocumentService(cleanup_error=DocumentDeletionCleanupError("chunks remain searchable"))
     client = build_client(monkeypatch, document_service)
 
     response = client.delete("/businesses/me/documents/doc_1")

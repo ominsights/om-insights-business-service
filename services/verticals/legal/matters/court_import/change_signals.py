@@ -9,15 +9,11 @@ from services.verticals.legal.matters.support.dependencies import *
 class LegalMatterChangeSignalsMixin:
     """Internal workflow slice mixed into LegalMatterService."""
 
-    def list_change_signals(
-        self, business_id: str, matter_id: str
-    ) -> list[dict[str, Any]]:
+    def list_change_signals(self, business_id: str, matter_id: str) -> list[dict[str, Any]]:
         matter = self._get_matter_or_raise(business_id, matter_id)
         return reviewable_change_signals_for_matter(
             matter,
-            self.change_signal_repository.list_by_matter(
-                business_id=business_id, matter_id=matter_id
-            ),
+            self.change_signal_repository.list_by_matter(business_id=business_id, matter_id=matter_id),
         )
 
     def review_change_signal(
@@ -68,30 +64,20 @@ class LegalMatterChangeSignalsMixin:
                     ),
                 )
                 unreviewed_signals = [
-                    signal
-                    for signal in reviewable_signals
-                    if signal.get("is_new_since_last_review") is True
+                    signal for signal in reviewable_signals if signal.get("is_new_since_last_review") is True
                 ]
                 change_summary = {
                     "unreviewed_change_signal_count": len(unreviewed_signals),
                     "latest_change_signal_at": max(
-                        (
-                            signal.get("detected_at")
-                            for signal in unreviewed_signals
-                            if signal.get("detected_at")
-                        ),
+                        (signal.get("detected_at") for signal in unreviewed_signals if signal.get("detected_at")),
                         default=None,
                     ),
                 }
             enriched.append(
                 {
                     **matter,
-                    "unreviewed_change_signal_count": change_summary.get(
-                        "unreviewed_change_signal_count", 0
-                    ),
-                    "latest_change_signal_at": change_summary.get(
-                        "latest_change_signal_at"
-                    ),
+                    "unreviewed_change_signal_count": change_summary.get("unreviewed_change_signal_count", 0),
+                    "latest_change_signal_at": change_summary.get("latest_change_signal_at"),
                 }
             )
         return sorted(

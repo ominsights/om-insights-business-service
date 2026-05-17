@@ -10,6 +10,7 @@ from models.query.schemas import QueryProxyRequest
 
 logger = StructuredLogger.get_logger("business-service.query-proxy")
 
+
 def _persist_successful_query_turn(
     *,
     container: Any,

@@ -14,29 +14,21 @@ class LegalMatterImportConfirmMixin:
         business_id: str,
         payload: ConfirmLegalMatterImportRequest,
     ) -> LegalMatterImportConfirmResponse:
-        existing = self.repository.find_by_import_snapshot(
-            business_id, payload.snapshot_id
-        )
+        existing = self.repository.find_by_import_snapshot(business_id, payload.snapshot_id)
         if existing:
             project_id = self._ensure_matter_project(
                 business_id=business_id,
                 matter=existing,
             )
             if project_id and existing.get("linked_project_id") != project_id:
-                existing = (
-                    self.repository.find_by_id(business_id, existing["matter_id"])
-                    or existing
-                )
+                existing = self.repository.find_by_id(business_id, existing["matter_id"]) or existing
             self._dispatch_order_pdf_downloads_from_snapshot(
                 business_id=business_id,
                 matter_id=existing["matter_id"],
                 snapshot_id=payload.snapshot_id,
                 project_id=project_id or existing.get("linked_project_id"),
             )
-            existing = (
-                self._enrich_matter_for_detail(business_id, existing["matter_id"])
-                or existing
-            )
+            existing = self._enrich_matter_for_detail(business_id, existing["matter_id"]) or existing
             return LegalMatterImportConfirmResponse(
                 matter_id=existing["matter_id"],
                 snapshot_id=payload.snapshot_id,
@@ -71,20 +63,12 @@ class LegalMatterImportConfirmMixin:
             )
 
         normalized = self._normalized_payload_from_snapshot(snapshot)
-        matter_draft = LegalMatterImportDraft.model_validate(
-            normalized.get("matter") or {}
-        )
-        matter_payload = payload.matter or self._matter_payload_from_import(
-            matter_draft
-        )
+        matter_draft = LegalMatterImportDraft.model_validate(normalized.get("matter") or {})
+        matter_payload = payload.matter or self._matter_payload_from_import(matter_draft)
         if payload.client_role and not payload.matter:
-            matter_payload = matter_payload.model_copy(
-                update={"client_role": payload.client_role}
-            )
+            matter_payload = matter_payload.model_copy(update={"client_role": payload.client_role})
         if matter_payload.cnr_number:
-            duplicate = self.repository.find_active_by_cnr(
-                business_id, matter_payload.cnr_number
-            )
+            duplicate = self.repository.find_active_by_cnr(business_id, matter_payload.cnr_number)
             if duplicate:
                 return self._confirm_existing_matter_for_snapshot(
                     business_id=business_id,
@@ -93,9 +77,7 @@ class LegalMatterImportConfirmMixin:
                 )
 
             # Check if this CNR was recently deleted — warn but allow re-import
-            tombstone = self.repository.find_deleted_by_cnr(
-                business_id, matter_payload.cnr_number
-            )
+            tombstone = self.repository.find_deleted_by_cnr(business_id, matter_payload.cnr_number)
             if tombstone:
                 logger.info(
                     "Re-importing previously deleted CNR",
@@ -126,9 +108,7 @@ class LegalMatterImportConfirmMixin:
                 delta=1,
                 source="vertical_legal_matter_import",
             )
-        self.import_repository.mark_confirmed(
-            business_id, payload.snapshot_id, matter_id
-        )
+        self.import_repository.mark_confirmed(business_id, payload.snapshot_id, matter_id)
         timeline = self.timeline_repository.create_many(
             business_id=business_id,
             matter_id=matter_id,
@@ -172,21 +152,15 @@ class LegalMatterImportConfirmMixin:
     ) -> LegalMatterImportConfirmResponse:
         project_id = self._ensure_matter_project(business_id=business_id, matter=matter)
         if project_id and matter.get("linked_project_id") != project_id:
-            matter = (
-                self.repository.find_by_id(business_id, matter["matter_id"]) or matter
-            )
-        self.import_repository.mark_confirmed(
-            business_id, snapshot_id, matter["matter_id"]
-        )
+            matter = self.repository.find_by_id(business_id, matter["matter_id"]) or matter
+        self.import_repository.mark_confirmed(business_id, snapshot_id, matter["matter_id"])
         self._dispatch_order_pdf_downloads_from_snapshot(
             business_id=business_id,
             matter_id=matter["matter_id"],
             snapshot_id=snapshot_id,
             project_id=project_id or matter.get("linked_project_id"),
         )
-        matter = (
-            self._enrich_matter_for_detail(business_id, matter["matter_id"]) or matter
-        )
+        matter = self._enrich_matter_for_detail(business_id, matter["matter_id"]) or matter
         return LegalMatterImportConfirmResponse(
             matter_id=matter["matter_id"],
             snapshot_id=snapshot_id,
@@ -234,9 +208,7 @@ class LegalMatterImportConfirmMixin:
                 status_code=404,
             )
 
-        snapshot = self.import_repository.find_by_id(
-            business_id, snapshot_id, include_expired=True
-        )
+        snapshot = self.import_repository.find_by_id(business_id, snapshot_id, include_expired=True)
         if not snapshot or snapshot.get("matter_id") not in {None, matter_id}:
             raise LegalProviderError(
                 code="LEGAL_IMPORT_SNAPSHOT_NOT_FOUND",
@@ -250,19 +222,10 @@ class LegalMatterImportConfirmMixin:
             **snapshot,
             "raw_snapshot_id": snapshot.get("snapshot_id"),
             "retained_until": snapshot.get("expires_at"),
-            "source_refs": self.readiness_service.source_refs_from_snapshot(
-                snapshot, matter
-            ),
-            "raw_payload": (
-                None
-                if expired
-                else self._redact_snapshot_value(snapshot.get("raw_payload"))
-            ),
+            "source_refs": self.readiness_service.source_refs_from_snapshot(snapshot, matter),
+            "raw_payload": (None if expired else self._redact_snapshot_value(snapshot.get("raw_payload"))),
             "normalized_payload": (
-                {}
-                if expired
-                else self._redact_snapshot_value(snapshot.get("normalized_payload"))
-                or {}
+                {} if expired else self._redact_snapshot_value(snapshot.get("normalized_payload")) or {}
             ),
         }
         if expired:
@@ -328,22 +291,15 @@ class LegalMatterImportConfirmMixin:
                 self._drop_provider_only_fields(event.model_dump(mode="json"))
                 for event in result.get("timeline_events") or []
             ],
-            "orders": [
-                order.model_dump(mode="json") for order in result.get("orders") or []
-            ],
-            "obligation_candidates": [
-                self._action_doc_from_obligation(obligation)
-                for obligation in obligations
-            ],
+            "orders": [order.model_dump(mode="json") for order in result.get("orders") or []],
+            "obligation_candidates": [self._action_doc_from_obligation(obligation) for obligation in obligations],
             "change_signals": [
                 self._drop_provider_only_fields(signal.model_dump(mode="json"))
                 for signal in result.get("change_signals") or []
             ],
         }
 
-    def _normalized_payload_from_snapshot(
-        self, snapshot: dict[str, Any]
-    ) -> dict[str, Any]:
+    def _normalized_payload_from_snapshot(self, snapshot: dict[str, Any]) -> dict[str, Any]:
         """Apply the current normalizer to retained raw provider payloads.
 
         This keeps stored previews useful after normalization fixes without
@@ -351,20 +307,14 @@ class LegalMatterImportConfirmMixin:
         from becoming the source of truth during confirm/replay.
         """
         raw_payload = snapshot.get("raw_payload")
-        normalizer = getattr(
-            self.court_data_provider, "normalize_cached_case_detail", None
-        )
+        normalizer = getattr(self.court_data_provider, "normalize_cached_case_detail", None)
         if isinstance(raw_payload, dict) and callable(normalizer):
             try:
                 result = normalizer(
                     raw_payload,
-                    request_kind=str(
-                        snapshot.get("request_kind") or "cached_case_detail"
-                    ),
+                    request_kind=str(snapshot.get("request_kind") or "cached_case_detail"),
                 )
-                obligations = self._candidate_obligations_for_orders(
-                    result.get("orders") or []
-                )
+                obligations = self._candidate_obligations_for_orders(result.get("orders") or [])
                 return self._normalized_import_payload(result, obligations)
             except Exception as exc:
                 logger.warning(
@@ -377,9 +327,7 @@ class LegalMatterImportConfirmMixin:
                 )
         return snapshot.get("normalized_payload") or {}
 
-    def _matter_payload_from_import(
-        self, draft: LegalMatterImportDraft
-    ) -> CreateLegalMatterRequest:
+    def _matter_payload_from_import(self, draft: LegalMatterImportDraft) -> CreateLegalMatterRequest:
         petitioner = draft.petitioners[0] if draft.petitioners else "Client"
         respondent = draft.respondents[0] if draft.respondents else None
         status = self._matter_status_from_import(draft.status)

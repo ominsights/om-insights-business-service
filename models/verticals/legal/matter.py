@@ -25,6 +25,7 @@ from models.verticals.legal.validators import (
     _trim_unique_tags,
 )
 
+
 class LegalMatterDocumentRole(str, Enum):
     pleading = "pleading"
     order = "order"
@@ -32,6 +33,7 @@ class LegalMatterDocumentRole(str, Enum):
     correspondence = "correspondence"
     note = "note"
     other = "other"
+
 
 class ClientRole(str, Enum):
     petitioner = "petitioner"
@@ -43,6 +45,7 @@ class ClientRole(str, Enum):
     defendant = "defendant"
     claimant = "claimant"
     other = "other"
+
 
 class LegalMatterBase(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
@@ -111,46 +114,28 @@ class LegalMatterBase(BaseModel):
         "state",
         mode="before",
     )(_empty_string_to_none)
-    _normalize_cnr_number = field_validator("cnr_number", mode="before")(
-        normalize_cnr_number
-    )
-    _normalize_document_ids = field_validator("linked_document_ids", mode="before")(
-        _normalize_document_ids
-    )
-    _trim_unique_document_ids = field_validator("linked_document_ids")(
-        _trim_unique_document_ids
-    )
-    _normalize_petitioners = field_validator("petitioners", mode="before")(
-        _normalize_string_list
-    )
+    _normalize_cnr_number = field_validator("cnr_number", mode="before")(normalize_cnr_number)
+    _normalize_document_ids = field_validator("linked_document_ids", mode="before")(_normalize_document_ids)
+    _trim_unique_document_ids = field_validator("linked_document_ids")(_trim_unique_document_ids)
+    _normalize_petitioners = field_validator("petitioners", mode="before")(_normalize_string_list)
     _trim_unique_petitioners = field_validator("petitioners")(_trim_unique_string_list)
-    _normalize_respondents = field_validator("respondents", mode="before")(
-        _normalize_string_list
-    )
+    _normalize_respondents = field_validator("respondents", mode="before")(_normalize_string_list)
     _trim_unique_respondents = field_validator("respondents")(_trim_unique_string_list)
-    _normalize_advocates = field_validator("advocates", mode="before")(
-        _normalize_string_list
-    )
+    _normalize_advocates = field_validator("advocates", mode="before")(_normalize_string_list)
     _trim_unique_advocates = field_validator("advocates")(_trim_unique_string_list)
-    _normalize_respondent_advocates = field_validator(
-        "respondent_advocates", mode="before"
-    )(_normalize_string_list)
-    _trim_unique_respondent_advocates = field_validator("respondent_advocates")(
-        _trim_unique_string_list
-    )
-    _normalize_acts_sections = field_validator("acts_sections", mode="before")(
-        _normalize_string_list
-    )
-    _trim_unique_acts_sections = field_validator("acts_sections")(
-        _trim_unique_string_list
-    )
+    _normalize_respondent_advocates = field_validator("respondent_advocates", mode="before")(_normalize_string_list)
+    _trim_unique_respondent_advocates = field_validator("respondent_advocates")(_trim_unique_string_list)
+    _normalize_acts_sections = field_validator("acts_sections", mode="before")(_normalize_string_list)
+    _trim_unique_acts_sections = field_validator("acts_sections")(_trim_unique_string_list)
     _normalize_judges = field_validator("judges", mode="before")(_normalize_string_list)
     _trim_unique_judges = field_validator("judges")(_trim_unique_string_list)
     _normalize_tags = field_validator("tags", mode="before")(_normalize_tags)
     _trim_unique_tags = field_validator("tags")(_trim_unique_tags)
 
+
 class CreateLegalMatterRequest(LegalMatterBase):
     """Payload for creating a legal matter."""
+
 
 class UpdateLegalMatterRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
@@ -193,25 +178,16 @@ class UpdateLegalMatterRequest(BaseModel):
         "notes",
         mode="before",
     )(_empty_string_to_none)
-    _normalize_cnr_number = field_validator("cnr_number", mode="before")(
-        normalize_cnr_number
-    )
-    _normalize_document_ids = field_validator("linked_document_ids", mode="before")(
-        _normalize_document_ids
-    )
-    _trim_unique_document_ids = field_validator("linked_document_ids")(
-        _trim_unique_document_ids
-    )
-    _normalize_petitioners = field_validator("petitioners", mode="before")(
-        _normalize_string_list
-    )
+    _normalize_cnr_number = field_validator("cnr_number", mode="before")(normalize_cnr_number)
+    _normalize_document_ids = field_validator("linked_document_ids", mode="before")(_normalize_document_ids)
+    _trim_unique_document_ids = field_validator("linked_document_ids")(_trim_unique_document_ids)
+    _normalize_petitioners = field_validator("petitioners", mode="before")(_normalize_string_list)
     _trim_unique_petitioners = field_validator("petitioners")(_trim_unique_string_list)
-    _normalize_respondents = field_validator("respondents", mode="before")(
-        _normalize_string_list
-    )
+    _normalize_respondents = field_validator("respondents", mode="before")(_normalize_string_list)
     _trim_unique_respondents = field_validator("respondents")(_trim_unique_string_list)
     _normalize_tags = field_validator("tags", mode="before")(_normalize_tags)
     _trim_unique_tags = field_validator("tags")(_trim_unique_tags)
+
 
 class LegalMatterDocumentLink(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
@@ -237,6 +213,7 @@ def _trim_unique_document_links(
             seen.add(document_id)
             links.append(link)
     return links
+
 
 class LegalMatterResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
@@ -309,36 +286,26 @@ class LegalMatterResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+
 class LinkLegalMatterDocumentsRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     linked_document_ids: list[str] = Field(default_factory=list, max_length=100)
-    linked_documents: list[LegalMatterDocumentLink] = Field(
-        default_factory=list, max_length=100
-    )
+    linked_documents: list[LegalMatterDocumentLink] = Field(default_factory=list, max_length=100)
 
-    _normalize_document_ids = field_validator("linked_document_ids", mode="before")(
-        _normalize_document_ids
-    )
-    _trim_unique_document_ids = field_validator("linked_document_ids")(
-        _trim_unique_document_ids
-    )
-    _normalize_document_links = field_validator("linked_documents", mode="before")(
-        _normalize_document_links
-    )
-    _trim_unique_document_links = field_validator("linked_documents")(
-        _trim_unique_document_links
-    )
+    _normalize_document_ids = field_validator("linked_document_ids", mode="before")(_normalize_document_ids)
+    _trim_unique_document_ids = field_validator("linked_document_ids")(_trim_unique_document_ids)
+    _normalize_document_links = field_validator("linked_documents", mode="before")(_normalize_document_links)
+    _trim_unique_document_links = field_validator("linked_documents")(_trim_unique_document_links)
 
     def normalized_links(self) -> list[LegalMatterDocumentLink]:
         if self.linked_documents:
             return self.linked_documents
         return [
-            LegalMatterDocumentLink(
-                document_id=document_id, role=LegalMatterDocumentRole.other
-            )
+            LegalMatterDocumentLink(document_id=document_id, role=LegalMatterDocumentRole.other)
             for document_id in self.linked_document_ids
         ]
+
 
 class LegalMatterCheckUpdatesResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)

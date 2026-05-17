@@ -108,9 +108,7 @@ class LegalReadinessSourcesMixin:
                     source_ref=source_ref,
                     source_type="timeline_event",
                     provider=provider,
-                    title=event.get("title")
-                    or event.get("event_type")
-                    or "Timeline event",
+                    title=event.get("title") or event.get("event_type") or "Timeline event",
                     snapshot_id=event.get("source_snapshot_id") or snapshot_id,
                     retained_until=retained_until,
                     excerpt=event.get("description"),
@@ -118,10 +116,7 @@ class LegalReadinessSourcesMixin:
             )
 
         for obligation in obligations:
-            source_ref = (
-                obligation.get("source_ref")
-                or f"obligation:{obligation.get('action_id')}"
-            )
+            source_ref = obligation.get("source_ref") or f"obligation:{obligation.get('action_id')}"
             sources.append(
                 self._source_entry(
                     source_ref=source_ref,
@@ -151,9 +146,7 @@ class LegalReadinessSourcesMixin:
             )
 
         for signal in change_signals:
-            source_ref = (
-                signal.get("source_ref") or f"change_signal:{signal.get('change_id')}"
-            )
+            source_ref = signal.get("source_ref") or f"change_signal:{signal.get('change_id')}"
             sources.append(
                 self._source_entry(
                     source_ref=source_ref,
@@ -193,18 +186,10 @@ class LegalReadinessSourcesMixin:
         return {
             "source_ref": source_ref,
             "source_type": source_type,
-            "provider": (
-                provider
-                if provider in {"ecourts_india", "indian_kanoon", "ominsights"}
-                else "ominsights"
-            ),
+            "provider": (provider if provider in {"ecourts_india", "indian_kanoon", "ominsights"} else "ominsights"),
             "title": title,
             "document_id": document_id,
             "snapshot_id": snapshot_id,
-            "retained_until": (
-                retained_until.isoformat()
-                if isinstance(retained_until, datetime)
-                else retained_until
-            ),
+            "retained_until": (retained_until.isoformat() if isinstance(retained_until, datetime) else retained_until),
             "excerpt": excerpt,
         }

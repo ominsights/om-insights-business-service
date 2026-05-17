@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from repositories.tools import CustomToolRepository
 from services.business_mode.ports import CapacityResourceHandlerPort, ResourceCounterPort
+from services.tools.ports import CustomToolRegistryPort
 
 
 class CustomToolCapacityHandler(CapacityResourceHandlerPort):
@@ -13,7 +13,7 @@ class CustomToolCapacityHandler(CapacityResourceHandlerPort):
 
     def __init__(
         self,
-        repo: CustomToolRepository,
+        repo: CustomToolRegistryPort,
         resource_counter: ResourceCounterPort,
     ):
         self._repo = repo

@@ -19,6 +19,7 @@ from models.verticals.legal.enums import (
     LegalDispositionKind,
 )
 
+
 class LegalCaseLifecycleSignal(BaseModel):
     """Source-backed matter lifecycle signal for UI and future CE context."""
 
@@ -33,6 +34,7 @@ class LegalCaseLifecycleSignal(BaseModel):
     urgency: LegalCaseLifecycleUrgency = "normal"
     confidence: LegalCaseLifecycleConfidence = "cannot_determine"
     source_refs: list[str] = Field(default_factory=list, max_length=20)
+
 
 class AIExtractionRun(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
@@ -55,6 +57,7 @@ class AIExtractionRun(BaseModel):
     degraded_reason: str | None = None
     started_at: datetime
     completed_at: datetime | None = None
+
 
 class LegalSourceCoverage(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)

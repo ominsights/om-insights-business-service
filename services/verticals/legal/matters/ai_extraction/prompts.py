@@ -192,9 +192,7 @@ def _slim_context(
             "title": n.get("title"),
             "note": (n.get("hearing_note") or n.get("description") or "")[:300],
             "directions": n.get("note_directions") or [],
-            "document_ids": n.get("note_document_ids")
-            or n.get("linked_document_ids")
-            or [],
+            "document_ids": n.get("note_document_ids") or n.get("linked_document_ids") or [],
         }
         for n in notes[-3:]
     ]

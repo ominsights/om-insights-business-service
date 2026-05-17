@@ -10,12 +10,8 @@ class FakeChatSessionService:
     def __init__(self):
         self.calls = []
 
-    def list_sessions(
-        self, business_id, user_id, *, document_id=None, limit=20, page=1
-    ):
-        self.calls.append(
-            ("list_sessions", business_id, user_id, document_id or None, limit, page)
-        )
+    def list_sessions(self, business_id, user_id, *, document_id=None, limit=20, page=1):
+        self.calls.append(("list_sessions", business_id, user_id, document_id or None, limit, page))
         return {
             "sessions": [
                 {
@@ -65,12 +61,8 @@ class FakeChatSessionService:
             "updated_at": datetime(2026, 5, 10, tzinfo=timezone.utc),
         }
 
-    def cleanup_empty_sessions(
-        self, *, max_delete=500, older_than_hours=24, business_id=None
-    ):
-        self.calls.append(
-            ("cleanup_empty_sessions", max_delete, older_than_hours, business_id)
-        )
+    def cleanup_empty_sessions(self, *, max_delete=500, older_than_hours=24, business_id=None):
+        self.calls.append(("cleanup_empty_sessions", max_delete, older_than_hours, business_id))
         return {
             "deleted_count": 1,
             "affected_business_count": 1,
@@ -103,9 +95,7 @@ class FakeChatSessionService:
         created_at,
         document_id=None,
     ):
-        self.calls.append(
-            ("save_session", session_id, title, len(messages), bool(document_id))
-        )
+        self.calls.append(("save_session", session_id, title, len(messages), bool(document_id)))
         return {
             "id": session_id,
             "title": title,
@@ -273,9 +263,7 @@ def test_cleanup_empty_sessions_accepts_admin_context_and_bounds_inputs():
     service = FakeChatSessionService()
     client = _build_client(service)
 
-    response = client.delete(
-        "/sessions/cleanup", params={"max_delete": 3, "older_than_hours": 12}
-    )
+    response = client.delete("/sessions/cleanup", params={"max_delete": 3, "older_than_hours": 12})
     body = response.json()
 
     assert response.status_code == 200

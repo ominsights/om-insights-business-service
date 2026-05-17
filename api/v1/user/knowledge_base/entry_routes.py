@@ -32,11 +32,7 @@ def _business_mode_scope(current_user: dict, business_id: str) -> BusinessModeSc
 
 
 def _kb_entry_is_active(entry: dict | None) -> bool:
-    return bool(
-        entry
-        and entry.get("status") == "active"
-        and entry.get("is_active", True) is not False
-    )
+    return bool(entry and entry.get("status") == "active" and entry.get("is_active", True) is not False)
 
 
 @user_kb_router.post(
@@ -64,9 +60,7 @@ async def create_kb_entry(
             },
         )
     business_mode_scope = _business_mode_scope(current_user, business_id)
-    check_entitlement(
-        action_key=ActionKey.CREATE_KB_ENTRY.value, scope=business_mode_scope
-    )
+    check_entitlement(action_key=ActionKey.CREATE_KB_ENTRY.value, scope=business_mode_scope)
 
     try:
         result = service.create_entry(
@@ -81,9 +75,7 @@ async def create_kb_entry(
             business_id=business_id,
             entry_id=result.get("entry_id"),
         )
-        record_entitled_usage(
-            action_key=ActionKey.CREATE_KB_ENTRY.value, scope=business_mode_scope
-        )
+        record_entitled_usage(action_key=ActionKey.CREATE_KB_ENTRY.value, scope=business_mode_scope)
 
         return {
             "success": True,
@@ -92,9 +84,7 @@ async def create_kb_entry(
         }
 
     except ValueError as e:
-        raise HTTPException(
-            status_code=400, detail={"code": "KB_ERROR", "message": str(e)}
-        )
+        raise HTTPException(status_code=400, detail={"code": "KB_ERROR", "message": str(e)})
 
 
 @user_kb_router.get(
@@ -298,9 +288,7 @@ async def toggle_kb_entry(
         )
     if not _kb_entry_is_active(existing):
         business_mode_scope = _business_mode_scope(current_user, business_id)
-        check_entitlement(
-            action_key=ActionKey.CREATE_KB_ENTRY.value, scope=business_mode_scope
-        )
+        check_entitlement(action_key=ActionKey.CREATE_KB_ENTRY.value, scope=business_mode_scope)
 
     result = service.toggle_entry(entry_id, business_id)
 

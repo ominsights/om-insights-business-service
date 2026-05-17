@@ -8,6 +8,8 @@ contracts. They are not document chunks, vector-store rows, or vertical matter
 records.
 """
 
+from shared_layer.model.kb_contracts import StyleExtractionRequest
+
 from models.knowledge_base.entities import KBEntryResponse, KBEntryStatus, KBEntryType, KBScope
 from models.knowledge_base.schemas import (
     CreateKBEntryRequest,
@@ -16,7 +18,6 @@ from models.knowledge_base.schemas import (
     KBResolveResponse,
     KBStatsResponse,
     KBTrackUsageRequest,
-    StyleExtractionRequest,
     UpdateKBEntryRequest,
 )
 

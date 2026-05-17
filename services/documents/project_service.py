@@ -12,8 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from shared_layer.logging import StructuredLogger
 
-from services.documents.ports import DocumentCleanupPort
-from services.documents.ports import ProjectWorkspacePort
+from services.documents.ports import DocumentCleanupPort, ProjectWorkspacePort
 
 logger = StructuredLogger.get_logger("business-service")
 

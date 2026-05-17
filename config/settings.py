@@ -132,9 +132,7 @@ class Settings(BaseSettings):
     context_engine_api_key_secret_name: Optional[str] = None
     internal_service_api_key: Optional[str] = Field(
         default=None,
-        validation_alias=AliasChoices(
-            "INTERNAL_SERVICE_API_KEY", "BS_INTERNAL_API_KEY"
-        ),
+        validation_alias=AliasChoices("INTERNAL_SERVICE_API_KEY", "BS_INTERNAL_API_KEY"),
     )
     internal_service_api_key_secret_name: Optional[str] = None
     # Browser AI queries go through the Business Service proxy. Deployment stacks
@@ -232,18 +230,10 @@ def get_settings() -> Settings:
     Uses lru_cache to ensure settings are only loaded once.
     """
     settings = Settings()
-    if (
-        settings.is_local_development
-        and settings.file_storage_type == "s3"
-        and not os.getenv("FILE_STORAGE_TYPE")
-    ):
+    if settings.is_local_development and settings.file_storage_type == "s3" and not os.getenv("FILE_STORAGE_TYPE"):
         settings.file_storage_type = "local"
-    settings.mongodb_uri = settings.mongodb_uri or _resolve_secret_env_value(
-        settings.mongodb_secret_name
-    )
-    settings.jwt_secret_key = settings.jwt_secret_key or _resolve_secret_env_value(
-        settings.jwt_secret_name
-    )
+    settings.mongodb_uri = settings.mongodb_uri or _resolve_secret_env_value(settings.mongodb_secret_name)
+    settings.jwt_secret_key = settings.jwt_secret_key or _resolve_secret_env_value(settings.jwt_secret_name)
     settings.context_engine_api_key = (
         settings.context_engine_api_key
         or _resolve_secret_env_value(settings.context_engine_api_key_secret_name)
@@ -254,13 +244,11 @@ def get_settings() -> Settings:
         or _resolve_secret_env_value(settings.internal_service_api_key_secret_name)
         or os.getenv("INTERNAL_SERVICE_API_KEY")
     )
-    settings.razorpay_key_secret = (
-        settings.razorpay_key_secret
-        or _resolve_secret_env_value(settings.razorpay_key_secret_name)
+    settings.razorpay_key_secret = settings.razorpay_key_secret or _resolve_secret_env_value(
+        settings.razorpay_key_secret_name
     )
-    settings.razorpay_webhook_secret = (
-        settings.razorpay_webhook_secret
-        or _resolve_secret_env_value(settings.razorpay_webhook_secret_name)
+    settings.razorpay_webhook_secret = settings.razorpay_webhook_secret or _resolve_secret_env_value(
+        settings.razorpay_webhook_secret_name
     )
     validate_runtime_settings(settings)
     return settings

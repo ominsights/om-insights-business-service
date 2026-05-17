@@ -35,9 +35,7 @@ NORMALIZER_VERSION = "legal_provider_facts_2026_05_14"
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--apply", action="store_true", help="Write the backfill to MongoDB"
-    )
+    parser.add_argument("--apply", action="store_true", help="Write the backfill to MongoDB")
     parser.add_argument(
         "--sync-matter-rows",
         action="store_true",
@@ -91,9 +89,7 @@ def main() -> None:
                     {
                         "$set": {
                             "normalized_payload": normalized,
-                            "request_hash": sha256(
-                                repr(normalized).encode("utf-8")
-                            ).hexdigest(),
+                            "request_hash": sha256(repr(normalized).encode("utf-8")).hexdigest(),
                             "normalizer_version": NORMALIZER_VERSION,
                             "normalization_backfilled_at": datetime.now(timezone.utc),
                             "updated_at": datetime.now(timezone.utc),
@@ -147,14 +143,12 @@ def _normalize_snapshot(
     return {
         "matter": result["matter"].model_dump(mode="json"),
         "timeline_events": [
-            _drop_provider_only_fields(event.model_dump(mode="json"))
-            for event in result.get("timeline_events") or []
+            _drop_provider_only_fields(event.model_dump(mode="json")) for event in result.get("timeline_events") or []
         ],
         "orders": orders,
         "obligation_candidates": [_order_review_action_doc(order) for order in orders],
         "change_signals": [
-            _drop_provider_only_fields(signal.model_dump(mode="json"))
-            for signal in result.get("change_signals") or []
+            _drop_provider_only_fields(signal.model_dump(mode="json")) for signal in result.get("change_signals") or []
         ],
     }
 
@@ -287,9 +281,7 @@ def _matter_backfill_fields(matter: dict[str, Any]) -> dict[str, Any]:
         "current_purpose": matter.get("current_purpose") or matter.get("stage"),
         "last_hearing_date": matter.get("last_hearing_date"),
         "last_business_text": matter.get("last_business_text"),
-        "provider_data_modified_at": _parse_datetime(
-            matter.get("provider_data_modified_at")
-        ),
+        "provider_data_modified_at": _parse_datetime(matter.get("provider_data_modified_at")),
         "registration_date": matter.get("registration_date"),
         "decision_date": matter.get("decision_date"),
         "first_hearing_date": matter.get("first_hearing_date"),
@@ -339,9 +331,7 @@ def _parse_datetime(value: Any) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
-def _action_backfill_fields(
-    action: dict[str, Any], current: dict[str, Any]
-) -> dict[str, Any]:
+def _action_backfill_fields(action: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
     updates = {
         "source_order_url": action.get("source_order_url"),
         "source_order_filename": action.get("source_order_filename"),
@@ -360,12 +350,7 @@ def _action_backfill_fields(
 
 
 def _order_review_action_doc(order: dict[str, Any]) -> dict[str, Any]:
-    label = (
-        order.get("order_date")
-        or order.get("title")
-        or order.get("filename")
-        or order.get("order_id")
-    )
+    label = order.get("order_date") or order.get("title") or order.get("filename") or order.get("order_id")
     label = label or "imported order"
     return {
         "action_type": "imported_order_review",

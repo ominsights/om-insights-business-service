@@ -5,7 +5,6 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from shared_layer.exceptions import api_handler
 
-from services.verticals.legal.errors import LegalProviderError
 from api.v1.billing.dependencies import check_entitlement, record_entitled_usage
 from api.verticals.legal.dependencies import (
     LegalScope,
@@ -28,6 +27,7 @@ from models.verticals.legal import (
     MatterStatus,
     UpdateLegalMatterRequest,
 )
+from services.verticals.legal.errors import LegalProviderError
 
 router = APIRouter()
 
@@ -37,9 +37,7 @@ router = APIRouter()
 def list_matters(
     status_filter: MatterStatus | None = Query(default=None, alias="status"),
     q: str | None = Query(default=None, min_length=1, max_length=120),
-    date_filter: Literal["today", "week", "this_month", "next_month"] | None = Query(
-        default=None, alias="date"
-    ),
+    date_filter: Literal["today", "week", "this_month", "next_month"] | None = Query(default=None, alias="date"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
     scope: LegalScope = Depends(get_legal_scope),
@@ -85,19 +83,13 @@ def create_matter(
     reject_system_managed_matter_status(request.status)
     should_count_active_matter = counts_against_active_matter_limit(request.status)
     if should_count_active_matter:
-        check_entitlement(
-            action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=entitlement_scope
-        )
+        check_entitlement(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=entitlement_scope)
     try:
         matter = container.service.create_matter(scope.business_id, request)
     except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     if should_count_active_matter:
-        record_entitled_usage(
-            action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=entitlement_scope
-        )
+        record_entitled_usage(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=entitlement_scope)
     return {"success": True, "data": {"matter": matter}}
 
 
@@ -110,9 +102,7 @@ def get_matter(
 ):
     matter = container.service.get_matter(scope.business_id, matter_id)
     if not matter:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Legal matter not found"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Legal matter not found")
     return {"success": True, "data": {"matter": matter}}
 
 
@@ -130,32 +120,20 @@ def update_matter(
         reject_system_managed_matter_status(request.status)
         current_matter = container.service.get_matter(scope.business_id, matter_id)
         if not current_matter:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Legal matter not found"
-            )
-        should_count_active_matter = activates_matter_capacity(
-            current_matter.get("status"), request.status
-        )
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Legal matter not found")
+        should_count_active_matter = activates_matter_capacity(current_matter.get("status"), request.status)
         if should_count_active_matter:
-            check_entitlement(
-                action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=entitlement_scope
-            )
+            check_entitlement(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=entitlement_scope)
     try:
         matter = container.service.update_matter(scope.business_id, matter_id, request)
     except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
     if not matter:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Legal matter not found"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Legal matter not found")
     if should_count_active_matter:
-        record_entitled_usage(
-            action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=entitlement_scope
-        )
+        record_entitled_usage(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=entitlement_scope)
     return {"success": True, "data": {"matter": matter}}
 
 
@@ -171,9 +149,7 @@ def delete_matter(
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
     if not deleted:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Legal matter not found"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Legal matter not found")
     return {"success": True, "data": {"matter_id": matter_id, "deleted": True}}
 
 
@@ -186,18 +162,12 @@ def link_matter_documents(
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     entitlement_scope = business_mode_scope(scope)
-    check_entitlement(
-        action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=entitlement_scope
-    )
+    check_entitlement(action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=entitlement_scope)
     try:
         matter = container.service.link_documents(scope.business_id, matter_id, request)
     except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
-    record_entitled_usage(
-        action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=entitlement_scope
-    )
+    record_entitled_usage(action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=entitlement_scope)
     return {"success": True, "data": {"matter": matter}}

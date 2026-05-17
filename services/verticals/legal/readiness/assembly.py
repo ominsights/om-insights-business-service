@@ -100,50 +100,28 @@ class LegalReadinessAssemblyMixin:
             step_trace,
             "section_assembly",
             lambda: [
-                self._with_section_provenance(
-                    self._matter_facts_section(matter, source_list), source_list
-                ),
-                self._with_section_provenance(
-                    self._court_sync_section(matter, change_signals), source_list
-                ),
-                self._with_section_provenance(
-                    self._next_hearing_section(matter), source_list
-                ),
-                self._with_section_provenance(
-                    self._recent_timeline_section(timeline), source_list
-                ),
-                self._with_section_provenance(
-                    self._hearing_notes_section(timeline), source_list
-                ),
-                self._with_section_provenance(
-                    self._open_obligations_section(obligations), source_list
-                ),
+                self._with_section_provenance(self._matter_facts_section(matter, source_list), source_list),
+                self._with_section_provenance(self._court_sync_section(matter, change_signals), source_list),
+                self._with_section_provenance(self._next_hearing_section(matter), source_list),
+                self._with_section_provenance(self._recent_timeline_section(timeline), source_list),
+                self._with_section_provenance(self._hearing_notes_section(timeline), source_list),
+                self._with_section_provenance(self._open_obligations_section(obligations), source_list),
                 self._with_section_provenance(
                     self._unanalyzed_sources_section(source_coverage, documents),
                     source_list,
                 ),
-                self._with_section_provenance(
-                    self._document_readiness_section(documents), source_list
-                ),
-                self._with_section_provenance(
-                    self._document_roles_section(documents), source_list
-                ),
-                self._with_section_provenance(
-                    self._proof_link_status_section(obligations, documents), source_list
-                ),
+                self._with_section_provenance(self._document_readiness_section(documents), source_list),
+                self._with_section_provenance(self._document_roles_section(documents), source_list),
+                self._with_section_provenance(self._proof_link_status_section(obligations, documents), source_list),
                 self._with_section_provenance(
                     self._missing_proof_section(matter, obligations, documents),
                     source_list,
                 ),
                 self._with_section_provenance(
-                    self._cannot_determine_section(
-                        matter, obligations, source_snapshot
-                    ),
+                    self._cannot_determine_section(matter, obligations, source_snapshot),
                     source_list,
                 ),
-                self._with_section_provenance(
-                    self._source_list_section(source_list), source_list
-                ),
+                self._with_section_provenance(self._source_list_section(source_list), source_list),
             ],
         )
 
@@ -187,15 +165,9 @@ class LegalReadinessAssemblyMixin:
                 "captured_at": None,
             },
             "linked_document_ids": list(matter.get("linked_document_ids") or []),
-            "timeline_event_ids": [
-                event["event_id"] for event in timeline if event.get("event_id")
-            ],
-            "obligation_ids": [
-                item["action_id"] for item in obligations if item.get("action_id")
-            ],
-            "change_signal_ids": [
-                item["change_id"] for item in change_signals if item.get("change_id")
-            ],
+            "timeline_event_ids": [event["event_id"] for event in timeline if event.get("event_id")],
+            "obligation_ids": [item["action_id"] for item in obligations if item.get("action_id")],
+            "change_signal_ids": [item["change_id"] for item in change_signals if item.get("change_id")],
             "ai_sections": "included" if ai_sections_included else "not_included",
             "step_trace": step_trace,
             "degradation_level": degradation_level,
@@ -242,15 +214,11 @@ class LegalReadinessAssemblyMixin:
             generated_by=generated_by,
         )
 
-    def get_latest_packet(
-        self, business_id: str, matter_id: str
-    ) -> dict[str, Any] | None:
+    def get_latest_packet(self, business_id: str, matter_id: str) -> dict[str, Any] | None:
         self._ensure_matter_exists(business_id, matter_id)
         return self.readiness_repository.find_latest(business_id, matter_id)
 
-    def get_packet(
-        self, business_id: str, matter_id: str, packet_id: str
-    ) -> dict[str, Any] | None:
+    def get_packet(self, business_id: str, matter_id: str, packet_id: str) -> dict[str, Any] | None:
         self._ensure_matter_exists(business_id, matter_id)
         return self.readiness_repository.find_by_id(business_id, matter_id, packet_id)
 
@@ -310,37 +278,18 @@ class LegalReadinessAssemblyMixin:
         section: LegalReadinessSection,
         source_list: list[dict[str, Any]],
     ) -> LegalReadinessSection:
-        sources_by_ref = {
-            source.get("source_ref"): source
-            for source in source_list
-            if source.get("source_ref")
-        }
+        sources_by_ref = {source.get("source_ref"): source for source in source_list if source.get("source_ref")}
         section_sources = [
-            sources_by_ref[source_ref]
-            for source_ref in section.source_refs
-            if source_ref in sources_by_ref
+            sources_by_ref[source_ref] for source_ref in section.source_refs if source_ref in sources_by_ref
         ]
         source_type = (
             "provider_import"
-            if any(
-                source.get("provider") in {"ecourts_india", "indian_kanoon"}
-                for source in section_sources
-            )
+            if any(source.get("provider") in {"ecourts_india", "indian_kanoon"} for source in section_sources)
             else "user_manual"
         )
-        confidence = (
-            "cannot_determine" if section.trust_state == "cannot_determine" else None
-        )
-        snapshot_ids = [
-            source.get("snapshot_id")
-            for source in section_sources
-            if source.get("snapshot_id")
-        ]
-        document_ids = [
-            source.get("document_id")
-            for source in section_sources
-            if source.get("document_id")
-        ]
+        confidence = "cannot_determine" if section.trust_state == "cannot_determine" else None
+        snapshot_ids = [source.get("snapshot_id") for source in section_sources if source.get("snapshot_id")]
+        document_ids = [source.get("document_id") for source in section_sources if source.get("document_id")]
         return section.model_copy(
             update={
                 "provenance": ContentProvenance(

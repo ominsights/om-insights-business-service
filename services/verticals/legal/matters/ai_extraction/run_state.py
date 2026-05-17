@@ -27,11 +27,7 @@ class LegalMatterExtractionRunStateMixin:
                 status_code=503,
             )
         matter_scope = set(self.get_matter_document_scope(business_id, matter_id))
-        out_of_scope = [
-            document_id
-            for document_id in document_ids
-            if document_id not in matter_scope
-        ]
+        out_of_scope = [document_id for document_id in document_ids if document_id not in matter_scope]
         if out_of_scope:
             raise LegalProviderError(
                 code="LEGAL_AI_DOCUMENT_SCOPE_VIOLATION",
@@ -138,9 +134,7 @@ class LegalMatterExtractionRunStateMixin:
             degradation_level=degradation_level,
         )
 
-    def _actual_tokens_from_ce_response(
-        self, ce_response: dict[str, Any]
-    ) -> int | None:
+    def _actual_tokens_from_ce_response(self, ce_response: dict[str, Any]) -> int | None:
         token_usage = ce_response.get("token_usage") or {}
         if not isinstance(token_usage, dict):
             return None

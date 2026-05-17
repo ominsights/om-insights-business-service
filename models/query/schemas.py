@@ -33,9 +33,7 @@ class QueryProxyRequest(BaseModel):
     document_filenames: Optional[list] = None
     response_mode: Optional[str] = "auto"
     data_type: Optional[str] = None
-    idempotency_key: Optional[str] = Field(
-        None, max_length=100, description="Client-generated retry correlation key"
-    )
+    idempotency_key: Optional[str] = Field(None, max_length=100, description="Client-generated retry correlation key")
     filters: Optional[dict[str, Any]] = None
     metadata: Optional[dict[str, Any]] = None
     debug: bool = False

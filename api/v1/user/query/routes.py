@@ -25,9 +25,7 @@ router = APIRouter(prefix="/query", tags=["ai-query"])
 
 
 def _to_http_exception(exc: QueryProxyServiceError) -> HTTPException:
-    return HTTPException(
-        status_code=exc.status_code, detail=exc.detail, headers=exc.headers
-    )
+    return HTTPException(status_code=exc.status_code, detail=exc.detail, headers=exc.headers)
 
 
 @router.post(
@@ -47,9 +45,7 @@ async def execute_query(
         result = await service.execute_query(request=request, identity=identity)
     except QueryProxyServiceError as exc:
         raise _to_http_exception(exc) from exc
-    return JSONResponse(
-        status_code=result.status_code, content=result.content, headers=result.headers
-    )
+    return JSONResponse(status_code=result.status_code, content=result.content, headers=result.headers)
 
 
 @router.get(
@@ -66,11 +62,7 @@ async def get_session_summary(
     """Load a CE-generated session summary for one authenticated workspace."""
     identity = QueryProxyIdentity.from_user(owner.user, business_id=owner.business_id)
     try:
-        result = await service.get_session_summary(
-            session_id=session_id, identity=identity
-        )
+        result = await service.get_session_summary(session_id=session_id, identity=identity)
     except QueryProxyServiceError as exc:
         raise _to_http_exception(exc) from exc
-    return JSONResponse(
-        status_code=result.status_code, content=result.content, headers=result.headers
-    )
+    return JSONResponse(status_code=result.status_code, content=result.content, headers=result.headers)

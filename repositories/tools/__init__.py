@@ -4,6 +4,11 @@ Business Service owns tool requests and draft custom tools. Published custom
 tools and the system catalog live in MCP Server's `mcp-server.tools`
 collection; repositories with an `Mcp` prefix make that approved cross-database
 boundary explicit.
+
+This is the last intentional cross-database shortcut in the tool control plane.
+Services consume it through `services.tools.ports`; a true microservice split
+should replace these repositories with an MCP API/event-backed implementation
+while keeping the service layer contract stable.
 """
 
 from repositories.tools.custom_tool_draft_repository import CustomToolDraftRepository

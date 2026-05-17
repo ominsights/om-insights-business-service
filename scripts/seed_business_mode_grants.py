@@ -34,14 +34,10 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Optional business domain filter, for example legal",
     )
-    parser.add_argument(
-        "--status", default=None, help="Optional business status filter"
-    )
+    parser.add_argument("--status", default=None, help="Optional business status filter")
     parser.add_argument("--reason", default="Business Mode launch access")
     parser.add_argument("--granted-by", default="business_mode_seed_script")
-    parser.add_argument(
-        "--apply", action="store_true", help="Create grants. Omit for dry-run."
-    )
+    parser.add_argument("--apply", action="store_true", help="Create grants. Omit for dry-run.")
     return parser.parse_args()
 
 
@@ -49,9 +45,7 @@ def iter_businesses(domain: str | None, status: str | None):
     repo = get_container().business_repo
     page = 1
     while True:
-        rows, total = repo.list_businesses(
-            status=status, domain=domain, page=page, page_size=200
-        )
+        rows, total = repo.list_businesses(status=status, domain=domain, page=page, page_size=200)
         for row in rows:
             yield row
         if page * 200 >= total:
@@ -71,11 +65,9 @@ def main() -> None:
         if not business_id:
             skipped += 1
             continue
-        active_plan, _, _, active_grant = (
-            container.business_mode_entitlement_service.resolve_effective_plan(
-                business_id,
-                now=now,
-            )
+        active_plan, _, _, active_grant = container.business_mode_entitlement_service.resolve_effective_plan(
+            business_id,
+            now=now,
         )
         if active_grant and container.business_mode_plan_service.plan_rank(
             active_plan
@@ -93,9 +85,7 @@ def main() -> None:
                 starts_at=now,
             )
         created += 1
-        print(
-            f"{'CREATE' if args.apply else 'WOULD_CREATE'} {business_id} -> {args.plan} {args.grant_type}"
-        )
+        print(f"{'CREATE' if args.apply else 'WOULD_CREATE'} {business_id} -> {args.plan} {args.grant_type}")
 
     mode = "applied" if args.apply else "dry-run"
     print(f"Done ({mode}): grants={created}, skipped={skipped}")

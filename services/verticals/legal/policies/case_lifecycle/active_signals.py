@@ -49,8 +49,7 @@ def active_practitioner_signal(
             )
         else:
             next_action = (
-                "Court record shows compliance stage. Verify the direction "
-                "and proof before relying on readiness."
+                "Court record shows compliance stage. Verify the direction " "and proof before relying on readiness."
             )
         return LegalCaseLifecycleSignal(
             state="active",
@@ -83,19 +82,11 @@ def active_practitioner_signal(
     if exparte_event:
         event_date = safe_date_string(exparte_event.get("event_date"))
         reopened_after_exparte = latest_reopened_date(timeline)
-        if (
-            event_date
-            and reopened_after_exparte
-            and is_after(reopened_after_exparte, event_date)
-        ):
+        if event_date and reopened_after_exparte and is_after(reopened_after_exparte, event_date):
             exparte_event = None
     if exparte_event:
         event_date = safe_date_string(exparte_event.get("event_date"))
-        next_action = (
-            f"Ex-parte event recorded on {event_date}. "
-            if event_date
-            else "Ex-parte event recorded. "
-        )
+        next_action = f"Ex-parte event recorded on {event_date}. " if event_date else "Ex-parte event recorded. "
         next_action += (
             "If representing the absent side, review restoration or set-aside steps urgently; "
             "otherwise prepare ex-parte evidence or proof."

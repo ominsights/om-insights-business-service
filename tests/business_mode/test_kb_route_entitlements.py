@@ -12,22 +12,14 @@ class FakeKnowledgeBaseService:
         self.entry = dict(entry)
 
     def get_entry(self, entry_id: str, business_id: str):
-        if (
-            self.entry["entry_id"] != entry_id
-            or self.entry["business_id"] != business_id
-        ):
+        if self.entry["entry_id"] != entry_id or self.entry["business_id"] != business_id:
             return None
         return dict(self.entry)
 
     def toggle_entry(self, entry_id: str, business_id: str):
-        if (
-            self.entry["entry_id"] != entry_id
-            or self.entry["business_id"] != business_id
-        ):
+        if self.entry["entry_id"] != entry_id or self.entry["business_id"] != business_id:
             return None
-        next_active = not self.entry.get(
-            "is_active", self.entry.get("status") == "active"
-        )
+        next_active = not self.entry.get("is_active", self.entry.get("status") == "active")
         self.entry["is_active"] = next_active
         self.entry["status"] = "active" if next_active else "archived"
         if next_active:
@@ -48,9 +40,7 @@ async def test_toggle_kb_entry_checks_entitlement_before_enabling_inactive_entry
             "is_active": False,
         }
     )
-    monkeypatch.setattr(
-        kb_routes, "check_entitlement", lambda **kwargs: calls.append(kwargs)
-    )
+    monkeypatch.setattr(kb_routes, "check_entitlement", lambda **kwargs: calls.append(kwargs))
 
     result = await kb_routes.toggle_kb_entry(
         "kb_1",
@@ -67,15 +57,11 @@ async def test_toggle_kb_entry_checks_entitlement_before_enabling_inactive_entry
 async def test_toggle_kb_entry_does_not_check_entitlement_when_disabling_active_entry(
     monkeypatch,
 ):
-    service = FakeKnowledgeBaseService(
-        {"entry_id": "kb_1", "business_id": BIZ, "status": "active", "is_active": True}
-    )
+    service = FakeKnowledgeBaseService({"entry_id": "kb_1", "business_id": BIZ, "status": "active", "is_active": True})
     monkeypatch.setattr(
         kb_routes,
         "check_entitlement",
-        lambda **_kwargs: (_ for _ in ()).throw(
-            AssertionError("disabling must not consume capacity")
-        ),
+        lambda **_kwargs: (_ for _ in ()).throw(AssertionError("disabling must not consume capacity")),
     )
 
     result = await kb_routes.toggle_kb_entry(

@@ -32,9 +32,7 @@ logger = StructuredLogger.get_logger("business-service.business-mode")
 
 
 class CreateAccessGrantRequest(BaseModel):
-    target_business_id: str | None = Field(
-        default=None, description="Admin-only override target"
-    )
+    target_business_id: str | None = Field(default=None, description="Admin-only override target")
     grant_type: GrantType = GrantType.TRIAL
     plan_code: PlanCode = PlanCode.PROFESSIONAL
     duration_days: int = Field(default=14, ge=1, le=730)
@@ -49,9 +47,7 @@ def get_plans(plan_service: PlanService = Depends(get_plan_service)):
     return {"success": True, "data": {"plans": plans}}
 
 
-@router.get(
-    "/me/subscription", summary="Get current subscription and entitlement snapshot"
-)
+@router.get("/me/subscription", summary="Get current subscription and entitlement snapshot")
 @api_handler()
 def get_subscription(
     scope: BusinessModeScope = Depends(get_business_mode_scope),
@@ -73,24 +69,11 @@ def get_subscription(
             "plan": snapshot.effective_plan.value,
             "status": snapshot.status.value,
             "renews_at": renews_at.isoformat() if renews_at else None,
-            "entitlements": {
-                key: value.model_dump(mode="json")
-                for key, value in snapshot.usage.items()
-            },
+            "entitlements": {key: value.model_dump(mode="json") for key, value in snapshot.usage.items()},
             "limits": snapshot.limits,
-            "active_grant": (
-                snapshot.active_grant.model_dump(mode="json")
-                if snapshot.active_grant
-                else None
-            ),
-            "subscription": (
-                subscription.model_dump(mode="json") if subscription else None
-            ),
-            "pending_plan_change": (
-                pending_plan_change.model_dump(mode="json")
-                if pending_plan_change
-                else None
-            ),
+            "active_grant": (snapshot.active_grant.model_dump(mode="json") if snapshot.active_grant else None),
+            "subscription": (subscription.model_dump(mode="json") if subscription else None),
+            "pending_plan_change": (pending_plan_change.model_dump(mode="json") if pending_plan_change else None),
             "recommended_upgrade": None,
         },
     }
@@ -122,10 +105,7 @@ def get_usage(
         "data": {
             "plan": snapshot.effective_plan.value,
             "status": snapshot.status.value,
-            "usage": {
-                key: value.model_dump(mode="json")
-                for key, value in snapshot.usage.items()
-            },
+            "usage": {key: value.model_dump(mode="json") for key, value in snapshot.usage.items()},
         },
     }
     logger.info(
@@ -171,7 +151,5 @@ def create_access_grant(
             reason=request.reason,
         )
     except ValueError as exc:
-        raise HTTPException(
-            status_code=422, detail={"code": "INVALID_GRANT", "message": str(exc)}
-        ) from exc
+        raise HTTPException(status_code=422, detail={"code": "INVALID_GRANT", "message": str(exc)}) from exc
     return {"success": True, "data": {"grant": grant.model_dump(mode="json")}}

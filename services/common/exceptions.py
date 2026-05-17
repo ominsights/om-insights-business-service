@@ -58,4 +58,3 @@ class RateLimitedServiceError(ServiceDomainError):
 def service_error_result(exc: ServiceDomainError) -> dict:
     """Compatibility result for legacy route code that still checks success."""
     return {"success": False, "error": exc.to_error()}
-

@@ -42,6 +42,4 @@ def test_material_status_signal_remains_reviewable() -> None:
         "is_new_since_last_review": True,
     }
 
-    assert reviewable_change_signals_for_matter({"status": "active"}, [signal]) == [
-        signal
-    ]
+    assert reviewable_change_signals_for_matter({"status": "active"}, [signal]) == [signal]

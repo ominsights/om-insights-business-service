@@ -146,9 +146,7 @@ def classify_timeline_context(
     if not has_business_text and importance == LegalTimelineImportance.normal:
         reasons.append("missing_business_detail")
 
-    important_reasons = {
-        reason for reason, _patterns in IMPORTANT_CONTEXT_PATTERNS if reason in reasons
-    }
+    important_reasons = {reason for reason, _patterns in IMPORTANT_CONTEXT_PATTERNS if reason in reasons}
     important_reasons.update(
         {
             reason

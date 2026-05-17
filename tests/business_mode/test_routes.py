@@ -28,9 +28,7 @@ def test_plan_catalog_route_returns_success_envelope():
     payload = response.json()
     assert payload["success"] is True
     assert payload["data"]["plans"][0]["plan_code"] == "free"
-    starter = next(
-        plan for plan in payload["data"]["plans"] if plan["plan_code"] == "starter"
-    )
+    starter = next(plan for plan in payload["data"]["plans"] if plan["plan_code"] == "starter")
     assert starter["rate_limits"] == {"query_per_minute": 20, "general_per_minute": 60}
 
 
@@ -212,9 +210,7 @@ def test_downgrade_request_route_records_authenticated_plan_change():
             }
 
     class FakePaymentService:
-        def request_downgrade(
-            self, *, business_id, user_id, target_plan_code, current_plan_code
-        ):
+        def request_downgrade(self, *, business_id, user_id, target_plan_code, current_plan_code):
             assert business_id == "biz_1"
             assert user_id == "user_1"
             assert target_plan_code.value == "starter"
@@ -274,9 +270,7 @@ def test_enterprise_inquiry_route_records_authenticated_request():
             }
 
     class FakePaymentService:
-        def create_enterprise_inquiry(
-            self, *, business_id, user_id, current_plan_code, request
-        ):
+        def create_enterprise_inquiry(self, *, business_id, user_id, current_plan_code, request):
             assert business_id == "biz_1"
             assert user_id == "user_1"
             assert current_plan_code.value == "chambers"

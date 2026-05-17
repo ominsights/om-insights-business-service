@@ -6,9 +6,7 @@ from repositories.verticals.legal import LegalMatterRepository
 from services.business_mode.ports import CapacityResourceHandlerPort, ResourceCounterPort
 from services.verticals.legal.policies.matter_status_policy import counts_against_active_matter_limit
 
-_CAPACITY_STATUSES = tuple(
-    status for status in ("active", "stayed") if counts_against_active_matter_limit(status)
-)
+_CAPACITY_STATUSES = tuple(status for status in ("active", "stayed") if counts_against_active_matter_limit(status))
 
 
 class LegalMatterCapacityHandler(CapacityResourceHandlerPort):

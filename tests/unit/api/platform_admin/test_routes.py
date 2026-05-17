@@ -72,12 +72,8 @@ def _client() -> TestClient:
         "sub": "admin_1",
         "role": "admin",
     }
-    app.dependency_overrides[get_platform_admin_business_service] = (
-        lambda: FakePlatformAdminBusinessService()
-    )
-    app.dependency_overrides[get_platform_admin_user_service] = (
-        lambda: FakePlatformAdminUserService()
-    )
+    app.dependency_overrides[get_platform_admin_business_service] = lambda: FakePlatformAdminBusinessService()
+    app.dependency_overrides[get_platform_admin_user_service] = lambda: FakePlatformAdminUserService()
     return TestClient(app)
 
 

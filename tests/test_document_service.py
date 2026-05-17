@@ -40,7 +40,8 @@ class FakeDocumentRepository:
 
     def find_chunks_by_document(self, document_id, business_id):
         chunks = [
-            chunk for chunk in self.chunks
+            chunk
+            for chunk in self.chunks
             if chunk["document_id"] == document_id and chunk["business_id"] == business_id
         ]
         return sorted(chunks, key=lambda chunk: chunk["chunk_index"])
@@ -135,11 +136,13 @@ def test_storage_rejects_local_path_traversal(tmp_path):
 
 
 def test_get_parsed_content_falls_back_to_tenant_scoped_chunks(tmp_path):
-    repo = FakeDocumentRepository([
-        {"document_id": "doc_1", "business_id": "other_biz", "chunk_index": 0, "content": "wrong tenant"},
-        {"document_id": "doc_1", "business_id": "biz_1", "chunk_index": 1, "content": "second chunk"},
-        {"document_id": "doc_1", "business_id": "biz_1", "chunk_index": 0, "content": "first chunk"},
-    ])
+    repo = FakeDocumentRepository(
+        [
+            {"document_id": "doc_1", "business_id": "other_biz", "chunk_index": 0, "content": "wrong tenant"},
+            {"document_id": "doc_1", "business_id": "biz_1", "chunk_index": 1, "content": "second chunk"},
+            {"document_id": "doc_1", "business_id": "biz_1", "chunk_index": 0, "content": "first chunk"},
+        ]
+    )
     settings = SimpleNamespace(
         file_storage_type="local",
         local_upload_dir=str(tmp_path),
@@ -370,11 +373,7 @@ def test_delete_document_purges_s3_object_versions(monkeypatch):
 
     assert service.delete_document("doc_1", "biz_1") is True
 
-    deleted = [
-        item
-        for call in fake_s3.delete_objects_calls
-        for item in call["Delete"]["Objects"]
-    ]
+    deleted = [item for call in fake_s3.delete_objects_calls for item in call["Delete"]["Objects"]]
     assert {"Key": raw_key, "VersionId": "raw-current"} in deleted
     assert {"Key": raw_key, "VersionId": "raw-old"} in deleted
     assert {"Key": raw_key, "VersionId": "raw-marker"} in deleted

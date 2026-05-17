@@ -9,7 +9,6 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from models.query.schemas import QueryProxyRequest
-from services.verticals.contracts import RecordScopeResolutionError
 from services.query.document_scope import (
     _normalize_document_ids,
     _normalize_string_values,
@@ -22,6 +21,7 @@ from services.query.types import (
     SUPPORTED_RECORD_SCOPE_KINDS,
     QueryProxyServiceError,
 )
+from services.verticals.contracts import RecordScopeResolutionError
 from services.verticals.dispatch.record_scope import (
     build_record_scope_context,
 )
@@ -59,9 +59,7 @@ def _ensure_supported_record_scope(request: "QueryProxyRequest") -> None:
         )
 
 
-def _record_scope_id_for_kind(
-    request: "QueryProxyRequest", *, kind: str, legacy_id: Any
-) -> str:
+def _record_scope_id_for_kind(request: "QueryProxyRequest", *, kind: str, legacy_id: Any) -> str:
     selector = _record_scope_selector(request)
     legacy = str(legacy_id or "").strip()
     if not selector:
@@ -96,27 +94,17 @@ def _record_scope_active_tools(values: Any) -> list[str]:
 
 
 def _matter_scope_metadata(scope_context: Dict[str, Any]) -> Dict[str, Any]:
-    coverage = (
-        scope_context.get("source_coverage")
-        if isinstance(scope_context.get("source_coverage"), dict)
-        else {}
-    )
+    coverage = scope_context.get("source_coverage") if isinstance(scope_context.get("source_coverage"), dict) else {}
     return {
         "matter_id": scope_context.get("matter_id"),
         "linked_document_count": int(coverage.get("linked_document_count") or 0),
-        "skipped_unready_document_count": int(
-            coverage.get("skipped_unready_document_count") or 0
-        ),
+        "skipped_unready_document_count": int(coverage.get("skipped_unready_document_count") or 0),
         "timeline_event_count": int(coverage.get("timeline_event_count") or 0),
-        "verified_obligation_count": int(
-            coverage.get("verified_obligation_count") or 0
-        ),
+        "verified_obligation_count": int(coverage.get("verified_obligation_count") or 0),
     }
 
 
-def _append_matter_scope_metadata(
-    payload: Dict[str, Any], matter_scope: Dict[str, Any]
-) -> None:
+def _append_matter_scope_metadata(payload: Dict[str, Any], matter_scope: Dict[str, Any]) -> None:
     data = payload.get("data")
     if not isinstance(data, dict):
         return
@@ -127,9 +115,7 @@ def _append_matter_scope_metadata(
     data["structured_data"] = structured_data
 
 
-def _append_project_scope_metadata(
-    payload: Dict[str, Any], project_scope: Dict[str, Any]
-) -> None:
+def _append_project_scope_metadata(payload: Dict[str, Any], project_scope: Dict[str, Any]) -> None:
     data = payload.get("data")
     if not isinstance(data, dict):
         return
@@ -140,9 +126,7 @@ def _append_project_scope_metadata(
     data["structured_data"] = structured_data
 
 
-def _matter_no_linked_documents_payload(
-    *, request_id: str, matter_scope: Dict[str, Any]
-) -> Dict[str, Any]:
+def _matter_no_linked_documents_payload(*, request_id: str, matter_scope: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "success": True,
         "data": {
@@ -165,9 +149,7 @@ def _matter_no_linked_documents_payload(
     }
 
 
-def _project_no_linked_documents_payload(
-    *, request_id: str, project_scope: Dict[str, Any]
-) -> Dict[str, Any]:
+def _project_no_linked_documents_payload(*, request_id: str, project_scope: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "success": True,
         "data": {
@@ -208,9 +190,7 @@ def _strip_client_scope_metadata(ce_body: Dict[str, Any]) -> None:
     ce_body["metadata"] = metadata
 
 
-def _build_project_record_ask_context(
-    container: Any, business_id: str, project_id: str
-) -> Dict[str, Any]:
+def _build_project_record_ask_context(container: Any, business_id: str, project_id: str) -> Dict[str, Any]:
     project = container.project_repo.find_by_id(project_id, business_id)
     if not project:
         raise QueryProxyServiceError(
@@ -223,9 +203,7 @@ def _build_project_record_ask_context(
 
     all_documents = container.document_repo.find_by_project(project_id, business_id)
     documents = _retrieval_ready_documents(all_documents)
-    document_ids = _normalize_document_ids(
-        document.get("document_id") or document.get("_id") for document in documents
-    )
+    document_ids = _normalize_document_ids(document.get("document_id") or document.get("_id") for document in documents)
     filenames = [
         str(document.get("filename")).strip()
         for document in documents[:8]
@@ -255,9 +233,7 @@ def _build_project_record_ask_context(
         "prompt_context": "\n".join(prompt_lines),
         "source_coverage": {
             "linked_document_count": len(document_ids),
-            "skipped_unready_document_count": max(
-                len(all_documents) - len(documents), 0
-            ),
+            "skipped_unready_document_count": max(len(all_documents) - len(documents), 0),
         },
         "project": {
             "title": project_name,
@@ -267,23 +243,13 @@ def _build_project_record_ask_context(
 
 
 def _project_scope_metadata(scope_context: Dict[str, Any]) -> Dict[str, Any]:
-    coverage = (
-        scope_context.get("source_coverage")
-        if isinstance(scope_context.get("source_coverage"), dict)
-        else {}
-    )
-    project = (
-        scope_context.get("project")
-        if isinstance(scope_context.get("project"), dict)
-        else {}
-    )
+    coverage = scope_context.get("source_coverage") if isinstance(scope_context.get("source_coverage"), dict) else {}
+    project = scope_context.get("project") if isinstance(scope_context.get("project"), dict) else {}
     return {
         "project_id": scope_context.get("project_id"),
         "title": project.get("title"),
         "linked_document_count": int(coverage.get("linked_document_count") or 0),
-        "skipped_unready_document_count": int(
-            coverage.get("skipped_unready_document_count") or 0
-        ),
+        "skipped_unready_document_count": int(coverage.get("skipped_unready_document_count") or 0),
     }
 
 
@@ -296,25 +262,19 @@ def _apply_matter_record_scope(
     scope_context_builder: Any | None = None,
 ) -> Dict[str, Any] | None:
     """Constrain a query to one matter record when a matter selector is present."""
-    matter_id = _record_scope_id_for_kind(
-        request, kind="matter", legacy_id=request.matter_id
-    )
+    matter_id = _record_scope_id_for_kind(request, kind="matter", legacy_id=request.matter_id)
     if not matter_id:
         return None
 
     builder = scope_context_builder or build_record_scope_context
     try:
-        scope_context = builder(
-            scope_type="matter", business_id=business_id, record_id=matter_id
-        )
+        scope_context = builder(scope_type="matter", business_id=business_id, record_id=matter_id)
     except RecordScopeResolutionError as exc:
         raise QueryProxyServiceError(
             exc.status_code,
             {"code": exc.code, "message": exc.message, "status": exc.status},
         ) from exc
-    explicit_document_ids = _trusted_explicit_document_ids(
-        container, business_id, ce_body
-    )
+    explicit_document_ids = _trusted_explicit_document_ids(container, business_id, ce_body)
     document_ids = _normalize_document_ids(
         [
             *(_normalize_document_ids(scope_context.get("document_ids"))),
@@ -331,9 +291,7 @@ def _apply_matter_record_scope(
     filters["document_ids"] = document_ids
     ce_body["filters"] = filters
     ce_body.pop("document_filenames", None)
-    ce_body["active_tools"] = _record_scope_active_tools(
-        request.active_tools or ce_body.get("active_tools")
-    )
+    ce_body["active_tools"] = _record_scope_active_tools(request.active_tools or ce_body.get("active_tools"))
     ce_body["session_id"] = _matter_chat_session_id(matter_id)
 
     _strip_client_scope_metadata(ce_body)
@@ -364,12 +322,9 @@ def _apply_matter_record_scope(
     if prompt_context:
         if explicit_document_ids:
             prompt_context = (
-                f"{prompt_context}\n"
-                "Additional explicitly selected documents are also allowed for this question."
+                f"{prompt_context}\n" "Additional explicitly selected documents are also allowed for this question."
             )
-        ce_body["query"] = (
-            f"{prompt_context}\n\nLawyer question:\n{request.query.strip()}"
-        )
+        ce_body["query"] = f"{prompt_context}\n\nLawyer question:\n{request.query.strip()}"
 
     return {
         "document_ids": document_ids,
@@ -385,12 +340,8 @@ def _apply_project_record_scope(
     container: Any | None = None,
 ) -> Dict[str, Any] | None:
     """Constrain a query to one workspace project's linked document record."""
-    matter_id = _record_scope_id_for_kind(
-        request, kind="matter", legacy_id=request.matter_id
-    )
-    project_id = _record_scope_id_for_kind(
-        request, kind="project", legacy_id=request.project_id
-    )
+    matter_id = _record_scope_id_for_kind(request, kind="matter", legacy_id=request.matter_id)
+    project_id = _record_scope_id_for_kind(request, kind="project", legacy_id=request.project_id)
     if not project_id or matter_id:
         return None
 
@@ -400,9 +351,7 @@ def _apply_project_record_scope(
             {"code": "QUERY_PROXY_MISCONFIGURED", "message": "Query proxy is not configured"},
         )
     scope_context = _build_project_record_ask_context(container, business_id, project_id)
-    explicit_document_ids = _trusted_explicit_document_ids(
-        container, business_id, ce_body
-    )
+    explicit_document_ids = _trusted_explicit_document_ids(container, business_id, ce_body)
     document_ids = _normalize_document_ids(
         [
             *(_normalize_document_ids(scope_context.get("document_ids"))),
@@ -419,9 +368,7 @@ def _apply_project_record_scope(
     filters["document_ids"] = document_ids
     ce_body["filters"] = filters
     ce_body.pop("document_filenames", None)
-    ce_body["active_tools"] = _record_scope_active_tools(
-        request.active_tools or ce_body.get("active_tools")
-    )
+    ce_body["active_tools"] = _record_scope_active_tools(request.active_tools or ce_body.get("active_tools"))
     ce_body["session_id"] = _project_chat_session_id(project_id)
 
     _strip_client_scope_metadata(ce_body)
@@ -452,12 +399,9 @@ def _apply_project_record_scope(
     if prompt_context:
         if explicit_document_ids:
             prompt_context = (
-                f"{prompt_context}\n"
-                "Additional explicitly selected documents are also allowed for this question."
+                f"{prompt_context}\n" "Additional explicitly selected documents are also allowed for this question."
             )
-        ce_body["query"] = (
-            f"{prompt_context}\n\nUser question:\n{request.query.strip()}"
-        )
+        ce_body["query"] = f"{prompt_context}\n\nUser question:\n{request.query.strip()}"
 
     return {
         "document_ids": document_ids,

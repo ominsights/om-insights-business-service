@@ -59,9 +59,7 @@ async def register_business(
     )
 
     try:
-        return await service.register_for_authenticated_user(
-            request, current_user=current_user
-        )
+        return await service.register_for_authenticated_user(request, current_user=current_user)
     except UserAlreadyHasBusinessError:
         logger.warning(
             "User already has a business",
@@ -85,9 +83,5 @@ async def register_business(
             user_id=current_user.get("sub"),
             error_message=str(exc)[:200],
         )
-        existing_business_name = (
-            str(exc).split(": ")[-1] if ": " in str(exc) else "Unknown"
-        )
-        raise BusinessAlreadyExistsException(
-            identifier=request.phone, existing_business_name=existing_business_name
-        )
+        existing_business_name = str(exc).split(": ")[-1] if ": " in str(exc) else "Unknown"
+        raise BusinessAlreadyExistsException(identifier=request.phone, existing_business_name=existing_business_name)

@@ -10,9 +10,7 @@ class LegalOrderPdfFilenamesMixin:
     """Internal workflow slice mixed into LegalOrderPdfDownloadService."""
 
     def _download_claim_is_stale(self, existing: dict[str, Any]) -> bool:
-        attempted_at = self._coerce_datetime(
-            existing.get("source_order_download_attempted_at")
-        )
+        attempted_at = self._coerce_datetime(existing.get("source_order_download_attempted_at"))
         if not attempted_at:
             return False
         age_seconds = (datetime.now(timezone.utc) - attempted_at).total_seconds()
@@ -43,11 +41,7 @@ class LegalOrderPdfFilenamesMixin:
             raw_value = str(value or "").strip()
             if not raw_value:
                 continue
-            path = (
-                urlparse(raw_value).path
-                if urlparse(raw_value).scheme
-                else raw_value.split("?", 1)[0]
-            )
+            path = urlparse(raw_value).path if urlparse(raw_value).scheme else raw_value.split("?", 1)[0]
             filename = path.rsplit("/", 1)[-1].strip()
             if filename.lower().endswith(".pdf"):
                 return self._strip_provider_filename_prefix(filename)

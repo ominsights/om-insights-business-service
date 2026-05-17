@@ -144,9 +144,7 @@ async def update_custom_tool_draft(
             },
         )
     _ensure_custom_tool_authoring_enabled("update_custom_tool_draft", current_user)
-    draft = service.update_draft(
-        draft_id, business_id, request.payload.model_dump(exclude_none=True)
-    )
+    draft = service.update_draft(draft_id, business_id, request.payload.model_dump(exclude_none=True))
     if not draft:
         raise HTTPException(
             status_code=404,
@@ -210,12 +208,8 @@ async def publish_custom_tool_draft(
             },
         )
     _ensure_custom_tool_authoring_enabled("publish_custom_tool_draft", current_user)
-    business_mode_scope = BusinessModeScope.from_user(
-        current_user, business_id=business_id
-    )
-    check_entitlement(
-        action_key=ActionKey.PUBLISH_CUSTOM_TOOL.value, scope=business_mode_scope
-    )
+    business_mode_scope = BusinessModeScope.from_user(current_user, business_id=business_id)
+    check_entitlement(action_key=ActionKey.PUBLISH_CUSTOM_TOOL.value, scope=business_mode_scope)
     business = profile_service.get_profile(business_id)
     vertical = getattr(business, "domain", "all") if business else "all"
     plan_code, _, _, _ = get_entitlement_service().resolve_effective_plan(
@@ -225,9 +219,7 @@ async def publish_custom_tool_draft(
     )
     business_plan = plan_code.value
     try:
-        result = service.publish_draft(
-            draft_id, business_id, user_id, vertical, business_plan
-        )
+        result = service.publish_draft(draft_id, business_id, user_id, vertical, business_plan)
     except CustomToolValidationError as e:
         raise HTTPException(
             status_code=400,
@@ -250,9 +242,7 @@ async def publish_custom_tool_draft(
         idempotency_key=f"custom_tool_draft_publish:{business_id}:{draft_id}",
         metadata={"draft_id": draft_id, "tool_id": result.get("tool_id")},
     )
-    record_entitled_usage(
-        action_key=ActionKey.PUBLISH_CUSTOM_TOOL.value, scope=business_mode_scope
-    )
+    record_entitled_usage(action_key=ActionKey.PUBLISH_CUSTOM_TOOL.value, scope=business_mode_scope)
     return {"success": True, "message": "Tool published successfully!", "data": result}
 
 

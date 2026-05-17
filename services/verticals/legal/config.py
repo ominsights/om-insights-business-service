@@ -129,9 +129,7 @@ class LegalVerticalSettings(BaseSettings):
     def trusted_order_pdf_presigned_hosts(self) -> tuple[str, ...]:
         """Host suffixes allowed for provider-issued presigned order PDF URLs."""
         return tuple(
-            host.strip().lower()
-            for host in self.order_pdf_presigned_host_allowlist.split(",")
-            if host.strip()
+            host.strip().lower() for host in self.order_pdf_presigned_host_allowlist.split(",") if host.strip()
         )
 
 
@@ -151,13 +149,11 @@ def _validate_legal_vertical_settings(settings: LegalVerticalSettings) -> None:
 def get_legal_settings() -> LegalVerticalSettings:
     """Return cached Legal settings with vertical-owned secret resolution."""
     settings = LegalVerticalSettings()
-    settings.ecourts_india_api_token = (
-        settings.ecourts_india_api_token
-        or _resolve_secret_env_value(settings.ecourts_india_api_token_secret_name)
+    settings.ecourts_india_api_token = settings.ecourts_india_api_token or _resolve_secret_env_value(
+        settings.ecourts_india_api_token_secret_name
     )
-    settings.indian_kanoon_api_token = (
-        settings.indian_kanoon_api_token
-        or _resolve_secret_env_value(settings.indian_kanoon_api_token_secret_name)
+    settings.indian_kanoon_api_token = settings.indian_kanoon_api_token or _resolve_secret_env_value(
+        settings.indian_kanoon_api_token_secret_name
     )
     _validate_legal_vertical_settings(settings)
     return settings

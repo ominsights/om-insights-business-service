@@ -2,13 +2,13 @@
 
 from typing import Any, Dict
 
-from repositories.tools import CustomToolRepository
+from services.tools.ports import CustomToolRegistryPort
 
 
 class CustomToolPublisher:
     """Write compiled tools to the MCP catalog repository."""
 
-    def __init__(self, repo: CustomToolRepository):
+    def __init__(self, repo: CustomToolRegistryPort):
         self._repo = repo
 
     def publish_new(self, doc: Dict[str, Any]) -> None:

@@ -36,9 +36,7 @@ class LegalMatterSyncDiffingMixin:
             )
             if existing_event:
                 if self._should_enrich_timeline_entry(existing_event, event_doc):
-                    enriched = self._enrich_existing_timeline_entry(
-                        existing_event, event_doc
-                    )
+                    enriched = self._enrich_existing_timeline_entry(existing_event, event_doc)
                     if enriched:
                         if enriched.get("source_ref"):
                             existing_by_ref[str(enriched["source_ref"])] = enriched
@@ -58,33 +56,21 @@ class LegalMatterSyncDiffingMixin:
             docs.append(event_doc)
         return docs
 
-    def _should_enrich_timeline_entry(
-        self, existing: dict[str, Any], fresh: dict[str, Any]
-    ) -> bool:
+    def _should_enrich_timeline_entry(self, existing: dict[str, Any], fresh: dict[str, Any]) -> bool:
         """Check if the existing timeline entry should be updated with richer data."""
         existing_desc = str(existing.get("description") or "").strip()
         fresh_desc = str(fresh.get("description") or "").strip()
         existing_title = str(existing.get("title") or "").strip().lower()
         fresh_title = str(fresh.get("title") or "").strip().lower()
-        if (
-            fresh_desc
-            and len(fresh_desc) > len(existing_desc)
-            and fresh_desc != existing_desc
-        ):
+        if fresh_desc and len(fresh_desc) > len(existing_desc) and fresh_desc != existing_desc:
             return True
         if fresh.get("next_hearing_date") and not existing.get("next_hearing_date"):
             return True
-        if (
-            fresh_title
-            and fresh_title != "court hearing"
-            and existing_title in {"", "court hearing"}
-        ):
+        if fresh_title and fresh_title != "court hearing" and existing_title in {"", "court hearing"}:
             return True
         return False
 
-    def _enrich_existing_timeline_entry(
-        self, existing: dict[str, Any], fresh: dict[str, Any]
-    ) -> dict[str, Any] | None:
+    def _enrich_existing_timeline_entry(self, existing: dict[str, Any], fresh: dict[str, Any]) -> dict[str, Any] | None:
         """Update an existing timeline entry with richer description from fresh data."""
         event_id = existing.get("event_id")
         business_id = existing.get("business_id")
@@ -92,21 +78,13 @@ class LegalMatterSyncDiffingMixin:
         if not event_id or not business_id or not matter_id:
             return None
         updates: dict[str, Any] = {}
-        if fresh.get("description") and len(str(fresh["description"])) > len(
-            str(existing.get("description") or "")
-        ):
+        if fresh.get("description") and len(str(fresh["description"])) > len(str(existing.get("description") or "")):
             updates["description"] = fresh["description"]
         if fresh.get("next_hearing_date") and not existing.get("next_hearing_date"):
             updates["next_hearing_date"] = fresh["next_hearing_date"]
-        if (
-            fresh.get("title")
-            and fresh["title"] != "Court hearing"
-            and existing.get("title") == "Court hearing"
-        ):
+        if fresh.get("title") and fresh["title"] != "Court hearing" and existing.get("title") == "Court hearing":
             updates["title"] = fresh["title"]
-        if fresh.get("source_ref") and str(existing.get("source_ref") or "").startswith(
-            "hearing_history["
-        ):
+        if fresh.get("source_ref") and str(existing.get("source_ref") or "").startswith("hearing_history["):
             updates["source_ref"] = fresh["source_ref"]
         if not updates:
             return None
@@ -123,8 +101,7 @@ class LegalMatterSyncDiffingMixin:
         candidates: list[LegalObligationCandidateDraft],
     ) -> list[dict[str, Any]]:
         existing_order_keys = {
-            obligation.get("source_order_id") or obligation.get("source_ref")
-            for obligation in existing_obligations
+            obligation.get("source_order_id") or obligation.get("source_ref") for obligation in existing_obligations
         }
         docs: list[dict[str, Any]] = []
         for candidate in candidates:
@@ -151,9 +128,7 @@ class LegalMatterSyncDiffingMixin:
     ) -> list[dict[str, Any]]:
         detected_at = datetime.now(timezone.utc)
         candidates: list[LegalChangeSignalDraft] = []
-        fresh_status = provider_status or self._matter_status_from_import(
-            fresh_matter.status
-        )
+        fresh_status = provider_status or self._matter_status_from_import(fresh_matter.status)
         fresh_stage = self._fresh_court_stage(fresh_matter)
         fresh_purpose = self._fresh_current_purpose(fresh_matter)
         provider_next_date = self._safe_date(fresh_matter.next_date)
@@ -162,9 +137,7 @@ class LegalMatterSyncDiffingMixin:
         stored_status = matter.get("status")
         should_compare_status = stored_status not in {"archived", "inactive_over_limit"}
         comparable_stored_status = (
-            self._canonical_stored_status(stored_status)
-            if should_compare_status
-            else stored_status
+            self._canonical_stored_status(stored_status) if should_compare_status else stored_status
         )
         self._append_field_change(
             candidates,
@@ -311,9 +284,7 @@ class LegalMatterSyncDiffingMixin:
             )
 
         existing_keys = {
-            self._signal_duplicate_key(
-                signal.get("change_kind"), signal.get("new_value")
-            )
+            self._signal_duplicate_key(signal.get("change_kind"), signal.get("new_value"))
             for signal in existing_signals
             if signal.get("is_new_since_last_review")
         }
@@ -369,24 +340,16 @@ class LegalMatterSyncDiffingMixin:
         return updates
 
     def _fresh_court_stage(self, fresh_matter: LegalMatterImportDraft) -> str | None:
-        return fresh_matter.stage or status_text_as_proceeding_stage(
-            fresh_matter.status
-        )
+        return fresh_matter.stage or status_text_as_proceeding_stage(fresh_matter.status)
 
-    def _fresh_current_purpose(
-        self, fresh_matter: LegalMatterImportDraft
-    ) -> str | None:
+    def _fresh_current_purpose(self, fresh_matter: LegalMatterImportDraft) -> str | None:
         return fresh_matter.current_purpose or self._fresh_court_stage(fresh_matter)
 
-    def _matter_state_changed(
-        self, matter: dict[str, Any], provider_state: dict[str, Any]
-    ) -> bool:
+    def _matter_state_changed(self, matter: dict[str, Any], provider_state: dict[str, Any]) -> bool:
         if "status" in provider_state:
             stored_status = matter.get("status")
             if stored_status not in {"archived", "inactive_over_limit"}:
-                if self._canonical_stored_status(stored_status) != str(
-                    provider_state.get("status") or ""
-                ):
+                if self._canonical_stored_status(stored_status) != str(provider_state.get("status") or ""):
                     return True
         if "next_date" in provider_state and str(matter.get("next_date") or "") != str(
             provider_state.get("next_date") or ""
@@ -398,14 +361,12 @@ class LegalMatterSyncDiffingMixin:
             "last_hearing_date",
             "last_business_text",
         ):
-            if key in provider_state and self._normalized_text(
-                matter.get(key)
-            ) != self._normalized_text(provider_state.get(key)):
+            if key in provider_state and self._normalized_text(matter.get(key)) != self._normalized_text(
+                provider_state.get(key)
+            ):
                 return True
         for key in ("judges", "advocates", "respondent_advocates"):
-            if key in provider_state and self._list_changed(
-                matter.get(key), provider_state.get(key)
-            ):
+            if key in provider_state and self._list_changed(matter.get(key), provider_state.get(key)):
                 return True
         return False
 
@@ -427,9 +388,7 @@ class LegalMatterSyncDiffingMixin:
         detected_at: datetime,
         source_ref: str,
     ) -> None:
-        if not new_value or self._normalized_text(
-            previous_value
-        ) == self._normalized_text(new_value):
+        if not new_value or self._normalized_text(previous_value) == self._normalized_text(new_value):
             return
         candidates.append(
             LegalChangeSignalDraft(
@@ -469,11 +428,5 @@ class LegalMatterSyncDiffingMixin:
         else:
             values = [value]
         return tuple(
-            sorted(
-                {
-                    " ".join(str(item or "").strip().lower().split())
-                    for item in values
-                    if str(item or "").strip()
-                }
-            )
+            sorted({" ".join(str(item or "").strip().lower().split()) for item in values if str(item or "").strip()})
         )

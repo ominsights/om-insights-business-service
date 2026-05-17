@@ -36,15 +36,9 @@ class LegalMatterExtractionOrchestrationMixin:
                 status_code=503,
             )
 
-        document_ids = self._resolve_extraction_document_ids(
-            matter, payload.document_ids
-        )
+        document_ids = self._resolve_extraction_document_ids(matter, payload.document_ids)
         document_scope = set(self.get_matter_document_scope(business_id, matter_id))
-        out_of_scope = [
-            document_id
-            for document_id in document_ids
-            if document_id not in document_scope
-        ]
+        out_of_scope = [document_id for document_id in document_ids if document_id not in document_scope]
         if out_of_scope:
             raise LegalProviderError(
                 code="LEGAL_AI_DOCUMENT_SCOPE_VIOLATION",
@@ -53,11 +47,9 @@ class LegalMatterExtractionOrchestrationMixin:
                 status_code=400,
             )
 
-        ready_document_ids, skipped_document_ids = (
-            self._ready_document_ids_for_extraction(
-                business_id=business_id,
-                document_ids=document_ids,
-            )
+        ready_document_ids, skipped_document_ids = self._ready_document_ids_for_extraction(
+            business_id=business_id,
+            document_ids=document_ids,
         )
         if not ready_document_ids:
             raise LegalProviderError(
@@ -68,12 +60,8 @@ class LegalMatterExtractionOrchestrationMixin:
             )
 
         tool_slug = "legal_order_obligation_extraction"
-        scope_key = self.extraction_run_repository.document_scope_key(
-            ready_document_ids
-        )
-        idempotency_key = (
-            payload.idempotency_key or f"{tool_slug}:{matter_id}:{scope_key}"
-        )
+        scope_key = self.extraction_run_repository.document_scope_key(ready_document_ids)
+        idempotency_key = payload.idempotency_key or f"{tool_slug}:{matter_id}:{scope_key}"
         if payload.force_rerun:
             idempotency_key = f"{idempotency_key}:rerun:{uuid4()}"
         token_budget = self.derive_token_budget(plan_code, "obligation_extraction")
@@ -198,8 +186,7 @@ class LegalMatterExtractionOrchestrationMixin:
                     candidates_accepted=0,
                     candidates_dismissed=0,
                     degradation_level="full",
-                    degraded_reason=extraction_data.get("degraded_reason")
-                    or "Structured extraction failed",
+                    degraded_reason=extraction_data.get("degraded_reason") or "Structured extraction failed",
                     duration_ms=int((perf_counter() - started_at) * 1000),
                 )
                 or run
@@ -207,8 +194,7 @@ class LegalMatterExtractionOrchestrationMixin:
             self.log_extraction_failed(
                 business_id=business_id,
                 run_id=run["run_id"],
-                error=completed.get("degraded_reason")
-                or "Structured extraction failed",
+                error=completed.get("degraded_reason") or "Structured extraction failed",
                 degradation_level="full",
             )
             return LegalObligationExtractionRunResponse(
@@ -249,13 +235,9 @@ class LegalMatterExtractionOrchestrationMixin:
             if validation.outcome == ValidationOutcome.DOWNGRADED:
                 downgraded += 1
                 next_candidate["confidence"] = normalized.get("confidence")
-                next_candidate["review_status"] = (
-                    LegalObligationReviewStatus.cannot_determine.value
-                )
+                next_candidate["review_status"] = LegalObligationReviewStatus.cannot_determine.value
                 next_candidate["trust_state"] = "cannot_determine"
-                next_candidate["confidence_label"] = (
-                    LegalConfidenceLabel.cannot_determine.value
-                )
+                next_candidate["confidence_label"] = LegalConfidenceLabel.cannot_determine.value
             else:
                 accepted += 1
             accepted_actions.append(next_candidate)
@@ -266,11 +248,7 @@ class LegalMatterExtractionOrchestrationMixin:
             snapshot_id=None,
             actions=accepted_actions,
         )
-        status = (
-            "partial"
-            if extraction_data.get("degradation_level") == "partial"
-            else "completed"
-        )
+        status = "partial" if extraction_data.get("degradation_level") == "partial" else "completed"
         if extraction_data.get("status") == "partial":
             status = "partial"
         elif extraction_data.get("status") == "failed":
@@ -281,9 +259,7 @@ class LegalMatterExtractionOrchestrationMixin:
                 business_id=business_id,
                 run_id=run["run_id"],
                 status=status,
-                actual_tokens=(
-                    token_usage.get("total") if isinstance(token_usage, dict) else None
-                ),
+                actual_tokens=(token_usage.get("total") if isinstance(token_usage, dict) else None),
                 cost_units=None,
                 candidates_produced=len(candidates),
                 candidates_accepted=len(created_actions),
@@ -334,8 +310,7 @@ class LegalMatterExtractionOrchestrationMixin:
         order_document_ids = [
             link.get("document_id")
             for link in matter.get("linked_document_links") or []
-            if link.get("document_id")
-            and link.get("role") == LegalMatterDocumentRole.order.value
+            if link.get("document_id") and link.get("role") == LegalMatterDocumentRole.order.value
         ]
         return list(dict.fromkeys(order_document_ids))
 
@@ -412,9 +387,7 @@ class LegalMatterExtractionOrchestrationMixin:
                     "document_id": document_id,
                     "order_id": (action or {}).get("source_order_id"),
                     "source_ref": (action or {}).get("source_ref"),
-                    "source_order_pdf_status": (action or {}).get(
-                        "source_order_pdf_status"
-                    ),
+                    "source_order_pdf_status": (action or {}).get("source_order_pdf_status"),
                 }
             )
         return metadata

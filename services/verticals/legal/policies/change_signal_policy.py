@@ -53,7 +53,5 @@ def reviewable_change_signals_for_matter(
 
     matter_status = matter.get("status")
     return [
-        signal
-        for signal in signals
-        if not is_resolved_change_signal_for_matter(signal, matter_status=matter_status)
+        signal for signal in signals if not is_resolved_change_signal_for_matter(signal, matter_status=matter_status)
     ]

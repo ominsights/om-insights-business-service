@@ -112,9 +112,7 @@ async def get_session(
         if session_id.startswith("doc_chat_"):
             empty_session = service.empty_document_session(session_id, business_id)
             if empty_session:
-                return SessionResponse(
-                    success=True, session=ChatSessionModel(**empty_session)
-                )
+                return SessionResponse(success=True, session=ChatSessionModel(**empty_session))
         raise HTTPException(
             status_code=404,
             detail={"code": "NOT_FOUND", "message": "Session not found"},
@@ -136,9 +134,7 @@ async def create_session(
     service: ChatSessionService = Depends(get_chat_session_service),
 ):
     business_id, user_id = _require_business(current_user)
-    session = service.create_session(
-        business_id, user_id, title=request.title or "New Chat"
-    )
+    session = service.create_session(business_id, user_id, title=request.title or "New Chat")
     return SessionResponse(success=True, session=ChatSessionModel(**session))
 
 

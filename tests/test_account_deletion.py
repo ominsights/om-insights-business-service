@@ -20,8 +20,8 @@ class FakeAuthService:
 
 
 def test_delete_current_account_returns_success_envelope():
-    from app import app
     from api.v1.auth.dependencies import get_auth_service, get_current_user
+    from app import app
 
     service = FakeAuthService({"success": True, "data": None, "message": "Your account has been deleted"})
     app.dependency_overrides[get_current_user] = lambda: {"sub": "user_123", "business_id": "biz_123"}
@@ -42,12 +42,10 @@ def test_delete_current_account_returns_success_envelope():
 
 
 def test_delete_current_account_not_found_is_sanitized_envelope():
-    from app import app
     from api.v1.auth.dependencies import get_auth_service, get_current_user
+    from app import app
 
-    service = FakeAuthService(
-        {"success": False, "error": {"code": "USER_NOT_FOUND", "message": "User not found"}}
-    )
+    service = FakeAuthService({"success": False, "error": {"code": "USER_NOT_FOUND", "message": "User not found"}})
     app.dependency_overrides[get_current_user] = lambda: {"sub": "missing_user"}
     app.dependency_overrides[get_auth_service] = lambda: service
 

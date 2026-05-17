@@ -29,6 +29,7 @@ from models.verticals.legal.validators import (
     _trim_unique_string_list,
 )
 
+
 class LegalMatterImportDraft(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
 
@@ -53,16 +54,12 @@ class LegalMatterImportDraft(BaseModel):
     petitioners: list[str] = Field(default_factory=list)
     respondents: list[str] = Field(default_factory=list)
     advocates: list[str] = Field(default_factory=list)
-    respondent_advocates: list[str] = Field(
-        default_factory=list, description="Opponent's counsel names"
-    )
+    respondent_advocates: list[str] = Field(default_factory=list, description="Opponent's counsel names")
     acts_sections: list[str] = Field(default_factory=list)
     next_date: str | None = Field(default=None, max_length=40)
     filing_date: str | None = Field(default=None, max_length=40)
     registration_date: str | None = Field(default=None, max_length=40)
-    decision_date: str | None = Field(
-        default=None, max_length=40, description="Date of final decision/disposal"
-    )
+    decision_date: str | None = Field(default=None, max_length=40, description="Date of final decision/disposal")
     first_hearing_date: str | None = Field(default=None, max_length=40)
     last_hearing_date: str | None = Field(default=None, max_length=40)
     last_business_text: str | None = Field(default=None, max_length=2000)
@@ -73,26 +70,17 @@ class LegalMatterImportDraft(BaseModel):
         max_length=200,
         description="How the case was disposed, e.g. 'DISMISSED FOR DEFAULT'",
     )
-    contested_status: str | None = Field(
-        default=None, max_length=80, description="CONTESTED or UNCONTESTED"
-    )
-    case_duration_days: int | None = Field(
-        default=None, ge=0, description="Total days from filing to disposal"
-    )
-    hearing_count: int | None = Field(
-        default=None, ge=0, description="Total number of hearings"
-    )
+    contested_status: str | None = Field(default=None, max_length=80, description="CONTESTED or UNCONTESTED")
+    case_duration_days: int | None = Field(default=None, ge=0, description="Total days from filing to disposal")
+    hearing_count: int | None = Field(default=None, ge=0, description="Total number of hearings")
     order_count: int | None = Field(default=None, ge=0)
     district: str | None = Field(default=None, max_length=120)
     state: str | None = Field(default=None, max_length=80)
-    judges: list[str] = Field(
-        default_factory=list, description="Current/last presiding judge(s)"
-    )
+    judges: list[str] = Field(default_factory=list, description="Current/last presiding judge(s)")
     source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
     raw_snapshot_id: str | None = Field(default=None, max_length=120)
-    trust_state: LegalProviderTrustState = (
-        LegalProviderTrustState.ai_extracted_needs_review
-    )
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
+
 
 class LegalTimelineEventDraft(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
@@ -113,9 +101,7 @@ class LegalTimelineEventDraft(BaseModel):
         description="Judge/court officer shown for this proceeding row",
     )
     next_purpose: str | None = Field(default=None, max_length=180)
-    next_hearing_date: str | None = Field(
-        default=None, max_length=40, description="Next date given at this hearing"
-    )
+    next_hearing_date: str | None = Field(default=None, max_length=40, description="Next date given at this hearing")
     source_type: str = Field(default="court_data", max_length=80)
     source_ref: str | None = Field(default=None, max_length=240)
     source_order_id: str | None = Field(default=None, max_length=160)
@@ -131,41 +117,20 @@ class LegalTimelineEventDraft(BaseModel):
     note_updated_by: str | None = Field(default=None, max_length=120)
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     review_status: str = Field(default="unreviewed", max_length=80)
-    trust_state: LegalProviderTrustState = (
-        LegalProviderTrustState.ai_extracted_needs_review
-    )
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
     source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
 
-    _normalize_source_order_ids = field_validator("source_order_ids", mode="before")(
-        _normalize_string_list
-    )
-    _trim_unique_source_order_ids = field_validator("source_order_ids")(
-        _trim_unique_string_list
-    )
-    _normalize_linked_document_ids = field_validator(
-        "linked_document_ids", mode="before"
-    )(_normalize_document_ids)
-    _trim_unique_linked_document_ids = field_validator("linked_document_ids")(
-        _trim_unique_document_ids
-    )
-    _normalize_context_reasons = field_validator("context_reasons", mode="before")(
-        _normalize_string_list
-    )
-    _trim_unique_context_reasons = field_validator("context_reasons")(
-        _trim_unique_string_list
-    )
-    _normalize_note_document_ids = field_validator("note_document_ids", mode="before")(
-        _normalize_document_ids
-    )
-    _trim_unique_note_document_ids = field_validator("note_document_ids")(
-        _trim_unique_document_ids
-    )
-    _normalize_note_directions = field_validator("note_directions", mode="before")(
-        _normalize_string_list
-    )
-    _trim_unique_note_directions = field_validator("note_directions")(
-        _trim_unique_string_list
-    )
+    _normalize_source_order_ids = field_validator("source_order_ids", mode="before")(_normalize_string_list)
+    _trim_unique_source_order_ids = field_validator("source_order_ids")(_trim_unique_string_list)
+    _normalize_linked_document_ids = field_validator("linked_document_ids", mode="before")(_normalize_document_ids)
+    _trim_unique_linked_document_ids = field_validator("linked_document_ids")(_trim_unique_document_ids)
+    _normalize_context_reasons = field_validator("context_reasons", mode="before")(_normalize_string_list)
+    _trim_unique_context_reasons = field_validator("context_reasons")(_trim_unique_string_list)
+    _normalize_note_document_ids = field_validator("note_document_ids", mode="before")(_normalize_document_ids)
+    _trim_unique_note_document_ids = field_validator("note_document_ids")(_trim_unique_document_ids)
+    _normalize_note_directions = field_validator("note_directions", mode="before")(_normalize_string_list)
+    _trim_unique_note_directions = field_validator("note_directions")(_trim_unique_string_list)
+
 
 class LegalCourtOrderDraft(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
@@ -184,9 +149,7 @@ class LegalCourtOrderDraft(BaseModel):
     text_excerpt: str | None = Field(default=None, max_length=2000)
     markdown_available: bool = False
     source_ref: str | None = Field(default=None, max_length=240)
-    trust_state: LegalProviderTrustState = (
-        LegalProviderTrustState.ai_extracted_needs_review
-    )
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
     source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -202,6 +165,7 @@ class LegalCourtOrderDraft(BaseModel):
         ):
             self.pdf_status = LegalOrderPdfStatus.unavailable
         return self
+
 
 class LegalObligationCandidateDraft(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
@@ -224,6 +188,7 @@ class LegalObligationCandidateDraft(BaseModel):
     trust_state: LegalProviderTrustState = LegalProviderTrustState.cannot_determine
     source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
 
+
 class LegalChangeSignalDraft(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
 
@@ -236,10 +201,9 @@ class LegalChangeSignalDraft(BaseModel):
     source_ref: str | None = Field(default=None, max_length=240)
     previous_value: Any | None = None
     new_value: Any | None = None
-    trust_state: LegalProviderTrustState = (
-        LegalProviderTrustState.ai_extracted_needs_review
-    )
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
     is_new_since_last_review: bool = True
+
 
 class LegalCourtImportSnapshot(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
@@ -255,15 +219,15 @@ class LegalCourtImportSnapshot(BaseModel):
     redacted: bool = True
     stored: bool = False
 
+
 class ImportLegalMatterPreviewRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     cnr_number: str = Field(min_length=8, max_length=32)
     refresh_if_missing: bool = True
 
-    _normalize_cnr_number = field_validator("cnr_number", mode="before")(
-        normalize_cnr_number
-    )
+    _normalize_cnr_number = field_validator("cnr_number", mode="before")(normalize_cnr_number)
+
 
 class ConfirmLegalMatterImportRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -275,10 +239,9 @@ class ConfirmLegalMatterImportRequest(BaseModel):
     @model_validator(mode="after")
     def _require_client_role_for_auto_confirm(self):
         if self.matter is None and self.client_role is None:
-            raise ValueError(
-                "client_role is required when confirming an imported matter"
-            )
+            raise ValueError("client_role is required when confirming an imported matter")
         return self
+
 
 class LegalMatterImportPreviewResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
@@ -290,11 +253,10 @@ class LegalMatterImportPreviewResponse(BaseModel):
     matter: LegalMatterImportDraft
     timeline_events: list[LegalTimelineEventDraft] = Field(default_factory=list)
     orders: list[LegalCourtOrderDraft] = Field(default_factory=list)
-    obligation_candidates: list[LegalObligationCandidateDraft] = Field(
-        default_factory=list
-    )
+    obligation_candidates: list[LegalObligationCandidateDraft] = Field(default_factory=list)
     change_signals: list[LegalChangeSignalDraft] = Field(default_factory=list)
     warnings: list[LegalProviderWarning] = Field(default_factory=list)
+
 
 class LegalMatterImportRefreshResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
@@ -309,6 +271,7 @@ class LegalMatterImportRefreshResponse(BaseModel):
     snapshot_id: str | None = None
     warnings: list[LegalProviderWarning] = Field(default_factory=list)
 
+
 class LegalMatterImportConfirmResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
@@ -318,6 +281,7 @@ class LegalMatterImportConfirmResponse(BaseModel):
     timeline_count: int
     obligation_count: int
     change_signal_count: int
+
 
 class LegalMatterSourceSnapshotResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)

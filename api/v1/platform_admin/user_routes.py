@@ -31,9 +31,7 @@ async def list_all_users(
     service: PlatformAdminUserService = Depends(get_platform_admin_user_service),
 ):
     """List platform users with admin-only filters."""
-    result = service.list_users(
-        role=role, status=status, search=search, page=page, page_size=page_size
-    )
+    result = service.list_users(role=role, status=status, search=search, page=page, page_size=page_size)
     logger.info(
         "Platform admin listed users",
         admin_id=current_admin["sub"],
@@ -55,7 +53,5 @@ async def suspend_user(
             status_code=404,
             detail={"code": "USER_NOT_FOUND", "message": "User not found"},
         )
-    logger.info(
-        "Platform admin suspended user", admin_id=current_admin["sub"], user_id=user_id
-    )
+    logger.info("Platform admin suspended user", admin_id=current_admin["sub"], user_id=user_id)
     return {"success": True, "message": f"User {user_id} has been suspended"}

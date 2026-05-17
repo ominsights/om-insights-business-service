@@ -18,20 +18,14 @@ class PaymentCheckoutMixin:
         billing_cycle: str | BillingCycle = BillingCycle.ANNUAL,
         current_plan_code: str | PlanCode | None = PlanCode.FREE,
     ) -> CheckoutIntent:
-        cycle = (
-            billing_cycle
-            if isinstance(billing_cycle, BillingCycle)
-            else BillingCycle(str(billing_cycle))
-        )
+        cycle = billing_cycle if isinstance(billing_cycle, BillingCycle) else BillingCycle(str(billing_cycle))
         if cycle != BillingCycle.ANNUAL:
             raise ValueError("Monthly checkout is not enabled yet")
         plan = self._plan_service.get_plan(plan_code)
         if not plan.self_serve_checkout_enabled:
             raise ValueError("This plan is not available for self-serve checkout")
         current_plan = self._plan_service.normalize_plan_code(current_plan_code)
-        if self._plan_service.plan_rank(current_plan) >= self._plan_service.plan_rank(
-            plan.plan_code
-        ):
+        if self._plan_service.plan_rank(current_plan) >= self._plan_service.plan_rank(plan.plan_code):
             raise ValueError("Self-serve checkout is only available for upgrades")
         amount = int(plan.price_annual_inr or 0)
         if amount <= 0:
@@ -123,9 +117,7 @@ class PaymentCheckoutMixin:
                 is_test=self._settings.razorpay_test_mode,
             )
             self._expire_non_provider_checkout(existing)
-        expires_at = current + timedelta(
-            minutes=max(int(self._settings.payment_order_expiry_minutes), 1)
-        )
+        expires_at = current + timedelta(minutes=max(int(self._settings.payment_order_expiry_minutes), 1))
         provider_checkout = self._adapter.create_annual_order(
             AnnualOrderRequest(
                 business_id=business_id,
@@ -197,9 +189,7 @@ class PaymentCheckoutMixin:
             f"{business_id}:{plan_code.value}:{billing_cycle.value}:{bucket}"
         )
 
-    def _fresh_checkout_key(
-        self, base_key: str, *, is_test: bool, now: datetime
-    ) -> str:
+    def _fresh_checkout_key(self, base_key: str, *, is_test: bool, now: datetime) -> str:
         """Avoid returning an expired provider order when the base idempotency key is spent."""
         if not self._checkout_repo.find_any_by_key(base_key, is_test=is_test):
             return base_key
@@ -214,9 +204,7 @@ class PaymentCheckoutMixin:
     def _is_reusable_provider_checkout(self, checkout_doc: dict[str, Any]) -> bool:
         """Only reuse checkout intents created for the configured provider key."""
         options = checkout_doc.get("checkout_options") or {}
-        order_id = str(
-            checkout_doc.get("provider_order_id") or options.get("order_id") or ""
-        )
+        order_id = str(checkout_doc.get("provider_order_id") or options.get("order_id") or "")
         public_key = str(options.get("key") or "")
         expected_public_key = self._settings.razorpay_key_id
         if not expected_public_key:
@@ -229,9 +217,7 @@ class PaymentCheckoutMixin:
             order = self._adapter.fetch_order(order_id)
         except Exception:
             return True
-        return order.status in {"created", "attempted"} and not (
-            order.amount_paid_inr and order.amount_paid_inr > 0
-        )
+        return order.status in {"created", "attempted"} and not (order.amount_paid_inr and order.amount_paid_inr > 0)
 
     def _expire_non_provider_checkout(self, checkout_doc: dict[str, Any]) -> None:
         checkout_id = checkout_doc.get("checkout_intent_id")

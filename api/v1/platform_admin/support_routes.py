@@ -27,9 +27,7 @@ router = APIRouter(prefix="/admin", tags=["platform-admin-support"])
 async def lookup_by_phone(
     phone_number: str,
     current_admin: dict = Depends(get_current_admin),
-    service: PlatformAdminBusinessService = Depends(
-        get_platform_admin_business_service
-    ),
+    service: PlatformAdminBusinessService = Depends(get_platform_admin_business_service),
 ):
     """Find a tenant business by phone number for support triage."""
     result = service.lookup_by_phone(phone_number)

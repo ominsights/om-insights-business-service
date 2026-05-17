@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 import httpx
 
+from adapters.payments.razorpay_webhooks import RazorpayWebhookMixin
 from services.business_mode.payments.ports import (
     AnnualOrderRequest,
     MonthlySubscriptionRequest,
@@ -17,7 +18,6 @@ from services.business_mode.payments.ports import (
     ProviderRefund,
     RefundRequest,
 )
-from adapters.payments.razorpay_webhooks import RazorpayWebhookMixin
 
 
 class RazorpayAdapter(RazorpayWebhookMixin):
@@ -63,13 +63,9 @@ class RazorpayAdapter(RazorpayWebhookMixin):
             },
         )
 
-    def capabilities(
-        self, provider_subscription_id: str | None = None
-    ) -> ProviderCapabilities:
+    def capabilities(self, provider_subscription_id: str | None = None) -> ProviderCapabilities:
         del provider_subscription_id
-        return ProviderCapabilities(
-            annual_orders=True, monthly_subscriptions=False, refunds=False
-        )
+        return ProviderCapabilities(annual_orders=True, monthly_subscriptions=False, refunds=False)
 
     def fetch_payment(self, provider_payment_id: str) -> ProviderPaymentDetails:
         data = self._request_json("GET", f"/payments/{provider_payment_id}")
@@ -105,9 +101,7 @@ class RazorpayAdapter(RazorpayWebhookMixin):
         return ProviderOrderDetails(
             provider_order_id=str(data.get("id") or provider_order_id),
             amount_inr=int(amount / 100) if isinstance(amount, int) else None,
-            amount_paid_inr=(
-                int(amount_paid / 100) if isinstance(amount_paid, int) else None
-            ),
+            amount_paid_inr=(int(amount_paid / 100) if isinstance(amount_paid, int) else None),
             currency=str(data.get("currency") or "INR"),
             status=str(data.get("status") or "unknown"),
             is_test=self.is_test_mode,
@@ -118,12 +112,8 @@ class RazorpayAdapter(RazorpayWebhookMixin):
             },
         )
 
-    def create_monthly_subscription(
-        self, request: MonthlySubscriptionRequest
-    ) -> ProviderCheckout:
-        raise NotImplementedError(
-            "Monthly subscriptions are not enabled in the MVP adapter"
-        )
+    def create_monthly_subscription(self, request: MonthlySubscriptionRequest) -> ProviderCheckout:
+        raise NotImplementedError("Monthly subscriptions are not enabled in the MVP adapter")
 
     def refund_payment(self, request: RefundRequest) -> ProviderRefund:
         raise NotImplementedError("Refunds are not enabled in the MVP adapter")

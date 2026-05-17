@@ -8,7 +8,6 @@ from time import perf_counter
 from typing import Any, Callable, TypeVar
 from uuid import uuid4
 
-from services.verticals.legal.errors import LegalProviderError
 from models.core.provenance import ContentProvenance
 from models.verticals.legal import (
     AIReadinessAugmentationResult,
@@ -28,6 +27,7 @@ from repositories.verticals.legal import (
     LegalReadinessPacketRepository,
     LegalTimelineRepository,
 )
+from services.verticals.legal.errors import LegalProviderError
 from services.verticals.legal.policies.case_lifecycle import build_case_lifecycle_signal
 from services.verticals.legal.policies.change_signal_policy import (
     reviewable_change_signals_for_matter,

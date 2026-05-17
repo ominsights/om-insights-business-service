@@ -6,13 +6,14 @@ Used by the FastAPI/Mangum chat-session routes.
 """
 
 from datetime import datetime
-from typing import Optional, List, Dict, Any
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
 
 class ChatMessageModel(BaseModel):
     """Chat message in a session."""
+
     id: str
     role: str
     content: str
@@ -32,11 +33,12 @@ class ChatMessageModel(BaseModel):
     idempotency_key: Optional[str] = None
     retry_snapshot: Optional[Dict[str, Any]] = None
     is_error: Optional[bool] = None
-    isLoading: Optional[bool] = None  # UI transient state — filtered before persistence
+    isLoading: Optional[bool] = None  # noqa: N815 - legacy UI transient field, filtered before persistence.
 
 
 class ChatSessionModel(BaseModel):
     """Chat session with messages."""
+
     id: str
     title: str
     messages: List[ChatMessageModel] = Field(default_factory=list)
@@ -47,6 +49,7 @@ class ChatSessionModel(BaseModel):
 
 class SessionListItem(BaseModel):
     """Lightweight session metadata for list view (no messages)."""
+
     id: str
     title: str
     message_count: int
@@ -58,13 +61,16 @@ class SessionListItem(BaseModel):
 
 # ── Request Models ────────────────────────────────────────────────────
 
+
 class CreateSessionRequest(BaseModel):
     """Request to create a new session."""
+
     title: Optional[str] = "New Chat"
 
 
 class SaveSessionRequest(BaseModel):
     """Request to save/sync a session from frontend."""
+
     id: str
     title: str
     messages: List[ChatMessageModel]
@@ -75,8 +81,10 @@ class SaveSessionRequest(BaseModel):
 
 # ── Response Models ───────────────────────────────────────────────────
 
+
 class SessionListResponse(BaseModel):
     """Response for session list."""
+
     success: bool = True
     sessions: List[SessionListItem]
     total: int
@@ -84,12 +92,14 @@ class SessionListResponse(BaseModel):
 
 class SessionResponse(BaseModel):
     """Response for single session."""
+
     success: bool = True
     session: ChatSessionModel
 
 
 class SessionCleanupResponse(BaseModel):
     """Response for bounded empty-session cleanup."""
+
     success: bool = True
     deleted_count: int
     affected_business_count: int

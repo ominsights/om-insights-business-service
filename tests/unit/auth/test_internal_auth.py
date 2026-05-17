@@ -43,22 +43,16 @@ def test_require_internal_service_request_matches_headers_case_insensitively(
     monkeypatch,
 ):
     def _get_settings():
-        return _Settings(
-            environment="production", internal_service_api_key="secret-key"
-        )
+        return _Settings(environment="production", internal_service_api_key="secret-key")
 
     monkeypatch.setattr("security.internal_service_auth.get_settings", _get_settings)
-    require_internal_service_request(
-        {INTERNAL_SERVICE_KEY_HEADER.lower(): "secret-key", "Other": "1"}
-    )
+    require_internal_service_request({INTERNAL_SERVICE_KEY_HEADER.lower(): "secret-key", "Other": "1"})
 
 
 @pytest.mark.asyncio
 async def test_verify_internal_service_key_returns_401_for_invalid_key(monkeypatch):
     def _get_settings():
-        return _Settings(
-            environment="production", internal_service_api_key="expected-key"
-        )
+        return _Settings(environment="production", internal_service_api_key="expected-key")
 
     monkeypatch.setattr("security.internal_service_auth.get_settings", _get_settings)
 
@@ -72,9 +66,7 @@ async def test_verify_internal_service_key_returns_401_for_invalid_key(monkeypat
 @pytest.mark.asyncio
 async def test_verify_internal_service_key_allows_valid_key(monkeypatch):
     def _get_settings():
-        return _Settings(
-            environment="production", internal_service_api_key="expected-key"
-        )
+        return _Settings(environment="production", internal_service_api_key="expected-key")
 
     monkeypatch.setattr("security.internal_service_auth.get_settings", _get_settings)
     await verify_internal_service_key("expected-key")

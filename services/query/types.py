@@ -55,14 +55,10 @@ class QueryProxyIdentity:
     user: dict[str, Any]
 
     @classmethod
-    def from_user(
-        cls, current_user: dict[str, Any], *, business_id: str
-    ) -> "QueryProxyIdentity":
+    def from_user(cls, current_user: dict[str, Any], *, business_id: str) -> "QueryProxyIdentity":
         return cls(
             business_id=business_id,
-            entitlement_user_id=current_user.get("sub")
-            or current_user.get("user_id")
-            or current_user.get("id"),
+            entitlement_user_id=current_user.get("sub") or current_user.get("user_id") or current_user.get("id"),
             ce_user_id=current_user.get("id") or current_user.get("sub"),
             user_role=current_user.get("role") or "owner",
             user=current_user,

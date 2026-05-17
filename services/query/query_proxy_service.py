@@ -13,13 +13,13 @@ from typing import Any
 
 from shared_layer.logging import StructuredLogger
 
+from exceptions import EntitlementDeniedException
+from models.business_mode.enums import ActionKey
+from models.query.schemas import QueryProxyRequest
 from services.ai.errors import (
     ContextEngineTimeoutError,
     ContextEngineUnavailableError,
 )
-from exceptions import EntitlementDeniedException
-from models.business_mode.enums import ActionKey
-from models.query.schemas import QueryProxyRequest
 from services.common.plan_tiers import ce_tier_for_plan
 from services.query.dependencies import QueryProxyDependencies, RecordScopeBuilder
 from services.query.document_scope import _resolve_single_document_scope
@@ -73,9 +73,7 @@ class QueryProxyService:
         # query ports above; this is intentionally not the root app container.
         self.container = dependencies
         self.context_engine_adapter = dependencies.context_engine_adapter
-        self.scope_context_builder = (
-            dependencies.scope_context_builder or build_record_scope_context
-        )
+        self.scope_context_builder = dependencies.scope_context_builder or build_record_scope_context
 
     def _check_query_entitlement(
         self,
@@ -83,9 +81,7 @@ class QueryProxyService:
         *,
         metadata: dict[str, Any] | None,
     ) -> None:
-        idempotency_key = (
-            str((metadata or {}).get("idempotency_key") or "").strip() or None
-        )
+        idempotency_key = str((metadata or {}).get("idempotency_key") or "").strip() or None
         decision = self.container.business_mode_entitlement_service.can_perform(
             business_id=identity.business_id,
             user_id=identity.entitlement_user_id,
@@ -95,14 +91,12 @@ class QueryProxyService:
         )
         if not decision.allowed:
             raise EntitlementDeniedException(decision.denial_detail())
-        rate_decision = (
-            self.container.business_mode_rate_limit_service.check_and_increment(
-                business_id=identity.business_id,
-                user_id=identity.entitlement_user_id,
-                action_key=ActionKey.QUERY.value,
-                plan_code=decision.current_plan,
-                idempotency_key=idempotency_key,
-            )
+        rate_decision = self.container.business_mode_rate_limit_service.check_and_increment(
+            business_id=identity.business_id,
+            user_id=identity.entitlement_user_id,
+            action_key=ActionKey.QUERY.value,
+            plan_code=decision.current_plan,
+            idempotency_key=idempotency_key,
         )
         if not rate_decision.allowed:
             raise QueryProxyServiceError(
@@ -117,11 +111,9 @@ class QueryProxyService:
         *,
         metadata: dict[str, Any] | None,
     ) -> None:
-        plan_code, _, _, _ = (
-            self.container.business_mode_entitlement_service.resolve_effective_plan(
-                identity.business_id,
-                user_id=identity.entitlement_user_id,
-            )
+        plan_code, _, _, _ = self.container.business_mode_entitlement_service.resolve_effective_plan(
+            identity.business_id,
+            user_id=identity.entitlement_user_id,
         )
         self.container.business_mode_usage_service.record_usage(
             business_id=identity.business_id,
@@ -139,16 +131,10 @@ class QueryProxyService:
     ) -> QueryProxyResult:
         """Execute one CE query with server-owned scoping and accounting."""
         if not identity.business_id:
-            raise QueryProxyServiceError(
-                404, {"code": "NO_BUSINESS", "message": "Register a business first"}
-            )
+            raise QueryProxyServiceError(404, {"code": "NO_BUSINESS", "message": "Register a business first"})
 
         business_id = identity.business_id
-        query_usage_metadata = (
-            {"idempotency_key": request.idempotency_key}
-            if request.idempotency_key
-            else None
-        )
+        query_usage_metadata = {"idempotency_key": request.idempotency_key} if request.idempotency_key else None
         self._check_query_entitlement(identity, metadata=query_usage_metadata)
         # Build CE request from trusted server context; client-supplied tenant fields are ignored.
         ce_body = request.model_dump(exclude_none=True)
@@ -165,12 +151,10 @@ class QueryProxyService:
         if business and getattr(business, "domain", None):
             ce_body["domain"] = business.domain
         if business:
-            plan_code, _, _, _ = (
-                self.container.business_mode_entitlement_service.resolve_effective_plan(
-                    business_id,
-                    user_id=identity.entitlement_user_id,
-                    legacy_plan=getattr(business, "plan", None),
-                )
+            plan_code, _, _, _ = self.container.business_mode_entitlement_service.resolve_effective_plan(
+                business_id,
+                user_id=identity.entitlement_user_id,
+                legacy_plan=getattr(business, "plan", None),
             )
             ce_body["tier"] = ce_tier_for_plan(plan_code)
         _resolve_single_document_scope(self.container, business_id, ce_body)
@@ -209,11 +193,7 @@ class QueryProxyService:
             self._record_query_usage(
                 identity,
                 metadata={
-                    **(
-                        {"idempotency_key": request.idempotency_key}
-                        if request.idempotency_key
-                        else {}
-                    ),
+                    **({"idempotency_key": request.idempotency_key} if request.idempotency_key else {}),
                     "request_id": ce_body.get("request_id"),
                     "session_id": ce_body.get("session_id") or request.session_id,
                     "matter_scoped": bool(matter_scope_result),
@@ -226,9 +206,7 @@ class QueryProxyService:
 
         filters = ce_body.get("filters") or {}
         document_scoped = bool(
-            filters.get("document_id")
-            or filters.get("document_ids")
-            or ce_body.get("document_filenames")
+            filters.get("document_id") or filters.get("document_ids") or ce_body.get("document_filenames")
         )
         request_started = time.perf_counter()
 
@@ -258,13 +236,9 @@ class QueryProxyService:
                     )
                 else:
                     if matter_scope_result:
-                        _append_matter_scope_metadata(
-                            payload, matter_scope_result.get("matter_scope") or {}
-                        )
+                        _append_matter_scope_metadata(payload, matter_scope_result.get("matter_scope") or {})
                     if project_scope_result:
-                        _append_project_scope_metadata(
-                            payload, project_scope_result.get("project_scope") or {}
-                        )
+                        _append_project_scope_metadata(payload, project_scope_result.get("project_scope") or {})
                     logger.info(
                         "Context Engine query completed",
                         status=resp.status_code,
@@ -275,16 +249,11 @@ class QueryProxyService:
                         document_scoped=document_scoped,
                         **counts,
                     )
-                    if (
-                        document_scoped
-                        and counts["tool_count"] > 0
-                        and counts["source_count"] == 0
-                    ):
+                    if document_scoped and counts["tool_count"] > 0 and counts["source_count"] == 0:
                         logger.warning(
                             "Context Engine document-scoped response missing source refs",
                             business_id=business_id,
-                            session_id=ce_body.get("session_id")
-                            or request.session_id,
+                            session_id=ce_body.get("session_id") or request.session_id,
                             request_id=ce_body.get("request_id"),
                             duration_ms=duration_ms,
                             document_scoped=True,
@@ -301,22 +270,15 @@ class QueryProxyService:
                     self._record_query_usage(
                         identity,
                         metadata={
-                            **(
-                                {"idempotency_key": request.idempotency_key}
-                                if request.idempotency_key
-                                else {}
-                            ),
+                            **({"idempotency_key": request.idempotency_key} if request.idempotency_key else {}),
                             "request_id": ce_body.get("request_id"),
-                            "session_id": ce_body.get("session_id")
-                            or request.session_id,
+                            "session_id": ce_body.get("session_id") or request.session_id,
                             "document_scoped": document_scoped,
                             "matter_scoped": bool(matter_scope_result),
                             "project_scoped": bool(project_scope_result),
                         },
                     )
-                return QueryProxyResult(
-                    status_code=resp.status_code, content=payload, headers=headers
-                )
+                return QueryProxyResult(status_code=resp.status_code, content=payload, headers=headers)
 
             logger.warning(
                 "Context Engine returned non-JSON payload",
@@ -379,9 +341,7 @@ class QueryProxyService:
     ) -> QueryProxyResult:
         """Proxy a CE session-summary lookup without exposing CE credentials."""
         if not identity.business_id:
-            raise QueryProxyServiceError(
-                404, {"code": "NO_BUSINESS", "message": "Register a business first"}
-            )
+            raise QueryProxyServiceError(404, {"code": "NO_BUSINESS", "message": "Register a business first"})
 
         try:
             resp = await self.context_engine_adapter.get_session_summary_proxy(
@@ -392,9 +352,7 @@ class QueryProxyService:
             )
             headers = _proxy_trace_headers(resp.headers)
             if resp.status_code == 200 and resp.payload is not None:
-                return QueryProxyResult(
-                    status_code=200, content=resp.payload, headers=headers
-                )
+                return QueryProxyResult(status_code=200, content=resp.payload, headers=headers)
             logger.warning(
                 "Context Engine session summary error",
                 status=resp.status_code,

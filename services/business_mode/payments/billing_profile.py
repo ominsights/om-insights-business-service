@@ -13,28 +13,18 @@ class PaymentBillingProfileMixin:
         doc = self._billing_profile_repo.find_by_business(business_id)
         return BillingProfile.model_validate(_strip_id(doc)) if doc else None
 
-    def upsert_billing_profile(
-        self, business_id: str, fields: dict[str, Any]
-    ) -> BillingProfile:
-        profile = BillingProfile(
-            business_id=business_id, **fields
-        ).with_derived_tax_fields()
-        doc = self._billing_profile_repo.upsert(
-            business_id, profile.model_dump(mode="python")
-        )
+    def upsert_billing_profile(self, business_id: str, fields: dict[str, Any]) -> BillingProfile:
+        profile = BillingProfile(business_id=business_id, **fields).with_derived_tax_fields()
+        doc = self._billing_profile_repo.upsert(business_id, profile.model_dump(mode="python"))
         return BillingProfile.model_validate(_strip_id(doc))
 
-    def list_payments(
-        self, business_id: str, *, limit: int = 50
-    ) -> list[PaymentRecord]:
+    def list_payments(self, business_id: str, *, limit: int = 50) -> list[PaymentRecord]:
         return [
             PaymentRecord.model_validate(_strip_id(doc))
             for doc in self._payment_repo.list_by_business(business_id, limit=limit)
         ]
 
-    def list_invoices(
-        self, business_id: str, *, limit: int = 50
-    ) -> list[InvoiceRecord]:
+    def list_invoices(self, business_id: str, *, limit: int = 50) -> list[InvoiceRecord]:
         return [
             InvoiceRecord.model_validate(_strip_id(doc))
             for doc in self._invoice_repo.list_by_business(business_id, limit=limit)
@@ -54,9 +44,7 @@ class PaymentBillingProfileMixin:
             raise ValueError("Enterprise changes are handled by contract")
         if target_plan == current_plan:
             raise ValueError("You are already on this plan")
-        if self._plan_service.plan_rank(target_plan) >= self._plan_service.plan_rank(
-            current_plan
-        ):
+        if self._plan_service.plan_rank(target_plan) >= self._plan_service.plan_rank(current_plan):
             raise ValueError("Downgrade requests only support lower plans")
 
         pending_doc = self._plan_change_request_repo.find_pending_downgrade(business_id)
@@ -66,9 +54,7 @@ class PaymentBillingProfileMixin:
         subscription = self._subscription_service.get_subscription(business_id)
         current = _now()
         effective_at = (
-            subscription.period_end
-            if subscription.period_end and subscription.period_end > current
-            else None
+            subscription.period_end if subscription.period_end and subscription.period_end > current else None
         )
         request = PlanChangeRequest(
             business_id=business_id,

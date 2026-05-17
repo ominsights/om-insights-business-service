@@ -21,11 +21,13 @@ from models.verticals.legal.validators import (
     _trim_unique_string_list,
 )
 
+
 class LinkLegalTimelineDocumentRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     document_id: str = Field(min_length=1, max_length=120)
     role: LegalMatterDocumentRole = LegalMatterDocumentRole.order
+
 
 class LogLegalHearingOutcomeRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -37,25 +39,19 @@ class LogLegalHearingOutcomeRequest(BaseModel):
     directions: list[str] = Field(default_factory=list, max_length=10)
     document_ids: list[str] = Field(default_factory=list, max_length=20)
 
-    _normalize_directions = field_validator("directions", mode="before")(
-        _normalize_string_list
-    )
+    _normalize_directions = field_validator("directions", mode="before")(_normalize_string_list)
     _trim_unique_directions = field_validator("directions")(_trim_unique_string_list)
-    _normalize_document_ids = field_validator("document_ids", mode="before")(
-        _normalize_document_ids
-    )
-    _trim_unique_document_ids = field_validator("document_ids")(
-        _trim_unique_document_ids
-    )
+    _normalize_document_ids = field_validator("document_ids", mode="before")(_normalize_document_ids)
+    _trim_unique_document_ids = field_validator("document_ids")(_trim_unique_document_ids)
+
 
 class LegalHearingOutcomeResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
     matter: LegalMatterResponse
     timeline_event: "LegalTimelineEventResponse"
-    obligation_candidates: list["LegalActionLedgerItemResponse"] = Field(
-        default_factory=list
-    )
+    obligation_candidates: list["LegalActionLedgerItemResponse"] = Field(default_factory=list)
+
 
 class LegalTimelineEventResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)

@@ -7,6 +7,11 @@ story; repositories make the database answer safely.
 Do not import concrete repositories from this root. Import from the owning
 package (`repositories.documents`, `repositories.business_mode`, etc.) and wire
 instances through `container.py` or a vertical-local container.
+
+`repositories.ownership` is the collection ownership register. Keep it updated
+with every persistent collection so future Identity, Payments, Business Profile,
+Documents, Tools, and Vertical services can split by ownership instead of by
+guesswork.
 """
 
 __all__: list[str] = []

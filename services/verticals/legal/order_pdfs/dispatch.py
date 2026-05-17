@@ -50,10 +50,7 @@ class LegalOrderPdfDispatchMixin:
 
             existing = existing_by_order_id.get(order_id) or {}
             existing_status = existing.get("source_order_pdf_status")
-            if (
-                existing.get("source_order_document_id")
-                or existing_status == LegalOrderPdfStatus.downloaded.value
-            ):
+            if existing.get("source_order_document_id") or existing_status == LegalOrderPdfStatus.downloaded.value:
                 continue
             if existing_status == LegalOrderPdfStatus.downloading.value:
                 if not self._download_claim_is_stale(existing):
@@ -159,16 +156,12 @@ class LegalOrderPdfDispatchMixin:
         )
         if (
             existing.get("source_order_document_id")
-            or existing.get("source_order_pdf_status")
-            == LegalOrderPdfStatus.downloaded.value
+            or existing.get("source_order_pdf_status") == LegalOrderPdfStatus.downloaded.value
         ):
             return
 
         attempted_at = datetime.now(timezone.utc)
-        if (
-            existing.get("source_order_pdf_status")
-            != LegalOrderPdfStatus.downloading.value
-        ):
+        if existing.get("source_order_pdf_status") != LegalOrderPdfStatus.downloading.value:
             claimed = self.action_repository.claim_order_pdf_download(
                 business_id=business_id,
                 matter_id=matter_id,
@@ -178,12 +171,7 @@ class LegalOrderPdfDispatchMixin:
             if not claimed:
                 return
         else:
-            attempted_at = (
-                self._coerce_datetime(
-                    existing.get("source_order_download_attempted_at")
-                )
-                or attempted_at
-            )
+            attempted_at = self._coerce_datetime(existing.get("source_order_download_attempted_at")) or attempted_at
 
         self._download_and_store_order_pdf(
             business_id=business_id,

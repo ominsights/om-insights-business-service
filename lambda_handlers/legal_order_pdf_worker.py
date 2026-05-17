@@ -61,9 +61,7 @@ def handler(event, context):
 
                 order_pdf_service = get_legal_container().order_pdf_service
             order_pdf_service.process_order_pdf_download_message(body)
-        except (
-            Exception
-        ) as exc:  # noqa: BLE001 - ask SQS to retry real processing failures.
+        except Exception as exc:  # noqa: BLE001 - ask SQS to retry real processing failures.
             logger.warning(
                 "Legal order PDF SQS message failed",
                 component="legal-order-pdf-worker",

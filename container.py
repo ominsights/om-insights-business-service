@@ -36,6 +36,7 @@ if TYPE_CHECKING:
         UsageSummaryRepository,
         WebhookEventRepository,
     )
+    from repositories.common import OutboxEventRepository
     from services.business_mode.capacity_service import CapacityEnforcementService
     from services.business_mode.entitlement_service import EntitlementService
     from services.business_mode.payment_service import PaymentService
@@ -46,6 +47,7 @@ if TYPE_CHECKING:
     )
     from services.business_mode.subscription_service import SubscriptionService
     from services.business_mode.usage_service import UsageService
+    from services.common.outbox_service import OutboxService
     from services.platform_admin.platform_admin_service import (
         PlatformAdminBusinessService,
         PlatformAdminUserService,
@@ -95,6 +97,7 @@ class Container:
         self._business_mode_webhook_event_repo = None
         self._business_mode_plan_change_request_repo = None
         self._business_mode_enterprise_inquiry_repo = None
+        self._outbox_event_repo = None
 
         # Services
         self._auth_service = None
@@ -122,6 +125,7 @@ class Container:
         self._business_mode_entitlement_service = None
         self._business_mode_subscription_service = None
         self._business_mode_payment_service = None
+        self._outbox_service = None
 
         # Adapters
         self._email_adapter = None
@@ -454,6 +458,15 @@ class Container:
             self._business_mode_enterprise_inquiry_repo = EnterpriseInquiryRepository(self.mongodb)
         return self._business_mode_enterprise_inquiry_repo
 
+    @property
+    def outbox_event_repo(self) -> "OutboxEventRepository":
+        """Durable event staging for future service/event boundaries."""
+        if self._outbox_event_repo is None:
+            from repositories.common import OutboxEventRepository
+
+            self._outbox_event_repo = OutboxEventRepository(self.mongodb)
+        return self._outbox_event_repo
+
     # ── Services ──────────────────────────────────────────────────────
 
     @property
@@ -573,6 +586,7 @@ class Container:
                 mcp_server_url=self.settings.mcp_server_url,
                 mcp_server_adapter=self.mcp_server_adapter,
                 resource_counter_service=self.business_mode_resource_counter_service,
+                outbox_service=self.outbox_service,
             )
         return self._custom_tool_service
 
@@ -784,6 +798,15 @@ class Container:
                 settings=self.settings,
             )
         return self._business_mode_payment_service
+
+    @property
+    def outbox_service(self) -> "OutboxService":
+        """Application facade for staging events before future relay publish."""
+        if self._outbox_service is None:
+            from services.common.outbox_service import OutboxService
+
+            self._outbox_service = OutboxService(self.outbox_event_repo)
+        return self._outbox_service
 
 
 @lru_cache

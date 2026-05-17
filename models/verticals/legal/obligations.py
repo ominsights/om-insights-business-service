@@ -24,13 +24,12 @@ from models.verticals.legal.enums import (
 )
 from models.verticals.legal.validators import _normalize_document_ids, _trim_unique_document_ids
 
+
 class ReviewLegalObligationRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
 
     decision: LegalObligationReviewDecision | None = None
-    review_status: (
-        LegalObligationReviewStatus | LegalObligationReviewDecision | None
-    ) = None
+    review_status: LegalObligationReviewStatus | LegalObligationReviewDecision | None = None
     lifecycle_status: LegalObligationLifecycleStatus | None = None
     description: str | None = Field(default=None, max_length=1000)
     review_note: str | None = Field(default=None, max_length=1000)
@@ -38,17 +37,10 @@ class ReviewLegalObligationRequest(BaseModel):
     @model_validator(mode="after")
     def _validate_review_payload(self):
         status_value = self.review_status or self.decision
+        if status_value is None and self.lifecycle_status is None and not (self.description or "").strip():
+            raise ValueError("decision, review_status, lifecycle_status, or description is required")
         if (
-            status_value is None
-            and self.lifecycle_status is None
-            and not (self.description or "").strip()
-        ):
-            raise ValueError(
-                "decision, review_status, lifecycle_status, or description is required"
-            )
-        if (
-            self._review_value(status_value)
-            == LegalObligationReviewDecision.edited.value
+            self._review_value(status_value) == LegalObligationReviewDecision.edited.value
             and not (self.description or "").strip()
         ):
             raise ValueError("description is required when review_status is edited")
@@ -71,11 +63,10 @@ class ReviewLegalObligationRequest(BaseModel):
     ) -> str:
         return (
             value.value
-            if isinstance(
-                value, (LegalObligationReviewDecision, LegalObligationReviewStatus)
-            )
+            if isinstance(value, (LegalObligationReviewDecision, LegalObligationReviewStatus))
             else str(value or "")
         )
+
 
 class ExtractLegalObligationsRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -87,20 +78,15 @@ class ExtractLegalObligationsRequest(BaseModel):
         description="Force a new extraction run even if a prior run exists for the same documents.",
     )
 
-    _normalize_document_ids = field_validator("document_ids", mode="before")(
-        _normalize_document_ids
-    )
-    _trim_unique_document_ids = field_validator("document_ids")(
-        _trim_unique_document_ids
-    )
+    _normalize_document_ids = field_validator("document_ids", mode="before")(_normalize_document_ids)
+    _trim_unique_document_ids = field_validator("document_ids")(_trim_unique_document_ids)
+
 
 class LegalObligationExtractionRunResponse(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
 
     run_id: str
-    status: Literal[
-        "pending", "completed", "partial", "failed", "superseded", "skipped"
-    ]
+    status: Literal["pending", "completed", "partial", "failed", "superseded", "skipped"]
     message: str | None = None
     document_ids: list[str] = Field(default_factory=list)
     candidates_produced: int = 0
@@ -113,17 +99,15 @@ class LegalObligationExtractionRunResponse(BaseModel):
     skipped_document_ids: list[str] = Field(default_factory=list)
     source_coverage: LegalSourceCoverage | None = None
 
+
 class LinkLegalObligationProofDocumentsRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     proof_document_ids: list[str] = Field(default_factory=list, max_length=100)
 
-    _normalize_document_ids = field_validator("proof_document_ids", mode="before")(
-        _normalize_document_ids
-    )
-    _trim_unique_document_ids = field_validator("proof_document_ids")(
-        _trim_unique_document_ids
-    )
+    _normalize_document_ids = field_validator("proof_document_ids", mode="before")(_normalize_document_ids)
+    _trim_unique_document_ids = field_validator("proof_document_ids")(_trim_unique_document_ids)
+
 
 class LegalActionLedgerItemResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
@@ -153,9 +137,7 @@ class LegalActionLedgerItemResponse(BaseModel):
     proof_document_ids: list[str] = Field(default_factory=list)
     confidence: float | None = None
     review_status: LegalObligationReviewStatus = LegalObligationReviewStatus.unreviewed
-    lifecycle_status: LegalObligationLifecycleStatus = (
-        LegalObligationLifecycleStatus.open
-    )
+    lifecycle_status: LegalObligationLifecycleStatus = LegalObligationLifecycleStatus.open
     proof_status: LegalProofStatus = LegalProofStatus.no_proof
     relevance: LegalObligationRelevance = LegalObligationRelevance.unknown
     confidence_label: LegalConfidenceLabel = LegalConfidenceLabel.candidate

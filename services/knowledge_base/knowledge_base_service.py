@@ -27,12 +27,12 @@ from typing import Any, Dict, List, Optional
 from shared_layer.logging import StructuredLogger
 from shared_layer.utils import estimate_text_tokens
 
+from repositories.knowledge_base import KnowledgeBaseRepository
 from services.ai.errors import (
     ContextEngineAdapterError,
     ContextEngineTimeoutError,
     ContextEngineUnavailableError,
 )
-from repositories.knowledge_base import KnowledgeBaseRepository
 from services.business_mode.ports import ResourceCounterPort
 
 logger = StructuredLogger.get_logger("business-service")

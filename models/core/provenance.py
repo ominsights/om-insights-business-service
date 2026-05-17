@@ -7,7 +7,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-
 ContentSourceType = Literal[
     "provider_import",
     "user_manual",

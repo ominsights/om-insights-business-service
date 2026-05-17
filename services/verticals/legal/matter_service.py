@@ -70,9 +70,7 @@ class LegalMatterService(
         self.document_service = collaborators.documents
         self.order_pdf_service = collaborators.order_pdfs
         self.context_engine_adapter = collaborators.context_engine
-        self.extraction_validator = (
-            collaborators.extraction_validator or LegalAIExtractionValidator()
-        )
+        self.extraction_validator = collaborators.extraction_validator or LegalAIExtractionValidator()
         self.readiness_service = collaborators.readiness or LegalReadinessService(
             repositories.matter,
             repositories.imports,

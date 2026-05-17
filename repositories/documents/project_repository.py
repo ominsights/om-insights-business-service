@@ -86,16 +86,18 @@ class ProjectRepository:
         ]
         if documents_limit is not None:
             document_pipeline.append({"$limit": documents_limit})
-        document_pipeline.append({
-            "$project": {
-                "_id": 0,
-                "document_id": 1,
-                "filename": 1,
-                "size_bytes": 1,
-                "created_at": 1,
-                "status": 1,
+        document_pipeline.append(
+            {
+                "$project": {
+                    "_id": 0,
+                    "document_id": 1,
+                    "filename": 1,
+                    "size_bytes": 1,
+                    "created_at": 1,
+                    "status": 1,
+                }
             }
-        })
+        )
 
         pipeline = [
             {"$match": {"business_id": business_id}},
@@ -125,7 +127,5 @@ class ProjectRepository:
 
     def delete(self, project_id: str, business_id: str) -> bool:
         """Delete a project. Returns True if deleted."""
-        result = self._mongodb.db[self._collection].delete_one(
-            {"project_id": project_id, "business_id": business_id}
-        )
+        result = self._mongodb.db[self._collection].delete_one({"project_id": project_id, "business_id": business_id})
         return result.deleted_count > 0

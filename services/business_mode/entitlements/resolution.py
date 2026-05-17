@@ -16,9 +16,7 @@ class EntitlementResolutionMixin:
         user_id: str | None = None,
         legacy_plan: str | None = None,
         now: datetime | None = None,
-    ) -> tuple[
-        PlanCode, SubscriptionStatus, SubscriptionRecord | None, AccessGrant | None
-    ]:
+    ) -> tuple[PlanCode, SubscriptionStatus, SubscriptionRecord | None, AccessGrant | None]:
         current = now or datetime.now(timezone.utc)
         grant_future = _SNAPSHOT_EXECUTOR.submit(
             self._grant_repo.find_active,
@@ -26,45 +24,26 @@ class EntitlementResolutionMixin:
             user_id=user_id,
             now=current,
         )
-        subscription_future = _SNAPSHOT_EXECUTOR.submit(
-            self._subscription_repo.find_by_business, business_id
-        )
+        subscription_future = _SNAPSHOT_EXECUTOR.submit(self._subscription_repo.find_by_business, business_id)
         legacy_future = (
-            None
-            if legacy_plan is not None
-            else _SNAPSHOT_EXECUTOR.submit(self._legacy_plan_for_business, business_id)
+            None if legacy_plan is not None else _SNAPSHOT_EXECUTOR.submit(self._legacy_plan_for_business, business_id)
         )
 
-        grants = [
-            AccessGrant.model_validate(self._strip_id(doc))
-            for doc in grant_future.result()
-        ]
+        grants = [AccessGrant.model_validate(self._strip_id(doc)) for doc in grant_future.result()]
         best_grant = self._best_grant(grants)
 
         sub_doc = subscription_future.result()
-        subscription = (
-            SubscriptionRecord.model_validate(self._strip_id(sub_doc))
-            if sub_doc
-            else None
-        )
+        subscription = SubscriptionRecord.model_validate(self._strip_id(sub_doc)) if sub_doc else None
 
         candidates: list[tuple[PlanCode, SubscriptionStatus, int, str]] = [
             (PlanCode.FREE, SubscriptionStatus.FREE, 0, "free")
         ]
         if subscription and subscription.is_usable(current):
-            candidates.append(
-                (subscription.plan_code, subscription.status, 2, "subscription")
-            )
+            candidates.append((subscription.plan_code, subscription.status, 2, "subscription"))
         if best_grant:
-            candidates.append(
-                (best_grant.plan_code, SubscriptionStatus.ACTIVE, 1, "grant")
-            )
+            candidates.append((best_grant.plan_code, SubscriptionStatus.ACTIVE, 1, "grant"))
 
-        fallback = (
-            legacy_plan
-            if legacy_plan is not None
-            else legacy_future.result() if legacy_future else None
-        )
+        fallback = legacy_plan if legacy_plan is not None else legacy_future.result() if legacy_future else None
         fallback_code = self._plan_service.normalize_plan_code(fallback)
         if subscription is None and fallback_code in {
             PlanCode.PROFESSIONAL,
@@ -83,11 +62,7 @@ class EntitlementResolutionMixin:
                 effective_plan_code=plan_code,
                 previous_plan_code=subscription.plan_code,
             )
-        selected_grant = (
-            best_grant
-            if best_grant and source == "grant"
-            else (best_grant if best_grant else None)
-        )
+        selected_grant = best_grant if best_grant and source == "grant" else (best_grant if best_grant else None)
         return plan_code, status, subscription, selected_grant
 
     def _best_grant(self, grants: list[AccessGrant]) -> AccessGrant | None:

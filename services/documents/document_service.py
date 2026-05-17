@@ -16,11 +16,11 @@ from typing import Any, Optional
 from shared_layer.logging import StructuredLogger
 
 from config.settings import Settings
+from services.business_mode.ports import ResourceCounterPort
 from services.common.document_uploads import (
     document_content_identity,
     validate_document_bytes,
 )
-from services.business_mode.ports import ResourceCounterPort
 from services.documents.ports import DocumentCleanupPort, DocumentLibraryPort
 
 logger = StructuredLogger.get_logger("business-service")

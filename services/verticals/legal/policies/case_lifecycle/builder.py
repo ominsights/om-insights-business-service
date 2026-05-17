@@ -121,9 +121,7 @@ def build_case_lifecycle_signal(
     )
 
 
-def _terminal_signal(
-    evidence: LifecycleEvidence, *, today: date
-) -> LegalCaseLifecycleSignal:
+def _terminal_signal(evidence: LifecycleEvidence, *, today: date) -> LegalCaseLifecycleSignal:
     state = _TERMINAL_STATES_BY_KIND.get(evidence.kind, "disposed")
     deadline_date: str | None = None
     deadline_status: str | None = None
@@ -132,15 +130,12 @@ def _terminal_signal(
     event_date = safe_date_string(evidence.event_date)
 
     if evidence.kind == "default_dismissal" and event_date:
-        deadline = date.fromisoformat(event_date) + timedelta(
-            days=RESTORATION_REVIEW_DAYS
-        )
+        deadline = date.fromisoformat(event_date) + timedelta(days=RESTORATION_REVIEW_DAYS)
         deadline_date = deadline.isoformat()
         if today > deadline:
             deadline_status = "expired"
             next_action = (
-                "Restoration deadline has passed. Confirm closure or review "
-                "any filed restoration/appeal steps."
+                "Restoration deadline has passed. Confirm closure or review " "any filed restoration/appeal steps."
             )
         else:
             deadline_status = "upcoming"

@@ -64,9 +64,7 @@ _STAYED_KEYWORDS = (
 
 
 def _normalized_status_text(status: str | None) -> str:
-    return " ".join(
-        str(status or "").replace("_", " ").replace("-", " ").strip().lower().split()
-    )
+    return " ".join(str(status or "").replace("_", " ").replace("-", " ").strip().lower().split())
 
 
 def is_disposed_court_status(status: str | None) -> bool:

@@ -139,9 +139,7 @@ class ContextEngineAdapter(StructuredExtractionPort, ContextEngineQueryPort):
         except httpx.TimeoutException as exc:
             raise ContextEngineTimeoutError("Style extraction timed out") from exc
         except httpx.ConnectError as exc:
-            raise ContextEngineUnavailableError(
-                "Style extraction service unavailable"
-            ) from exc
+            raise ContextEngineUnavailableError("Style extraction service unavailable") from exc
         except httpx.RequestError as exc:
             raise ContextEngineAdapterError("Style extraction transport failed") from exc
 
@@ -165,24 +163,16 @@ class ContextEngineAdapter(StructuredExtractionPort, ContextEngineQueryPort):
                     result = data.get("data")
                     if isinstance(result, dict):
                         return result
-                    raise ContextEngineAdapterError(
-                        "Structured extraction pipeline failed"
-                    )
+                    raise ContextEngineAdapterError("Structured extraction pipeline failed")
                 result = data.get("data", data)
                 return result
-            raise ContextEngineAdapterError(
-                "Structured extraction service returned an error"
-            )
+            raise ContextEngineAdapterError("Structured extraction service returned an error")
         except httpx.TimeoutException as exc:
             raise ContextEngineTimeoutError("Structured extraction timed out") from exc
         except httpx.ConnectError as exc:
-            raise ContextEngineUnavailableError(
-                "Structured extraction service unavailable"
-            ) from exc
+            raise ContextEngineUnavailableError("Structured extraction service unavailable") from exc
         except httpx.RequestError as exc:
-            raise ContextEngineAdapterError(
-                "Structured extraction transport failed"
-            ) from exc
+            raise ContextEngineAdapterError("Structured extraction transport failed") from exc
 
     async def execute_query_proxy(
         self,
@@ -203,9 +193,7 @@ class ContextEngineAdapter(StructuredExtractionPort, ContextEngineQueryPort):
         except httpx.TimeoutException as exc:
             raise ContextEngineTimeoutError("Context Engine query timed out") from exc
         except httpx.RequestError as exc:
-            raise ContextEngineUnavailableError(
-                "Context Engine query unavailable"
-            ) from exc
+            raise ContextEngineUnavailableError("Context Engine query unavailable") from exc
 
     async def get_session_summary_proxy(
         self,
@@ -226,13 +214,9 @@ class ContextEngineAdapter(StructuredExtractionPort, ContextEngineQueryPort):
                 )
             return self._http_result(response)
         except httpx.TimeoutException as exc:
-            raise ContextEngineTimeoutError(
-                "Context Engine session summary timed out"
-            ) from exc
+            raise ContextEngineTimeoutError("Context Engine session summary timed out") from exc
         except httpx.RequestError as exc:
-            raise ContextEngineUnavailableError(
-                "Context Engine session summary unavailable"
-            ) from exc
+            raise ContextEngineUnavailableError("Context Engine session summary unavailable") from exc
 
     def _headers(self, request_id: str | None = None) -> dict[str, str]:
         headers = dict(self._settings.context_engine_auth_headers)

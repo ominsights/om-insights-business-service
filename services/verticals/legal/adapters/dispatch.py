@@ -4,15 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from services.verticals.legal.errors import LegalProviderError
 from services.business_mode.ports import CapacityResourceHandlerPort
 from services.verticals.contracts import (
     RecordScopeResolutionError,
     RecordScopeResolverPort,
     VerticalAttentionCollectorPort,
 )
+from services.verticals.dispatch.registry import VerticalDispatchRegistration
 from services.verticals.legal.capacity import LegalMatterCapacityHandler
 from services.verticals.legal.container import get_legal_container
+from services.verticals.legal.errors import LegalProviderError
 
 
 class LegalAttentionCollector(VerticalAttentionCollectorPort):
@@ -21,9 +22,7 @@ class LegalAttentionCollector(VerticalAttentionCollectorPort):
     domain = "legal"
 
     def collect_attention(self, business_id: str, *, limit: int) -> list[dict[str, Any]]:
-        return get_legal_container().service.list_dashboard_attention(
-            business_id, limit=limit
-        )
+        return get_legal_container().service.list_dashboard_attention(business_id, limit=limit)
 
 
 class LegalMatterRecordScopeResolver(RecordScopeResolverPort):
@@ -33,9 +32,7 @@ class LegalMatterRecordScopeResolver(RecordScopeResolverPort):
 
     def build_context(self, *, business_id: str, record_id: str) -> dict[str, Any]:
         try:
-            return get_legal_container().service.build_matter_record_ask_context(
-                business_id, record_id
-            )
+            return get_legal_container().service.build_matter_record_ask_context(business_id, record_id)
         except LegalProviderError as exc:
             raise RecordScopeResolutionError(
                 code=getattr(exc, "code", "LEGAL_PROVIDER_ERROR"),
@@ -60,3 +57,14 @@ def build_legal_capacity_handlers(core_container: Any) -> list[CapacityResourceH
             core_container.business_mode_resource_counter_service,
         )
     ]
+
+
+def build_legal_dispatch_registration() -> VerticalDispatchRegistration:
+    """Register Legal's generic in-process hooks with core dispatchers."""
+
+    return VerticalDispatchRegistration(
+        domain="legal",
+        attention_collector_factory=LegalAttentionCollector,
+        record_scope_resolver_factories=(LegalMatterRecordScopeResolver,),
+        capacity_handlers_factory=build_legal_capacity_handlers,
+    )

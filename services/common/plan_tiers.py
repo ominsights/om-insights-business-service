@@ -23,11 +23,7 @@ PLAN_TO_RUNTIME_TIER: dict[str, str] = {
 
 def runtime_tier_for_plan(plan_code: str | PlanCode | None) -> str:
     """Map a Business Mode plan or legacy plan alias to a runtime tier label."""
-    normalized = (
-        plan_code.value
-        if isinstance(plan_code, PlanCode)
-        else str(plan_code or "").strip().lower()
-    )
+    normalized = plan_code.value if isinstance(plan_code, PlanCode) else str(plan_code or "").strip().lower()
     return PLAN_TO_RUNTIME_TIER.get(normalized, "free")
 
 
@@ -39,4 +35,3 @@ def ce_tier_for_plan(plan_code: str | PlanCode | None) -> str:
 def mcp_tier_for_plan(plan_code: str | PlanCode | None) -> str:
     """Runtime tier label used by MCP tool catalog filtering."""
     return runtime_tier_for_plan(plan_code)
-

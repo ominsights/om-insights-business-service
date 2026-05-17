@@ -42,9 +42,7 @@ class RazorpayWebhookMixin:
     def verify_webhook_signature(self, raw_body: bytes, signature: str | None) -> bool:
         if not signature or not self._webhook_secret:
             return False
-        expected = hmac.new(
-            self._webhook_secret.encode("utf-8"), raw_body, hashlib.sha256
-        ).hexdigest()
+        expected = hmac.new(self._webhook_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
         return hmac.compare_digest(expected, signature)
 
     def verify_checkout_signature(
@@ -54,17 +52,10 @@ class RazorpayWebhookMixin:
         provider_payment_id: str,
         signature: str | None,
     ) -> bool:
-        if (
-            not provider_order_id
-            or not provider_payment_id
-            or not signature
-            or not self._key_secret
-        ):
+        if not provider_order_id or not provider_payment_id or not signature or not self._key_secret:
             return False
         message = f"{provider_order_id}|{provider_payment_id}".encode("utf-8")
-        expected = hmac.new(
-            self._key_secret.encode("utf-8"), message, hashlib.sha256
-        ).hexdigest()
+        expected = hmac.new(self._key_secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
         return hmac.compare_digest(expected, signature)
 
     def parse_webhook(self, raw_body: bytes) -> ProviderWebhookEvent:
@@ -83,22 +74,15 @@ class RazorpayWebhookMixin:
             else entity.get("payment_id")
         )
         subscription_id = (
-            entity.get("id")
-            if entity_kind == "subscription"
-            else entity.get("subscription_id")
+            entity.get("id") if entity_kind == "subscription" else entity.get("subscription_id")
         ) or payload.get("subscription_id")
         amount = entity.get("amount")
         amount_inr = int(amount / 100) if isinstance(amount, int) else None
         created_at = entity.get("created_at")
         captured_at = (
             datetime.fromtimestamp(created_at, tz=timezone.utc)
-            if event_type in {"payment.captured", "subscription.charged"}
-            and isinstance(created_at, int)
-            else (
-                _now()
-                if event_type in {"payment.captured", "subscription.charged"}
-                else None
-            )
+            if event_type in {"payment.captured", "subscription.charged"} and isinstance(created_at, int)
+            else (_now() if event_type in {"payment.captured", "subscription.charged"} else None)
         )
         return ProviderWebhookEvent(
             provider_event_id=str(payload.get("id") or f"evt_generated_{uuid4().hex}"),

@@ -8,9 +8,7 @@ from typing import Any
 
 def normalized_text(value: Any) -> str:
     """Normalize provider/lawyer text for conservative phrase matching."""
-    return " ".join(
-        str(value or "").replace("_", " ").replace("-", " ").strip().lower().split()
-    )
+    return " ".join(str(value or "").replace("_", " ").replace("-", " ").strip().lower().split())
 
 
 def safe_date_string(value: Any) -> str | None:
@@ -46,9 +44,4 @@ def is_after(left: str, right: str | None) -> bool:
 
 def dedupe_refs(source_refs: list[str]) -> list[str]:
     """Preserve first-seen source references while removing blanks/duplicates."""
-    return [
-        item
-        for item in dict.fromkeys(
-            ref.strip() for ref in source_refs if ref and ref.strip()
-        )
-    ]
+    return [item for item in dict.fromkeys(ref.strip() for ref in source_refs if ref and ref.strip())]

@@ -3,7 +3,6 @@
 from fastapi import APIRouter, Depends, Query
 from shared_layer.exceptions import api_handler
 
-from services.verticals.legal.errors import LegalProviderError
 from api.v1.billing.dependencies import check_entitlement, record_entitled_usage
 from api.verticals.legal.dependencies import (
     LegalScope,
@@ -24,6 +23,7 @@ from models.verticals.legal import (
     LinkLegalObligationProofDocumentsRequest,
     ReviewLegalObligationRequest,
 )
+from services.verticals.legal.errors import LegalProviderError
 
 router = APIRouter()
 
@@ -59,9 +59,7 @@ def extract_matter_obligations(
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     entitlement_scope = business_mode_scope(scope)
-    decision = check_entitlement(
-        action_key=ActionKey.EXTRACT_LEGAL_OBLIGATIONS.value, scope=entitlement_scope
-    )
+    decision = check_entitlement(action_key=ActionKey.EXTRACT_LEGAL_OBLIGATIONS.value, scope=entitlement_scope)
     try:
         result = container.service.extract_obligations_from_orders(
             scope.business_id,
@@ -165,9 +163,7 @@ def link_matter_obligation_proof_documents(
     return {"success": True, "data": {"obligation": obligation}}
 
 
-@router.delete(
-    "/matters/{matter_id}/obligations/{action_id}/proof-documents/{document_id}"
-)
+@router.delete("/matters/{matter_id}/obligations/{action_id}/proof-documents/{document_id}")
 @api_handler()
 def unlink_matter_obligation_proof_document(
     matter_id: MatterId,

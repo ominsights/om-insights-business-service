@@ -20,9 +20,7 @@ def test_razorpay_adapter_sanitizes_http_status_errors(monkeypatch):
 
         def post(self, url, json):
             request = httpx.Request("POST", url)
-            return httpx.Response(
-                500, request=request, text='{"error":"provider-secret-detail"}'
-            )
+            return httpx.Response(500, request=request, text='{"error":"provider-secret-detail"}')
 
     monkeypatch.setattr(httpx, "Client", FakeClient)
     adapter = RazorpayAdapter(

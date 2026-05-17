@@ -25,9 +25,7 @@ async def verify_internal_service_key(
 ) -> None:
     """Protect Context Engine -> Business Service internal routes."""
     try:
-        require_internal_service_request(
-            {INTERNAL_SERVICE_KEY_HEADER: x_internal_service_key}
-        )
+        require_internal_service_request({INTERNAL_SERVICE_KEY_HEADER: x_internal_service_key})
     except InternalServiceAuthError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

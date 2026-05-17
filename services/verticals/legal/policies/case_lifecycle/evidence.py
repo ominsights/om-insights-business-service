@@ -32,8 +32,7 @@ def order_evidence(
         if not _is_order_backed(obligation):
             continue
         text = " ".join(
-            str(obligation.get(key) or "")
-            for key in ("description", "proof_required", "client_safe_summary")
+            str(obligation.get(key) or "") for key in ("description", "proof_required", "client_safe_summary")
         )
         kind = disposition_kind(text)
         if not kind:
@@ -41,11 +40,7 @@ def order_evidence(
         source_order_id = str(obligation.get("source_order_id") or "").strip()
         event_date = order_dates.get(source_order_id) if source_order_id else None
         event_date = event_date or fallback_terminal_date
-        confidence = (
-            "high"
-            if str(obligation.get("review_status") or "") in {"verified", "edited"}
-            else "medium"
-        )
+        confidence = "high" if str(obligation.get("review_status") or "") in {"verified", "edited"} else "medium"
         evidence.append(
             LifecycleEvidence(
                 kind=kind,
@@ -78,9 +73,7 @@ def timeline_evidence(timeline: list[dict[str, Any]]) -> list[LifecycleEvidence]
                 confidence="medium",
             )
         )
-    return sorted(
-        evidence, key=lambda item: date_sort_value(item.event_date), reverse=True
-    )
+    return sorted(evidence, key=lambda item: date_sort_value(item.event_date), reverse=True)
 
 
 def provider_evidence(matter: dict[str, Any]) -> list[LifecycleEvidence]:
@@ -108,8 +101,7 @@ def latest_reopened_date(timeline: list[dict[str, Any]]) -> str | None:
         safe_date_string(event.get("event_date"))
         for event in timeline
         if any(
-            pattern in normalized_text(event_text(event))
-            for pattern in (*RESTORED_PATTERNS, *STAY_REOPENED_PATTERNS)
+            pattern in normalized_text(event_text(event)) for pattern in (*RESTORED_PATTERNS, *STAY_REOPENED_PATTERNS)
         )
     ]
     return max((item for item in dates if item), default=None)
@@ -117,11 +109,7 @@ def latest_reopened_date(timeline: list[dict[str, Any]]) -> str | None:
 
 def latest_terminal_timeline_date(timeline: list[dict[str, Any]]) -> str | None:
     """Return latest date whose timeline event itself carries terminal wording."""
-    dates = [
-        safe_date_string(event.get("event_date"))
-        for event in timeline
-        if disposition_kind(event_text(event))
-    ]
+    dates = [safe_date_string(event.get("event_date")) for event in timeline if disposition_kind(event_text(event))]
     return max((item for item in dates if item), default=None)
 
 
@@ -129,10 +117,7 @@ def event_text(event: dict[str, Any]) -> str:
     """Combine the timeline text fields that may contain court business text."""
     note_directions = event.get("note_directions") or []
     return " ".join(
-        [
-            str(event.get(key) or "")
-            for key in ("title", "description", "event_type", "hearing_note")
-        ]
+        [str(event.get(key) or "") for key in ("title", "description", "event_type", "hearing_note")]
         + [str(item or "") for item in note_directions]
     )
 
@@ -144,11 +129,7 @@ def order_source_ref(obligation: dict[str, Any]) -> str:
         return source_ref or f"Order document {obligation['source_order_document_id']}"
     if obligation.get("source_document_id"):
         return str(obligation.get("source_ref") or obligation.get("source_document_id"))
-    return str(
-        obligation.get("source_ref")
-        or obligation.get("source_order_id")
-        or "Linked order"
-    )
+    return str(obligation.get("source_ref") or obligation.get("source_order_id") or "Linked order")
 
 
 def timeline_source_ref(event: dict[str, Any]) -> str:
@@ -181,6 +162,5 @@ def _order_dates_by_id(timeline: list[dict[str, Any]]) -> dict[str, str]:
 
 def _is_order_backed(obligation: dict[str, Any]) -> bool:
     return any(
-        obligation.get(key)
-        for key in ("source_order_id", "source_document_id", "source_order_document_id")
+        obligation.get(key) for key in ("source_order_id", "source_document_id", "source_order_document_id")
     ) or "page" in normalized_text(obligation.get("source_ref"))

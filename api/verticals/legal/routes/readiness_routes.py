@@ -3,7 +3,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from shared_layer.exceptions import api_handler
 
-from services.verticals.legal.errors import LegalProviderError
 from api.v1.billing.dependencies import check_entitlement, record_entitled_usage
 from api.verticals.legal.dependencies import (
     LegalScope,
@@ -22,6 +21,7 @@ from models.verticals.legal import (
     AugmentLegalReadinessRequest,
     LegalReadinessPacketFeedbackRequest,
 )
+from services.verticals.legal.errors import LegalProviderError
 
 router = APIRouter()
 
@@ -34,9 +34,7 @@ def prepare_matter_readiness_packet(
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     entitlement_scope = business_mode_scope(scope)
-    check_entitlement(
-        action_key=ActionKey.GENERATE_HEARING_PACKET.value, scope=entitlement_scope
-    )
+    check_entitlement(action_key=ActionKey.GENERATE_HEARING_PACKET.value, scope=entitlement_scope)
     try:
         packet = container.service.prepare_readiness_packet(
             scope.business_id,
@@ -45,9 +43,7 @@ def prepare_matter_readiness_packet(
         )
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
-    record_entitled_usage(
-        action_key=ActionKey.GENERATE_HEARING_PACKET.value, scope=entitlement_scope
-    )
+    record_entitled_usage(action_key=ActionKey.GENERATE_HEARING_PACKET.value, scope=entitlement_scope)
     return {"success": True, "data": {"packet": packet}}
 
 
@@ -60,9 +56,7 @@ def augment_matter_readiness_packet(
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     entitlement_scope = business_mode_scope(scope)
-    decision = check_entitlement(
-        action_key=ActionKey.GENERATE_HEARING_PACKET.value, scope=entitlement_scope
-    )
+    decision = check_entitlement(action_key=ActionKey.GENERATE_HEARING_PACKET.value, scope=entitlement_scope)
     try:
         packet = container.service.augment_readiness_packet(
             scope.business_id,
@@ -84,9 +78,7 @@ def get_latest_matter_readiness_packet(
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     try:
-        packet = container.service.get_latest_readiness_packet(
-            scope.business_id, matter_id
-        )
+        packet = container.service.get_latest_readiness_packet(scope.business_id, matter_id)
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
     return {"success": True, "data": {"packet": packet}}
@@ -101,15 +93,11 @@ def get_matter_readiness_packet(
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     try:
-        packet = container.service.get_readiness_packet(
-            scope.business_id, matter_id, packet_id
-        )
+        packet = container.service.get_readiness_packet(scope.business_id, matter_id, packet_id)
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
     if not packet:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Readiness packet not found"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Readiness packet not found")
     return {"success": True, "data": {"packet": packet}}
 
 
@@ -133,7 +121,5 @@ def submit_readiness_packet_feedback(
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
     if not updated:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Readiness packet not found"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Readiness packet not found")
     return {"success": True, "data": {"packet": updated}}

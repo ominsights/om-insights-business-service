@@ -11,4 +11,8 @@ import concrete vertical facades, repositories, or models.
 
 If the second or third vertical makes a dispatcher branchy, promote it to a
 registry instead of spreading `if legal` logic through core services.
+
+That registry now lives in `registry.py`. It is intentionally in-process today;
+later extraction should swap each registered factory for an HTTP/event client
+without changing query, dashboard, or Business Mode workflows.
 """

@@ -54,16 +54,10 @@ class IndianKanoonLegalResearchProvider:
         )
         data = self._response_data(raw)
         raw_docs = data.get("docs") if isinstance(data.get("docs"), list) else []
-        results = [
-            self._search_result(doc) for doc in raw_docs if isinstance(doc, dict)
-        ]
+        results = [self._search_result(doc) for doc in raw_docs if isinstance(doc, dict)]
         warnings: list[LegalProviderWarning] = []
         if not results:
-            warnings.append(
-                self._warning(
-                    "NO_RESULTS", "No authority search results were returned", "docs"
-                )
-            )
+            warnings.append(self._warning("NO_RESULTS", "No authority search results were returned", "docs"))
         return {
             "results": results,
             "found": data.get("found"),
@@ -131,11 +125,7 @@ class IndianKanoonLegalResearchProvider:
         )
         warnings: list[LegalProviderWarning] = []
         if not fragment.headline and not fragment.fragment_html:
-            warnings.append(
-                self._warning(
-                    "FRAGMENT_MISSING", "Document fragment was not present", "fragment"
-                )
-            )
+            warnings.append(self._warning("FRAGMENT_MISSING", "Document fragment was not present", "fragment"))
             fragment.source_warnings = warnings
             fragment.trust_state = LegalProviderTrustState.cannot_determine
         return {
@@ -150,24 +140,17 @@ class IndianKanoonLegalResearchProvider:
             ),
         }
 
-    def normalize_citation(
-        self, raw_document: dict[str, Any]
-    ) -> list[LegalCitationCandidate]:
+    def normalize_citation(self, raw_document: dict[str, Any]) -> list[LegalCitationCandidate]:
         """Extract citation candidates from a retained provider document."""
         citations: list[LegalCitationCandidate] = []
         for key in ("citeList", "citedbyList", "cites", "citedby"):
             raw_items = raw_document.get(key)
             if not isinstance(raw_items, list):
                 continue
-            citations.extend(
-                self._citation(item) for item in raw_items if isinstance(item, dict)
-            )
+            citations.extend(self._citation(item) for item in raw_items if isinstance(item, dict))
         if citations:
             return citations
-        text = " ".join(
-            str(raw_document.get(key) or "")
-            for key in ("title", "docsource", "citation")
-        )
+        text = " ".join(str(raw_document.get(key) or "") for key in ("title", "docsource", "citation"))
         matches = re.findall(r"\b\d{4}\s+[A-Z][A-Z .()]*\s+\d+\b", text)
         return [
             LegalCitationCandidate(
@@ -182,17 +165,9 @@ class IndianKanoonLegalResearchProvider:
         document_id = str(raw.get("tid") or raw.get("docid") or raw.get("id") or "")
         warnings: list[LegalProviderWarning] = []
         if not document_id:
-            warnings.append(
-                self._warning(
-                    "DOCUMENT_ID_MISSING", "Document id was not present", "document_id"
-                )
-            )
+            warnings.append(self._warning("DOCUMENT_ID_MISSING", "Document id was not present", "document_id"))
         if not raw.get("docsource"):
-            warnings.append(
-                self._warning(
-                    "COURT_SOURCE_MISSING", "Court/source was not present", "docsource"
-                )
-            )
+            warnings.append(self._warning("COURT_SOURCE_MISSING", "Court/source was not present", "docsource"))
         return LegalAuthoritySearchResult(
             provider=self.PROVIDER,
             document_id=document_id or "unknown",
@@ -211,22 +186,12 @@ class IndianKanoonLegalResearchProvider:
             source_warnings=warnings,
         )
 
-    def _document(
-        self, document_id: str, raw: dict[str, Any]
-    ) -> LegalAuthorityDocument:
+    def _document(self, document_id: str, raw: dict[str, Any]) -> LegalAuthorityDocument:
         warnings: list[LegalProviderWarning] = []
         if not raw.get("doc"):
-            warnings.append(
-                self._warning(
-                    "DOCUMENT_BODY_MISSING", "Document body was not present", "doc"
-                )
-            )
+            warnings.append(self._warning("DOCUMENT_BODY_MISSING", "Document body was not present", "doc"))
         if not raw.get("title"):
-            warnings.append(
-                self._warning(
-                    "TITLE_MISSING", "Document title was not present", "title"
-                )
-            )
+            warnings.append(self._warning("TITLE_MISSING", "Document title was not present", "title"))
         return LegalAuthorityDocument(
             provider=self.PROVIDER,
             document_id=str(raw.get("tid") or document_id),
@@ -236,9 +201,7 @@ class IndianKanoonLegalResearchProvider:
             date=self._string(raw.get("publishdate") or raw.get("date")),
             body_html=self._string(raw.get("doc")),
             citations=[
-                self._citation(item)
-                for item in self._first_list(raw, ["citeList", "cites"])
-                if isinstance(item, dict)
+                self._citation(item) for item in self._first_list(raw, ["citeList", "cites"]) if isinstance(item, dict)
             ],
             cited_by=[
                 self._citation(item)
@@ -259,11 +222,7 @@ class IndianKanoonLegalResearchProvider:
         citation = self._string(raw.get("citation") or raw.get("cite"))
         warnings: list[LegalProviderWarning] = []
         if not citation and not title:
-            warnings.append(
-                self._warning(
-                    "CITATION_MISSING", "Citation text was not present", "citation"
-                )
-            )
+            warnings.append(self._warning("CITATION_MISSING", "Citation text was not present", "citation"))
         return LegalCitationCandidate(
             provider=self.PROVIDER,
             citation=citation,
@@ -305,9 +264,7 @@ class IndianKanoonLegalResearchProvider:
     def _response_data(self, raw: dict[str, Any]) -> dict[str, Any]:
         return raw.get("data") if isinstance(raw.get("data"), dict) else raw
 
-    def _warning(
-        self, code: str, message: str, field: str | None = None
-    ) -> LegalProviderWarning:
+    def _warning(self, code: str, message: str, field: str | None = None) -> LegalProviderWarning:
         return LegalProviderWarning(
             code=code,
             message=message,

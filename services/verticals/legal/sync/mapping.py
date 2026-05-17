@@ -15,13 +15,7 @@ class LegalMatterSyncMappingMixin:
     ) -> list[LegalObligationCandidateDraft]:
         candidates: list[LegalObligationCandidateDraft] = []
         for order in orders:
-            label = (
-                order.order_date
-                or order.title
-                or order.filename
-                or order.order_id
-                or "refreshed order"
-            )
+            label = order.order_date or order.title or order.filename or order.order_id or "refreshed order"
             candidates.append(
                 LegalObligationCandidateDraft(
                     provider=LegalProviderSource.ecourts_india,
@@ -48,9 +42,7 @@ class LegalMatterSyncMappingMixin:
         value.pop("source_warnings", None)
         return value
 
-    def _action_doc_from_obligation(
-        self, obligation: LegalObligationCandidateDraft
-    ) -> dict[str, Any]:
+    def _action_doc_from_obligation(self, obligation: LegalObligationCandidateDraft) -> dict[str, Any]:
         return {
             "action_type": "imported_order_review",
             "description": obligation.description,

@@ -64,10 +64,14 @@ class DocumentRepository:
         if not normalized_ids:
             return []
         collection = self._mongodb.db[self._collection]
-        return list(collection.find({
-            "business_id": business_id,
-            "document_id": {"$in": normalized_ids},
-        }))
+        return list(
+            collection.find(
+                {
+                    "business_id": business_id,
+                    "document_id": {"$in": normalized_ids},
+                }
+            )
+        )
 
     def find_by_business(
         self,
@@ -84,12 +88,7 @@ class DocumentRepository:
 
         total = collection.count_documents(query)
         skip = (page - 1) * page_size
-        cursor = (
-            collection.find(query)
-            .sort("created_at", -1)
-            .skip(skip)
-            .limit(page_size)
-        )
+        cursor = collection.find(query).sort("created_at", -1).skip(skip).limit(page_size)
 
         return list(cursor), total
 
@@ -104,11 +103,13 @@ class DocumentRepository:
         collection = self._mongodb.db[self._collection]
 
         cursor = (
-            collection.find({
-                "business_id": business_id,
-                "status": {"$in": ["processed", "completed"]},
-                "filename": {"$regex": escaped, "$options": "i"},
-            })
+            collection.find(
+                {
+                    "business_id": business_id,
+                    "status": {"$in": ["processed", "completed"]},
+                    "filename": {"$regex": escaped, "$options": "i"},
+                }
+            )
             .sort("created_at", -1)
             .limit(limit)
         )
@@ -143,12 +144,7 @@ class DocumentRepository:
                 {"project_id": {"$exists": False}},
                 {"project_id": None},
             ]
-        cursor = (
-            self._mongodb.db[self._collection]
-            .find(query)
-            .sort("created_at", -1)
-            .limit(1)
-        )
+        cursor = self._mongodb.db[self._collection].find(query).sort("created_at", -1).limit(1)
         return next(iter(cursor), None)
 
     def find_chunks_by_document(self, document_id: str, business_id: str) -> List[Dict[str, Any]]:
@@ -182,9 +178,7 @@ class DocumentRepository:
 
     def delete(self, document_id: str, business_id: str) -> bool:
         """Delete a document by ID with ownership check."""
-        result = self._mongodb.db[self._collection].delete_one(
-            {"document_id": document_id, "business_id": business_id}
-        )
+        result = self._mongodb.db[self._collection].delete_one({"document_id": document_id, "business_id": business_id})
         return result.deleted_count > 0
 
     def delete_chunks(self, document_id: str, business_id: str) -> int:
@@ -194,14 +188,16 @@ class DocumentRepository:
         chunk shapes. Deletion cleanup is part of the document trust contract:
         once BS says a document is deleted, MCP must not retrieve its chunks.
         """
-        result = self._mongodb.db["document_chunks"].delete_many({
-            "$or": [
-                {"document_id": document_id, "business_id": business_id},
-                {"document_id": document_id, "target_business_id": business_id},
-                {"metadata.document_id": document_id, "metadata.business_id": business_id},
-                {"metadata.document_id": document_id, "metadata.target_business_id": business_id},
-            ]
-        })
+        result = self._mongodb.db["document_chunks"].delete_many(
+            {
+                "$or": [
+                    {"document_id": document_id, "business_id": business_id},
+                    {"document_id": document_id, "target_business_id": business_id},
+                    {"metadata.document_id": document_id, "metadata.business_id": business_id},
+                    {"metadata.document_id": document_id, "metadata.target_business_id": business_id},
+                ]
+            }
+        )
         return result.deleted_count
 
     def find_by_project(self, project_id: str, business_id: str) -> List[Dict[str, Any]]:
@@ -222,9 +218,7 @@ class DocumentRepository:
 
     def delete_by_project(self, project_id: str, business_id: str) -> int:
         """Delete all documents in a project. Returns count deleted."""
-        result = self._mongodb.db[self._collection].delete_many(
-            {"project_id": project_id, "business_id": business_id}
-        )
+        result = self._mongodb.db[self._collection].delete_many({"project_id": project_id, "business_id": business_id})
         return result.deleted_count
 
     def get_storage_usage(self, business_id: str) -> Dict[str, Any]:
@@ -232,11 +226,13 @@ class DocumentRepository:
         collection = self._mongodb.db[self._collection]
         pipeline = [
             {"$match": {"business_id": business_id}},
-            {"$group": {
-                "_id": None,
-                "total_bytes": {"$sum": "$size_bytes"},
-                "count": {"$sum": 1},
-            }},
+            {
+                "$group": {
+                    "_id": None,
+                    "total_bytes": {"$sum": "$size_bytes"},
+                    "count": {"$sum": 1},
+                }
+            },
         ]
         result = list(collection.aggregate(pipeline))
         if result:

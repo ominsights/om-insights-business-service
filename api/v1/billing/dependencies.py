@@ -50,10 +50,7 @@ class BusinessModeScope:
         """
         return cls(
             business_id=business_id or current_user.get("business_id") or "",
-            user_id=user_id
-            or current_user.get("sub")
-            or current_user.get("user_id")
-            or current_user.get("id"),
+            user_id=user_id or current_user.get("sub") or current_user.get("user_id") or current_user.get("id"),
             user_role=user_role or current_user.get("role") or "owner",
             user=current_user,
         )

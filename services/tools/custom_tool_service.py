@@ -17,13 +17,15 @@ from shared_layer.logging import StructuredLogger
 from config.settings import Settings
 from exceptions import CustomToolLimitExceededException, CustomToolNameConflictException
 from models.tools.custom_tools import CustomToolValidationResult
-from repositories.tools import CustomToolDraftRepository, CustomToolRepository
+from repositories.tools import CustomToolDraftRepository
 from services.business_mode.ports import ResourceCounterPort
+from services.common.outbox_service import OutboxService
 from services.tools.authoring import (
     CustomToolCompiler,
     CustomToolPublisher,
     ToolQualityValidator,
 )
+from services.tools.ports import CustomToolRegistryPort
 
 logger = StructuredLogger.get_logger("business-service")
 
@@ -41,12 +43,13 @@ class CustomToolService:
 
     def __init__(
         self,
-        repo: CustomToolRepository,
+        repo: CustomToolRegistryPort,
         draft_repo: CustomToolDraftRepository,
         settings: Settings,
         mcp_server_url: str = "http://localhost:8001",
         mcp_server_adapter=None,
         resource_counter_service: ResourceCounterPort | None = None,
+        outbox_service: OutboxService | None = None,
     ):
         self._repo = repo
         self._draft_repo = draft_repo
@@ -54,6 +57,7 @@ class CustomToolService:
         self._mcp_server_url = mcp_server_url
         self._mcp_server_adapter = mcp_server_adapter
         self._resource_counter_service = resource_counter_service
+        self._outbox_service = outbox_service
         self._validator = ToolQualityValidator()
         self._compiler = CustomToolCompiler()
         self._publisher = CustomToolPublisher(repo)
@@ -183,6 +187,7 @@ class CustomToolService:
             doc = self._compiler.compile_update(existing_doc=existing, payload=payload, vertical=vertical)
             self._publisher.publish_update(source_tool_id, doc)
             published_tool_id = source_tool_id
+            event_type = "custom_tool.updated"
         else:
             self._enforce_limit(business_id, business_plan)
             slug = self._compiler.slugify(payload["name"])
@@ -206,6 +211,7 @@ class CustomToolService:
                 delta=1,
                 source="custom_tool_publish_draft",
             )
+            event_type = "custom_tool.published"
 
         now = datetime.now(timezone.utc)
         self._draft_repo.update_fields(
@@ -218,6 +224,14 @@ class CustomToolService:
                 "published_at": now,
                 "updated_at": now,
             },
+        )
+        self._record_custom_tool_event(
+            event_type=event_type,
+            business_id=business_id,
+            tool_id=published_tool_id,
+            source="custom_tool_publish_draft",
+            idempotency_key=f"custom_tool_publish_draft:{draft_id}:{published_tool_id}",
+            payload={"draft_id": draft_id, "vertical": vertical},
         )
         self._invalidate_mcp_cache(business_id, tool_id=published_tool_id, action="publish_draft")
         logger.info(
@@ -259,6 +273,13 @@ class CustomToolService:
             delta=1,
             source="custom_tool_create",
         )
+        self._record_custom_tool_event(
+            event_type="custom_tool.published",
+            business_id=business_id,
+            tool_id=doc["_id"],
+            source="custom_tool_create",
+            payload={"vertical": vertical},
+        )
         self._invalidate_mcp_cache(business_id, tool_id=doc["_id"], action="create_tool")
         logger.info("Custom tool created", business_id=business_id, user_id=user_id, tool_id=doc["_id"])
         return self._doc_to_response(doc)
@@ -283,6 +304,14 @@ class CustomToolService:
             raise CustomToolValidationError("Custom tool update does not pass the quality gate", validation)
         doc = self._compiler.compile_update(existing_doc=existing, payload=payload, vertical=vertical)
         self._publisher.publish_update(tool_id, doc)
+        self._record_custom_tool_event(
+            event_type="custom_tool.updated",
+            business_id=business_id,
+            tool_id=tool_id,
+            source="custom_tool_update",
+            idempotency_key=f"custom_tool_update:{tool_id}:{datetime.now(timezone.utc).isoformat()}",
+            payload={"vertical": vertical},
+        )
         self._invalidate_mcp_cache(business_id, tool_id=tool_id, action="update_tool")
         return self.get_tool(tool_id, business_id)
 
@@ -293,6 +322,12 @@ class CustomToolService:
                 business_id=business_id,
                 tool_id=tool_id,
                 delta=-1,
+                source="custom_tool_delete",
+            )
+            self._record_custom_tool_event(
+                event_type="custom_tool.deleted",
+                business_id=business_id,
+                tool_id=tool_id,
                 source="custom_tool_delete",
             )
             logger.info("Custom tool deleted", business_id=business_id, tool_id=tool_id)
@@ -324,6 +359,14 @@ class CustomToolService:
             tool_id,
             update_fields,
             business_id=business_id,
+        )
+        self._record_custom_tool_event(
+            event_type="custom_tool.toggled",
+            business_id=business_id,
+            tool_id=tool_id,
+            source="custom_tool_toggle",
+            idempotency_key=f"custom_tool_toggle:{tool_id}:{datetime.now(timezone.utc).isoformat()}",
+            payload={"enabled": new_enabled},
         )
         self._invalidate_mcp_cache(business_id, tool_id=tool_id, action="toggle_tool")
         updated = self._repo.find_by_id_and_business(tool_id, business_id)
@@ -368,6 +411,38 @@ class CustomToolService:
             idempotency_key=f"{source}:{tool_id}",
             metadata={"tool_id": tool_id},
         )
+
+    def _record_custom_tool_event(
+        self,
+        *,
+        event_type: str,
+        business_id: str,
+        tool_id: str,
+        source: str,
+        idempotency_key: str | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> None:
+        """Stage custom-tool facts for the future MCP event/API boundary."""
+        if not self._outbox_service:
+            return
+        try:
+            self._outbox_service.record_event(
+                event_type=event_type,
+                aggregate_type="custom_tool",
+                aggregate_id=tool_id,
+                business_id=business_id,
+                source=source,
+                idempotency_key=idempotency_key or f"{source}:{tool_id}",
+                payload={"tool_id": tool_id, **(payload or {})},
+            )
+        except Exception as exc:
+            logger.warning(
+                "Custom tool outbox event failed open",
+                business_id=business_id,
+                tool_id=tool_id,
+                event_type=event_type,
+                error=str(exc),
+            )
 
     @staticmethod
     def _clean_payload(data: Dict[str, Any], *, apply_defaults: bool = True) -> Dict[str, Any]:

@@ -40,9 +40,7 @@ async def create_tool_request(
 ):
     """Submit a tool request for the authenticated owner's business."""
     try:
-        result = service.create_request(
-            user_id=owner.user_id, business_id=owner.business_id, input_data=request
-        )
+        result = service.create_request(user_id=owner.user_id, business_id=owner.business_id, input_data=request)
         logger.info(
             "Tool request submitted",
             user_id=owner.user_id,
@@ -55,9 +53,7 @@ async def create_tool_request(
             "data": result.model_dump(),
         }
     except ValueError as exc:
-        raise HTTPException(
-            status_code=400, detail={"code": "INVALID_REQUEST", "message": str(exc)}
-        )
+        raise HTTPException(status_code=400, detail={"code": "INVALID_REQUEST", "message": str(exc)})
 
 
 @router.get(
@@ -125,9 +121,7 @@ async def delete_tool_request(
             )
         return {"success": True, "message": "Tool request deleted"}
     except ValueError as exc:
-        raise HTTPException(
-            status_code=400, detail={"code": "INVALID_OPERATION", "message": str(exc)}
-        )
+        raise HTTPException(status_code=400, detail={"code": "INVALID_OPERATION", "message": str(exc)})
 
 
 @router.get(
@@ -144,9 +138,7 @@ async def discover_tool_requests(
     service: ToolRequestService = Depends(get_tool_request_service),
 ):
     """Discover other businesses' pending tool requests."""
-    return service.list_all_requests(
-        current_business_id=owner.business_id, page=page, page_size=min(page_size, 50)
-    )
+    return service.list_all_requests(current_business_id=owner.business_id, page=page, page_size=min(page_size, 50))
 
 
 @router.post(
@@ -177,9 +169,7 @@ async def upvote_tool_request(
             "data": result.model_dump(),
         }
     except ValueError as exc:
-        raise HTTPException(
-            status_code=400, detail={"code": "INVALID_OPERATION", "message": str(exc)}
-        )
+        raise HTTPException(status_code=400, detail={"code": "INVALID_OPERATION", "message": str(exc)})
 
 
 @router.delete(

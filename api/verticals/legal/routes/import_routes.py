@@ -3,7 +3,6 @@
 from fastapi import APIRouter, Depends, Response, status
 from shared_layer.exceptions import api_handler
 
-from services.verticals.legal.errors import LegalProviderError
 from api.v1.billing.dependencies import check_entitlement, record_entitled_usage
 from api.verticals.legal.dependencies import (
     LegalScope,
@@ -22,6 +21,7 @@ from models.verticals.legal import (
     ConfirmLegalMatterImportRequest,
     ImportLegalMatterPreviewRequest,
 )
+from services.verticals.legal.errors import LegalProviderError
 
 router = APIRouter()
 
@@ -49,9 +49,7 @@ async def preview_import_from_cnr(
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     try:
-        result = await container.service.preview_import_from_cnr(
-            scope.business_id, request
-        )
+        result = await container.service.preview_import_from_cnr(scope.business_id, request)
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
     if getattr(result, "status", None) in {"refresh_requested", "refresh_pending"}:
@@ -67,24 +65,15 @@ def confirm_import_from_cnr(
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     entitlement_scope = business_mode_scope(scope)
-    should_count_active_matter = (
-        request.matter is None
-        or counts_against_active_matter_limit(request.matter.status)
-    )
+    should_count_active_matter = request.matter is None or counts_against_active_matter_limit(request.matter.status)
     if should_count_active_matter:
-        check_entitlement(
-            action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=entitlement_scope
-        )
+        check_entitlement(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=entitlement_scope)
     try:
-        result = container.service.confirm_import_from_snapshot(
-            scope.business_id, request
-        )
+        result = container.service.confirm_import_from_snapshot(scope.business_id, request)
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
     if counts_against_active_matter_limit(result.matter.status):
-        record_entitled_usage(
-            action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=entitlement_scope
-        )
+        record_entitled_usage(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=entitlement_scope)
     return {"success": True, "data": result.model_dump(mode="json")}
 
 

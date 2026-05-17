@@ -9,9 +9,7 @@ from services.verticals.legal.matters.support.dependencies import *
 class LegalMatterExtractionCandidatesMixin:
     """Internal workflow slice mixed into the Legal service facade."""
 
-    def _parse_ce_extraction_response(
-        self, ce_response: dict[str, Any]
-    ) -> dict[str, Any]:
+    def _parse_ce_extraction_response(self, ce_response: dict[str, Any]) -> dict[str, Any]:
         """Parse the generic CE extraction response into the extraction payload.
 
         The generic endpoint returns:
@@ -25,16 +23,13 @@ class LegalMatterExtractionCandidatesMixin:
                 "status": "failed",
                 "degradation_level": "full",
                 "candidates": [],
-                "degraded_reason": ce_response.get("degraded_reason")
-                or "Context Engine extraction failed",
+                "degraded_reason": ce_response.get("degraded_reason") or "Context Engine extraction failed",
             }
 
         # If CE already parsed structured data, use it directly.
         structured = ce_response.get("structured_data")
         if isinstance(structured, dict) and (
-            "candidates" in structured
-            or "sections" in structured
-            or structured.get("status") == "failed"
+            "candidates" in structured or "sections" in structured or structured.get("status") == "failed"
         ):
             return structured
 
@@ -101,16 +96,10 @@ class LegalMatterExtractionCandidatesMixin:
         )
         lawyer_action = self._truncate_text(candidate.get("lawyer_action"), 80)
         urgency_reason = self._truncate_text(candidate.get("urgency_reason"), 300)
-        non_compliance_risk = self._truncate_text(
-            candidate.get("non_compliance_risk"), 300
-        )
-        obligation_kind = self._normalized_obligation_kind(
-            candidate.get("obligation_kind")
-        )
+        non_compliance_risk = self._truncate_text(candidate.get("non_compliance_risk"), 300)
+        obligation_kind = self._normalized_obligation_kind(candidate.get("obligation_kind"))
         appears_repeated = self._optional_bool(candidate.get("appears_repeated"))
-        likely_already_addressed = self._optional_bool(
-            candidate.get("likely_already_addressed")
-        )
+        likely_already_addressed = self._optional_bool(candidate.get("likely_already_addressed"))
         is_obligation = self._optional_bool(candidate.get("is_obligation"))
         return {
             "action_type": "court_direction",
@@ -139,8 +128,7 @@ class LegalMatterExtractionCandidatesMixin:
             "proof_status": LegalProofStatus.no_proof.value,
             "relevance": (
                 llm_relevance
-                if mapped_relevance == LegalObligationRelevance.unknown.value
-                and llm_relevance
+                if mapped_relevance == LegalObligationRelevance.unknown.value and llm_relevance
                 else mapped_relevance
             ),
             "confidence_label": confidence_label,
@@ -201,11 +189,7 @@ class LegalMatterExtractionCandidatesMixin:
             if isinstance(ref, dict):
                 page = ref.get("page") or ref.get("page_number")
                 paragraph = ref.get("paragraph") or ref.get("paragraph_ref")
-                label = ", ".join(
-                    str(part)
-                    for part in [f"page {page}" if page else None, paragraph]
-                    if part
-                )
+                label = ", ".join(str(part) for part in [f"page {page}" if page else None, paragraph] if part)
                 if label:
                     normalized.append(label)
                 continue
@@ -215,18 +199,10 @@ class LegalMatterExtractionCandidatesMixin:
         return list(dict.fromkeys(normalized))
 
     def _source_document_ids(self, candidate: dict[str, Any]) -> list[str]:
-        source_ids = (
-            candidate.get("source_document_ids")
-            or candidate.get("source_document_id")
-            or []
-        )
+        source_ids = candidate.get("source_document_ids") or candidate.get("source_document_id") or []
         if isinstance(source_ids, str):
             source_ids = [source_ids]
-        source_ids = [
-            str(document_id).strip()
-            for document_id in source_ids
-            if str(document_id).strip()
-        ]
+        source_ids = [str(document_id).strip() for document_id in source_ids if str(document_id).strip()]
         return list(dict.fromkeys(source_ids))
 
     def _numeric_confidence(self, value: Any) -> float:
@@ -381,13 +357,7 @@ class LegalMatterExtractionCandidatesMixin:
     ) -> list[LegalObligationCandidateDraft]:
         candidates: list[LegalObligationCandidateDraft] = []
         for order in orders:
-            label = (
-                order.order_date
-                or order.title
-                or order.filename
-                or order.order_id
-                or "imported order"
-            )
+            label = order.order_date or order.title or order.filename or order.order_id or "imported order"
             candidates.append(
                 LegalObligationCandidateDraft(
                     provider=LegalProviderSource.ecourts_india,
@@ -408,9 +378,7 @@ class LegalMatterExtractionCandidatesMixin:
             )
         return candidates
 
-    def _action_doc_from_obligation(
-        self, obligation: LegalObligationCandidateDraft
-    ) -> dict[str, Any]:
+    def _action_doc_from_obligation(self, obligation: LegalObligationCandidateDraft) -> dict[str, Any]:
         return {
             "action_type": "imported_order_review",
             "description": obligation.description,

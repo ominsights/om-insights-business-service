@@ -37,11 +37,7 @@ def log_provider_snapshot(
 ) -> None:
     """Log a stored provider snapshot without exposing provider payload data."""
     normalized_payload = snapshot.get("normalized_payload")
-    normalized_keys = (
-        sorted(normalized_payload.keys())
-        if isinstance(normalized_payload, dict)
-        else []
-    )
+    normalized_keys = sorted(normalized_payload.keys()) if isinstance(normalized_payload, dict) else []
     warnings = snapshot.get("warnings") or []
     logger.info(
         "Legal provider snapshot stored",

@@ -3,6 +3,11 @@
 This adapter is intentionally synchronous: its only current use is short,
 best-effort cache invalidation from synchronous service flows. User-facing async
 paths should use async adapters instead of blocking the event loop.
+
+Future split note: when the MCP custom-tool registry stops using the approved
+direct Mongo shortcut, add the critical-path publish/update/delete calls here
+or in a sibling adapter with typed failures. Do not put HTTP calls in
+`services.tools`.
 """
 
 from __future__ import annotations

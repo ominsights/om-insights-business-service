@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from services.verticals.legal.ports.outbound import LegalCourtDataProvider
 from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
@@ -10,6 +9,7 @@ from repositories.verticals.legal import (
     LegalMatterRepository,
     LegalTimelineRepository,
 )
+from services.verticals.legal.ports.outbound import LegalCourtDataProvider
 from services.verticals.legal.sync.diffing import LegalMatterSyncDiffingMixin
 from services.verticals.legal.sync.mapping import LegalMatterSyncMappingMixin
 from services.verticals.legal.sync.refresh import LegalMatterSyncRefreshMixin

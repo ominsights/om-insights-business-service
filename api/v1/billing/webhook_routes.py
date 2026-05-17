@@ -18,9 +18,7 @@ MAX_WEBHOOK_BODY_BYTES = 64 * 1024
 @api_handler()
 async def razorpay_webhook(
     request: Request,
-    x_razorpay_signature: str | None = Header(
-        default=None, alias="X-Razorpay-Signature"
-    ),
+    x_razorpay_signature: str | None = Header(default=None, alias="X-Razorpay-Signature"),
     x_razorpay_event_id: str | None = Header(default=None, alias="X-Razorpay-Event-Id"),
     payment_service: PaymentService = Depends(get_payment_service),
 ):

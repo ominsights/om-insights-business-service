@@ -44,9 +44,7 @@ async def list_projects_with_documents(
         )
     return {
         "success": True,
-        "data": service.list_projects_with_documents(
-            business_id=business_id, documents_limit=documents_limit
-        ),
+        "data": service.list_projects_with_documents(business_id=business_id, documents_limit=documents_limit),
     }
 
 

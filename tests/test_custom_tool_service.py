@@ -20,8 +20,7 @@ def _valid_payload() -> dict:
         ],
         "selection_hint": "Use when the user asks for event order, sequence, chronology, or timeline extraction.",
         "user_instruction": (
-            "Extract dated and implied events, sort them chronologically, "
-            "and separate facts from assumptions."
+            "Extract dated and implied events, sort them chronologically, " "and separate facts from assumptions."
         ),
         "similar_tools_note": "This differs from generic document summary by focusing only on event sequence.",
         "output_format_hint": "bullet_points",
@@ -115,6 +114,15 @@ class FakeDraftRepo:
         return False
 
 
+class FakeOutbox:
+    def __init__(self):
+        self.events = []
+
+    def record_event(self, **kwargs):
+        self.events.append(kwargs)
+        return f"event_{len(self.events)}"
+
+
 def _service_with_draft():
     draft = {
         "_id": "draft_1",
@@ -133,6 +141,13 @@ def _service_with_draft():
     draft_repo = FakeDraftRepo(draft)
     service = CustomToolService(repo=repo, draft_repo=draft_repo, settings=FakeSettings())
     return service, repo, draft_repo
+
+
+def _service_with_outbox():
+    service, repo, draft_repo = _service_with_draft()
+    outbox = FakeOutbox()
+    service._outbox_service = outbox
+    return service, repo, draft_repo, outbox
 
 
 def test_publish_draft_is_idempotent_for_retries(monkeypatch):
@@ -154,6 +169,24 @@ def test_publish_draft_is_idempotent_for_retries(monkeypatch):
     assert repo.count_by_business("biz_1") == 1
     assert draft_repo.docs["draft_1"]["status"] == "published"
     assert len(invalidations) == 1
+
+
+def test_publish_draft_records_custom_tool_outbox_once_on_replay(monkeypatch):
+    service, _repo, _draft_repo, outbox = _service_with_outbox()
+    monkeypatch.setattr(
+        service,
+        "_invalidate_mcp_cache",
+        lambda business_id, *, tool_id=None, action="custom_tool_change": None,
+    )
+
+    first = service.publish_draft("draft_1", "biz_1", "user_1", "all", "starter")
+    replay = service.publish_draft("draft_1", "biz_1", "user_1", "all", "starter")
+
+    assert first["tool_id"] == replay["tool_id"]
+    assert len(outbox.events) == 1
+    assert outbox.events[0]["event_type"] == "custom_tool.published"
+    assert outbox.events[0]["business_id"] == "biz_1"
+    assert outbox.events[0]["aggregate_id"] == first["tool_id"]
 
 
 def test_plan_disabled_tool_requires_explicit_plan_slot_approval(monkeypatch):

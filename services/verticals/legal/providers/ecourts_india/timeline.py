@@ -181,11 +181,7 @@ class EcourtsIndiaTimelineMixin:
                 ],
             )
         )
-        title = (
-            purpose
-            or self._derive_purpose_from_business(business_text or "")
-            or "Court hearing"
-        )
+        title = purpose or self._derive_purpose_from_business(business_text or "") or "Court hearing"
         description_parts: list[str] = []
         if judge:
             description_parts.append(f"Before: {judge}")
@@ -209,12 +205,8 @@ class EcourtsIndiaTimelineMixin:
             business_text=business_text,
             court_officer=judge,
             next_purpose=next_purpose or purpose,
-            next_hearing_date=(
-                next_hearing_date if next_hearing_date != event_date else None
-            ),
-            source_ref=self._timeline_source_ref(
-                source_family, index, event_date, title, description
-            ),
+            next_hearing_date=(next_hearing_date if next_hearing_date != event_date else None),
+            source_ref=self._timeline_source_ref(source_family, index, event_date, title, description),
             importance=context_signal.importance,
             context_reasons=context_signal.reasons,
             confidence=0.9 if business_text else 0.7,
@@ -234,9 +226,7 @@ class EcourtsIndiaTimelineMixin:
         order_ids_by_date: dict[str, list[str]] = {}
         for order in orders:
             order_date = (order.order_date or "").strip()
-            order_id = (
-                order.order_id or order.filename or order.source_ref or ""
-            ).strip()
+            order_id = (order.order_id or order.filename or order.source_ref or "").strip()
             if not order_date or not order_id:
                 continue
             order_ids_by_date.setdefault(order_date, [])
@@ -251,9 +241,7 @@ class EcourtsIndiaTimelineMixin:
             order_ids = order_ids_by_date.get(event_date, [])
             if order_ids:
                 event.source_order_id = event.source_order_id or order_ids[0]
-                event.source_order_ids = list(
-                    dict.fromkeys([*event.source_order_ids, *order_ids])
-                )
+                event.source_order_ids = list(dict.fromkeys([*event.source_order_ids, *order_ids]))
                 attached_order_dates.add(event_date)
         for event in timeline:
             context_signal = classify_timeline_context(
@@ -285,9 +273,7 @@ class EcourtsIndiaTimelineMixin:
         orders_by_date: dict[str, list[LegalCourtOrderDraft]] = {}
         for order in orders:
             order_date = (order.order_date or "").strip()
-            order_id = (
-                order.order_id or order.filename or order.source_ref or ""
-            ).strip()
+            order_id = (order.order_id or order.filename or order.source_ref or "").strip()
             if not order_date or not order_id:
                 continue
             if order_date in existing_dates:
@@ -295,9 +281,7 @@ class EcourtsIndiaTimelineMixin:
             orders_by_date.setdefault(order_date, []).append(order)
 
         for order_date, date_orders in sorted(orders_by_date.items()):
-            event = self._order_timeline_event(
-                order_date=order_date, orders=date_orders
-            )
+            event = self._order_timeline_event(order_date=order_date, orders=date_orders)
             if event:
                 attached.append(event)
                 existing_dates.add(order_date)
@@ -320,19 +304,13 @@ class EcourtsIndiaTimelineMixin:
         labels: list[str] = []
         text_available = False
         for order in orders:
-            order_id = (
-                order.order_id or order.filename or order.source_ref or ""
-            ).strip()
+            order_id = (order.order_id or order.filename or order.source_ref or "").strip()
             if order_id and order_id not in order_ids:
                 order_ids.append(order_id)
-            label = (
-                self._string(order.title) or self._string(order.filename) or order_id
-            )
+            label = self._string(order.title) or self._string(order.filename) or order_id
             if label and label not in labels:
                 labels.append(label)
-            text_available = text_available or bool(
-                order.text_available or order.markdown_available
-            )
+            text_available = text_available or bool(order.text_available or order.markdown_available)
         if not order_ids:
             return None
 
@@ -384,12 +362,7 @@ class EcourtsIndiaTimelineMixin:
         return sorted(
             timeline,
             key=lambda event: (
-                (
-                    0
-                    if event.next_hearing_date
-                    and event.next_hearing_date != event.event_date
-                    else 1
-                ),
+                (0 if event.next_hearing_date and event.next_hearing_date != event.event_date else 1),
                 0 if self._has_business_text(event.description) else 1,
                 event.event_date or "",
             ),
@@ -422,11 +395,7 @@ class EcourtsIndiaTimelineMixin:
             return "Await LCR"
         if "notice" in text_lower and ("issue" in text_lower or "fresh" in text_lower):
             return "Notice"
-        if (
-            "exparte" in text_lower
-            or "ex-parte" in text_lower
-            or "ex parte" in text_lower
-        ):
+        if "exparte" in text_lower or "ex-parte" in text_lower or "ex parte" in text_lower:
             return "Ex-parte"
         if "adjourned" in text_lower or "posted to" in text_lower:
             return "Adjourned"

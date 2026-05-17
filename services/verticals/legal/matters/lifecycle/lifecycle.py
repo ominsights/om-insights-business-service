@@ -31,9 +31,7 @@ class LegalMatterLifecycleMixin:
         )
         matters = self._with_change_signal_counts(business_id, matters)
         return (
-            self._with_case_lifecycle_signals(
-                business_id, matters, include_matter_graph=False
-            ),
+            self._with_case_lifecycle_signals(business_id, matters, include_matter_graph=False),
             total,
         )
 
@@ -69,9 +67,7 @@ class LegalMatterLifecycleMixin:
     def _month_end(self, day: date) -> date:
         return self._next_month_start(day) - timedelta(days=1)
 
-    def create_matter(
-        self, business_id: str, payload: CreateLegalMatterRequest
-    ) -> dict[str, Any]:
+    def create_matter(self, business_id: str, payload: CreateLegalMatterRequest) -> dict[str, Any]:
         self._validate_links(
             business_id,
             linked_project_id=payload.linked_project_id,
@@ -85,18 +81,14 @@ class LegalMatterLifecycleMixin:
                 delta=1,
                 source="vertical_legal_matter_create",
             )
-        return (
-            self._enrich_matter_for_detail(business_id, matter["matter_id"]) or matter
-        )
+        return self._enrich_matter_for_detail(business_id, matter["matter_id"]) or matter
 
     def get_matter(self, business_id: str, matter_id: str) -> dict[str, Any] | None:
         matter = self.repository.find_by_id(business_id, matter_id)
         if not matter:
             return None
         matter = self._with_change_signal_counts(business_id, [matter])[0]
-        return self._with_case_lifecycle_signals(
-            business_id, [matter], include_matter_graph=True
-        )[0]
+        return self._with_case_lifecycle_signals(business_id, [matter], include_matter_graph=True)[0]
 
     def update_matter(
         self,
@@ -159,9 +151,7 @@ class LegalMatterLifecycleMixin:
                     error=str(exc),
                 )
 
-        if self._counts_against_active_matter_limit(
-            (current_matter or {}).get("status")
-        ):
+        if self._counts_against_active_matter_limit((current_matter or {}).get("status")):
             self._record_active_matter_delta(
                 business_id=business_id,
                 matter_id=matter_id,
@@ -265,16 +255,12 @@ class LegalMatterLifecycleMixin:
             status_code=404,
         )
 
-    def _enrich_matter_for_detail(
-        self, business_id: str, matter_id: str
-    ) -> dict[str, Any] | None:
+    def _enrich_matter_for_detail(self, business_id: str, matter_id: str) -> dict[str, Any] | None:
         matter = self.repository.find_by_id(business_id, matter_id)
         if not matter:
             return None
         matter = self._with_change_signal_counts(business_id, [matter])[0]
-        return self._with_case_lifecycle_signals(
-            business_id, [matter], include_matter_graph=True
-        )[0]
+        return self._with_case_lifecycle_signals(business_id, [matter], include_matter_graph=True)[0]
 
     def _matter_alert(
         self,
@@ -319,9 +305,7 @@ class LegalMatterLifecycleMixin:
 
         cnr_number = matter.get("cnr_number")
         if cnr_number:
-            existing_matter = self.repository.find_project_by_cnr(
-                business_id, cnr_number
-            )
+            existing_matter = self.repository.find_project_by_cnr(business_id, cnr_number)
             if existing_matter:
                 project_id = str(existing_matter["linked_project_id"])
                 if self._project_exists(business_id, project_id):
@@ -360,9 +344,7 @@ class LegalMatterLifecycleMixin:
         return project_id
 
     def _project_exists(self, business_id: str, project_id: str) -> bool:
-        if not self.project_repository or not hasattr(
-            self.project_repository, "find_by_id"
-        ):
+        if not self.project_repository or not hasattr(self.project_repository, "find_by_id"):
             return True
         return bool(self.project_repository.find_by_id(project_id, business_id))
 

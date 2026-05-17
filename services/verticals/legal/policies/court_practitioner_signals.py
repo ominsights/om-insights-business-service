@@ -71,8 +71,7 @@ _GENERIC_STATUS_VALUES = {
     "not available",
 }
 _INTERLOCUTORY_APPLICATION_RE = re.compile(
-    r"\b(?:i\s*\.?\s*a\s*\.?|ia|ias|interlocutory application(?:s)?)\b"
-    r"(?:\s*(?:no\.?|nos\.?|number)?\s*[\w./-]+)?",
+    r"\b(?:i\s*\.?\s*a\s*\.?|ia|ias|interlocutory application(?:s)?)\b" r"(?:\s*(?:no\.?|nos\.?|number)?\s*[\w./-]+)?",
     re.IGNORECASE,
 )
 

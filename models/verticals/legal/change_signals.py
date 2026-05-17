@@ -11,11 +11,13 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+
 class ReviewLegalChangeSignalRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     reviewed: bool = True
     review_note: str | None = Field(default=None, max_length=1000)
+
 
 class LegalChangeSignalResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)

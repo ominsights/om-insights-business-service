@@ -154,9 +154,7 @@ class DocumentStorageAdapter:
         base = os.path.abspath(self._settings.local_upload_dir)
         path = os.path.abspath(os.path.join(base, key))
         if path != base and not path.startswith(f"{base}{os.sep}"):
-            raise DocumentStorageAdapterError(
-                "Storage key escapes the local upload directory"
-            )
+            raise DocumentStorageAdapterError("Storage key escapes the local upload directory")
         return path
 
     @staticmethod

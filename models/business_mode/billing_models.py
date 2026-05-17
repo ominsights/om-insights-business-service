@@ -96,10 +96,7 @@ class CheckoutIntent(BaseModel):
 
     def is_open(self, now: datetime | None = None) -> bool:
         current = now or utc_now()
-        return (
-            self.status in {CheckoutIntentStatus.CREATED, CheckoutIntentStatus.OPENED}
-            and current < self.expires_at
-        )
+        return self.status in {CheckoutIntentStatus.CREATED, CheckoutIntentStatus.OPENED} and current < self.expires_at
 
 
 class PaymentRecord(BaseModel):
@@ -219,9 +216,7 @@ class WebhookEventRecord(BaseModel):
 
 
 class PlanChangeRequest(BaseModel):
-    plan_change_request_id: str = Field(
-        default_factory=lambda: f"planreq_{uuid4().hex}"
-    )
+    plan_change_request_id: str = Field(default_factory=lambda: f"planreq_{uuid4().hex}")
     business_id: str
     user_id: str | None = None
     request_type: PlanChangeRequestType = PlanChangeRequestType.DOWNGRADE
@@ -237,9 +232,7 @@ class PlanChangeRequest(BaseModel):
 
 
 class EnterpriseInquiryRecord(BaseModel):
-    enterprise_inquiry_id: str = Field(
-        default_factory=lambda: f"enterprise_{uuid4().hex}"
-    )
+    enterprise_inquiry_id: str = Field(default_factory=lambda: f"enterprise_{uuid4().hex}")
     business_id: str
     user_id: str | None = None
     current_plan_code: PlanCode | None = None
@@ -277,9 +270,7 @@ class EnterpriseInquiryRequest(BaseModel):
     expected_seats: int | None = Field(default=None, ge=1, le=10000)
     message: str | None = Field(default=None, max_length=1200)
 
-    @field_validator(
-        "contact_name", "work_email", "phone", "firm_name", "message", mode="before"
-    )
+    @field_validator("contact_name", "work_email", "phone", "firm_name", "message", mode="before")
     @classmethod
     def strip_optional_text(cls, value: Any) -> str | None:
         if value is None:

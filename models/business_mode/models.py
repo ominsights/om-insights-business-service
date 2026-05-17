@@ -219,9 +219,7 @@ class EntitlementDecision(BaseModel):
             "message": self.reason,
             "action": self.action_key.value,
             "current_plan": self.current_plan.value,
-            "recommended_plan": (
-                self.recommended_plan.value if self.recommended_plan else None
-            ),
+            "recommended_plan": (self.recommended_plan.value if self.recommended_plan else None),
             "usage": {"used": self.used, "limit": self.limit},
         }
 

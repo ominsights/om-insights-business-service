@@ -32,9 +32,7 @@ class EcourtsIndiaCourtDataProvider:
         normalizer: EcourtsIndiaCaseNormalizer | None = None,
     ):
         self._client = client
-        self._normalizer = normalizer or EcourtsIndiaCaseNormalizer(
-            base_url=client.base_url
-        )
+        self._normalizer = normalizer or EcourtsIndiaCaseNormalizer(base_url=client.base_url)
 
     async def fetch_case_by_cnr(
         self,
@@ -190,12 +188,7 @@ class EcourtsIndiaCourtDataProvider:
             request_id=request_id,
         )
         data = self._response_data(raw)
-        normalized = {
-            "items": data.get("items")
-            or data.get("results")
-            or data.get("causeList")
-            or []
-        }
+        normalized = {"items": data.get("items") or data.get("results") or data.get("causeList") or []}
         return {
             **normalized,
             "warnings": [],
@@ -253,9 +246,7 @@ class EcourtsIndiaCourtDataProvider:
                 continue
             snapshot = result.get("snapshot")
             if snapshot and hasattr(snapshot, "model_copy"):
-                result["snapshot"] = snapshot.model_copy(
-                    update={"request_kind": "case_refresh"}
-                )
+                result["snapshot"] = snapshot.model_copy(update={"request_kind": "case_refresh"})
             return result
         if last_error:
             raise last_error

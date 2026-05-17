@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from services.business_mode.ports import CapacityResourceHandlerPort
+from services.verticals.dispatch.registry import capacity_handlers
 
 
 def build_vertical_capacity_handlers(
@@ -18,9 +19,4 @@ def build_vertical_capacity_handlers(
 ) -> list[CapacityResourceHandlerPort]:
     """Build capacity handlers contributed by currently enabled verticals."""
 
-    # Legal is the only production vertical with plan-gated durable resources
-    # today. Replace this explicit list with registration/discovery before the
-    # second vertical contributes capacity handlers.
-    from services.verticals.legal.adapters import build_legal_capacity_handlers
-
-    return build_legal_capacity_handlers(core_container)
+    return capacity_handlers(core_container)

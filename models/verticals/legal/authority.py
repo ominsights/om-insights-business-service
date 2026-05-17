@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from models.verticals.legal.enums import LegalProviderSource, LegalProviderTrustState
 from models.verticals.legal.providers import LegalProviderWarning
 
+
 class LegalAuthoritySearchResult(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
 
@@ -23,10 +24,9 @@ class LegalAuthoritySearchResult(BaseModel):
     date: str | None = Field(default=None, max_length=40)
     citations: list[str] = Field(default_factory=list)
     url: str | None = Field(default=None, max_length=2000)
-    trust_state: LegalProviderTrustState = (
-        LegalProviderTrustState.ai_extracted_needs_review
-    )
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
     source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
+
 
 class LegalAuthorityFragment(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
@@ -37,10 +37,9 @@ class LegalAuthorityFragment(BaseModel):
     query: str | None = Field(default=None, max_length=500)
     headline: str | None = Field(default=None, max_length=4000)
     fragment_html: str | None = Field(default=None, max_length=20000)
-    trust_state: LegalProviderTrustState = (
-        LegalProviderTrustState.ai_extracted_needs_review
-    )
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
     source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
+
 
 class LegalCitationCandidate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
@@ -55,6 +54,7 @@ class LegalCitationCandidate(BaseModel):
     trust_state: LegalProviderTrustState = LegalProviderTrustState.cannot_determine
     source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
 
+
 class LegalAuthorityDocument(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
 
@@ -68,7 +68,5 @@ class LegalAuthorityDocument(BaseModel):
     body_text: str | None = None
     citations: list[LegalCitationCandidate] = Field(default_factory=list)
     cited_by: list[LegalCitationCandidate] = Field(default_factory=list)
-    trust_state: LegalProviderTrustState = (
-        LegalProviderTrustState.ai_extracted_needs_review
-    )
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
     source_warnings: list[LegalProviderWarning] = Field(default_factory=list)

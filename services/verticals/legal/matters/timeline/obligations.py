@@ -172,9 +172,7 @@ class LegalMatterObligationsMixin:
             reviewed_by=reviewed_by,
             description=payload.description,
             review_note=payload.review_note,
-            lifecycle_status=(
-                str(payload.lifecycle_status) if payload.lifecycle_status else None
-            ),
+            lifecycle_status=(str(payload.lifecycle_status) if payload.lifecycle_status else None),
         )
         action = self.action_repository.update_action_fields(
             business_id=business_id,
@@ -252,11 +250,7 @@ class LegalMatterObligationsMixin:
         matter = self._get_matter_or_raise(business_id, matter_id)
         linked_document_ids = set(matter.get("linked_document_ids") or [])
         proof_document_ids = payload.proof_document_ids
-        missing_links = [
-            document_id
-            for document_id in proof_document_ids
-            if document_id not in linked_document_ids
-        ]
+        missing_links = [document_id for document_id in proof_document_ids if document_id not in linked_document_ids]
         if missing_links:
             raise LegalProviderError(
                 code="LEGAL_PROOF_DOCUMENT_NOT_LINKED",
@@ -298,11 +292,7 @@ class LegalMatterObligationsMixin:
             matter_id=matter_id,
         )
         current = next(
-            (
-                obligation
-                for obligation in obligations
-                if obligation.get("action_id") == action_id
-            ),
+            (obligation for obligation in obligations if obligation.get("action_id") == action_id),
             None,
         )
         if not current:
@@ -323,9 +313,7 @@ class LegalMatterObligationsMixin:
             action_id=action_id,
             proof_document_ids=proof_document_ids,
             reviewed_by=reviewed_by,
-            proof_status=self._proof_status_for_documents(
-                business_id, proof_document_ids
-            ),
+            proof_status=self._proof_status_for_documents(business_id, proof_document_ids),
         )
         if not obligation:
             raise LegalProviderError(
@@ -336,9 +324,7 @@ class LegalMatterObligationsMixin:
             )
         return obligation
 
-    def _proof_status_for_documents(
-        self, business_id: str, document_ids: list[str]
-    ) -> str:
+    def _proof_status_for_documents(self, business_id: str, document_ids: list[str]) -> str:
         if not document_ids:
             return LegalProofStatus.no_proof.value
         for document_id in document_ids:

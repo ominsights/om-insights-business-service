@@ -35,9 +35,7 @@ class EcourtsIndiaOrderMixin:
         # orders (with markdown content and CNR-prefixed filenames). Merge this data
         # INTO the existing orders rather than creating duplicates.
         files_by_base_name: dict[str, dict[str, Any]] = {}
-        if isinstance(data.get("files"), dict) and isinstance(
-            data["files"].get("files"), list
-        ):
+        if isinstance(data.get("files"), dict) and isinstance(data["files"].get("files"), list):
             for file_item in data["files"]["files"]:
                 if not isinstance(file_item, dict):
                     continue
@@ -105,27 +103,19 @@ class EcourtsIndiaOrderMixin:
                 continue
             seen_order_keys.add(dedup_key)
 
-            text = self._first_present(
-                item, ["markdownContent", "markdown", "text", "orderText"]
-            )
+            text = self._first_present(item, ["markdownContent", "markdown", "text", "orderText"])
 
             orders.append(
                 LegalCourtOrderDraft(
                     provider=self.PROVIDER,
                     order_id=order_id,
-                    order_date=self._string(
-                        self._first_present(item, ["orderDate", "order_date", "date"])
-                    ),
-                    title=self._string(
-                        self._first_present(item, ["title", "orderType", "description"])
-                    ),
+                    order_date=self._string(self._first_present(item, ["orderDate", "order_date", "date"])),
+                    title=self._string(self._first_present(item, ["title", "orderType", "description"])),
                     filename=filename,
                     order_url=order_url,
                     text_available=bool(text),
                     text_excerpt=self._excerpt(text),
-                    markdown_available=bool(
-                        self._first_present(item, ["markdownContent", "markdown"])
-                    ),
+                    markdown_available=bool(self._first_present(item, ["markdownContent", "markdown"])),
                     source_ref=f"orders[{index}]",
                     trust_state=LegalProviderTrustState.ai_extracted_needs_review,
                 )
@@ -177,9 +167,7 @@ class EcourtsIndiaOrderMixin:
             return True
         return "amazonaws.com" in parsed.netloc.lower() and bool(parsed.query)
 
-    def _order_filename(
-        self, item: dict[str, Any], order_url_source: Any
-    ) -> str | None:
+    def _order_filename(self, item: dict[str, Any], order_url_source: Any) -> str | None:
         for value in [
             self._first_present(item, ["filename", "fileName", "pdfFile"]),
             order_url_source,

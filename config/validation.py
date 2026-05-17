@@ -39,9 +39,7 @@ def validate_runtime_settings(settings: "Settings") -> None:
     if not settings.context_engine_api_key:
         missing.append("CONTEXT_ENGINE_API_KEY or CONTEXT_ENGINE_API_KEY_SECRET_NAME")
     if not settings.internal_service_api_key:
-        missing.append(
-            "INTERNAL_SERVICE_API_KEY or INTERNAL_SERVICE_API_KEY_SECRET_NAME"
-        )
+        missing.append("INTERNAL_SERVICE_API_KEY or INTERNAL_SERVICE_API_KEY_SECRET_NAME")
 
     if settings.file_storage_type.lower() == "s3" and not settings.s3_bucket_name:
         missing.append("S3_BUCKET_NAME")

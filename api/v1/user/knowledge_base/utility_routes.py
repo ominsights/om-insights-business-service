@@ -72,15 +72,9 @@ async def extract_style(
         return {"success": True, "data": result}
     except ValueError as e:
         error_msg = str(e)
-        if (
-            "timed out" in error_msg
-            or "unavailable" in error_msg
-            or "returned an error" in error_msg
-        ):
+        if "timed out" in error_msg or "unavailable" in error_msg or "returned an error" in error_msg:
             raise HTTPException(
                 status_code=502,
                 detail={"code": "STYLE_EXTRACTION_FAILED", "message": error_msg},
             )
-        raise HTTPException(
-            status_code=400, detail={"code": "CONTENT_TOO_SHORT", "message": error_msg}
-        )
+        raise HTTPException(status_code=400, detail={"code": "CONTENT_TOO_SHORT", "message": error_msg})

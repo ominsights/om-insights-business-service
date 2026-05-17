@@ -12,13 +12,6 @@ from uuid import uuid4
 
 from shared_layer.logging import StructuredLogger
 
-from services.ai.errors import (
-    ContextEngineAdapterError,
-    ContextEngineTimeoutError,
-    ContextEngineUnavailableError,
-)
-from services.verticals.legal.ports.outbound import LegalCourtDataProvider
-from services.verticals.legal.errors import LegalProviderError
 from models.business_mode.enums import PlanCode
 from models.verticals.legal import (
     AIReadinessAugmentationResult,
@@ -70,8 +63,14 @@ from repositories.verticals.legal import (
     LegalReadinessPacketRepository,
     LegalTimelineRepository,
 )
+from services.ai.errors import (
+    ContextEngineAdapterError,
+    ContextEngineTimeoutError,
+    ContextEngineUnavailableError,
+)
 from services.common.plan_tiers import ce_tier_for_plan
 from services.verticals.legal.config import LegalVerticalSettings
+from services.verticals.legal.errors import LegalProviderError
 from services.verticals.legal.matters.ai_extraction.validator import (
     LegalAIExtractionValidator,
     ValidationOutcome,
@@ -86,6 +85,7 @@ from services.verticals.legal.policies.court_practitioner_signals import (
 from services.verticals.legal.policies.matter_status_policy import (
     counts_against_active_matter_limit,
 )
+from services.verticals.legal.ports.outbound import LegalCourtDataProvider
 from services.verticals.legal.providers.observability import (
     log_provider_failure,
     log_provider_snapshot,

@@ -44,11 +44,7 @@ class LegalOrderPdfDedupeMixin:
                 business_id=business_id,
                 matter_id=matter_id,
             )
-        return {
-            str(action.get("source_order_id")): action
-            for action in actions
-            if action.get("source_order_id")
-        }
+        return {str(action.get("source_order_id")): action for action in actions if action.get("source_order_id")}
 
     def _existing_project_order_docs(
         self,
@@ -64,9 +60,7 @@ class LegalOrderPdfDedupeMixin:
         """
         try:
             if hasattr(self.document_service, "list_project_documents"):
-                docs = self.document_service.list_project_documents(
-                    business_id=business_id, project_id=project_id
-                )
+                docs = self.document_service.list_project_documents(business_id=business_id, project_id=project_id)
             else:
                 return {}
             result: dict[str, str] = {}
@@ -77,9 +71,7 @@ class LegalOrderPdfDedupeMixin:
                 for key in self._document_dedup_keys(doc):
                     result[key] = str(doc_id)
             return result
-        except (
-            Exception
-        ) as exc:  # noqa: BLE001 - dedup is best-effort; download path still validates.
+        except Exception as exc:  # noqa: BLE001 - dedup is best-effort; download path still validates.
             logger.warning(
                 "Could not inspect existing project order documents for dedup",
                 component="LegalOrderPdfDownloadService",
@@ -98,9 +90,7 @@ class LegalOrderPdfDedupeMixin:
         order_id: str,
         matter: dict[str, Any],
     ) -> str | None:
-        for key in self._order_dedup_keys(
-            order=order, order_id=order_id, matter=matter
-        ):
+        for key in self._order_dedup_keys(order=order, order_id=order_id, matter=matter):
             document_id = existing_docs.get(key)
             if document_id:
                 return document_id
@@ -129,9 +119,7 @@ class LegalOrderPdfDedupeMixin:
             "source_cnr_number": matter.get("cnr_number"),
             "source_order_id": order_id,
             "source_order_filename": provider_filename,
-            "source_order_key": self._source_order_key(
-                matter=matter, provider_filename=provider_filename
-            ),
+            "source_order_key": self._source_order_key(matter=matter, provider_filename=provider_filename),
             "order_date": order.get("order_date"),
             "order_number": order.get("order_number"),
             "source_ref": order.get("source_ref"),
@@ -146,9 +134,7 @@ class LegalOrderPdfDedupeMixin:
     ) -> set[str]:
         keys: set[str] = set()
         provider_filename = self._provider_order_filename(order)
-        source_key = self._source_order_key(
-            matter=matter, provider_filename=provider_filename
-        )
+        source_key = self._source_order_key(matter=matter, provider_filename=provider_filename)
         if source_key:
             keys.add(f"source_order_key:{source_key}")
         if order_id:
@@ -189,9 +175,7 @@ class LegalOrderPdfDedupeMixin:
                 keys.add(f"source_order_filename:{suffix}")
         return keys
 
-    def _source_order_key(
-        self, *, matter: dict[str, Any], provider_filename: str | None
-    ) -> str | None:
+    def _source_order_key(self, *, matter: dict[str, Any], provider_filename: str | None) -> str | None:
         cnr_number = str(matter.get("cnr_number") or "").strip().upper()
         filename = str(provider_filename or "").strip().lower()
         if not cnr_number or not filename:
@@ -241,13 +225,9 @@ class LegalOrderPdfDedupeMixin:
         )
 
     def _order_identity(self, order: dict[str, Any]) -> str | None:
-        return (
-            str(order.get("order_id") or order.get("source_ref") or "").strip() or None
-        )
+        return str(order.get("order_id") or order.get("source_ref") or "").strip() or None
 
-    def _has_download_source(
-        self, order: dict[str, Any], *, matter: dict[str, Any]
-    ) -> bool:
+    def _has_download_source(self, order: dict[str, Any], *, matter: dict[str, Any]) -> bool:
         """Check if we have a viable path to download this order's PDF.
 
         Primary: CNR + filename → order-md endpoint (documented, ₹1.25/call).

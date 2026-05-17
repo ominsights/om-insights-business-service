@@ -25,15 +25,9 @@ api_router = APIRouter(prefix="/v1")
 api_router.include_router(auth_router)  # /v1/auth/*
 api_router.include_router(user_router)  # /v1/businesses/*
 api_router.include_router(business_mode_router)  # /v1/businesses/me/subscription/*
-api_router.include_router(
-    business_mode_payment_router
-)  # /v1/businesses/me/subscription/checkout
-api_router.include_router(
-    business_mode_webhook_router
-)  # /v1/webhooks/razorpay (signature-verified, no JWT)
+api_router.include_router(business_mode_payment_router)  # /v1/businesses/me/subscription/checkout
+api_router.include_router(business_mode_webhook_router)  # /v1/webhooks/razorpay (signature-verified, no JWT)
 api_router.include_router(platform_admin_router)  # /v1/admin/*
-api_router.include_router(
-    internal_kb_router
-)  # /v1/business/{id}/knowledge-base/resolve
+api_router.include_router(internal_kb_router)  # /v1/business/{id}/knowledge-base/resolve
 api_router.include_router(internal_analytics_router)  # /v1/business/{id}/turn-signals
 api_router.include_router(vertical_router)  # /v1/businesses/me/verticals/*

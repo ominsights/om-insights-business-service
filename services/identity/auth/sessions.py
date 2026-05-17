@@ -16,15 +16,11 @@ class AuthSessionsMixin:
         user = self._user_repo.get_by_email(request.email)
 
         if not user or not user.is_active:
-            raise UnauthorizedServiceError(
-                "INVALID_CREDENTIALS", "Invalid email or password"
-            )
+            raise UnauthorizedServiceError("INVALID_CREDENTIALS", "Invalid email or password")
 
         # Verify password
         if not self._verify_password(request.password, user.password_hash):
-            raise UnauthorizedServiceError(
-                "INVALID_CREDENTIALS", "Invalid email or password"
-            )
+            raise UnauthorizedServiceError("INVALID_CREDENTIALS", "Invalid email or password")
 
         # Check account status
         if user.status == UserStatus.SUSPENDED:
@@ -99,13 +95,9 @@ class AuthSessionsMixin:
             }
 
         except jwt.ExpiredSignatureError:
-            raise UnauthorizedServiceError(
-                "INVALID_REFRESH_TOKEN", "Refresh token has expired"
-            ) from None
+            raise UnauthorizedServiceError("INVALID_REFRESH_TOKEN", "Refresh token has expired") from None
         except (jwt.InvalidTokenError, ValueError):
-            raise UnauthorizedServiceError(
-                "INVALID_REFRESH_TOKEN", "Invalid refresh token"
-            ) from None
+            raise UnauthorizedServiceError("INVALID_REFRESH_TOKEN", "Invalid refresh token") from None
 
     async def logout(self, refresh_token: str) -> Dict[str, Any]:
         """

@@ -55,9 +55,7 @@ async def upload_document(
     current_user: dict = Depends(get_current_user),
     service: DocumentService = Depends(get_document_service),
     project_service: ProjectService = Depends(get_project_service),
-    processing_trigger: DocumentProcessingTriggerService = Depends(
-        get_document_processing_trigger_service
-    ),
+    processing_trigger: DocumentProcessingTriggerService = Depends(get_document_processing_trigger_service),
 ):
     """Upload a document for the current business and trigger processing."""
     business_id = current_user.get("business_id")
@@ -73,9 +71,7 @@ async def upload_document(
     if not project_id:
         default_id = project_service.get_default_project_id(business_id)
         if not default_id:
-            default_id = project_service.create_default_project(business_id)[
-                "project_id"
-            ]
+            default_id = project_service.create_default_project(business_id)["project_id"]
         project_id = default_id
 
     allowed_types = [
@@ -113,9 +109,7 @@ async def upload_document(
             },
         )
 
-    business_mode_scope = BusinessModeScope.from_user(
-        current_user, business_id=business_id
-    )
+    business_mode_scope = BusinessModeScope.from_user(current_user, business_id=business_id)
     check_entitlement(
         action_key=ActionKey.UPLOAD_DOCUMENT.value,
         scope=business_mode_scope,
@@ -241,9 +235,7 @@ async def list_documents(
         )
     return {
         "success": True,
-        "data": service.list_documents(
-            business_id=business_id, page=page, page_size=min(page_size, 50)
-        ),
+        "data": service.list_documents(business_id=business_id, page=page, page_size=min(page_size, 50)),
     }
 
 

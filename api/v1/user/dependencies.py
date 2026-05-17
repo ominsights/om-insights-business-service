@@ -52,9 +52,7 @@ def get_business_owner(
         )
     return BusinessOwnerContext(
         business_id=business_id,
-        user_id=current_user.get("sub")
-        or current_user.get("user_id")
-        or current_user.get("id"),
+        user_id=current_user.get("sub") or current_user.get("user_id") or current_user.get("id"),
         user_role=current_user.get("role") or "owner",
         user=current_user,
     )

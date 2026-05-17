@@ -35,9 +35,7 @@ class FakeCustomToolService:
 
 
 def _entitlement_service_with_custom_tool_usage(*, used: int, limit: int):
-    snapshot = SimpleNamespace(
-        usage={"custom_tools": SimpleNamespace(used=used, limit=limit)}
-    )
+    snapshot = SimpleNamespace(usage={"custom_tools": SimpleNamespace(used=used, limit=limit)})
     return SimpleNamespace(get_snapshot=lambda **_kwargs: snapshot)
 
 
@@ -46,9 +44,7 @@ async def test_toggle_custom_tool_blocks_plan_disabled_tool_when_account_is_over
     monkeypatch,
 ):
     service = FakeCustomToolService()
-    monkeypatch.setattr(
-        routes, "_ensure_custom_tool_authoring_enabled", lambda *_args, **_kwargs: None
-    )
+    monkeypatch.setattr(routes, "_ensure_custom_tool_authoring_enabled", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         routes,
         "get_entitlement_service",
@@ -72,9 +68,7 @@ async def test_toggle_custom_tool_blocks_plan_disabled_tool_when_account_is_at_l
     monkeypatch,
 ):
     service = FakeCustomToolService()
-    monkeypatch.setattr(
-        routes, "_ensure_custom_tool_authoring_enabled", lambda *_args, **_kwargs: None
-    )
+    monkeypatch.setattr(routes, "_ensure_custom_tool_authoring_enabled", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         routes,
         "get_entitlement_service",
@@ -98,9 +92,7 @@ async def test_toggle_custom_tool_allows_plan_disabled_tool_when_account_has_spa
     monkeypatch,
 ):
     service = FakeCustomToolService()
-    monkeypatch.setattr(
-        routes, "_ensure_custom_tool_authoring_enabled", lambda *_args, **_kwargs: None
-    )
+    monkeypatch.setattr(routes, "_ensure_custom_tool_authoring_enabled", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         routes,
         "get_entitlement_service",

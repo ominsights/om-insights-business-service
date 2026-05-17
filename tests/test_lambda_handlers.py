@@ -12,9 +12,7 @@ def test_chat_cleanup_handler_bounds_inputs_and_ignores_business_id(monkeypatch)
         def __init__(self):
             self.calls = []
 
-        def cleanup_empty_sessions(
-            self, *, max_delete, older_than_hours, business_id=None
-        ):
+        def cleanup_empty_sessions(self, *, max_delete, older_than_hours, business_id=None):
             self.calls.append((max_delete, older_than_hours, business_id))
             return {
                 "deleted_count": 0,

@@ -43,9 +43,7 @@ def test_error_body_is_sanitized_and_enveloped():
 def test_fastapi_unhandled_exception_is_sanitized_and_enveloped():
     @app.get("/__test/error-sanitization-crash", include_in_schema=False)
     async def crash_for_error_sanitization_test():
-        raise RuntimeError(
-            'Traceback (most recent call last): File "/Users/dev/app.py", line 1 redis://localhost:6379'
-        )
+        raise RuntimeError('Traceback (most recent call last): File "/Users/dev/app.py", line 1 redis://localhost:6379')
 
     client = TestClient(app, raise_server_exceptions=False)
     response = client.get("/__test/error-sanitization-crash")

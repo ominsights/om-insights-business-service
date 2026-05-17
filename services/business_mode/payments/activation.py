@@ -93,14 +93,9 @@ class PaymentActivationMixin:
             provider_payment_id,
             is_test=is_test,
         )
-        if (
-            existing_payment_doc
-            and existing_payment_doc.get("status") == PaymentStatus.CAPTURED.value
-        ):
+        if existing_payment_doc and existing_payment_doc.get("status") == PaymentStatus.CAPTURED.value:
             payment = PaymentRecord.model_validate(_strip_id(existing_payment_doc))
-            self._checkout_repo.mark_status(
-                intent.checkout_intent_id, CheckoutIntentStatus.CAPTURED.value
-            )
+            self._checkout_repo.mark_status(intent.checkout_intent_id, CheckoutIntentStatus.CAPTURED.value)
             self._create_invoice(intent, payment)
             logger.info(
                 "Captured payment replay ignored",
@@ -156,12 +151,8 @@ class PaymentActivationMixin:
             billing_cycle=intent.billing_cycle.value,
             is_test=is_test,
         )
-        self._subscription_service.handle_paid_activation(
-            intent.business_id, intent.plan_code
-        )
-        self._checkout_repo.mark_status(
-            intent.checkout_intent_id, CheckoutIntentStatus.CAPTURED.value
-        )
+        self._subscription_service.handle_paid_activation(intent.business_id, intent.plan_code)
+        self._checkout_repo.mark_status(intent.checkout_intent_id, CheckoutIntentStatus.CAPTURED.value)
         self._create_invoice(intent, payment)
         logger.info(
             "Captured payment activated subscription",

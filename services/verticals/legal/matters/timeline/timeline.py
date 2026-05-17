@@ -59,9 +59,7 @@ class LegalMatterTimelineMixin:
 
     def list_timeline(self, business_id: str, matter_id: str) -> list[dict[str, Any]]:
         self._ensure_matter_exists(business_id, matter_id)
-        return self.timeline_repository.list_by_matter(
-            business_id=business_id, matter_id=matter_id
-        )
+        return self.timeline_repository.list_by_matter(business_id=business_id, matter_id=matter_id)
 
     def link_timeline_document(
         self,
@@ -186,9 +184,7 @@ class LegalMatterTimelineMixin:
                     "description": payload.outcome,
                     "source_type": "lawyer_note",
                     "source_ref": source_ref,
-                    "linked_document_id": (
-                        payload.document_ids[0] if payload.document_ids else None
-                    ),
+                    "linked_document_id": (payload.document_ids[0] if payload.document_ids else None),
                     "linked_document_ids": payload.document_ids,
                     "hearing_note": payload.outcome,
                     "note_document_ids": payload.document_ids,
@@ -207,16 +203,12 @@ class LegalMatterTimelineMixin:
                 "description": direction,
                 "responsible_party": None,
                 "owner_user_id": None,
-                "due_date": (
-                    payload.next_date.isoformat() if payload.next_date else None
-                ),
+                "due_date": (payload.next_date.isoformat() if payload.next_date else None),
                 "priority": "normal",
                 "status": "needs_review",
                 "source_event_id": event.get("event_id"),
                 "source_order_id": None,
-                "source_document_id": (
-                    payload.document_ids[0] if payload.document_ids else None
-                ),
+                "source_document_id": (payload.document_ids[0] if payload.document_ids else None),
                 "source_ref": source_ref,
                 "proof_required": "Link proof or filing document when available",
                 "proof_document_ids": payload.document_ids,
@@ -251,9 +243,7 @@ class LegalMatterTimelineMixin:
             obligation_candidates=obligation_candidates,
         )
 
-    def _matter_ask_recent_events(
-        self, timeline: list[dict[str, Any]]
-    ) -> list[dict[str, str | None]]:
+    def _matter_ask_recent_events(self, timeline: list[dict[str, Any]]) -> list[dict[str, str | None]]:
         ordered = sorted(
             timeline,
             key=lambda event: (
@@ -274,15 +264,11 @@ class LegalMatterTimelineMixin:
             )
             if not summary:
                 continue
-            title = self._truncate_text(
-                event.get("title") or event.get("event_type"), 32
-            )
+            title = self._truncate_text(event.get("title") or event.get("event_type"), 32)
             events.append(
                 {
                     "event_date": event.get("event_date"),
-                    "summary": (
-                        f"{title}: {summary}" if title and title != summary else summary
-                    ),
+                    "summary": (f"{title}: {summary}" if title and title != summary else summary),
                 }
             )
         return events

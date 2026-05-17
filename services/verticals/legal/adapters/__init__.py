@@ -9,10 +9,12 @@ from services.verticals.legal.adapters.dispatch import (
     LegalAttentionCollector,
     LegalMatterRecordScopeResolver,
     build_legal_capacity_handlers,
+    build_legal_dispatch_registration,
 )
 
 __all__ = [
     "LegalAttentionCollector",
     "LegalMatterRecordScopeResolver",
+    "build_legal_dispatch_registration",
     "build_legal_capacity_handlers",
 ]

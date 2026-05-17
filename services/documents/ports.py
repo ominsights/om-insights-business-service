@@ -20,9 +20,7 @@ class DocumentLibraryPort(Protocol):
     ) -> dict[str, Any]:
         """Store a document and return metadata containing `document_id`."""
 
-    def list_project_documents(
-        self, business_id: str, project_id: str
-    ) -> list[dict[str, Any]]:
+    def list_project_documents(self, business_id: str, project_id: str) -> list[dict[str, Any]]:
         """Return documents linked to one project."""
 
 
@@ -58,9 +56,7 @@ class DocumentProcessingMessage:
     processing_mode: str = "default"
 
     @classmethod
-    def from_meta(
-        cls, document_meta: dict[str, Any], *, default_bucket: str
-    ) -> "DocumentProcessingMessage":
+    def from_meta(cls, document_meta: dict[str, Any], *, default_bucket: str) -> "DocumentProcessingMessage":
         """Build a typed message from legacy dict metadata."""
         return cls(
             document_id=str(document_meta["document_id"]),
@@ -129,17 +125,13 @@ class ProjectWorkspacePort(Protocol):
 class QueryDocumentScopePort(Protocol):
     """Document repository operations exposed for query scoping."""
 
-    def search_by_filename(
-        self, business_id: str, filename: str, *, limit: int = 5
-    ) -> list[dict[str, Any]]:
+    def search_by_filename(self, business_id: str, filename: str, *, limit: int = 5) -> list[dict[str, Any]]:
         """Search owned documents by filename."""
 
     def find_by_id(self, document_id: str, business_id: str) -> dict[str, Any] | None:
         """Return one owned document."""
 
-    def find_by_ids(
-        self, business_id: str, document_ids: list[str]
-    ) -> list[dict[str, Any]]:
+    def find_by_ids(self, business_id: str, document_ids: list[str]) -> list[dict[str, Any]]:
         """Return owned documents for a trusted explicit scope."""
 
     def find_by_project(self, project_id: str, business_id: str) -> list[dict[str, Any]]:

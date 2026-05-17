@@ -39,17 +39,9 @@ class LegalMatterDashboardMixin:
             for matter in matters
         ]
         matters_by_id = {matter["matter_id"]: matter for matter in matters}
-        active_matters = [
-            matter
-            for matter in matters
-            if self._dashboard_lifecycle_state(matter) == "active"
-        ]
+        active_matters = [matter for matter in matters if self._dashboard_lifecycle_state(matter) == "active"]
         today_matters = sorted(
-            [
-                matter
-                for matter in active_matters
-                if self._parse_date(matter.get("next_date")) == today
-            ],
+            [matter for matter in active_matters if self._parse_date(matter.get("next_date")) == today],
             key=lambda matter: (
                 matter.get("court_name") or "",
                 matter.get("title") or "",
@@ -60,8 +52,7 @@ class LegalMatterDashboardMixin:
             [
                 matter
                 for matter in active_matters
-                if (next_date := self._parse_date(matter.get("next_date")))
-                and today < next_date <= week_end
+                if (next_date := self._parse_date(matter.get("next_date"))) and today < next_date <= week_end
             ],
             key=lambda matter: (
                 matter.get("next_date") or "9999-12-31",
@@ -69,9 +60,7 @@ class LegalMatterDashboardMixin:
             ),
         )
         overdue_obligations = [
-            obligation
-            for obligation in obligations
-            if self._is_dashboard_overdue_obligation(obligation, today=today)
+            obligation for obligation in obligations if self._is_dashboard_overdue_obligation(obligation, today=today)
         ]
         overdue_obligations.sort(
             key=lambda obligation: (
@@ -81,9 +70,7 @@ class LegalMatterDashboardMixin:
             )
         )
         unreviewed_obligations = [
-            obligation
-            for obligation in obligations
-            if self._is_dashboard_unreviewed_obligation(obligation)
+            obligation for obligation in obligations if self._is_dashboard_unreviewed_obligation(obligation)
         ]
         unreviewed_obligations.sort(
             key=lambda obligation: (
@@ -93,11 +80,7 @@ class LegalMatterDashboardMixin:
             )
         )
         court_update_matters = sorted(
-            [
-                matter
-                for matter in matters
-                if (matter.get("unreviewed_change_signal_count") or 0) > 0
-            ],
+            [matter for matter in matters if (matter.get("unreviewed_change_signal_count") or 0) > 0],
             key=lambda matter: (
                 matter.get("unreviewed_change_signal_count") or 0,
                 self._parse_datetime(matter.get("latest_change_signal_at"))
@@ -111,17 +94,11 @@ class LegalMatterDashboardMixin:
             summarized_matter_count=len(matters),
             active_matter_count=len(active_matters),
             disposed_needing_action_count=sum(
-                1
-                for matter in matters
-                if self._lifecycle_needs_dashboard_attention(matter)
+                1 for matter in matters if self._lifecycle_needs_dashboard_attention(matter)
             ),
-            today=[
-                self._dashboard_matter_summary(matter, action_label="Prepare")
-                for matter in today_matters[:10]
-            ],
+            today=[self._dashboard_matter_summary(matter, action_label="Prepare") for matter in today_matters[:10]],
             this_week=[
-                self._dashboard_matter_summary(matter, action_label="Prepare")
-                for matter in this_week_matters[:10]
+                self._dashboard_matter_summary(matter, action_label="Prepare") for matter in this_week_matters[:10]
             ],
             overdue_obligations=[
                 self._dashboard_obligation_summary(
@@ -147,9 +124,7 @@ class LegalMatterDashboardMixin:
             ],
             overdue_obligation_count=len(overdue_obligations),
             unreviewed_count=len(unreviewed_obligations),
-            court_updates_count=sum(
-                matter.get("unreviewed_change_signal_count") or 0 for matter in matters
-            ),
+            court_updates_count=sum(matter.get("unreviewed_change_signal_count") or 0 for matter in matters),
             coverage_gaps=self._dashboard_coverage_gaps(
                 business_id=business_id,
                 active_matters=active_matters,
@@ -159,9 +134,7 @@ class LegalMatterDashboardMixin:
         )
         return summary.model_dump(mode="json")
 
-    def list_dashboard_attention(
-        self, business_id: str, *, limit: int = 5
-    ) -> list[dict[str, Any]]:
+    def list_dashboard_attention(self, business_id: str, *, limit: int = 5) -> list[dict[str, Any]]:
         """Return legal matter attention records normalized for the Shell dashboard."""
         summary = self.get_dashboard_summary(business_id)
         alerts: list[dict[str, Any]] = []
@@ -172,14 +145,10 @@ class LegalMatterDashboardMixin:
                     "id": f"legal:obligation:{item.get('action_id') or item.get('matter_id')}:overdue",
                     "type": "deadline",
                     "title": "Overdue court direction",
-                    "message": (
-                        f"{item.get('lawyer_action') or item.get('description')} ({item.get('matter_title')})"
-                    ),
+                    "message": (f"{item.get('lawyer_action') or item.get('description')} ({item.get('matter_title')})"),
                     "actionLabel": "Open matter",
                     "actionRoute": f"/my/business/vertical/legal/matters/{item['matter_id']}",
-                    "timestamp": str(
-                        item.get("due_date") or summary.get("as_of") or ""
-                    ),
+                    "timestamp": str(item.get("due_date") or summary.get("as_of") or ""),
                     "icon": "!",
                     "_priority": 0,
                 }
@@ -194,9 +163,7 @@ class LegalMatterDashboardMixin:
                     "message": f"{matter.get('title', 'Matter')} is listed today. Prepare the file before court.",
                     "actionLabel": "Prepare",
                     "actionRoute": f"/my/business/vertical/legal/matters/{matter['matter_id']}",
-                    "timestamp": str(
-                        matter.get("next_date") or summary.get("as_of") or ""
-                    ),
+                    "timestamp": str(matter.get("next_date") or summary.get("as_of") or ""),
                     "icon": "calendar",
                     "_priority": 5,
                 }
@@ -211,9 +178,7 @@ class LegalMatterDashboardMixin:
                     "message": f"{matter.get('title', 'Matter')} has court updates waiting for review.",
                     "actionLabel": "Review updates",
                     "actionRoute": f"/my/business/vertical/legal/matters/{matter['matter_id']}",
-                    "timestamp": str(
-                        matter.get("last_synced_at") or summary.get("as_of") or ""
-                    ),
+                    "timestamp": str(matter.get("last_synced_at") or summary.get("as_of") or ""),
                     "icon": "i",
                     "_priority": 20,
                 }
@@ -222,9 +187,7 @@ class LegalMatterDashboardMixin:
         alerts.sort(key=lambda item: (item.pop("_priority", 99), item["timestamp"]))
         return alerts[: max(1, min(limit, 10))]
 
-    def _group_by_matter_id(
-        self, rows: list[dict[str, Any]]
-    ) -> dict[str, list[dict[str, Any]]]:
+    def _group_by_matter_id(self, rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
         grouped: dict[str, list[dict[str, Any]]] = {}
         for row in rows:
             matter_id = str(row.get("matter_id") or "")
@@ -233,31 +196,20 @@ class LegalMatterDashboardMixin:
         return grouped
 
     def _dashboard_lifecycle_state(self, matter: dict[str, Any]) -> str:
-        lifecycle = (
-            matter.get("case_lifecycle")
-            if isinstance(matter.get("case_lifecycle"), dict)
-            else {}
-        )
+        lifecycle = matter.get("case_lifecycle") if isinstance(matter.get("case_lifecycle"), dict) else {}
         state = str(lifecycle.get("state") or "").strip().lower()
         if state:
             return state
         return normalize_court_status(matter.get("status"))
 
     def _lifecycle_needs_dashboard_attention(self, matter: dict[str, Any]) -> bool:
-        lifecycle = (
-            matter.get("case_lifecycle")
-            if isinstance(matter.get("case_lifecycle"), dict)
-            else {}
-        )
+        lifecycle = matter.get("case_lifecycle") if isinstance(matter.get("case_lifecycle"), dict) else {}
         state = str(lifecycle.get("state") or "").strip().lower()
         if state in {"abated", "transferred"}:
             return True
         if state != "disposed":
             return False
-        return (
-            lifecycle.get("deadline_status") == "upcoming"
-            or lifecycle.get("urgency") == "critical"
-        )
+        return lifecycle.get("deadline_status") == "upcoming" or lifecycle.get("urgency") == "critical"
 
     def _dashboard_matter_summary(
         self,
@@ -292,16 +244,9 @@ class LegalMatterDashboardMixin:
         )
 
     def _dashboard_hearing_purpose(self, matter: dict[str, Any]) -> str | None:
-        lifecycle = (
-            matter.get("case_lifecycle")
-            if isinstance(matter.get("case_lifecycle"), dict)
-            else {}
-        )
+        lifecycle = matter.get("case_lifecycle") if isinstance(matter.get("case_lifecycle"), dict) else {}
         next_action = str(lifecycle.get("next_action") or "").strip()
-        if (
-            not next_action
-            or "prepare for the next listed hearing" in next_action.lower()
-        ):
+        if not next_action or "prepare for the next listed hearing" in next_action.lower():
             return None
         if len(next_action) > 120:
             return f"{next_action[:117].rstrip()}..."
@@ -322,19 +267,13 @@ class LegalMatterDashboardMixin:
             description=obligation.get("description") or "Court direction",
             lawyer_action=obligation.get("lawyer_action"),
             due_date=due_date.isoformat() if due_date else None,
-            days_overdue=(
-                (today - due_date).days if due_date and due_date < today else None
-            ),
+            days_overdue=((today - due_date).days if due_date and due_date < today else None),
             priority=obligation.get("priority"),
             relevance=self._dashboard_relevance(obligation),
         )
 
     def _dashboard_relevance(self, obligation: dict[str, Any]) -> str:
-        value = (
-            str(obligation.get("relevance") or LegalObligationRelevance.unknown.value)
-            .strip()
-            .lower()
-        )
+        value = str(obligation.get("relevance") or LegalObligationRelevance.unknown.value).strip().lower()
         if value in {
             LegalObligationRelevance.our_side.value,
             LegalObligationRelevance.opponent_side.value,
@@ -344,9 +283,7 @@ class LegalMatterDashboardMixin:
             return value
         return LegalObligationRelevance.unknown.value
 
-    def _is_dashboard_overdue_obligation(
-        self, obligation: dict[str, Any], *, today: date
-    ) -> bool:
+    def _is_dashboard_overdue_obligation(self, obligation: dict[str, Any], *, today: date) -> bool:
         due_date = self._parse_date(obligation.get("due_date"))
         return bool(
             due_date
@@ -357,9 +294,7 @@ class LegalMatterDashboardMixin:
         )
 
     def _is_dashboard_unreviewed_obligation(self, obligation: dict[str, Any]) -> bool:
-        review_status = str(
-            obligation.get("review_status") or obligation.get("status") or ""
-        ).lower()
+        review_status = str(obligation.get("review_status") or obligation.get("status") or "").lower()
         return (
             review_status in {"", "needs_review", "unreviewed", "cannot_determine"}
             and self._is_dashboard_open_obligation(obligation)
@@ -367,9 +302,7 @@ class LegalMatterDashboardMixin:
         )
 
     def _is_dashboard_verified_obligation(self, obligation: dict[str, Any]) -> bool:
-        review_status = str(
-            obligation.get("review_status") or obligation.get("status") or ""
-        ).lower()
+        review_status = str(obligation.get("review_status") or obligation.get("status") or "").lower()
         return review_status in {
             "accepted",
             "approved",
@@ -385,10 +318,7 @@ class LegalMatterDashboardMixin:
         }
 
     def _is_dashboard_lawyer_relevant(self, obligation: dict[str, Any]) -> bool:
-        return (
-            self._dashboard_relevance(obligation)
-            != LegalObligationRelevance.opponent_side.value
-        )
+        return self._dashboard_relevance(obligation) != LegalObligationRelevance.opponent_side.value
 
     def _priority_rank(self, value: Any) -> int:
         priority = str(value or "").lower()
@@ -411,17 +341,14 @@ class LegalMatterDashboardMixin:
             matter_order_ids = [
                 link.get("document_id")
                 for link in matter.get("linked_document_links") or []
-                if link.get("role") == LegalMatterDocumentRole.order.value
-                and link.get("document_id")
+                if link.get("role") == LegalMatterDocumentRole.order.value and link.get("document_id")
             ]
             if not matter_order_ids:
                 matters_without_order_pdf += 1
             order_document_ids.extend(matter_order_ids)
         documents = {
             document.get("document_id"): document
-            for document in self.document_repository.find_by_ids(
-                business_id, order_document_ids
-            )
+            for document in self.document_repository.find_by_ids(business_id, order_document_ids)
         }
         processed_order_pdfs = 0
         for document_id in dict.fromkeys(order_document_ids):

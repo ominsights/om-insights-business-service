@@ -39,9 +39,7 @@ class LegalReadinessSourceRefsMixin:
     def _matter_parties(self, matter: dict[str, Any]) -> str:
         petitioners = matter.get("petitioners") or []
         respondents = matter.get("respondents") or []
-        client = (
-            petitioners[0] if petitioners else matter.get("client_name") or "Client"
-        )
+        client = petitioners[0] if petitioners else matter.get("client_name") or "Client"
         opponent = respondents[0] if respondents else matter.get("opponent_name")
         return f"{client} vs {opponent}" if opponent else client
 
@@ -49,12 +47,7 @@ class LegalReadinessSourceRefsMixin:
         return event.get("source_ref") or f"timeline:{event.get('event_id')}"
 
     def _obligation_source_ref(self, obligation: dict[str, Any]) -> str:
-        return (
-            obligation.get("source_ref") or f"obligation:{obligation.get('action_id')}"
-        )
+        return obligation.get("source_ref") or f"obligation:{obligation.get('action_id')}"
 
     def _change_signal_source_refs(self, signals: list[dict[str, Any]]) -> list[str]:
-        return [
-            signal.get("source_ref") or f"change_signal:{signal.get('change_id')}"
-            for signal in signals
-        ]
+        return [signal.get("source_ref") or f"change_signal:{signal.get('change_id')}" for signal in signals]

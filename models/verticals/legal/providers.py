@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from models.verticals.legal.enums import LegalProviderTrustState
 
+
 class LegalProviderWarning(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
 

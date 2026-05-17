@@ -41,9 +41,7 @@ class PaymentWebhooksMixin:
             provider_subscription_id=event.provider_subscription_id,
             payload_metadata=event.payload_metadata,
         )
-        _, created = self._webhook_repo.insert_received(
-            record.model_dump(mode="python")
-        )
+        _, created = self._webhook_repo.insert_received(record.model_dump(mode="python"))
         if not created:
             logger.info(
                 "Payment webhook duplicate ignored",
@@ -80,9 +78,7 @@ class PaymentWebhooksMixin:
             )
             raise
         duration_ms = int((perf_counter() - started) * 1000)
-        self._webhook_repo.mark_processed(
-            event.provider_event_id, is_test=event.is_test, duration_ms=duration_ms
-        )
+        self._webhook_repo.mark_processed(event.provider_event_id, is_test=event.is_test, duration_ms=duration_ms)
         logger.info(
             "Payment webhook processed",
             component="PaymentService",
@@ -107,9 +103,7 @@ class PaymentWebhooksMixin:
     def _handle_payment_captured(self, event: ProviderWebhookEvent) -> dict[str, Any]:
         if not event.provider_order_id:
             return {"handled": False, "reason": "missing_order_id"}
-        intent_doc = self._checkout_repo.find_by_provider_order(
-            event.provider_order_id, is_test=event.is_test
-        )
+        intent_doc = self._checkout_repo.find_by_provider_order(event.provider_order_id, is_test=event.is_test)
         if not intent_doc:
             return {"handled": False, "reason": "checkout_intent_not_found"}
         intent = CheckoutIntent.model_validate(_strip_id(intent_doc))
@@ -119,9 +113,7 @@ class PaymentWebhooksMixin:
             raise ValueError("Captured payment amount does not match checkout intent")
         if event.currency.upper() != intent.currency.upper():
             raise ValueError("Captured payment currency does not match checkout intent")
-        provider_payment_id = (
-            event.provider_payment_id or f"unknown_payment:{event.provider_order_id}"
-        )
+        provider_payment_id = event.provider_payment_id or f"unknown_payment:{event.provider_order_id}"
         return self._activate_captured_intent(
             intent=intent,
             provider_payment_id=provider_payment_id,
@@ -135,15 +127,11 @@ class PaymentWebhooksMixin:
     def _handle_payment_failed(self, event: ProviderWebhookEvent) -> dict[str, Any]:
         if not event.provider_order_id:
             return {"handled": False, "reason": "missing_order_id"}
-        intent_doc = self._checkout_repo.find_by_provider_order(
-            event.provider_order_id, is_test=event.is_test
-        )
+        intent_doc = self._checkout_repo.find_by_provider_order(event.provider_order_id, is_test=event.is_test)
         if not intent_doc:
             return {"handled": False, "reason": "checkout_intent_not_found"}
         intent = CheckoutIntent.model_validate(_strip_id(intent_doc))
-        provider_payment_id = (
-            event.provider_payment_id or f"failed_payment:{event.provider_order_id}"
-        )
+        provider_payment_id = event.provider_payment_id or f"failed_payment:{event.provider_order_id}"
         payment = PaymentRecord(
             business_id=intent.business_id,
             checkout_intent_id=intent.checkout_intent_id,
@@ -159,9 +147,7 @@ class PaymentWebhooksMixin:
             failure_reason=event.failure_reason,
             is_test=event.is_test,
         )
-        self._payment_repo.upsert_by_provider_payment(
-            provider_payment_id, payment.model_dump(mode="python")
-        )
+        self._payment_repo.upsert_by_provider_payment(provider_payment_id, payment.model_dump(mode="python"))
         if intent.status == CheckoutIntentStatus.CAPTURED:
             logger.warning(
                 "Ignoring failed webhook for already captured checkout",
@@ -180,9 +166,7 @@ class PaymentWebhooksMixin:
                 "plan_code": intent.plan_code.value,
                 "reason": "checkout_already_captured",
             }
-        self._checkout_repo.mark_status(
-            intent.checkout_intent_id, CheckoutIntentStatus.FAILED.value
-        )
+        self._checkout_repo.mark_status(intent.checkout_intent_id, CheckoutIntentStatus.FAILED.value)
         logger.info(
             "Payment failure recorded",
             component="PaymentService",

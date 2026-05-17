@@ -8,7 +8,6 @@ SQS in deployed environments or HTTP in local development.
 from __future__ import annotations
 
 import json
-from typing import Any
 
 import boto3
 import httpx
@@ -78,17 +77,13 @@ class FileProcessingAdapter(FileProcessingHandoffPort):
                 ),
             )
             if response.status_code != 200:
-                raise FileProcessingAdapterError(
-                    f"File Processing returned status {response.status_code}"
-                )
+                raise FileProcessingAdapterError(f"File Processing returned status {response.status_code}")
             logger.info(
                 "Local File Processing handoff completed",
                 document_id=message.document_id,
                 business_id=message.business_id,
             )
         except httpx.ConnectError as exc:
-            raise FileProcessingAdapterError(
-                "File Processing local service is not reachable"
-            ) from exc
+            raise FileProcessingAdapterError("File Processing local service is not reachable") from exc
         except httpx.RequestError as exc:
             raise FileProcessingAdapterError("File Processing handoff failed") from exc

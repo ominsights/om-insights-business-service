@@ -260,9 +260,7 @@ def test_matter_capacity_methods_ignore_disposed_matters():
     )
     repo = LegalMatterRepository(adapter)
 
-    candidates = repo.find_active_matter_lock_candidates(
-        BIZ, statuses=("active", "stayed"), keep_limit=1
-    )
+    candidates = repo.find_active_matter_lock_candidates(BIZ, statuses=("active", "stayed"), keep_limit=1)
     modified = repo.mark_matters_plan_locked(BIZ, candidates)
 
     matters = {doc["matter_id"]: doc for doc in adapter.db["vertical_legal_matters"].docs}
@@ -294,9 +292,7 @@ def test_matter_capacity_restore_preserves_original_capacity_status():
     )
     repo = LegalMatterRepository(adapter)
 
-    candidates = repo.find_active_matter_lock_candidates(
-        BIZ, statuses=("active", "stayed"), keep_limit=0
-    )
+    candidates = repo.find_active_matter_lock_candidates(BIZ, statuses=("active", "stayed"), keep_limit=0)
     marked = repo.mark_matters_plan_locked(BIZ, candidates)
     restore_candidates = repo.find_plan_locked_matter_candidates(BIZ, limit=2)
     restored = repo.restore_plan_locked_matters(BIZ, restore_candidates)

@@ -16,12 +16,8 @@ def handler(event, context):
 
     register_business_exceptions()
     detail = event.get("detail") or {}
-    max_delete = bounded_int(
-        detail.get("max_delete"), default=500, minimum=1, maximum=1000
-    )
-    older_than_hours = bounded_int(
-        detail.get("older_than_hours"), default=24, minimum=1, maximum=24 * 30
-    )
+    max_delete = bounded_int(detail.get("max_delete"), default=500, minimum=1, maximum=1000)
+    older_than_hours = bounded_int(detail.get("older_than_hours"), default=24, minimum=1, maximum=24 * 30)
     if detail.get("business_id"):
         from shared_layer.logging import StructuredLogger
 

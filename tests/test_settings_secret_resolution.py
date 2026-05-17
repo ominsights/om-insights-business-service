@@ -32,9 +32,7 @@ def _clear_runtime_env(monkeypatch):
         monkeypatch.delenv(key, raising=False)
 
 
-def test_get_settings_defaults_local_development_to_local_file_storage(
-    monkeypatch, tmp_path
-):
+def test_get_settings_defaults_local_development_to_local_file_storage(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     _clear_runtime_env(monkeypatch)
     monkeypatch.setenv("ENVIRONMENT", "local")
@@ -68,9 +66,7 @@ def test_get_settings_preserves_production_s3_storage_default(monkeypatch, tmp_p
     assert settings.file_storage_type == "s3"
 
 
-def test_get_settings_fails_fast_for_missing_strict_environment_credentials(
-    monkeypatch, tmp_path
-):
+def test_get_settings_fails_fast_for_missing_strict_environment_credentials(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     _clear_runtime_env(monkeypatch)
     monkeypatch.setenv("ENVIRONMENT", "prod")
@@ -90,9 +86,7 @@ def test_get_settings_fails_fast_for_missing_strict_environment_credentials(
     assert "INTERNAL_SERVICE_API_KEY or INTERNAL_SERVICE_API_KEY_SECRET_NAME" in message
 
 
-def test_get_settings_accepts_required_strict_environment_credentials(
-    monkeypatch, tmp_path
-):
+def test_get_settings_accepts_required_strict_environment_credentials(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     _clear_runtime_env(monkeypatch)
     monkeypatch.setenv("ENVIRONMENT", "prod")

@@ -189,9 +189,7 @@ class LegalOrderPdfQueueMixin:
             "idempotency_key": f"legal-order-pdf:{business_id}:{project_id}:{order_id}",
         }
 
-    def _order_from_download_message(
-        self, message: dict[str, Any], *, order_id: str
-    ) -> dict[str, Any]:
+    def _order_from_download_message(self, message: dict[str, Any], *, order_id: str) -> dict[str, Any]:
         return {
             "order_id": order_id,
             "order_date": message.get("order_date"),

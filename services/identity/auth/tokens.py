@@ -51,9 +51,7 @@ class AuthTokensMixin:
             "tier": tier,
             "vertical": vertical,
         }
-        return self._jwt_provider.encode(
-            payload, self._access_token_expire, token_type="access"
-        )
+        return self._jwt_provider.encode(payload, self._access_token_expire, token_type="access")
 
     def _create_refresh_token(self, user: User) -> Tuple[str, Session]:
         """Create refresh token and session."""
@@ -61,9 +59,7 @@ class AuthTokensMixin:
         session_id = f"sess_{secrets.token_hex(16)}"
 
         payload = {"sub": user.user_id, "session_id": session_id}
-        refresh_token = self._jwt_provider.encode(
-            payload, self._refresh_token_expire, token_type="refresh"
-        )
+        refresh_token = self._jwt_provider.encode(payload, self._refresh_token_expire, token_type="refresh")
 
         # Store session
         session = Session(

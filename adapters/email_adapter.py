@@ -34,18 +34,16 @@ class EmailAdapter:
         self.smtp_password = getattr(settings, "smtp_password", None)
         self.from_email = getattr(settings, "from_email", "noreply@ominsights.in")
         self.from_name = getattr(settings, "from_name", "OmInsights")
-        self._is_local_development = bool(
-            getattr(settings, "is_local_development", False)
-        ) or str(getattr(settings, "environment", "dev")).lower() in {
+        self._is_local_development = bool(getattr(settings, "is_local_development", False)) or str(
+            getattr(settings, "environment", "dev")
+        ).lower() in {
             "local",
             "dev",
             "development",
             "test",
             "testing",
         }
-        self._is_strict_environment = bool(
-            getattr(settings, "is_strict_environment", False)
-        )
+        self._is_strict_environment = bool(getattr(settings, "is_strict_environment", False))
 
     async def send_otp(
         self,
@@ -82,9 +80,7 @@ class EmailAdapter:
                     subject=subject,
                 )
                 return True
-            raise EmailAdapterError(
-                "SMTP credentials are required outside local development"
-            )
+            raise EmailAdapterError("SMTP credentials are required outside local development")
 
         try:
             await asyncio.to_thread(

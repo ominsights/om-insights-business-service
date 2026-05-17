@@ -3,7 +3,6 @@
 from fastapi import APIRouter, Depends
 from shared_layer.exceptions import api_handler
 
-from services.verticals.legal.errors import LegalProviderError
 from api.v1.billing.dependencies import check_entitlement, record_entitled_usage
 from api.verticals.legal.dependencies import (
     LegalScope,
@@ -22,6 +21,7 @@ from models.verticals.legal import (
     LinkLegalTimelineDocumentRequest,
     LogLegalHearingOutcomeRequest,
 )
+from services.verticals.legal.errors import LegalProviderError
 
 router = APIRouter()
 
@@ -50,18 +50,12 @@ def link_timeline_document(
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     entitlement_scope = business_mode_scope(scope)
-    check_entitlement(
-        action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=entitlement_scope
-    )
+    check_entitlement(action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=entitlement_scope)
     try:
-        event = container.service.link_timeline_document(
-            scope.business_id, matter_id, event_id, request
-        )
+        event = container.service.link_timeline_document(scope.business_id, matter_id, event_id, request)
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
-    record_entitled_usage(
-        action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=entitlement_scope
-    )
+    record_entitled_usage(action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=entitlement_scope)
     return {"success": True, "data": {"timeline_event": event}}
 
 

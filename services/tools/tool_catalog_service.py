@@ -9,11 +9,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from services.tools.ports import ToolCatalogPort
+
 
 class ToolCatalogService:
     """Formats tool catalog reads for authenticated Business Service users."""
 
-    def __init__(self, tool_catalog_repo):
+    def __init__(self, tool_catalog_repo: ToolCatalogPort):
         self._repo = tool_catalog_repo
 
     def get_catalog(
@@ -199,16 +201,8 @@ class ToolCatalogService:
             "accepted_context",
             {},
         )
-        evidence_contract = (
-            accepted_context.get("evidence_chunks")
-            if isinstance(accepted_context, dict)
-            else None
-        )
+        evidence_contract = accepted_context.get("evidence_chunks") if isinstance(accepted_context, dict) else None
         if isinstance(evidence_contract, dict):
-            mode = str(
-                evidence_contract.get("mode")
-                or evidence_contract.get("requirement")
-                or ""
-            ).lower()
+            mode = str(evidence_contract.get("mode") or evidence_contract.get("requirement") or "").lower()
             return mode in {"required", "always_required"}
         return False

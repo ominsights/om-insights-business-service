@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from models.verticals.legal.enums import LegalCaseLifecycleState, LegalObligationRelevance
 
+
 class LegalDashboardMatterSummary(BaseModel):
     """Matter row for the legal morning dashboard."""
 
@@ -28,6 +29,7 @@ class LegalDashboardMatterSummary(BaseModel):
     action_label: str = Field(default="Open matter", max_length=80)
     last_synced_at: datetime | None = None
 
+
 class LegalDashboardObligationSummary(BaseModel):
     """Obligation row for dashboard-level attention queues."""
 
@@ -43,6 +45,7 @@ class LegalDashboardObligationSummary(BaseModel):
     priority: str | None = Field(default=None, max_length=40)
     relevance: LegalObligationRelevance = LegalObligationRelevance.unknown
 
+
 class LegalDashboardCoverageGaps(BaseModel):
     """Document and proof coverage numbers shown on the legal dashboard."""
 
@@ -51,6 +54,7 @@ class LegalDashboardCoverageGaps(BaseModel):
     processed_order_pdfs: int = Field(default=0, ge=0)
     unprocessed_order_pdfs: int = Field(default=0, ge=0)
     obligations_without_proof: int = Field(default=0, ge=0)
+
 
 class LegalDashboardSummaryResponse(BaseModel):
     """Server-owned summary contract for the Legal command center."""
@@ -62,25 +66,13 @@ class LegalDashboardSummaryResponse(BaseModel):
     summarized_matter_count: int = Field(default=0, ge=0)
     active_matter_count: int = Field(default=0, ge=0)
     disposed_needing_action_count: int = Field(default=0, ge=0)
-    today: list[LegalDashboardMatterSummary] = Field(
-        default_factory=list, max_length=10
-    )
-    this_week: list[LegalDashboardMatterSummary] = Field(
-        default_factory=list, max_length=10
-    )
-    overdue_obligations: list[LegalDashboardObligationSummary] = Field(
-        default_factory=list, max_length=10
-    )
-    unreviewed_obligations: list[LegalDashboardObligationSummary] = Field(
-        default_factory=list, max_length=10
-    )
-    court_updates: list[LegalDashboardMatterSummary] = Field(
-        default_factory=list, max_length=10
-    )
+    today: list[LegalDashboardMatterSummary] = Field(default_factory=list, max_length=10)
+    this_week: list[LegalDashboardMatterSummary] = Field(default_factory=list, max_length=10)
+    overdue_obligations: list[LegalDashboardObligationSummary] = Field(default_factory=list, max_length=10)
+    unreviewed_obligations: list[LegalDashboardObligationSummary] = Field(default_factory=list, max_length=10)
+    court_updates: list[LegalDashboardMatterSummary] = Field(default_factory=list, max_length=10)
     overdue_obligation_count: int = Field(default=0, ge=0)
     unreviewed_count: int = Field(default=0, ge=0)
     court_updates_count: int = Field(default=0, ge=0)
-    coverage_gaps: LegalDashboardCoverageGaps = Field(
-        default_factory=LegalDashboardCoverageGaps
-    )
+    coverage_gaps: LegalDashboardCoverageGaps = Field(default_factory=LegalDashboardCoverageGaps)
     last_activity_at: datetime | None = None

@@ -15,9 +15,7 @@ class LegalMatterScopeMixin:
         matter = self._get_matter_or_raise(business_id, matter_id)
         return list(matter.get("linked_document_ids") or [])
 
-    def build_matter_record_ask_context(
-        self, business_id: str, matter_id: str
-    ) -> dict[str, Any]:
+    def build_matter_record_ask_context(self, business_id: str, matter_id: str) -> dict[str, Any]:
         """Return the bounded, prompt-visible context for Matter Record Ask V1."""
 
         matter = self._get_matter_or_raise(business_id, matter_id)
@@ -61,14 +59,11 @@ class LegalMatterScopeMixin:
         if recent_events:
             prompt_lines.append("Recent court timeline:")
             prompt_lines.extend(
-                f"- {event['event_date'] or 'Date not set'}: {event['summary']}"
-                for event in recent_events
+                f"- {event['event_date'] or 'Date not set'}: {event['summary']}" for event in recent_events
             )
         if verified_obligations:
             prompt_lines.append("Verified directions:")
-            prompt_lines.extend(
-                f"- {obligation['summary']}" for obligation in verified_obligations
-            )
+            prompt_lines.extend(f"- {obligation['summary']}" for obligation in verified_obligations)
         prompt_lines.extend(
             [
                 "If the answer is not found in these matter sources, say: Not found in the linked matter sources.",
@@ -94,11 +89,7 @@ class LegalMatterScopeMixin:
         }
 
     def derive_token_budget(self, plan_code: PlanCode | str, action: str) -> int:
-        plan_value = (
-            plan_code.value
-            if isinstance(plan_code, PlanCode)
-            else str(plan_code or "").lower()
-        )
+        plan_value = plan_code.value if isinstance(plan_code, PlanCode) else str(plan_code or "").lower()
         return LEGAL_AI_TOKEN_BUDGETS.get(
             plan_value,
             LEGAL_AI_TOKEN_BUDGETS[PlanCode.FREE.value],
@@ -213,9 +204,7 @@ class LegalMatterScopeMixin:
             ],
         }
 
-    def _matter_ask_verified_obligations(
-        self, obligations: list[dict[str, Any]]
-    ) -> list[dict[str, str | None]]:
+    def _matter_ask_verified_obligations(self, obligations: list[dict[str, Any]]) -> list[dict[str, str | None]]:
         verified = [
             obligation
             for obligation in obligations

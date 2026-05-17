@@ -16,9 +16,7 @@ def frontend_cors_origins(settings) -> list[str]:
     origins = [settings.frontend_url]
     if not settings.is_production:
         parsed = urlparse(settings.frontend_url)
-        loopback_alias = {"localhost": "127.0.0.1", "127.0.0.1": "localhost"}.get(
-            parsed.hostname or ""
-        )
+        loopback_alias = {"localhost": "127.0.0.1", "127.0.0.1": "localhost"}.get(parsed.hostname or "")
         if loopback_alias:
             netloc = loopback_alias
             if parsed.port:

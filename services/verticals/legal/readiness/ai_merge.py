@@ -22,9 +22,7 @@ class LegalReadinessAiMergeMixin:
 
         now = datetime.now(timezone.utc)
         ai_sections = [
-            self._ai_section_from_candidate(
-                section, run_id=run_id, model_name=model_name, now=now
-            )
+            self._ai_section_from_candidate(section, run_id=run_id, model_name=model_name, now=now)
             for section in result.sections
         ]
         deterministic_sections = [
@@ -36,11 +34,7 @@ class LegalReadinessAiMergeMixin:
             dict.fromkeys(
                 [
                     *(base_packet.get("warnings") or []),
-                    *(
-                        section_warning
-                        for section in ai_sections
-                        for section_warning in section.warnings
-                    ),
+                    *(section_warning for section in ai_sections for section_warning in section.warnings),
                 ]
             )
         )
@@ -75,11 +69,7 @@ class LegalReadinessAiMergeMixin:
             "packet_id": str(uuid4()),
             "generated_at": now,
             "generated_by": generated_by,
-            "status": (
-                "partial"
-                if result.degradation_level in {"partial", "full"}
-                else "completed"
-            ),
+            "status": ("partial" if result.degradation_level in {"partial", "full"} else "completed"),
             "sections": [
                 *deterministic_sections,
                 *[section.model_dump(mode="json") for section in ai_sections],
@@ -106,9 +96,7 @@ class LegalReadinessAiMergeMixin:
         now: datetime,
     ) -> LegalReadinessSection:
         warnings = list(candidate.warnings)
-        warnings.extend(
-            [f"Cannot determine: {item}" for item in candidate.cannot_determine]
-        )
+        warnings.extend([f"Cannot determine: {item}" for item in candidate.cannot_determine])
         warnings.extend([f"Assumption: {item}" for item in candidate.assumptions])
         return LegalReadinessSection(
             section_key=candidate.section_key,
@@ -122,8 +110,7 @@ class LegalReadinessAiMergeMixin:
                 source_type="ai_enhanced",
                 confidence=candidate.confidence,
                 source_snapshot_id=None,
-                source_document_ids=list(dict.fromkeys(candidate.source_document_ids))
-                or None,
+                source_document_ids=list(dict.fromkeys(candidate.source_document_ids)) or None,
                 source_refs=list(dict.fromkeys(candidate.source_refs)) or None,
                 extraction_run_id=run_id,
                 tool_slug="legal_readiness_augmentation",
@@ -139,17 +126,12 @@ class LegalReadinessAiMergeMixin:
             warnings=list(dict.fromkeys(warnings)),
         )
 
-    def _source_list_section(
-        self, source_list: list[dict[str, Any]]
-    ) -> LegalReadinessSection:
+    def _source_list_section(self, source_list: list[dict[str, Any]]) -> LegalReadinessSection:
         has_provider_source = any(
-            source.get("provider") in {"ecourts_india", "indian_kanoon"}
-            for source in source_list
+            source.get("provider") in {"ecourts_india", "indian_kanoon"} for source in source_list
         )
         trust_state = (
-            "provider_verified"
-            if has_provider_source
-            else "user_verified" if source_list else "cannot_determine"
+            "provider_verified" if has_provider_source else "user_verified" if source_list else "cannot_determine"
         )
         return LegalReadinessSection(
             section_key="source_list",

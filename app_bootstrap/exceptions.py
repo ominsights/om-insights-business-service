@@ -21,22 +21,16 @@ from exceptions import register_business_exceptions
 def configure_exception_handlers(app: FastAPI, *, settings, logger) -> None:
     """Register sanitized business exception handling for the FastAPI app."""
     register_business_exceptions()
-    exception_handler = SafeBusinessExceptionHandler(
-        debug_mode=settings.debug, logger=logger
-    )
+    exception_handler = SafeBusinessExceptionHandler(debug_mode=settings.debug, logger=logger)
     set_default_handler(exception_handler)
     register_exception_handlers(app, handler=exception_handler)
 
     @app.exception_handler(StarletteHTTPException)
-    async def sanitized_http_exception_handler(
-        request: Request, exc: StarletteHTTPException
-    ):
+    async def sanitized_http_exception_handler(request: Request, exc: StarletteHTTPException):
         """Return HTTPException payloads in the sanitized BS error envelope."""
         return response_from_http_exception(exc, request)
 
     @app.exception_handler(RequestValidationError)
-    async def sanitized_request_validation_handler(
-        request: Request, exc: RequestValidationError
-    ):
+    async def sanitized_request_validation_handler(request: Request, exc: RequestValidationError):
         """Return request validation failures without echoing submitted values."""
         return response_from_request_validation_error(exc, request)

@@ -36,9 +36,7 @@ def _clear_legal_runtime_env(monkeypatch) -> None:
 def test_legal_settings_resolves_ecourts_token_from_secret_name(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     _clear_legal_runtime_env(monkeypatch)
-    monkeypatch.setenv(
-        "LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME", "ominsights/test/ecourts-token"
-    )
+    monkeypatch.setenv("LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME", "ominsights/test/ecourts-token")
     legal_config_module.get_legal_settings.cache_clear()
 
     requested_secret_names: list[str | None] = []
@@ -49,9 +47,7 @@ def test_legal_settings_resolves_ecourts_token_from_secret_name(monkeypatch, tmp
             return "resolved-ecourts-token"
         return None
 
-    monkeypatch.setattr(
-        legal_config_module, "_resolve_secret_env_value", fake_resolve_secret
-    )
+    monkeypatch.setattr(legal_config_module, "_resolve_secret_env_value", fake_resolve_secret)
 
     try:
         settings = legal_config_module.get_legal_settings()
@@ -66,9 +62,7 @@ def test_legal_settings_prefers_direct_ecourts_token_over_secret(monkeypatch, tm
     monkeypatch.chdir(tmp_path)
     _clear_legal_runtime_env(monkeypatch)
     monkeypatch.setenv("LEGAL_ECOURTS_INDIA_API_TOKEN", "direct-ecourts-token")
-    monkeypatch.setenv(
-        "LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME", "ominsights/test/ecourts-token"
-    )
+    monkeypatch.setenv("LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME", "ominsights/test/ecourts-token")
     legal_config_module.get_legal_settings.cache_clear()
 
     requested_secret_names: list[str | None] = []
@@ -79,9 +73,7 @@ def test_legal_settings_prefers_direct_ecourts_token_over_secret(monkeypatch, tm
             return "resolved-ecourts-token"
         return None
 
-    monkeypatch.setattr(
-        legal_config_module, "_resolve_secret_env_value", fake_resolve_secret
-    )
+    monkeypatch.setattr(legal_config_module, "_resolve_secret_env_value", fake_resolve_secret)
 
     try:
         settings = legal_config_module.get_legal_settings()
@@ -92,9 +84,7 @@ def test_legal_settings_prefers_direct_ecourts_token_over_secret(monkeypatch, tm
     assert "ominsights/test/ecourts-token" not in requested_secret_names
 
 
-def test_legal_settings_allows_strict_runtime_without_provider_when_disabled(
-    monkeypatch, tmp_path
-):
+def test_legal_settings_allows_strict_runtime_without_provider_when_disabled(monkeypatch, tmp_path):
     """Non-provider Legal deployments can still boot strict worker/service code."""
     monkeypatch.chdir(tmp_path)
     _clear_legal_runtime_env(monkeypatch)
@@ -112,9 +102,7 @@ def test_legal_settings_allows_strict_runtime_without_provider_when_disabled(
     assert settings.ecourts_india_api_token is None
 
 
-def test_legal_settings_fails_fast_when_provider_sync_enabled_in_strict_env(
-    monkeypatch, tmp_path
-):
+def test_legal_settings_fails_fast_when_provider_sync_enabled_in_strict_env(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     _clear_legal_runtime_env(monkeypatch)
     monkeypatch.setenv("ENVIRONMENT", "prod")

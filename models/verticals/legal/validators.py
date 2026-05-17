@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+
 def _empty_string_to_none(value: Any) -> Any:
     if isinstance(value, str) and not value.strip():
         return None

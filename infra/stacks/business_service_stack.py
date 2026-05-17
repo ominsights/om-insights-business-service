@@ -42,9 +42,7 @@ PROD_MONGODB_SECRET_NAME = "ominsights/prod/mongodb-uri"
 PROD_JWT_SECRET_NAME = "ominsights/prod/jwt-secret"
 PROD_CONTEXT_ENGINE_API_KEY_SECRET_NAME = "ominsights/prod/ce-api-key"
 PROD_INTERNAL_SERVICE_API_KEY_SECRET_NAME = "ominsights/prod/internal-service-api-key"
-PROD_LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME = (
-    "ominsights/prod/legal/ecourts-india-api-token"
-)
+PROD_LEGAL_ECOURTS_INDIA_API_TOKEN_SECRET_NAME = "ominsights/prod/legal/ecourts-india-api-token"
 PROD_SECRET_NAMES = [
     PROD_MONGODB_SECRET_NAME,
     PROD_JWT_SECRET_NAME,
@@ -64,40 +62,22 @@ class BusinessServiceStack(Stack):
         if not artifact_path.exists():
             raise FileNotFoundError(f"Missing Lambda artifact: {artifact_path}")
 
-        vpc_id = ssm.StringParameter.value_for_string_parameter(
-            self, "/ominsights/prod/infra/vpc-id"
-        )
+        vpc_id = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/vpc-id")
         private_subnet_ids = Fn.split(
             ",",
-            ssm.StringParameter.value_for_string_parameter(
-                self, "/ominsights/prod/infra/private-subnet-ids"
-            ),
+            ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/private-subnet-ids"),
         )
-        api_id = ssm.StringParameter.value_for_string_parameter(
-            self, "/ominsights/prod/infra/api-gateway-id"
-        )
-        lambda_sg_id = ssm.StringParameter.value_for_string_parameter(
-            self, "/ominsights/prod/infra/lambda-sg-id"
-        )
-        input_queue_url = ssm.StringParameter.value_for_string_parameter(
-            self, "/ominsights/prod/infra/input-queue-url"
-        )
+        api_id = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/api-gateway-id")
+        lambda_sg_id = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/lambda-sg-id")
+        input_queue_url = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/input-queue-url")
         documents_bucket = ssm.StringParameter.value_for_string_parameter(
             self, "/ominsights/prod/infra/documents-bucket-name"
         )
-        alb_dns = ssm.StringParameter.value_for_string_parameter(
-            self, "/ominsights/prod/infra/alb-dns"
-        )
-        api_url = ssm.StringParameter.value_for_string_parameter(
-            self, "/ominsights/prod/infra/api-gateway-url"
-        )
-        frontend_url = self.node.try_get_context("frontend_url") or os.environ.get(
-            "FRONTEND_URL"
-        )
+        alb_dns = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/alb-dns")
+        api_url = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/api-gateway-url")
+        frontend_url = self.node.try_get_context("frontend_url") or os.environ.get("FRONTEND_URL")
         if not frontend_url:
-            raise ValueError(
-                "FRONTEND_URL must be provided for the production Business Service stack"
-            )
+            raise ValueError("FRONTEND_URL must be provided for the production Business Service stack")
 
         vpc = ec2.Vpc.from_vpc_attributes(
             self,
@@ -106,9 +86,7 @@ class BusinessServiceStack(Stack):
             availability_zones=Fn.get_azs(),
             private_subnet_ids=private_subnet_ids,
         )
-        lambda_sg = ec2.SecurityGroup.from_security_group_id(
-            self, "LambdaSecurityGroup", lambda_sg_id
-        )
+        lambda_sg = ec2.SecurityGroup.from_security_group_id(self, "LambdaSecurityGroup", lambda_sg_id)
 
         legal_order_pdf_dlq = sqs.Queue(
             self,
@@ -144,9 +122,7 @@ class BusinessServiceStack(Stack):
             # The shared public API is HTTP API v2, whose Lambda integration
             # cannot outwait 30s. Keep BS below that edge deadline so users
             # get the sanitized CE_TIMEOUT path instead of an API Gateway 503.
-            "CONTEXT_ENGINE_QUERY_TIMEOUT_SECONDS": str(
-                PROD_CONTEXT_ENGINE_QUERY_TIMEOUT_SECONDS
-            ),
+            "CONTEXT_ENGINE_QUERY_TIMEOUT_SECONDS": str(PROD_CONTEXT_ENGINE_QUERY_TIMEOUT_SECONDS),
             "CUSTOM_TOOL_AUTHORING_ENABLED": "false",
             "JWT_ISSUER": api_url,
             "FRONTEND_URL": frontend_url,
@@ -155,6 +131,10 @@ class BusinessServiceStack(Stack):
             "DOCUMENT_PROCESSING_INPUT_QUEUE_URL": input_queue_url,
             "LEGAL_ORDER_PDF_DOWNLOAD_QUEUE_URL": legal_order_pdf_queue.queue_url,
             "CONTEXT_ENGINE_URL": f"http://{alb_dns}",
+            # Same internal ALB currently fronts CE and MCP. The Business
+            # Service still uses a controlled MCP DB shortcut for custom tools,
+            # but this URL/key pair is the future HTTP boundary for replacing
+            # that shortcut without new public ingress.
             "MCP_SERVER_URL": f"http://{alb_dns}",
         }
 

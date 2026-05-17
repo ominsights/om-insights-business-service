@@ -27,9 +27,7 @@ class LegalOrderPdfDownloadMixin:
             with local_order_pdf_upload_lock:
                 matter = self.matter_repository.find_by_id(business_id, matter_id) or {}
                 existing_doc_id = self._find_existing_order_document_id(
-                    self._existing_project_order_docs(
-                        business_id=business_id, project_id=project_id
-                    ),
+                    self._existing_project_order_docs(business_id=business_id, project_id=project_id),
                     order=order,
                     order_id=order_id,
                     matter=matter,
@@ -105,9 +103,7 @@ class LegalOrderPdfDownloadMixin:
                 order_id=order_id,
                 document_id=document_id,
             )
-        except (
-            Exception
-        ) as exc:  # noqa: BLE001 - boundary logs and records provider/runtime failure.
+        except Exception as exc:  # noqa: BLE001 - boundary logs and records provider/runtime failure.
             self.action_repository.set_order_pdf_status(
                 business_id=business_id,
                 matter_id=matter_id,
@@ -126,9 +122,7 @@ class LegalOrderPdfDownloadMixin:
                 error=str(exc),
             )
 
-    def _download_order_pdf(
-        self, order: dict[str, Any], *, matter: dict[str, Any]
-    ) -> bytes:
+    def _download_order_pdf(self, order: dict[str, Any], *, matter: dict[str, Any]) -> bytes:
         """Download order PDF using the provider's documented order-md endpoint.
 
         Primary path: order-md endpoint (₹1.25/call, reliable, returns pdfBase64).
@@ -143,9 +137,7 @@ class LegalOrderPdfDownloadMixin:
 
         # Primary: use the documented order-md endpoint (predictable, paid)
         if cnr_number and filename:
-            return self._download_order_markdown_pdf(
-                cnr_number=cnr_number, filename=filename
-            )
+            return self._download_order_markdown_pdf(cnr_number=cnr_number, filename=filename)
 
         # Fallback: attempt direct URL only if order-md is not possible
         order_url = str(order.get("order_url") or "").strip()

@@ -211,9 +211,7 @@ def get_billing_profile(
     profile = payment_service.get_billing_profile(scope.business_id)
     return {
         "success": True,
-        "data": {
-            "billing_profile": profile.model_dump(mode="json") if profile else None
-        },
+        "data": {"billing_profile": profile.model_dump(mode="json") if profile else None},
     }
 
 

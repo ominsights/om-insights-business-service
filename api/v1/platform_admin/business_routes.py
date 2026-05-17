@@ -36,9 +36,7 @@ async def list_all_businesses(
     sort_by: str = "created_at",
     sort_order: str = "desc",
     current_admin: dict = Depends(get_current_admin),
-    service: PlatformAdminBusinessService = Depends(
-        get_platform_admin_business_service
-    ),
+    service: PlatformAdminBusinessService = Depends(get_platform_admin_business_service),
 ):
     """List tenant businesses for OmInsights operators."""
     result = service.list_businesses(
@@ -67,9 +65,7 @@ async def list_all_businesses(
 @api_handler()
 async def get_platform_stats(
     current_admin: dict = Depends(get_current_admin),
-    service: PlatformAdminBusinessService = Depends(
-        get_platform_admin_business_service
-    ),
+    service: PlatformAdminBusinessService = Depends(get_platform_admin_business_service),
 ):
     """Return aggregate business statistics for the admin dashboard."""
     stats = service.get_statistics()
@@ -84,14 +80,10 @@ async def bulk_status_update(
     new_status: str,
     reason: Optional[str] = None,
     current_admin: dict = Depends(get_current_admin),
-    service: PlatformAdminBusinessService = Depends(
-        get_platform_admin_business_service
-    ),
+    service: PlatformAdminBusinessService = Depends(get_platform_admin_business_service),
 ):
     """Update status for multiple tenant businesses at once."""
-    results = service.bulk_change_status(
-        business_ids=business_ids, new_status=new_status, reason=reason
-    )
+    results = service.bulk_change_status(business_ids=business_ids, new_status=new_status, reason=reason)
     logger.info(
         "Platform admin bulk status update",
         admin_id=current_admin["sub"],
@@ -106,9 +98,7 @@ async def bulk_status_update(
 async def get_business(
     business_id: str,
     current_admin: dict = Depends(get_current_admin),
-    service: PlatformAdminBusinessService = Depends(
-        get_platform_admin_business_service
-    ),
+    service: PlatformAdminBusinessService = Depends(get_platform_admin_business_service),
 ):
     """Return one tenant business profile for internal support/admin views."""
     del current_admin
@@ -127,9 +117,7 @@ async def update_business(
     business_id: str,
     request: UpdateBusinessRequest,
     current_admin: dict = Depends(get_current_admin),
-    service: PlatformAdminBusinessService = Depends(
-        get_platform_admin_business_service
-    ),
+    service: PlatformAdminBusinessService = Depends(get_platform_admin_business_service),
 ):
     """Update one tenant business profile from the admin shell."""
     business = service.update_business(business_id, request)
@@ -152,9 +140,7 @@ async def admin_change_status(
     business_id: str,
     request: ChangeStatusRequest,
     current_admin: dict = Depends(get_current_admin),
-    service: PlatformAdminBusinessService = Depends(
-        get_platform_admin_business_service
-    ),
+    service: PlatformAdminBusinessService = Depends(get_platform_admin_business_service),
 ):
     """Change tenant business status as an OmInsights operator."""
     try:
@@ -169,15 +155,11 @@ async def admin_change_status(
         )
         return {
             "success": True,
-            "data": (
-                response.model_dump() if hasattr(response, "model_dump") else response
-            ),
+            "data": (response.model_dump() if hasattr(response, "model_dump") else response),
         }
     except ValueError as exc:
         error_msg = str(exc)
-        current_status = (
-            error_msg.split(": ")[1].split(" →")[0] if ": " in error_msg else "unknown"
-        )
+        current_status = error_msg.split(": ")[1].split(" →")[0] if ": " in error_msg else "unknown"
         raise InvalidStatusTransitionException(
             business_id=business_id,
             current_status=current_status,
@@ -190,9 +172,7 @@ async def admin_change_status(
 async def get_business_tools(
     business_id: str,
     current_admin: dict = Depends(get_current_admin),
-    service: PlatformAdminBusinessService = Depends(
-        get_platform_admin_business_service
-    ),
+    service: PlatformAdminBusinessService = Depends(get_platform_admin_business_service),
 ):
     """Return tool configuration for one tenant business."""
     del current_admin
@@ -211,9 +191,7 @@ async def update_business_tools(
     business_id: str,
     request: ToolConfigRequest,
     current_admin: dict = Depends(get_current_admin),
-    service: PlatformAdminBusinessService = Depends(
-        get_platform_admin_business_service
-    ),
+    service: PlatformAdminBusinessService = Depends(get_platform_admin_business_service),
 ):
     """Update tool configuration for one tenant business."""
     tools = service.update_tools(business_id, request)
@@ -235,9 +213,7 @@ async def update_business_tools(
 async def delete_business(
     business_id: str,
     current_admin: dict = Depends(get_current_admin),
-    service: PlatformAdminBusinessService = Depends(
-        get_platform_admin_business_service
-    ),
+    service: PlatformAdminBusinessService = Depends(get_platform_admin_business_service),
 ):
     """Soft-delete one tenant business and unlink users still attached to it."""
     if not service.delete_business(business_id):

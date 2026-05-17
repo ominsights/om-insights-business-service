@@ -56,9 +56,7 @@ async def update_my_tools(
     tools = service.update_tools(owner.business_id, request)
     if not tools:
         raise BusinessNotFoundException(owner.business_id)
-    logger.info(
-        "User updated tools", user_id=owner.user_id, business_id=owner.business_id
-    )
+    logger.info("User updated tools", user_id=owner.user_id, business_id=owner.business_id)
     return {
         "success": True,
         "data": tools.model_dump() if hasattr(tools, "model_dump") else tools,

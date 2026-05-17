@@ -60,12 +60,8 @@ async def create_custom_tool(
         )
 
     _ensure_custom_tool_authoring_enabled("create_custom_tool", current_user)
-    business_mode_scope = BusinessModeScope.from_user(
-        current_user, business_id=business_id
-    )
-    check_entitlement(
-        action_key=ActionKey.PUBLISH_CUSTOM_TOOL.value, scope=business_mode_scope
-    )
+    business_mode_scope = BusinessModeScope.from_user(current_user, business_id=business_id)
+    check_entitlement(action_key=ActionKey.PUBLISH_CUSTOM_TOOL.value, scope=business_mode_scope)
 
     # Get business domain for vertical scoping
     business = profile_service.get_profile(business_id)
@@ -109,9 +105,7 @@ async def create_custom_tool(
         idempotency_key=f"custom_tool_create:{business_id}:{result.get('tool_id')}",
         metadata={"tool_id": result.get("tool_id")},
     )
-    record_entitled_usage(
-        action_key=ActionKey.PUBLISH_CUSTOM_TOOL.value, scope=business_mode_scope
-    )
+    record_entitled_usage(action_key=ActionKey.PUBLISH_CUSTOM_TOOL.value, scope=business_mode_scope)
 
     return {"success": True, "message": "Tool created successfully!", "data": result}
 
@@ -141,9 +135,7 @@ async def list_custom_tools(
 
     tools = service.list_tools(business_id)
     business = profile_service.get_profile(business_id)
-    business_mode_scope = BusinessModeScope.from_user(
-        current_user, business_id=business_id
-    )
+    business_mode_scope = BusinessModeScope.from_user(current_user, business_id=business_id)
     plan_code, _, _, _ = get_entitlement_service().resolve_effective_plan(
         business_id,
         user_id=business_mode_scope.user_id,
@@ -345,9 +337,7 @@ async def toggle_custom_tool(
 
     current_tool = service.get_tool(tool_id, business_id)
     if not current_tool:
-        raise HTTPException(
-            status_code=404, detail={"code": "NOT_FOUND", "message": "Tool not found"}
-        )
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Tool not found"})
     allow_plan_disabled_enable = False
     if not current_tool.get("enabled") and current_tool.get("disabled_by_plan"):
         snapshot = get_entitlement_service().get_snapshot(
@@ -355,9 +345,7 @@ async def toggle_custom_tool(
             user_id=current_user.get("sub"),
         )
         custom_tools = snapshot.usage.get("custom_tools")
-        if custom_tools and (
-            custom_tools.limit == -1 or custom_tools.used < custom_tools.limit
-        ):
+        if custom_tools and (custom_tools.limit == -1 or custom_tools.used < custom_tools.limit):
             allow_plan_disabled_enable = True
         else:
             raise HTTPException(
@@ -372,9 +360,7 @@ async def toggle_custom_tool(
             )
 
     try:
-        result = service.toggle_tool(
-            tool_id, business_id, allow_plan_disabled_enable=allow_plan_disabled_enable
-        )
+        result = service.toggle_tool(tool_id, business_id, allow_plan_disabled_enable=allow_plan_disabled_enable)
     except PermissionError as e:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -391,9 +377,7 @@ async def toggle_custom_tool(
         )
 
     if not result:
-        raise HTTPException(
-            status_code=404, detail={"code": "NOT_FOUND", "message": "Tool not found"}
-        )
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Tool not found"})
 
     status_msg = "enabled" if result.get("enabled") else "disabled"
 

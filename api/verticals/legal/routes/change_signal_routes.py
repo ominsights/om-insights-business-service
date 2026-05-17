@@ -3,7 +3,6 @@
 from fastapi import APIRouter, Depends
 from shared_layer.exceptions import api_handler
 
-from services.verticals.legal.errors import LegalProviderError
 from api.verticals.legal.dependencies import (
     LegalScope,
     LegalVerticalContainer,
@@ -16,6 +15,7 @@ from api.verticals.legal.routes.common import (
     provider_http_exception,
 )
 from models.verticals.legal import ReviewLegalChangeSignalRequest
+from services.verticals.legal.errors import LegalProviderError
 
 router = APIRouter()
 
@@ -28,9 +28,7 @@ def list_matter_change_signals(
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     try:
-        change_signals = container.service.list_change_signals(
-            scope.business_id, matter_id
-        )
+        change_signals = container.service.list_change_signals(scope.business_id, matter_id)
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
     return {"success": True, "data": {"change_signals": change_signals}}

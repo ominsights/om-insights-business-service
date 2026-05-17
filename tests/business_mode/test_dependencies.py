@@ -20,9 +20,7 @@ def test_business_mode_scope_from_user_prefers_sub_claim():
 def test_business_mode_scope_from_user_allows_verified_scope_overrides():
     user = {"business_id": "wrong_biz", "sub": "wrong_user", "role": "owner"}
 
-    scope = BusinessModeScope.from_user(
-        user, business_id="biz_2", user_id="user_2", user_role="admin"
-    )
+    scope = BusinessModeScope.from_user(user, business_id="biz_2", user_id="user_2", user_role="admin")
 
     assert scope.business_id == "biz_2"
     assert scope.user_id == "user_2"

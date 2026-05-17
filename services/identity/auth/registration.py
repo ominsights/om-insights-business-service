@@ -22,15 +22,11 @@ class AuthRegistrationMixin:
         """
         # Check for existing email
         if self._user_repo.get_by_email(request.email):
-            raise ConflictServiceError(
-                "EMAIL_EXISTS", "An account with this email already exists"
-            )
+            raise ConflictServiceError("EMAIL_EXISTS", "An account with this email already exists")
 
         # Check for existing phone
         if self._user_repo.get_by_phone(request.phone):
-            raise ConflictServiceError(
-                "PHONE_EXISTS", "An account with this phone number already exists"
-            )
+            raise ConflictServiceError("PHONE_EXISTS", "An account with this phone number already exists")
 
         # Generate user ID
         user_id = self._generate_user_id(request.name)
@@ -55,18 +51,14 @@ class AuthRegistrationMixin:
         # Send OTP to email for verification
         otp_sent = False
         try:
-            await self._send_otp_email(
-                request.email, request.name, "email_verification", user_id
-            )
+            await self._send_otp_email(request.email, request.name, "email_verification", user_id)
             otp_sent = True
         except Exception as e:
             logger.warning("Email OTP send failed", user_id=user_id, error=str(e))
 
         # If email OTP failed, rollback
         if not otp_sent:
-            logger.error(
-                "Both OTP channels failed, rolling back user creation", user_id=user_id
-            )
+            logger.error("Both OTP channels failed, rolling back user creation", user_id=user_id)
             self._user_repo.delete(user_id)
             raise ServiceDomainError(
                 "OTP_SEND_FAILED",
@@ -106,9 +98,7 @@ class AuthRegistrationMixin:
         otp_record = self._otp_repo.get_latest(identifier, purpose)
 
         if not otp_record:
-            raise ServiceDomainError(
-                "OTP_EXPIRED", "OTP has expired. Please request a new one."
-            )
+            raise ServiceDomainError("OTP_EXPIRED", "OTP has expired. Please request a new one.")
 
         # Check attempts
         if otp_record.attempts >= 3:
@@ -120,9 +110,7 @@ class AuthRegistrationMixin:
         # Verify OTP
         if not self._verify_otp_hash(otp, otp_record.otp_hash):
             attempts = self._otp_repo.increment_attempts(identifier, purpose)
-            raise ServiceDomainError(
-                "INVALID_OTP", f"Invalid OTP. {3 - attempts} attempts remaining."
-            )
+            raise ServiceDomainError("INVALID_OTP", f"Invalid OTP. {3 - attempts} attempts remaining.")
 
         # Mark OTP as used
         self._otp_repo.mark_used(identifier, purpose)
@@ -160,9 +148,7 @@ class AuthRegistrationMixin:
         # Check rate limit (max 3 per hour)
         recent_count = self._otp_repo.count_recent(identifier, otp_purpose, minutes=60)
         if recent_count >= 3:
-            raise RateLimitedServiceError(
-                "RATE_LIMITED", "Too many OTP requests. Please try again later."
-            )
+            raise RateLimitedServiceError("RATE_LIMITED", "Too many OTP requests. Please try again later.")
 
         # Get user for tracking
         user = self._user_repo.get_by_email(email)

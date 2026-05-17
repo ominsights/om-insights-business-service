@@ -1,140 +1,140 @@
 import httpx
 
 from adapters.context_engine_adapter import (
-	ContextEngineAdapter,
-	ContextEngineTimeoutError,
+    ContextEngineAdapter,
+    ContextEngineTimeoutError,
 )
 
 
 class FakeSettings:
-	context_engine_url = "http://context-engine.local"
-	context_engine_query_timeout_seconds = 30.0
+    context_engine_url = "http://context-engine.local"
+    context_engine_query_timeout_seconds = 30.0
 
-	@property
-	def effective_context_engine_query_timeout_seconds(self):
-		return self.context_engine_query_timeout_seconds
+    @property
+    def effective_context_engine_query_timeout_seconds(self):
+        return self.context_engine_query_timeout_seconds
 
-	@property
-	def context_engine_auth_headers(self):
-		return {"X-API-Key": "test-key"}
+    @property
+    def context_engine_auth_headers(self):
+        return {"X-API-Key": "test-key"}
 
 
 def test_extract_style_returns_data_payload(monkeypatch):
-	class OkResponse:
-		status_code = 200
+    class OkResponse:
+        status_code = 200
 
-		def json(self):
-			return {"data": {"entries": [{"title": "Tone"}]}}
+        def json(self):
+            return {"data": {"entries": [{"title": "Tone"}]}}
 
-	def fake_post(*args, **kwargs):
-		assert args[0] == "http://context-engine.local/v1/context-engine/extract-style"
-		assert kwargs["headers"]["X-API-Key"] == "test-key"
-		assert kwargs["timeout"] == 30.0
-		return OkResponse()
+    def fake_post(*args, **kwargs):
+        assert args[0] == "http://context-engine.local/v1/context-engine/extract-style"
+        assert kwargs["headers"]["X-API-Key"] == "test-key"
+        assert kwargs["timeout"] == 30.0
+        return OkResponse()
 
-	monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx, "post", fake_post)
 
-	adapter = ContextEngineAdapter(FakeSettings())
+    adapter = ContextEngineAdapter(FakeSettings())
 
-	assert adapter.extract_style("text", "Doc") == {"entries": [{"title": "Tone"}]}
+    assert adapter.extract_style("text", "Doc") == {"entries": [{"title": "Tone"}]}
 
 
 def test_extract_style_timeout_raises_typed_error(monkeypatch):
-	def fake_post(*_args, **_kwargs):
-		raise httpx.TimeoutException("slow")
+    def fake_post(*_args, **_kwargs):
+        raise httpx.TimeoutException("slow")
 
-	monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx, "post", fake_post)
 
-	adapter = ContextEngineAdapter(FakeSettings())
+    adapter = ContextEngineAdapter(FakeSettings())
 
-	try:
-		adapter.extract_style("text", "Doc")
-	except ContextEngineTimeoutError:
-		return
-	raise AssertionError("expected ContextEngineTimeoutError")
+    try:
+        adapter.extract_style("text", "Doc")
+    except ContextEngineTimeoutError:
+        return
+    raise AssertionError("expected ContextEngineTimeoutError")
 
 
 def test_invalidate_cache_logs_and_returns_false_on_transport_failure(monkeypatch):
-	warnings = []
+    warnings = []
 
-	class FailingClient:
-		def __init__(self, *args, **kwargs):
-			pass
+    class FailingClient:
+        def __init__(self, *args, **kwargs):
+            pass
 
-		def __enter__(self):
-			return self
+        def __enter__(self):
+            return self
 
-		def __exit__(self, *_args):
-			return None
+        def __exit__(self, *_args):
+            return None
 
-		def delete(self, *_args, **_kwargs):
-			raise httpx.ConnectError("unavailable")
+        def delete(self, *_args, **_kwargs):
+            raise httpx.ConnectError("unavailable")
 
-	monkeypatch.setattr(httpx, "Client", FailingClient)
-	monkeypatch.setattr(
-		"adapters.context_engine_adapter.logger.warning",
-		lambda message, **kwargs: warnings.append((message, kwargs)),
-	)
+    monkeypatch.setattr(httpx, "Client", FailingClient)
+    monkeypatch.setattr(
+        "adapters.context_engine_adapter.logger.warning",
+        lambda message, **kwargs: warnings.append((message, kwargs)),
+    )
 
-	adapter = ContextEngineAdapter(FakeSettings())
+    adapter = ContextEngineAdapter(FakeSettings())
 
-	assert adapter.invalidate_cache("biz_1", source="TestService") is False
-	assert warnings[0][0] == "Context cache invalidation failed (non-fatal)"
-	assert warnings[0][1]["component"] == "TestService"
-	assert warnings[0][1]["business_id"] == "biz_1"
-	assert warnings[0][1]["error_type"] == "ConnectError"
+    assert adapter.invalidate_cache("biz_1", source="TestService") is False
+    assert warnings[0][0] == "Context cache invalidation failed (non-fatal)"
+    assert warnings[0][1]["component"] == "TestService"
+    assert warnings[0][1]["business_id"] == "biz_1"
+    assert warnings[0][1]["error_type"] == "ConnectError"
 
 
 def test_extract_structured_returns_failed_status_for_vertical_degradation(monkeypatch):
-	class FailedResponse:
-		status_code = 200
+    class FailedResponse:
+        status_code = 200
 
-		def json(self):
-			return {
-				"success": True,
-				"data": {
-					"status": "failed",
-					"degradation_level": "full",
-					"degraded_reason": "Invalid JSON in tool output",
-					"candidates": [],
-				},
-			}
+        def json(self):
+            return {
+                "success": True,
+                "data": {
+                    "status": "failed",
+                    "degradation_level": "full",
+                    "degraded_reason": "Invalid JSON in tool output",
+                    "candidates": [],
+                },
+            }
 
-	def fake_post(*args, **kwargs):
-		assert args[0] == "http://context-engine.local/v1/context-engine/extract"
-		assert kwargs["timeout"] == 30.0
-		return FailedResponse()
+    def fake_post(*args, **kwargs):
+        assert args[0] == "http://context-engine.local/v1/context-engine/extract"
+        assert kwargs["timeout"] == 30.0
+        return FailedResponse()
 
-	monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx, "post", fake_post)
 
-	adapter = ContextEngineAdapter(FakeSettings())
+    adapter = ContextEngineAdapter(FakeSettings())
 
-	result = adapter.extract_structured({"query": "extract"})
+    result = adapter.extract_structured({"query": "extract"})
 
-	assert result["status"] == "failed"
-	assert result["candidates"] == []
+    assert result["status"] == "failed"
+    assert result["candidates"] == []
 
 
 def test_extract_structured_returns_success_false_data_for_vertical_handling(monkeypatch):
-	class FailedEnvelopeResponse:
-		status_code = 200
+    class FailedEnvelopeResponse:
+        status_code = 200
 
-		def json(self):
-			return {
-				"success": False,
-				"data": {
-					"status": "failed",
-					"degradation_level": "full",
-					"degraded_reason": "CE timeout",
-					"candidates": [],
-				},
-			}
+        def json(self):
+            return {
+                "success": False,
+                "data": {
+                    "status": "failed",
+                    "degradation_level": "full",
+                    "degraded_reason": "CE timeout",
+                    "candidates": [],
+                },
+            }
 
-	monkeypatch.setattr(httpx, "post", lambda *_args, **_kwargs: FailedEnvelopeResponse())
+    monkeypatch.setattr(httpx, "post", lambda *_args, **_kwargs: FailedEnvelopeResponse())
 
-	adapter = ContextEngineAdapter(FakeSettings())
+    adapter = ContextEngineAdapter(FakeSettings())
 
-	result = adapter.extract_structured({"query": "extract"})
+    result = adapter.extract_structured({"query": "extract"})
 
-	assert result["status"] == "failed"
-	assert result["degraded_reason"] == "CE timeout"
+    assert result["status"] == "failed"
+    assert result["degraded_reason"] == "CE timeout"

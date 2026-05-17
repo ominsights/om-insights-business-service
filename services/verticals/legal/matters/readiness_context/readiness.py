@@ -101,9 +101,7 @@ class LegalMatterReadinessMixin:
             )
 
         token_budget = self.derive_token_budget(plan_code, "readiness_augmentation")
-        matter_context = self.readiness_service.build_matter_readiness_context(
-            business_id, matter_id
-        )
+        matter_context = self.readiness_service.build_matter_readiness_context(business_id, matter_id)
         matter_context_payload = matter_context.model_dump(mode="json")
         context_stats = self._readiness_context_stats(matter_context_payload)
         logger.info(
@@ -142,9 +140,7 @@ class LegalMatterReadinessMixin:
             },
         }
         try:
-            ce_response = self.context_engine_adapter.extract_structured(
-                ce_payload, request_id=run_id
-            )
+            ce_response = self.context_engine_adapter.extract_structured(ce_payload, request_id=run_id)
         except (
             ContextEngineTimeoutError,
             ContextEngineUnavailableError,
@@ -187,9 +183,7 @@ class LegalMatterReadinessMixin:
             model_name=result.model_name or ce_response.get("model_name"),
         )
 
-    def get_latest_readiness_packet(
-        self, business_id: str, matter_id: str
-    ) -> dict[str, Any] | None:
+    def get_latest_readiness_packet(self, business_id: str, matter_id: str) -> dict[str, Any] | None:
         return self.readiness_service.get_latest_packet(business_id, matter_id)
 
     def get_readiness_packet(
@@ -228,9 +222,7 @@ class LegalMatterReadinessMixin:
         generated_by: str,
     ) -> dict[str, Any]:
         if packet_id:
-            packet = self.readiness_service.get_packet(
-                business_id, matter_id, packet_id
-            )
+            packet = self.readiness_service.get_packet(business_id, matter_id, packet_id)
             if not packet:
                 raise LegalProviderError(
                     code="LEGAL_READINESS_PACKET_NOT_FOUND",
@@ -263,14 +255,10 @@ class LegalMatterReadinessMixin:
             document_ids=document_ids,
         )
 
-    def _readiness_context_stats(
-        self, matter_context: dict[str, Any]
-    ) -> dict[str, Any]:
+    def _readiness_context_stats(self, matter_context: dict[str, Any]) -> dict[str, Any]:
         """Return non-sensitive context-size stats for readiness augmentation monitoring."""
 
-        payload = json.dumps(
-            matter_context, separators=(",", ":"), sort_keys=True, default=str
-        )
+        payload = json.dumps(matter_context, separators=(",", ":"), sort_keys=True, default=str)
         count_keys = [
             "document_ids",
             "timeline_highlights",
@@ -297,8 +285,7 @@ class LegalMatterReadinessMixin:
             return AIReadinessAugmentationResult(
                 status="failed",
                 degradation_level="full",
-                degraded_reason=data.get("degraded_reason")
-                or "Readiness augmentation failed",
+                degraded_reason=data.get("degraded_reason") or "Readiness augmentation failed",
                 degraded_sections=[
                     "last_order_summary",
                     "next_hearing_preparation",
@@ -345,39 +332,24 @@ class LegalMatterReadinessMixin:
             "missing_untrusted_inputs",
         }
         raw_status = str(data.get("status") or "completed")
-        status = (
-            raw_status if raw_status in {"completed", "partial", "failed"} else "failed"
-        )
-        raw_degradation_level = str(
-            data.get("degradation_level") or ("full" if status == "failed" else "none")
-        )
-        degradation_level = (
-            raw_degradation_level
-            if raw_degradation_level in {"none", "partial", "full"}
-            else "full"
-        )
+        status = raw_status if raw_status in {"completed", "partial", "failed"} else "failed"
+        raw_degradation_level = str(data.get("degradation_level") or ("full" if status == "failed" else "none"))
+        degradation_level = raw_degradation_level if raw_degradation_level in {"none", "partial", "full"} else "full"
         raw_degraded_sections = data.get("degraded_sections") or []
         if not isinstance(raw_degraded_sections, list):
             raw_degraded_sections = []
-        degraded_sections = [
-            section_key
-            for section_key in raw_degraded_sections
-            if section_key in valid_section_keys
-        ]
+        degraded_sections = [section_key for section_key in raw_degraded_sections if section_key in valid_section_keys]
         degraded_reason = data.get("degraded_reason")
         if rejected or downgraded:
             degradation_level = "partial" if accepted_sections else "full"
             status = "partial" if accepted_sections else "failed"
             degraded_reason = (
-                degraded_reason
-                or f"{rejected} rejected and {downgraded} downgraded AI readiness section(s)"
+                degraded_reason or f"{rejected} rejected and {downgraded} downgraded AI readiness section(s)"
             )
         if not accepted_sections and status != "failed":
             status = "failed"
             degradation_level = "full"
-            degraded_reason = (
-                degraded_reason or "No valid AI readiness sections were returned"
-            )
+            degraded_reason = degraded_reason or "No valid AI readiness sections were returned"
 
         return AIReadinessAugmentationResult(
             status=status,
@@ -399,9 +371,7 @@ class LegalMatterReadinessMixin:
             model_name=ce_response.get("model_name"),
         )
 
-    def _source_coverage_from_ce(
-        self, ce_response: dict[str, Any]
-    ) -> LegalSourceCoverage:
+    def _source_coverage_from_ce(self, ce_response: dict[str, Any]) -> LegalSourceCoverage:
         raw = ce_response.get("source_coverage") or ce_response
         unreadable = raw.get("pages_unreadable") or []
         if isinstance(unreadable, int):
@@ -417,9 +387,7 @@ class LegalMatterReadinessMixin:
         return LegalSourceCoverage(
             pages_analyzed=pages_analyzed,
             pages_total=pages_total,
-            pages_unreadable=[
-                int(page) for page in unreadable if str(page).strip().isdigit()
-            ],
+            pages_unreadable=[int(page) for page in unreadable if str(page).strip().isdigit()],
             language_confidence=raw.get("language_confidence"),
             coverage_estimate=coverage_estimate,
         )

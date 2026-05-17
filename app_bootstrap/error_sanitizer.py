@@ -118,21 +118,14 @@ def build_error_body(
     return body
 
 
-def response_from_http_exception(
-    exc: StarletteHTTPException, request: Request
-) -> JSONResponse:
+def response_from_http_exception(exc: StarletteHTTPException, request: Request) -> JSONResponse:
     """Convert a FastAPI HTTPException to the sanitized BS envelope."""
     detail = exc.detail
     code: Any = "HTTP_ERROR"
     message: Any = None
     details: Any = None
     if isinstance(detail, dict):
-        code = (
-            detail.get("code")
-            or detail.get("error_code")
-            or detail.get("error")
-            or code
-        )
+        code = detail.get("code") or detail.get("error_code") or detail.get("error") or code
         message = detail.get("message") or detail.get("detail") or detail.get("error")
         details = detail.get("details")
     elif isinstance(detail, str):
@@ -147,9 +140,7 @@ def response_from_http_exception(
     )
 
 
-def response_from_request_validation_error(
-    exc: RequestValidationError, request: Request
-) -> JSONResponse:
+def response_from_request_validation_error(exc: RequestValidationError, request: Request) -> JSONResponse:
     """Return Pydantic/FastAPI validation errors without echoing submitted values."""
     return JSONResponse(
         status_code=422,
@@ -176,9 +167,7 @@ class SafeBusinessExceptionHandler(CentralizedExceptionHandler):
         http_status = ErrorCodeRegistry.get_http_status(exception)
         message = getattr(exception, "message", str(exception))
         details = getattr(exception, "details", None)
-        body = build_error_body(
-            error_code, message, trace_id=resolved_trace_id, details=details
-        )
+        body = build_error_body(error_code, message, trace_id=resolved_trace_id, details=details)
         self._log_sanitized_exception(exception, request, http_status, body)
         return JSONResponse(status_code=http_status, content=body)
 
@@ -201,13 +190,9 @@ class SafeBusinessExceptionHandler(CentralizedExceptionHandler):
         try:
             log_method = "error" if http_status >= 500 else "warning"
             if self._structured_logger:
-                getattr(self._structured_logger, log_method)(
-                    "Exception handled", exc_info=exception, **log_data
-                )
+                getattr(self._structured_logger, log_method)("Exception handled", exc_info=exception, **log_data)
             elif self.logger:
-                getattr(self.logger, log_method)(
-                    "Exception handled", exc_info=exception, extra=log_data
-                )
+                getattr(self.logger, log_method)("Exception handled", exc_info=exception, extra=log_data)
         except Exception:
             pass
 

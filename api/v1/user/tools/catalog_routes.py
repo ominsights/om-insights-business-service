@@ -38,9 +38,7 @@ async def get_tool_categories(
     """Return category values visible in the tool catalog, with authoring fallback values."""
     del current_user
     categories = [
-        str(category).strip().lower()
-        for category in tool_catalog_service.get_categories()
-        if str(category).strip()
+        str(category).strip().lower() for category in tool_catalog_service.get_categories() if str(category).strip()
     ]
     return {"success": True, "data": sorted(set(categories) or VALID_TOOL_CATEGORIES)}
 
@@ -65,9 +63,7 @@ async def get_tool_catalog(
             detail={"code": "BUSINESS_NOT_FOUND", "message": "Business not found"},
         )
 
-    business_mode_scope = BusinessModeScope.from_user(
-        owner.user, business_id=owner.business_id
-    )
+    business_mode_scope = BusinessModeScope.from_user(owner.user, business_id=owner.business_id)
     plan_code, _, _, _ = get_entitlement_service().resolve_effective_plan(
         owner.business_id,
         user_id=business_mode_scope.user_id,
@@ -96,9 +92,7 @@ async def get_tool_details(
 ):
     """Get one catalog tool with availability metadata."""
     business = profile_service.get_profile(owner.business_id)
-    business_mode_scope = BusinessModeScope.from_user(
-        owner.user, business_id=owner.business_id
-    )
+    business_mode_scope = BusinessModeScope.from_user(owner.user, business_id=owner.business_id)
     plan_code, _, _, _ = get_entitlement_service().resolve_effective_plan(
         owner.business_id,
         user_id=business_mode_scope.user_id,

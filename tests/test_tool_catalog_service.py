@@ -57,9 +57,7 @@ class FakeToolCatalogRepository:
         return list(self._tools.find(query).sort("display_order", 1))
 
     def find_system_tool(self, tool_slug):
-        return self._tools.find_one(
-            {"slug": tool_slug, "enabled": True, "created_by": "system"}
-        )
+        return self._tools.find_one({"slug": tool_slug, "enabled": True, "created_by": "system"})
 
     def find_business_visible_tool(self, *, tool_slug, business_id, business_domain):
         return self._tools.find_one(
@@ -96,47 +94,51 @@ def _matches(doc, query):
 
 
 def test_business_catalog_reads_system_and_owned_custom_tools():
-    service = ToolCatalogService(FakeToolCatalogRepository([
-        {
-            "_id": "sys_free",
-            "slug": "free",
-            "name": "Free",
-            "created_by": "system",
-            "vertical": "legal",
-            "tier": "free",
-            "enabled": True,
-            "display_order": 1,
-        },
-        {
-            "_id": "sys_pro",
-            "slug": "pro",
-            "name": "Pro",
-            "created_by": "system",
-            "vertical": "legal",
-            "tier": "pro",
-            "enabled": True,
-            "display_order": 2,
-        },
-        {
-            "_id": "custom",
-            "slug": "custom",
-            "name": "Custom",
-            "created_by": "owner",
-            "business_id": "biz_1",
-            "tier": "enterprise",
-            "enabled": True,
-            "display_order": 3,
-        },
-        {
-            "_id": "other",
-            "slug": "other",
-            "name": "Other",
-            "created_by": "owner",
-            "business_id": "biz_2",
-            "enabled": True,
-            "display_order": 4,
-        },
-    ]))
+    service = ToolCatalogService(
+        FakeToolCatalogRepository(
+            [
+                {
+                    "_id": "sys_free",
+                    "slug": "free",
+                    "name": "Free",
+                    "created_by": "system",
+                    "vertical": "legal",
+                    "tier": "free",
+                    "enabled": True,
+                    "display_order": 1,
+                },
+                {
+                    "_id": "sys_pro",
+                    "slug": "pro",
+                    "name": "Pro",
+                    "created_by": "system",
+                    "vertical": "legal",
+                    "tier": "pro",
+                    "enabled": True,
+                    "display_order": 2,
+                },
+                {
+                    "_id": "custom",
+                    "slug": "custom",
+                    "name": "Custom",
+                    "created_by": "owner",
+                    "business_id": "biz_1",
+                    "tier": "enterprise",
+                    "enabled": True,
+                    "display_order": 3,
+                },
+                {
+                    "_id": "other",
+                    "slug": "other",
+                    "name": "Other",
+                    "created_by": "owner",
+                    "business_id": "biz_2",
+                    "enabled": True,
+                    "display_order": 4,
+                },
+            ]
+        )
+    )
 
     result = service.get_business_catalog(business_id="biz_1", user_tier="free", business_domain="legal")
 
@@ -149,19 +151,23 @@ def test_business_catalog_reads_system_and_owned_custom_tools():
 
 
 def test_business_tool_details_are_formatted_inside_service():
-    service = ToolCatalogService(FakeToolCatalogRepository([
-        {
-            "_id": "sys_pro",
-            "slug": "pro",
-            "name": "Pro",
-            "created_by": "system",
-            "vertical": "legal",
-            "tier": "pro",
-            "enabled": True,
-            "requires": ["evidence_chunks"],
-            "input_schema": {"type": "object"},
-        },
-    ]))
+    service = ToolCatalogService(
+        FakeToolCatalogRepository(
+            [
+                {
+                    "_id": "sys_pro",
+                    "slug": "pro",
+                    "name": "Pro",
+                    "created_by": "system",
+                    "vertical": "legal",
+                    "tier": "pro",
+                    "enabled": True,
+                    "requires": ["evidence_chunks"],
+                    "input_schema": {"type": "object"},
+                },
+            ]
+        )
+    )
 
     tool = service.get_business_tool(
         tool_slug="pro",
@@ -177,23 +183,23 @@ def test_business_tool_details_are_formatted_inside_service():
 
 
 def test_optional_scoped_evidence_tool_does_not_require_document_in_catalog():
-    service = ToolCatalogService(FakeToolCatalogRepository([
-        {
-            "_id": "research",
-            "slug": "research",
-            "name": "Research",
-            "created_by": "system",
-            "vertical": "legal",
-            "tier": "free",
-            "enabled": True,
-            "requires": ["request_context"],
-            "input_contract": {
-                "accepted_context": {
-                    "evidence_chunks": {"mode": "optional_when_scoped"}
-                }
-            },
-        },
-    ]))
+    service = ToolCatalogService(
+        FakeToolCatalogRepository(
+            [
+                {
+                    "_id": "research",
+                    "slug": "research",
+                    "name": "Research",
+                    "created_by": "system",
+                    "vertical": "legal",
+                    "tier": "free",
+                    "enabled": True,
+                    "requires": ["request_context"],
+                    "input_contract": {"accepted_context": {"evidence_chunks": {"mode": "optional_when_scoped"}}},
+                },
+            ]
+        )
+    )
 
     tool = service.get_business_tool(
         tool_slug="research",
@@ -208,19 +214,23 @@ def test_optional_scoped_evidence_tool_does_not_require_document_in_catalog():
 
 
 def test_evidence_provider_requires_document_scope_in_catalog():
-    service = ToolCatalogService(FakeToolCatalogRepository([
-        {
-            "_id": "document_search",
-            "slug": "document_search",
-            "name": "Document Search",
-            "created_by": "system",
-            "vertical": "all",
-            "tier": "free",
-            "enabled": True,
-            "requires": [],
-            "provides": ["evidence_chunks"],
-        },
-    ]))
+    service = ToolCatalogService(
+        FakeToolCatalogRepository(
+            [
+                {
+                    "_id": "document_search",
+                    "slug": "document_search",
+                    "name": "Document Search",
+                    "created_by": "system",
+                    "vertical": "all",
+                    "tier": "free",
+                    "enabled": True,
+                    "requires": [],
+                    "provides": ["evidence_chunks"],
+                },
+            ]
+        )
+    )
 
     tool = service.get_business_tool(
         tool_slug="document_search",

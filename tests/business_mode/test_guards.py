@@ -52,9 +52,7 @@ def test_check_entitlement_raises_on_denial(monkeypatch):
         "api.v1.billing.dependencies.get_entitlement_service",
         lambda: FakeEntitlementService(),
     )
-    scope = BusinessModeScope(
-        business_id="biz_1", user_id="user_1", user_role="owner", user={}
-    )
+    scope = BusinessModeScope(business_id="biz_1", user_id="user_1", user_role="owner", user={})
 
     with pytest.raises(Exception) as exc_info:
         check_entitlement(action_key="query", scope=scope)
@@ -118,9 +116,7 @@ def test_check_entitlement_raises_on_rate_limit(monkeypatch):
         "api.v1.billing.dependencies.get_rate_limit_service",
         lambda: FakeRateLimitService(),
     )
-    scope = BusinessModeScope(
-        business_id="biz_1", user_id="user_1", user_role="owner", user={}
-    )
+    scope = BusinessModeScope(business_id="biz_1", user_id="user_1", user_role="owner", user={})
 
     with pytest.raises(Exception) as exc_info:
         check_entitlement(action_key="query", scope=scope)

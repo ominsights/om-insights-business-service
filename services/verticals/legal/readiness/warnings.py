@@ -56,13 +56,9 @@ class LegalReadinessWarningsMixin:
             )
         limitation_date = self._parse_date(matter.get("limitation_date"))
         if limitation_date:
-            days_until_limitation = (
-                limitation_date - datetime.now(timezone.utc).date()
-            ).days
+            days_until_limitation = (limitation_date - datetime.now(timezone.utc).date()).days
             if days_until_limitation < 0:
-                warnings.append(
-                    "Limitation date appears overdue. Verify the basis before relying on readiness."
-                )
+                warnings.append("Limitation date appears overdue. Verify the basis before relying on readiness.")
             elif days_until_limitation <= 30:
                 warnings.append(
                     f"Limitation date is {days_until_limitation} day(s) away. "
@@ -72,11 +68,7 @@ class LegalReadinessWarningsMixin:
             warnings.append("Matter has no timeline events.")
         if not obligations:
             # Distinguish "extraction not run" from "extraction ran, zero found"
-            order_docs = [
-                d
-                for d in documents
-                if d.get("role") == "order" and d.get("parsed_available")
-            ]
+            order_docs = [d for d in documents if d.get("role") == "order" and d.get("parsed_available")]
             if order_docs:
                 warnings.append(
                     f"{len(order_docs)} order(s) available but not yet analyzed. Run extraction for better readiness."
@@ -87,17 +79,13 @@ class LegalReadinessWarningsMixin:
             warnings.append("Matter has no linked documents.")
         overdue_obligation = self._first_overdue_verified_obligation(obligations)
         if overdue_obligation:
-            warnings.append(
-                f"Overdue verified obligation: {self._short_text(overdue_obligation.get('description'))}"
-            )
+            warnings.append(f"Overdue verified obligation: {self._short_text(overdue_obligation.get('description'))}")
         if matter.get("import_snapshot_id") and not snapshot:
             warnings.append("Matter import snapshot metadata could not be read.")
         if snapshot and self.is_snapshot_expired(snapshot):
             warnings.append("Matter source snapshot retention has expired.")
         if source_coverage and source_coverage.get("latest_hearing_missing_source"):
-            warnings.append(
-                "Latest hearing has no order or note. Readiness may be incomplete."
-            )
+            warnings.append("Latest hearing has no order or note. Readiness may be incomplete.")
         warnings.extend(self._practitioner_readiness_warnings(matter, timeline))
         return list(dict.fromkeys(warnings))
 
@@ -143,13 +131,9 @@ class LegalReadinessWarningsMixin:
                 "and cause-list updates."
             )
         if has_sine_die_signal(text):
-            warnings.append(
-                "Matter is adjourned sine die. Verify what application or filing is needed to revive it."
-            )
+            warnings.append("Matter is adjourned sine die. Verify what application or filing is needed to revive it.")
 
-        exparte_event = self._latest_timeline_event_with_signal(
-            timeline, has_exparte_signal
-        )
+        exparte_event = self._latest_timeline_event_with_signal(timeline, has_exparte_signal)
         if exparte_event and self._has_later_timeline_signal(
             timeline,
             after_event=exparte_event,
@@ -170,11 +154,7 @@ class LegalReadinessWarningsMixin:
         timeline: list[dict[str, Any]],
         predicate: Callable[[Any], bool],
     ) -> dict[str, Any] | None:
-        matches = [
-            event
-            for event in timeline
-            if predicate(self._timeline_event_signal_text(event))
-        ]
+        matches = [event for event in timeline if predicate(self._timeline_event_signal_text(event))]
         if not matches:
             return None
         return max(matches, key=lambda event: event.get("event_date") or "")
@@ -216,15 +196,11 @@ class LegalReadinessWarningsMixin:
                 return state
         return normalize_court_status(matter.get("status"))
 
-    def _first_overdue_verified_obligation(
-        self, obligations: list[dict[str, Any]]
-    ) -> dict[str, Any] | None:
+    def _first_overdue_verified_obligation(self, obligations: list[dict[str, Any]]) -> dict[str, Any] | None:
         today = datetime.now(timezone.utc).date()
         overdue = []
         for obligation in obligations:
-            review_status = str(
-                obligation.get("review_status") or obligation.get("status") or ""
-            ).lower()
+            review_status = str(obligation.get("review_status") or obligation.get("status") or "").lower()
             if review_status not in {"verified", "edited", "accepted"}:
                 continue
             if (obligation.get("lifecycle_status") or "open") not in {
@@ -243,15 +219,9 @@ class LegalReadinessWarningsMixin:
         obligations: list[dict[str, Any]],
         documents: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        order_documents = [
-            document for document in documents if document.get("role") == "order"
-        ]
+        order_documents = [document for document in documents if document.get("role") == "order"]
         orders_analyzed = len(
-            [
-                document
-                for document in order_documents
-                if document.get("status") in {"processed", "completed"}
-            ]
+            [document for document in order_documents if document.get("status") in {"processed", "completed"}]
         )
         unavailable_order_ids = {
             obligation.get("source_order_id")
@@ -276,18 +246,12 @@ class LegalReadinessWarningsMixin:
             "latest_hearing_missing_source": latest_missing,
         }
 
-    def _latest_hearing_missing_order_or_note(
-        self, timeline: list[dict[str, Any]]
-    ) -> bool:
+    def _latest_hearing_missing_order_or_note(self, timeline: list[dict[str, Any]]) -> bool:
         dated_events = [event for event in timeline if event.get("event_date")]
         if not dated_events:
             return False
-        latest = sorted(
-            dated_events, key=lambda event: str(event.get("event_date") or "")
-        )[-1]
-        has_order = bool(
-            latest.get("linked_document_id") or latest.get("source_order_id")
-        )
+        latest = sorted(dated_events, key=lambda event: str(event.get("event_date") or ""))[-1]
+        has_order = bool(latest.get("linked_document_id") or latest.get("source_order_id"))
         has_note = (
             bool(latest.get("hearing_note"))
             or latest.get("source_type") in {"lawyer_note", "user_manual"}

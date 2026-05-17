@@ -57,14 +57,10 @@ def test_latest_readiness_returns_empty_state_when_no_packet_exists():
         business_id="business-1",
         user={"sub": "user-1", "business_id": "business-1"},
     )
-    app.dependency_overrides[get_legal_container] = lambda: SimpleNamespace(
-        service=FakeLegalMatterService(packet=None)
-    )
+    app.dependency_overrides[get_legal_container] = lambda: SimpleNamespace(service=FakeLegalMatterService(packet=None))
 
     try:
-        response = TestClient(app).get(
-            "/v1/businesses/me/verticals/legal/matters/matter-1/readiness/latest"
-        )
+        response = TestClient(app).get("/v1/businesses/me/verticals/legal/matters/matter-1/readiness/latest")
     finally:
         app.dependency_overrides.clear()
 
@@ -81,9 +77,7 @@ def test_readiness_feedback_route_uses_service_layer():
         business_id="business-1",
         user={"sub": "user-1", "business_id": "business-1"},
     )
-    app.dependency_overrides[get_legal_container] = lambda: SimpleNamespace(
-        service=fake_service
-    )
+    app.dependency_overrides[get_legal_container] = lambda: SimpleNamespace(service=fake_service)
 
     try:
         response = TestClient(app).patch(

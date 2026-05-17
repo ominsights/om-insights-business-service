@@ -22,11 +22,7 @@ class LegalMatterImportRefreshMixin:
         )
         snapshot_id = getattr(result, "snapshot_id", None)
         if snapshot_id:
-            matter = (
-                result.matter.model_dump(mode="json")
-                if hasattr(result.matter, "model_dump")
-                else result.matter
-            )
+            matter = result.matter.model_dump(mode="json") if hasattr(result.matter, "model_dump") else result.matter
             project_id = self._ensure_matter_project(
                 business_id=business_id,
                 matter=matter,
@@ -96,10 +92,7 @@ class LegalMatterImportRefreshMixin:
             request_hash=snapshot_model.request_hash,
             raw_payload=snapshot_model.raw_payload,
             normalized_payload=normalized_payload,
-            warnings=[
-                warning.model_dump(mode="json")
-                for warning in result.get("warnings") or []
-            ],
+            warnings=[warning.model_dump(mode="json") for warning in result.get("warnings") or []],
         )
         log_provider_snapshot(
             operation="legal_import_preview_snapshot_stored",
@@ -116,9 +109,7 @@ class LegalMatterImportRefreshMixin:
                 "change_signal_count": len(result.get("change_signals") or []),
             },
         )
-        matter = result["matter"].model_copy(
-            update={"raw_snapshot_id": snapshot["snapshot_id"]}
-        )
+        matter = result["matter"].model_copy(update={"raw_snapshot_id": snapshot["snapshot_id"]})
         return LegalMatterImportPreviewResponse(
             snapshot_id=snapshot["snapshot_id"],
             snapshot_expires_at=snapshot["expires_at"],
@@ -148,24 +139,17 @@ class LegalMatterImportRefreshMixin:
         normalized_payload = {
             "status": "refresh_requested",
             "cnr_number": cnr_number,
-            "retry_after_seconds": self._bounded_retry_after(
-                refresh_result.get("retry_after_seconds")
-            ),
+            "retry_after_seconds": self._bounded_retry_after(refresh_result.get("retry_after_seconds")),
         }
         snapshot = self.import_repository.create_snapshot(
             business_id=business_id,
             provider=LegalProviderSource.ecourts_india.value,
             request_kind="import_cnr_refresh",
-            provider_request_id=self._snapshot_value(
-                snapshot_model, "provider_request_id"
-            ),
+            provider_request_id=self._snapshot_value(snapshot_model, "provider_request_id"),
             request_hash=self._snapshot_value(snapshot_model, "request_hash"),
             raw_payload=self._snapshot_value(snapshot_model, "raw_payload"),
             normalized_payload=normalized_payload,
-            warnings=[
-                self._dump_model(warning)
-                for warning in refresh_result.get("warnings") or []
-            ],
+            warnings=[self._dump_model(warning) for warning in refresh_result.get("warnings") or []],
             status="refresh_requested",
         )
         log_provider_snapshot(

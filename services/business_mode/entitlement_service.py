@@ -14,8 +14,8 @@ from services.business_mode.entitlements.decisions import EntitlementDecisionsMi
 from services.business_mode.entitlements.resolution import EntitlementResolutionMixin
 from services.business_mode.entitlements.snapshots import EntitlementSnapshotsMixin
 from services.business_mode.plan_service import PlanService
-from services.business_mode.usage_service import UsageService
 from services.business_mode.ports import EntitlementDecisionPort
+from services.business_mode.usage_service import UsageService
 
 
 class EntitlementService(

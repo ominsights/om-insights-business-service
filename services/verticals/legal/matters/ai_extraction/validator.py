@@ -74,27 +74,21 @@ class LegalAIExtractionValidator:
             return self._reject(candidate, "missing source documents")
         invalid_docs = self._invalid_source_documents(candidate, matter_linked_doc_ids)
         if invalid_docs:
-            return self._reject(
-                candidate, "source documents are not linked to this matter"
-            )
+            return self._reject(candidate, "source documents are not linked to this matter")
         due_date = candidate.get("due_date")
         if due_date and not self._parse_date(due_date):
             if self._looks_ambiguous(str(due_date)):
                 return self._downgrade(candidate, "ambiguous due date")
             return self._reject(candidate, "due date is not parseable")
         if classify_disposition_kind(content):
-            return self._downgrade(
-                candidate, "candidate mixes disposition fact with possible obligation"
-            )
+            return self._downgrade(candidate, "candidate mixes disposition fact with possible obligation")
         if self._is_explicit_true(candidate.get("likely_already_addressed")):
             return self._downgrade(
                 candidate,
                 "direction may already be addressed — verify before creating duplicate",
             )
         if self._should_downgrade(candidate, content):
-            return self._downgrade(
-                candidate, "candidate lacks enough certainty or source evidence"
-            )
+            return self._downgrade(candidate, "candidate lacks enough certainty or source evidence")
         return self._accept(candidate, "valid obligation candidate")
 
     def validate_timeline_event(
@@ -108,18 +102,14 @@ class LegalAIExtractionValidator:
             return self._reject(candidate, "empty timeline event content")
         invalid_docs = self._invalid_source_documents(candidate, matter_linked_doc_ids)
         if invalid_docs:
-            return self._reject(
-                candidate, "source documents are not linked to this matter"
-            )
+            return self._reject(candidate, "source documents are not linked to this matter")
         event_date = candidate.get("event_date")
         if event_date and not self._parse_date(event_date):
             if self._looks_ambiguous(str(event_date)):
                 return self._downgrade(candidate, "ambiguous event date")
             return self._reject(candidate, "event date is not parseable")
         if self._should_downgrade(candidate, content):
-            return self._downgrade(
-                candidate, "candidate lacks enough certainty or source evidence"
-            )
+            return self._downgrade(candidate, "candidate lacks enough certainty or source evidence")
         return self._accept(candidate, "valid timeline candidate")
 
     def validate_packet_section(
@@ -133,13 +123,9 @@ class LegalAIExtractionValidator:
             return self._reject(candidate, "empty packet section content")
         invalid_docs = self._invalid_source_documents(candidate, matter_linked_doc_ids)
         if invalid_docs:
-            return self._reject(
-                candidate, "source documents are not linked to this matter"
-            )
+            return self._reject(candidate, "source documents are not linked to this matter")
         if self._should_downgrade(candidate, content):
-            return self._downgrade(
-                candidate, "candidate lacks enough certainty or source evidence"
-            )
+            return self._downgrade(candidate, "candidate lacks enough certainty or source evidence")
         return self._accept(candidate, "valid packet section candidate")
 
     def _invalid_source_documents(
@@ -160,11 +146,7 @@ class LegalAIExtractionValidator:
             source_ids = provenance.get("source_document_ids")
         if isinstance(source_ids, str):
             source_ids = [source_ids]
-        return [
-            str(document_id).strip()
-            for document_id in source_ids or []
-            if str(document_id).strip()
-        ]
+        return [str(document_id).strip() for document_id in source_ids or [] if str(document_id).strip()]
 
     def _source_refs(self, candidate: dict[str, Any]) -> list[str]:
         source_refs = candidate.get("source_refs")
@@ -175,11 +157,7 @@ class LegalAIExtractionValidator:
             source_refs = provenance.get("source_refs")
         if isinstance(source_refs, str):
             source_refs = [source_refs]
-        return [
-            str(source_ref).strip()
-            for source_ref in source_refs or []
-            if str(source_ref).strip()
-        ]
+        return [str(source_ref).strip() for source_ref in source_refs or [] if str(source_ref).strip()]
 
     def _should_downgrade(self, candidate: dict[str, Any], content: str) -> bool:
         if not self._source_refs(candidate):
@@ -190,9 +168,7 @@ class LegalAIExtractionValidator:
                 return True
         except (TypeError, ValueError):
             pass
-        confidence = str(
-            confidence_value or candidate.get("confidence_label") or ""
-        ).lower()
+        confidence = str(confidence_value or candidate.get("confidence_label") or "").lower()
         extraction_note = str(candidate.get("extraction_note") or "").lower()
         return (
             confidence in {"low", "cannot_determine"}

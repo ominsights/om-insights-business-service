@@ -9,18 +9,14 @@ from services.verticals.legal.readiness.dependencies import *
 class LegalReadinessDocumentSectionsMixin:
     """Internal workflow slice mixed into the Legal service facade."""
 
-    def _document_readiness_section(
-        self, documents: list[dict[str, Any]]
-    ) -> LegalReadinessSection:
+    def _document_readiness_section(self, documents: list[dict[str, Any]]) -> LegalReadinessSection:
         return LegalReadinessSection(
             section_key="document_readiness",
             title="Document readiness",
             content=f"{len(documents)} linked documents checked.",
             items=documents,
             source_refs=[
-                f"document:{document['document_id']}"
-                for document in documents
-                if document.get("document_id")
+                f"document:{document['document_id']}" for document in documents if document.get("document_id")
             ],
             trust_state="user_verified" if documents else "cannot_determine",
             warnings=[] if documents else ["No documents are linked to this matter."],
@@ -70,39 +66,28 @@ class LegalReadinessDocumentSectionsMixin:
                 else "No unanalyzed order sources were detected in the linked matter documents."
             ),
             items=items,
-            source_refs=[
-                str(item.get("source_ref")) for item in items if item.get("source_ref")
-            ],
+            source_refs=[str(item.get("source_ref")) for item in items if item.get("source_ref")],
             trust_state="cannot_determine" if items else "user_verified",
             warnings=(
                 []
                 if not items
-                else [
-                    "Document coverage is incomplete; do not treat extracted obligations as exhaustive."
-                ]
+                else ["Document coverage is incomplete; do not treat extracted obligations as exhaustive."]
             ),
         )
 
-    def _document_roles_section(
-        self, documents: list[dict[str, Any]]
-    ) -> LegalReadinessSection:
+    def _document_roles_section(self, documents: list[dict[str, Any]]) -> LegalReadinessSection:
         role_counts: dict[str, int] = {}
         for document in documents:
             role = document.get("role") or "other"
             role_counts[role] = role_counts.get(role, 0) + 1
-        items = [
-            {"role": role, "count": count}
-            for role, count in sorted(role_counts.items())
-        ]
+        items = [{"role": role, "count": count} for role, count in sorted(role_counts.items())]
         return LegalReadinessSection(
             section_key="document_roles",
             title="Document roles",
             content=f"{len(items)} document role group(s) available.",
             items=items,
             source_refs=[
-                f"document:{document['document_id']}"
-                for document in documents
-                if document.get("document_id")
+                f"document:{document['document_id']}" for document in documents if document.get("document_id")
             ],
             trust_state="user_verified" if documents else "cannot_determine",
             warnings=[] if documents else ["No document roles are available."],
@@ -134,8 +119,7 @@ class LegalReadinessDocumentSectionsMixin:
                     "has_proof": bool(proof_ids),
                     "proof_document_ids": proof_ids,
                     "description": obligation.get("description"),
-                    "source_ref": obligation.get("source_ref")
-                    or f"obligation:{obligation.get('action_id')}",
+                    "source_ref": obligation.get("source_ref") or f"obligation:{obligation.get('action_id')}",
                 }
             )
         no_proof = [item for item in items if item["status"] != "proof_linked"]
@@ -151,11 +135,7 @@ class LegalReadinessDocumentSectionsMixin:
                 if item.get("source_ref") or document_id
             ],
             trust_state="cannot_determine" if no_proof else "user_verified",
-            warnings=(
-                []
-                if not no_proof
-                else ["Some obligations have no linked proof document."]
-            ),
+            warnings=([] if not no_proof else ["Some obligations have no linked proof document."]),
         )
 
     def _missing_proof_section(
@@ -180,16 +160,13 @@ class LegalReadinessDocumentSectionsMixin:
                 }
             )
         for obligation in obligations:
-            if obligation.get("proof_required") and not obligation.get(
-                "proof_document_ids"
-            ):
+            if obligation.get("proof_required") and not obligation.get("proof_document_ids"):
                 warnings.append(
                     {
                         "field": "proof_document_ids",
                         "message": obligation.get("proof_required"),
                         "obligation_id": obligation.get("action_id"),
-                        "source_ref": obligation.get("source_ref")
-                        or f"obligation:{obligation.get('action_id')}",
+                        "source_ref": obligation.get("source_ref") or f"obligation:{obligation.get('action_id')}",
                     }
                 )
         return LegalReadinessSection(
@@ -197,11 +174,7 @@ class LegalReadinessDocumentSectionsMixin:
             title="Missing proof warnings",
             content=f"{len(warnings)} missing proof warnings.",
             items=warnings,
-            source_refs=[
-                warning["source_ref"]
-                for warning in warnings
-                if warning.get("source_ref")
-            ],
+            source_refs=[warning["source_ref"] for warning in warnings if warning.get("source_ref")],
             trust_state="cannot_determine" if warnings else "user_verified",
             warnings=[],
         )
@@ -231,8 +204,7 @@ class LegalReadinessDocumentSectionsMixin:
                         "field": "obligation",
                         "obligation_id": obligation.get("action_id"),
                         "message": obligation.get("description"),
-                        "source_ref": obligation.get("source_ref")
-                        or f"obligation:{obligation.get('action_id')}",
+                        "source_ref": obligation.get("source_ref") or f"obligation:{obligation.get('action_id')}",
                     }
                 )
         if snapshot and self.is_snapshot_expired(snapshot):
@@ -248,11 +220,7 @@ class LegalReadinessDocumentSectionsMixin:
             title="Cannot determine warnings",
             content=f"{len(warnings)} cannot-determine items.",
             items=warnings,
-            source_refs=[
-                warning["source_ref"]
-                for warning in warnings
-                if warning.get("source_ref")
-            ],
+            source_refs=[warning["source_ref"] for warning in warnings if warning.get("source_ref")],
             trust_state="cannot_determine" if warnings else "user_verified",
             warnings=[],
         )
@@ -278,9 +246,7 @@ class LegalReadinessDocumentSectionsMixin:
                         "parsed_available": False,
                     }
                 )
-                warnings.append(
-                    f"Linked document is no longer available: {document_id}"
-                )
+                warnings.append(f"Linked document is no longer available: {document_id}")
                 continue
             status = document.get("status") or "unknown"
             documents.append(

@@ -32,12 +32,8 @@ class LegalReadinessContextMixin:
                 matter_id=matter_id,
             ),
         )
-        documents, document_warnings = self._document_readiness_items(
-            business_id, matter
-        )
-        source_coverage = self._source_coverage_summary(
-            timeline, obligations, documents
-        )
+        documents, document_warnings = self._document_readiness_items(business_id, matter)
+        source_coverage = self._source_coverage_summary(timeline, obligations, documents)
         staleness_warnings = self._staleness_warnings(matter)
         lifecycle = build_case_lifecycle_signal(
             matter,
@@ -73,12 +69,9 @@ class LegalReadinessContextMixin:
                 "document_ids": list(matter.get("linked_document_ids") or []),
                 "timeline_highlights": self._timeline_highlights_for_context(timeline),
                 "hearing_notes": [
-                    self._hearing_note_readiness_item(event)
-                    for event in self._recent_hearing_note_events(timeline)
+                    self._hearing_note_readiness_item(event) for event in self._recent_hearing_note_events(timeline)
                 ],
-                "verified_obligations": self._verified_obligations_for_context(
-                    obligations
-                ),
+                "verified_obligations": self._verified_obligations_for_context(obligations),
                 "missing_or_untrusted_inputs": missing_inputs,
                 "linked_documents": documents,
                 "change_signals": self._change_signals_for_context(change_signals),
@@ -87,9 +80,7 @@ class LegalReadinessContextMixin:
             }
         )
 
-    def _timeline_highlights_for_context(
-        self, timeline: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
+    def _timeline_highlights_for_context(self, timeline: list[dict[str, Any]]) -> list[dict[str, Any]]:
         newest_first = sorted(
             timeline,
             key=lambda event: (
@@ -118,20 +109,10 @@ class LegalReadinessContextMixin:
                 highlights.append(self._timeline_highlight_item(event))
 
         with_human_context = [
-            event
-            for event in newest_first
-            if event.get("hearing_note") or event.get("note_directions")
+            event for event in newest_first if event.get("hearing_note") or event.get("note_directions")
         ]
-        critical = [
-            event
-            for event in newest_first
-            if str(event.get("importance") or "normal") == "critical"
-        ]
-        important = [
-            event
-            for event in newest_first
-            if str(event.get("importance") or "normal") == "important"
-        ]
+        critical = [event for event in newest_first if str(event.get("importance") or "normal") == "critical"]
+        important = [event for event in newest_first if str(event.get("importance") or "normal") == "important"]
         append_group(with_human_context, group_limit=2)
         append_group(critical, group_limit=3)
         append_group(important, group_limit=3)
@@ -156,9 +137,7 @@ class LegalReadinessContextMixin:
             "source_ref": self._timeline_source_ref(event),
         }
 
-    def _verified_obligations_for_context(
-        self, obligations: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
+    def _verified_obligations_for_context(self, obligations: list[dict[str, Any]]) -> list[dict[str, Any]]:
         verified = [
             obligation
             for obligation in obligations
@@ -184,8 +163,7 @@ class LegalReadinessContextMixin:
                 "lifecycle_status": obligation.get("lifecycle_status"),
                 "proof_status": obligation.get("proof_status"),
                 "proof_document_ids": obligation.get("proof_document_ids") or [],
-                "source_ref": obligation.get("source_ref")
-                or f"obligation:{obligation.get('action_id')}",
+                "source_ref": obligation.get("source_ref") or f"obligation:{obligation.get('action_id')}",
             }
             for obligation in ordered[:15]
         ]
@@ -230,8 +208,7 @@ class LegalReadinessContextMixin:
                         "kind": "proof_missing",
                         "message": obligation.get("proof_required"),
                         "obligation_id": obligation.get("action_id"),
-                        "source_ref": obligation.get("source_ref")
-                        or f"obligation:{obligation.get('action_id')}",
+                        "source_ref": obligation.get("source_ref") or f"obligation:{obligation.get('action_id')}",
                     }
                 )
             if (
@@ -243,8 +220,7 @@ class LegalReadinessContextMixin:
                         "kind": "cannot_determine_obligation",
                         "message": obligation.get("description"),
                         "obligation_id": obligation.get("action_id"),
-                        "source_ref": obligation.get("source_ref")
-                        or f"obligation:{obligation.get('action_id')}",
+                        "source_ref": obligation.get("source_ref") or f"obligation:{obligation.get('action_id')}",
                     }
                 )
         if matter.get("cnr_number") and not matter.get("last_synced_at"):
@@ -257,19 +233,11 @@ class LegalReadinessContextMixin:
             )
         return self._dedupe_context_items(items)[:10]
 
-    def _change_signals_for_context(
-        self, change_signals: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
-        unreviewed = [
-            signal
-            for signal in change_signals
-            if signal.get("is_new_since_last_review")
-        ]
+    def _change_signals_for_context(self, change_signals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        unreviewed = [signal for signal in change_signals if signal.get("is_new_since_last_review")]
         ordered = sorted(
             unreviewed,
-            key=lambda signal: str(
-                signal.get("detected_at") or signal.get("created_at") or ""
-            ),
+            key=lambda signal: str(signal.get("detected_at") or signal.get("created_at") or ""),
             reverse=True,
         )
         return [
@@ -279,16 +247,13 @@ class LegalReadinessContextMixin:
                 "title": signal.get("title"),
                 "description": signal.get("description"),
                 "detected_at": signal.get("detected_at"),
-                "source_ref": signal.get("source_ref")
-                or f"change_signal:{signal.get('change_id')}",
+                "source_ref": signal.get("source_ref") or f"change_signal:{signal.get('change_id')}",
                 "trust_state": signal.get("trust_state"),
             }
             for signal in ordered[:10]
         ]
 
-    def _dedupe_context_items(
-        self, items: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
+    def _dedupe_context_items(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         seen: set[tuple[str, str]] = set()
         deduped: list[dict[str, Any]] = []
         for item in items:

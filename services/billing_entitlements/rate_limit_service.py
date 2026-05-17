@@ -4,11 +4,16 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+from shared_layer.logging import StructuredLogger
+
 from models.billing_entitlements.enums import ActionKey, PlanCode
 from models.billing_entitlements.models import RateLimitDecision
 from repositories.billing_entitlements import RateLimitRepository
 from services.billing_entitlements.plan_service import PlanService
 from services.billing_entitlements.ports import QueryRateLimitPort
+from services.common.observability import log_fingerprint
+
+logger = StructuredLogger.get_logger("business-service.billing")
 
 
 class RateLimitService(QueryRateLimitPort):
@@ -60,6 +65,21 @@ class RateLimitService(QueryRateLimitPort):
             idempotency_key=idempotency_key,
         )
         retry_after = max(self.WINDOW_SECONDS - current.second, 1)
+        if used > limit:
+            logger.warning(
+                "Rate limit exceeded",
+                component="RateLimitService",
+                operation="check_and_increment",
+                business_id=business_id,
+                user_id=user_id,
+                action_key=normalized_action,
+                scope=scope,
+                current_plan=plan.plan_code.value,
+                limit=limit,
+                used_count=used,
+                retry_after_seconds=retry_after,
+                idempotency_key_hash=log_fingerprint(idempotency_key),
+            )
         return RateLimitDecision(
             allowed=used <= limit,
             scope=scope,

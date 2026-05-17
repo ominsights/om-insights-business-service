@@ -8,12 +8,14 @@ SQS in deployed environments or HTTP in local development.
 from __future__ import annotations
 
 import json
+from time import perf_counter
 
 import boto3
 import httpx
 from shared_layer.logging import StructuredLogger
 
 from config.settings import Settings
+from services.common.observability import duration_ms
 from services.documents.ports import (
     DocumentProcessingMessage,
     FileProcessingHandoffPort,
@@ -49,15 +51,34 @@ class FileProcessingAdapter(FileProcessingHandoffPort):
             )
         if self._sqs_client is None:
             self._sqs_client = boto3.client("sqs", region_name=self._settings.aws_region)
-        self._sqs_client.send_message(
-            QueueUrl=queue_url,
-            MessageBody=json.dumps(message.as_worker_payload()),
-        )
+        started_at = perf_counter()
+        try:
+            self._sqs_client.send_message(
+                QueueUrl=queue_url,
+                MessageBody=json.dumps(message.as_worker_payload()),
+            )
+        except Exception as exc:  # noqa: BLE001 - adapter boundary wraps provider failures.
+            logger.warning(
+                "Document processing queue handoff failed",
+                component="FileProcessingAdapter",
+                operation="trigger_processing",
+                document_id=message.document_id,
+                business_id=message.business_id,
+                vertical=message.vertical,
+                queue_name=self._queue_name(queue_url),
+                duration_ms=duration_ms(started_at),
+                error_type=exc.__class__.__name__,
+            )
+            raise FileProcessingAdapterError("File Processing queue handoff failed") from exc
         logger.info(
             "Document queued for processing",
+            component="FileProcessingAdapter",
+            operation="trigger_processing",
             document_id=message.document_id,
             business_id=message.business_id,
-            queue_url=queue_url,
+            vertical=message.vertical,
+            queue_name=self._queue_name(queue_url),
+            duration_ms=duration_ms(started_at),
         )
 
     def _post_local_processing(self, message: DocumentProcessingMessage) -> None:
@@ -66,6 +87,7 @@ class FileProcessingAdapter(FileProcessingHandoffPort):
             "file_processing_local_process_url",
             "http://localhost:8002/process",
         )
+        started_at = perf_counter()
         try:
             response = httpx.post(
                 local_url,
@@ -80,10 +102,38 @@ class FileProcessingAdapter(FileProcessingHandoffPort):
                 raise FileProcessingAdapterError(f"File Processing returned status {response.status_code}")
             logger.info(
                 "Local File Processing handoff completed",
+                component="FileProcessingAdapter",
+                operation="trigger_processing",
                 document_id=message.document_id,
                 business_id=message.business_id,
+                vertical=message.vertical,
+                duration_ms=duration_ms(started_at),
             )
         except httpx.ConnectError as exc:
+            logger.warning(
+                "Local File Processing service is not reachable",
+                component="FileProcessingAdapter",
+                operation="trigger_processing",
+                document_id=message.document_id,
+                business_id=message.business_id,
+                vertical=message.vertical,
+                duration_ms=duration_ms(started_at),
+                error_type=exc.__class__.__name__,
+            )
             raise FileProcessingAdapterError("File Processing local service is not reachable") from exc
         except httpx.RequestError as exc:
+            logger.warning(
+                "Local File Processing handoff failed",
+                component="FileProcessingAdapter",
+                operation="trigger_processing",
+                document_id=message.document_id,
+                business_id=message.business_id,
+                vertical=message.vertical,
+                duration_ms=duration_ms(started_at),
+                error_type=exc.__class__.__name__,
+            )
             raise FileProcessingAdapterError("File Processing handoff failed") from exc
+
+    @staticmethod
+    def _queue_name(queue_url: str) -> str:
+        return queue_url.rstrip("/").rsplit("/", 1)[-1]

@@ -21,6 +21,7 @@ from services.common.document_uploads import (
     document_content_identity,
     validate_document_bytes,
 )
+from services.common.observability import safe_filename_fields, safe_storage_key_fields
 from services.documents.ports import DocumentCleanupPort, DocumentLibraryPort
 
 logger = StructuredLogger.get_logger("business-service")
@@ -73,7 +74,7 @@ class DocumentService(DocumentLibraryPort, DocumentCleanupPort):
                 operation="upload_document",
                 business_id=business_id,
                 document_id=replay.get("document_id"),
-                filename=filename,
+                **safe_filename_fields(filename),
             )
             return self._upload_response(replay, idempotent_replay=True)
 
@@ -128,8 +129,9 @@ class DocumentService(DocumentLibraryPort, DocumentCleanupPort):
             operation="upload_document",
             business_id=business_id,
             document_id=document_id,
-            filename=filename,
             size_bytes=len(content),
+            **safe_filename_fields(filename),
+            **safe_storage_key_fields(storage_key),
         )
         self._invalidate_context_cache(business_id)
         return self._upload_response(document)
@@ -191,8 +193,11 @@ class DocumentService(DocumentLibraryPort, DocumentCleanupPort):
                 "Parsed content not found or error reading",
                 component="DocumentService",
                 operation="get_parsed_content",
+                business_id=business_id,
                 document_id=document_id,
                 error=str(exc),
+                error_type=exc.__class__.__name__,
+                **safe_storage_key_fields(storage_key),
             )
             return self._parsed_content_from_chunks(document_id, business_id)
 
@@ -213,8 +218,9 @@ class DocumentService(DocumentLibraryPort, DocumentCleanupPort):
                     operation="delete_document",
                     business_id=business_id,
                     document_id=document_id,
-                    storage_key=storage_key,
                     error=str(exc),
+                    error_type=exc.__class__.__name__,
+                    **safe_storage_key_fields(storage_key),
                 )
                 raise DocumentDeletionCleanupError(
                     f"Raw storage object could not be deleted for key {storage_key}; "
@@ -290,6 +296,7 @@ class DocumentService(DocumentLibraryPort, DocumentCleanupPort):
                     business_id=business_id,
                     project_id=project_id,
                     error=str(exc),
+                    error_type=exc.__class__.__name__,
                 )
 
         logger.info(

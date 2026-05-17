@@ -15,6 +15,8 @@ import boto3
 from botocore.exceptions import ClientError
 from shared_layer.logging import StructuredLogger
 
+from services.common.observability import safe_storage_key_fields
+
 logger = StructuredLogger.get_logger("business-service.document-storage")
 
 
@@ -48,7 +50,14 @@ class DocumentStorageAdapter:
             except ClientError as exc:
                 if self._is_missing_s3_object(exc):
                     return None
-                logger.error("S3 text read failed", key=key, error=str(exc))
+                logger.error(
+                    "S3 text read failed",
+                    component="DocumentStorageAdapter",
+                    operation="read_text",
+                    storage_type="s3",
+                    error_type=exc.__class__.__name__,
+                    **safe_storage_key_fields(key),
+                )
                 raise DocumentStorageAdapterError("Failed to read from S3") from exc
             return response["Body"].read().decode("utf-8")
 
@@ -85,8 +94,17 @@ class DocumentStorageAdapter:
             region = self._settings.aws_region
             return f"https://{bucket}.s3.{region}.amazonaws.com/{key}"
         except ClientError as exc:
-            logger.error("S3 upload failed", key=key, error=str(exc))
-            raise RuntimeError("Failed to upload to S3") from exc
+            logger.error(
+                "S3 upload failed",
+                component="DocumentStorageAdapter",
+                operation="upload_raw",
+                storage_type="s3",
+                mime_type=mime_type,
+                size_bytes=len(content),
+                error_type=exc.__class__.__name__,
+                **safe_storage_key_fields(key),
+            )
+            raise DocumentStorageAdapterError("Failed to upload to S3") from exc
 
     def _upload_to_local(self, key: str, content: bytes) -> str:
         file_path = self._local_path(key)

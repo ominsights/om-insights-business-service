@@ -96,6 +96,7 @@ def test_enqueue_is_idempotent_by_key():
 
     assert first["_id"] == replay["_id"]
     assert len(collection.docs) == 1
+    assert replay["schema_version"] == 1
     assert replay["status"] == "pending"
 
 

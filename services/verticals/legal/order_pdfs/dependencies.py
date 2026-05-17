@@ -21,6 +21,7 @@ from repositories.verticals.legal import (
     LegalMatterRepository,
     LegalTimelineRepository,
 )
+from services.common.observability import log_fingerprint, safe_filename_fields
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.policies.provider_identity import (
     provider_filename_key,

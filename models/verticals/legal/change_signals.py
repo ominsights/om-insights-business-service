@@ -35,6 +35,14 @@ class LegalChangeSignalResponse(BaseModel):
     previous_value: Any | None = None
     new_value: Any | None = None
     trust_state: str
+    severity: str = "medium"
+    urgency: str = "informational"
+    materiality_score: int = 50
+    reason_codes: list[str] = Field(default_factory=list)
+    action_hint: str | None = None
+    review_by: str | None = None
+    source_refs: list[str] = Field(default_factory=list)
+    resolution_key: str | None = None
     is_new_since_last_review: bool
     reviewed_at: datetime | None = None
     reviewed_by: str | None = None

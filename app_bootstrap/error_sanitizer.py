@@ -182,6 +182,7 @@ class SafeBusinessExceptionHandler(CentralizedExceptionHandler):
             "status_code": http_status,
             "error_code": body["error"]["code"],
             "client_message": body["message"],
+            "trace_id": body.get("trace_id"),
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
         if request:

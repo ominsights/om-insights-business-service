@@ -3507,6 +3507,51 @@ def test_timeline_diff_does_not_date_match_when_multiple_rows_share_date():
     assert new_docs[0]["title"] == "Arguments heard"
 
 
+def test_timeline_diff_does_not_date_match_single_same_day_different_event_type():
+    (
+        service,
+        _import_repository,
+        timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    existing = timeline_repository.create_many(
+        business_id="business-1",
+        matter_id="matter-1",
+        snapshot_id="snapshot-old",
+        events=[
+            {
+                "event_type": "order",
+                "event_date": "2026-05-01",
+                "title": "Order uploaded",
+                "description": "Order record for the day",
+                "source_ref": "courtCaseData.interimOrders[0]",
+                "confidence": 0.7,
+                "review_status": "unreviewed",
+                "trust_state": "ai_extracted_needs_review",
+            }
+        ],
+    )
+    fresh = [
+        LegalTimelineEventDraft(
+            provider=LegalProviderSource.ecourts_india,
+            event_type="court_hearing",
+            event_date="2026-05-01",
+            title="HEARING",
+            description="Detailed hearing business",
+            source_ref="courtCaseData.businessOnDateEntries[0]",
+            trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+        )
+    ]
+
+    new_docs = service.sync_service._new_timeline_docs(existing, fresh)
+
+    assert len(new_docs) == 1
+    assert new_docs[0]["description"] == "Detailed hearing business"
+    assert timeline_repository.rows == existing
+
+
 def test_timeline_diff_matches_generic_hearing_title_drift_without_date_only_fallback():
     (
         service,

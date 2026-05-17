@@ -126,16 +126,6 @@ COLLECTION_OWNERSHIP: tuple[CollectionOwnership, ...] = (
     ),
     CollectionOwnership(
         BUSINESS_DB,
-        "turn_signals",
-        "chat_sessions",
-        "repositories.chat_sessions",
-        ("chat_sessions", "internal_analytics"),
-        ("chat_sessions", "knowledge_base"),
-        "chat-sessions-service",
-        "Short-lived CE-to-BS turn signals with TTL.",
-    ),
-    CollectionOwnership(
-        BUSINESS_DB,
         "tool_requests",
         "tools",
         "repositories.tools",

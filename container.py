@@ -151,7 +151,7 @@ class Container:
 
     @property
     def chat_sessions(self):
-        """Ask AI sessions and turn signals composition root."""
+        """Ask AI sessions composition root."""
         if self._chat_sessions_container is None:
             from services.chat_sessions.container import ChatSessionsContainer
 
@@ -287,10 +287,6 @@ class Container:
         return self.chat_sessions.chat_session_repo
 
     @property
-    def turn_signal_repo(self):
-        return self.chat_sessions.turn_signal_repo
-
-    @property
     def document_repo(self):
         return self.documents.document_repo
 
@@ -406,10 +402,6 @@ class Container:
     @property
     def knowledge_base_service(self):
         return self.knowledge_base.knowledge_base_service
-
-    @property
-    def turn_signal_service(self):
-        return self.chat_sessions.turn_signal_service
 
     @property
     def tool_catalog_service(self):

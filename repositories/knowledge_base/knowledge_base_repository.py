@@ -458,14 +458,14 @@ class KnowledgeBaseRepository:
         except Exception as e:
             logger.warning(f"Failed to increment KB usage: {e}", entry_id=entry_id)
 
-    def bulk_increment_usage(self, entry_ids: List[str]) -> None:
+    def bulk_increment_usage(self, business_id: str, entry_ids: List[str]) -> None:
         """Increment usage for multiple entries. Fire-and-forget."""
-        if not entry_ids:
+        if not business_id or not entry_ids:
             return
         try:
             now = datetime.now(timezone.utc)
             self._collection.update_many(
-                {"entry_id": {"$in": entry_ids}},
+                {"business_id": business_id, "entry_id": {"$in": entry_ids}},
                 {
                     "$inc": {"usage_count": 1},
                     "$set": {"last_used_at": now},

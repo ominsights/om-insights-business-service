@@ -424,9 +424,9 @@ class KnowledgeBaseService(KnowledgeBaseSideEffectsMixin):
             "entries_returned": len(selected),
         }
 
-    def track_usage(self, entry_ids: List[str]) -> None:
+    def track_usage(self, business_id: str, entry_ids: List[str]) -> None:
         """Track usage of KB entries. Fire-and-forget."""
-        self._repo.bulk_increment_usage(entry_ids)
+        self._repo.bulk_increment_usage(business_id, entry_ids)
 
     # ══════════════════════════════════════════════════════════════════════
     # STYLE EXTRACTION (proxy to Context Engine)

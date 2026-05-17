@@ -109,9 +109,9 @@ class _FakeRepo:
             },
         ]
 
-    def bulk_increment_usage(self, entry_ids):
-        self.calls.append(("bulk_increment_usage", tuple(entry_ids)))
-        self.usage_calls.append(entry_ids)
+    def bulk_increment_usage(self, business_id, entry_ids):
+        self.calls.append(("bulk_increment_usage", business_id, tuple(entry_ids)))
+        self.usage_calls.append((business_id, entry_ids))
 
 
 class _ContextEngineAdapter:
@@ -220,8 +220,8 @@ def test_resolve_for_context_prefers_explicit_ids_and_budgets_entries():
 def test_track_usage_uses_bulk_increment():
     repo = _FakeRepo()
     service = KnowledgeBaseService(repo)
-    service.track_usage(["a", "b"])
-    assert repo.usage_calls == [["a", "b"]]
+    service.track_usage("biz", ["a", "b"])
+    assert repo.usage_calls == [("biz", ["a", "b"])]
 
 
 def test_extract_style_success_and_error_branches():

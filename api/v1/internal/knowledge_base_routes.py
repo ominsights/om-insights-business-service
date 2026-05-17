@@ -60,6 +60,5 @@ async def track_kb_entry_usage(
     service: KnowledgeBaseService = Depends(get_knowledge_base_service),
 ):
     """Track post-generation KB usage signals."""
-    del business_id
-    service.track_usage(request.entry_ids)
+    service.track_usage(business_id, request.entry_ids)
     return {"success": True}

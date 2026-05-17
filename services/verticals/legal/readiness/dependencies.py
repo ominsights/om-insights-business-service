@@ -28,6 +28,7 @@ from repositories.verticals.legal import (
 )
 from services.verticals.legal.errors import LegalProviderError
 from services.verticals.legal.policies.case_lifecycle import build_case_lifecycle_signal
+from services.verticals.legal.policies.change_signal_evaluator import sort_change_signals
 from services.verticals.legal.policies.change_signal_policy import (
     reviewable_change_signals_for_matter,
 )

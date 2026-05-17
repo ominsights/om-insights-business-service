@@ -3458,6 +3458,332 @@ async def test_refresh_enriches_existing_timeline_with_rich_business_text_withou
     assert timeline[0]["source_ref"].startswith("business_on_date:")
 
 
+def test_timeline_diff_does_not_date_match_when_multiple_rows_share_date():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    existing = [
+        {
+            "event_id": "event-1",
+            "business_id": "business-1",
+            "matter_id": "matter-1",
+            "event_type": "hearing",
+            "event_date": "2026-05-01",
+            "title": "Court hearing",
+            "description": "Listed for steps",
+            "source_ref": "courtCaseData.historyOfCaseHearings[0]",
+        },
+        {
+            "event_id": "event-2",
+            "business_id": "business-1",
+            "matter_id": "matter-1",
+            "event_type": "order",
+            "event_date": "2026-05-01",
+            "title": "Order uploaded",
+            "description": "Order record",
+            "source_ref": "courtCaseData.interimOrders[0]",
+        },
+    ]
+    fresh = [
+        LegalTimelineEventDraft(
+            provider=LegalProviderSource.ecourts_india,
+            event_type="hearing",
+            event_date="2026-05-01",
+            title="Arguments heard",
+            description="Arguments heard and posted for orders",
+            source_ref="courtCaseData.businessOnDateEntries[1]",
+            trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+        )
+    ]
+
+    new_docs = service.sync_service._new_timeline_docs(existing, fresh)
+
+    assert len(new_docs) == 1
+    assert new_docs[0]["title"] == "Arguments heard"
+
+
+def test_timeline_diff_matches_generic_hearing_title_drift_without_date_only_fallback():
+    (
+        service,
+        _import_repository,
+        timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    existing = timeline_repository.create_many(
+        business_id="business-1",
+        matter_id="matter-1",
+        snapshot_id="snapshot-old",
+        events=[
+            {
+                "event_type": "court_hearing",
+                "event_date": "2026-05-01",
+                "title": "Court hearing",
+                "description": "Before: Court",
+                "source_ref": "courtCaseData.historyOfCaseHearings[0]",
+                "confidence": 0.7,
+                "review_status": "unreviewed",
+                "trust_state": "ai_extracted_needs_review",
+            },
+            {
+                "event_type": "order",
+                "event_date": "2026-05-01",
+                "title": "Order uploaded",
+                "description": "Order record",
+                "source_ref": "courtCaseData.interimOrders[0]",
+                "confidence": 0.7,
+                "review_status": "unreviewed",
+                "trust_state": "ai_extracted_needs_review",
+            },
+        ],
+    )
+    fresh = [
+        LegalTimelineEventDraft(
+            provider=LegalProviderSource.ecourts_india,
+            event_type="court_hearing",
+            event_date="2026-05-01",
+            title="HEARING",
+            description="Detailed business text",
+            source_ref="courtCaseData.businessOnDateEntries[0]",
+            trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+        )
+    ]
+
+    new_docs = service.sync_service._new_timeline_docs(existing, fresh)
+
+    assert new_docs == []
+    assert len(timeline_repository.rows) == 2
+    hearing = next(row for row in timeline_repository.rows if row["event_type"] == "court_hearing")
+    assert hearing["description"] == "Detailed business text"
+    assert hearing["source_ref"] == "courtCaseData.businessOnDateEntries[0]"
+
+
+def test_timeline_diff_does_not_semantic_match_ambiguous_generic_same_date():
+    (
+        service,
+        _import_repository,
+        timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    existing = timeline_repository.create_many(
+        business_id="business-1",
+        matter_id="matter-1",
+        snapshot_id="snapshot-old",
+        events=[
+            {
+                "event_type": "court_hearing",
+                "event_date": "2026-05-01",
+                "title": "Court hearing",
+                "description": "Morning board business",
+                "source_ref": "historyOfCaseHearings:2026-05-01:morning:0",
+                "confidence": 0.7,
+                "review_status": "unreviewed",
+                "trust_state": "ai_extracted_needs_review",
+            },
+            {
+                "event_type": "hearing",
+                "event_date": "2026-05-01",
+                "title": "HEARING",
+                "description": "Afternoon board business",
+                "source_ref": "historyOfCaseHearings:2026-05-01:afternoon:1",
+                "confidence": 0.7,
+                "review_status": "unreviewed",
+                "trust_state": "ai_extracted_needs_review",
+            },
+        ],
+    )
+    fresh = [
+        LegalTimelineEventDraft(
+            provider=LegalProviderSource.ecourts_india,
+            event_type="business_on_date",
+            event_date="2026-05-01",
+            title="Business on date",
+            description="Detailed business text that could be either row",
+            source_ref="businessOnDateEntries:2026-05-01:fresh:0",
+            trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+        )
+    ]
+
+    new_docs = service.sync_service._new_timeline_docs(existing, fresh)
+
+    assert len(new_docs) == 1
+    assert new_docs[0]["description"] == "Detailed business text that could be either row"
+    assert [row["description"] for row in timeline_repository.rows] == [
+        "Morning board business",
+        "Afternoon board business",
+    ]
+
+
+def test_timeline_diff_uses_unique_description_identity_for_same_date_generic_rows():
+    (
+        service,
+        _import_repository,
+        timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    existing = timeline_repository.create_many(
+        business_id="business-1",
+        matter_id="matter-1",
+        snapshot_id="snapshot-old",
+        events=[
+            {
+                "event_type": "court_hearing",
+                "event_date": "2026-05-01",
+                "title": "Court hearing",
+                "description": "Morning board business",
+                "source_ref": "historyOfCaseHearings:2026-05-01:morning:0",
+                "confidence": 0.7,
+                "review_status": "unreviewed",
+                "trust_state": "ai_extracted_needs_review",
+            },
+            {
+                "event_type": "hearing",
+                "event_date": "2026-05-01",
+                "title": "HEARING",
+                "description": "Afternoon board business",
+                "source_ref": "historyOfCaseHearings:2026-05-01:afternoon:1",
+                "confidence": 0.7,
+                "review_status": "unreviewed",
+                "trust_state": "ai_extracted_needs_review",
+            },
+        ],
+    )
+    fresh = [
+        LegalTimelineEventDraft(
+            provider=LegalProviderSource.ecourts_india,
+            event_type="business_on_date",
+            event_date="2026-05-01",
+            title="Business on date",
+            description="Afternoon board business",
+            next_hearing_date="2026-05-20",
+            source_ref="businessOnDateEntries:2026-05-01:afternoon-rich:0",
+            trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+        )
+    ]
+
+    new_docs = service.sync_service._new_timeline_docs(existing, fresh)
+
+    assert new_docs == []
+    assert len(timeline_repository.rows) == 2
+    morning = next(row for row in timeline_repository.rows if row["description"] == "Morning board business")
+    afternoon = next(row for row in timeline_repository.rows if row["description"] == "Afternoon board business")
+    assert morning.get("next_hearing_date") is None
+    assert afternoon["next_hearing_date"] == "2026-05-20"
+
+
+def test_evidence_family_diff_creates_prioritized_source_cited_change_signal():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    fresh_matter = LegalMatterImportDraft(
+        provider=LegalProviderSource.ecourts_india,
+        status="PENDING",
+        cnr_number="APGU000054682016",
+        next_date="2026-05-20",
+    )
+
+    docs = service.sync_service._change_signal_docs(
+        matter={"status": "active", "next_date": "2026-05-20"},
+        fresh_matter=fresh_matter,
+        provider_status="active",
+        created_timeline_count=0,
+        created_obligation_count=0,
+        warnings=[],
+        snapshot_id="snapshot-ia-1",
+        existing_signals=[],
+        previous_normalized_payload={"applications": []},
+        fresh_normalized_payload={
+            "applications": [
+                {
+                    "source_ref": "courtCaseData.interlocutoryApplications[0]",
+                    "source_refs": ["courtCaseData.interlocutoryApplications[0]"],
+                    "ia_number": "IA/1/2026",
+                    "particular": "Bail application",
+                    "classification": "bail_or_warrant",
+                    "status": "Pending",
+                }
+            ]
+        },
+    )
+
+    assert len(docs) == 1
+    assert docs[0]["change_kind"] == "new_application_records"
+    assert docs[0]["severity"] == "critical"
+    assert "application_bail_or_warrant" in docs[0]["reason_codes"]
+    assert docs[0]["source_refs"] == ["courtCaseData.interlocutoryApplications[0]"]
+    assert docs[0]["resolution_key"].startswith("new_application_records:")
+
+
+def test_evidence_family_diff_uses_resolution_key_to_avoid_repeat_review_signal():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    fresh_matter = LegalMatterImportDraft(
+        provider=LegalProviderSource.ecourts_india,
+        status="PENDING",
+        cnr_number="APGU000054682016",
+    )
+    previous_payload = {"registry_defects": []}
+    fresh_payload = {
+        "registry_defects": [
+            {
+                "source_ref": "courtCaseData.officeReports[0]",
+                "source_text": "Registry defects raised",
+                "record": {"status": "Defect pending"},
+            }
+        ]
+    }
+    first_docs = service.sync_service._change_signal_docs(
+        matter={"status": "active"},
+        fresh_matter=fresh_matter,
+        provider_status="active",
+        created_timeline_count=0,
+        created_obligation_count=0,
+        warnings=[],
+        snapshot_id="snapshot-registry-1",
+        existing_signals=[],
+        previous_normalized_payload=previous_payload,
+        fresh_normalized_payload=fresh_payload,
+    )
+
+    second_docs = service.sync_service._change_signal_docs(
+        matter={"status": "active"},
+        fresh_matter=fresh_matter,
+        provider_status="active",
+        created_timeline_count=0,
+        created_obligation_count=0,
+        warnings=[],
+        snapshot_id="snapshot-registry-2",
+        existing_signals=[{**first_docs[0], "is_new_since_last_review": True}],
+        previous_normalized_payload=previous_payload,
+        fresh_normalized_payload=fresh_payload,
+    )
+
+    assert len(first_docs) == 1
+    assert first_docs[0]["change_kind"] == "registry_defect_update"
+    assert second_docs == []
+
+
 def test_order_pdf_dispatch_claims_download_before_thread_start(monkeypatch):
     action_repository = FakeWorkflowRepository("action_id")
     action_repository.create_many(

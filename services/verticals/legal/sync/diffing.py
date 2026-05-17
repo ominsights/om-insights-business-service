@@ -3,7 +3,11 @@
 # ruff: noqa: F401,F403,F405
 from __future__ import annotations
 
+from collections import Counter, defaultdict
+
+from services.verticals.legal.policies.change_signal_evaluator import evaluate_change_signal
 from services.verticals.legal.sync.dependencies import *
+from services.verticals.legal.sync.evidence_diff import evidence_change_signal_drafts
 
 
 class LegalMatterSyncDiffingMixin:
@@ -14,47 +18,109 @@ class LegalMatterSyncDiffingMixin:
         existing_timeline: list[dict[str, Any]],
         timeline_events: list[LegalTimelineEventDraft],
     ) -> list[dict[str, Any]]:
-        existing_by_ref: dict[str, dict[str, Any]] = {}
-        existing_by_identity: dict[str, dict[str, Any]] = {}
-        existing_by_date: dict[str, dict[str, Any]] = {}
+        existing_by_ref: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        existing_by_identity: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        existing_by_date: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for event in existing_timeline:
             if event.get("source_ref"):
-                existing_by_ref[str(event["source_ref"])] = event
-            identity_key = self._timeline_identity_key(event)
-            if identity_key:
-                existing_by_identity.setdefault(identity_key, event)
+                self._append_unique_timeline_candidate(existing_by_ref, str(event["source_ref"]), event)
+            for identity_key in self._timeline_identity_candidates(event):
+                self._append_unique_timeline_candidate(existing_by_identity, identity_key, event)
             if event.get("event_date"):
-                existing_by_date.setdefault(str(event["event_date"]), event)
+                existing_by_date[self._timeline_event_date_key(event)].append(event)
+
+        fresh_identity_counts = Counter(
+            identity_key
+            for event in timeline_events
+            for identity_key in self._timeline_identity_candidates(self._timeline_doc(event))
+        )
+        fresh_date_counts = Counter(
+            self._timeline_event_date_key(self._timeline_doc(event))
+            for event in timeline_events
+            if self._timeline_event_date_key(self._timeline_doc(event))
+        )
 
         docs: list[dict[str, Any]] = []
         for event in timeline_events:
             event_doc = self._timeline_doc(event)
-            existing_event = (
-                existing_by_ref.get(str(event_doc.get("source_ref") or ""))
-                or existing_by_identity.get(self._timeline_identity_key(event_doc))
-                or existing_by_date.get(str(event_doc.get("event_date") or ""))
+            existing_event = self._matching_existing_timeline_event(
+                event_doc,
+                existing_by_ref=existing_by_ref,
+                existing_by_identity=existing_by_identity,
+                existing_by_date=existing_by_date,
+                fresh_identity_counts=fresh_identity_counts,
+                fresh_date_counts=fresh_date_counts,
             )
             if existing_event:
                 if self._should_enrich_timeline_entry(existing_event, event_doc):
                     enriched = self._enrich_existing_timeline_entry(existing_event, event_doc)
                     if enriched:
                         if enriched.get("source_ref"):
-                            existing_by_ref[str(enriched["source_ref"])] = enriched
-                        enriched_identity_key = self._timeline_identity_key(enriched)
-                        if enriched_identity_key:
-                            existing_by_identity[enriched_identity_key] = enriched
+                            self._append_unique_timeline_candidate(
+                                existing_by_ref,
+                                str(enriched["source_ref"]),
+                                enriched,
+                            )
+                        for enriched_identity_key in self._timeline_identity_candidates(enriched):
+                            self._append_unique_timeline_candidate(
+                                existing_by_identity,
+                                enriched_identity_key,
+                                enriched,
+                            )
                         if enriched.get("event_date"):
-                            existing_by_date[str(enriched["event_date"])] = enriched
+                            date_key = self._timeline_event_date_key(enriched)
+                            if enriched not in existing_by_date[date_key]:
+                                existing_by_date[date_key].append(enriched)
                 continue
             if event_doc.get("source_ref"):
-                existing_by_ref[str(event_doc["source_ref"])] = event_doc
-            identity_key = self._timeline_identity_key(event_doc)
-            if identity_key:
-                existing_by_identity[identity_key] = event_doc
+                self._append_unique_timeline_candidate(existing_by_ref, str(event_doc["source_ref"]), event_doc)
+            for identity_key in self._timeline_identity_candidates(event_doc):
+                self._append_unique_timeline_candidate(existing_by_identity, identity_key, event_doc)
             if event_doc.get("event_date"):
-                existing_by_date[str(event_doc["event_date"])] = event_doc
+                existing_by_date[self._timeline_event_date_key(event_doc)].append(event_doc)
             docs.append(event_doc)
         return docs
+
+    def _append_unique_timeline_candidate(
+        self,
+        index: dict[str, list[dict[str, Any]]],
+        key: str,
+        event: dict[str, Any],
+    ) -> None:
+        if not key:
+            return
+        event_id = event.get("event_id")
+        for existing in index[key]:
+            if event_id and existing.get("event_id") == event_id:
+                return
+            if not event_id and existing is event:
+                return
+        index[key].append(event)
+
+    def _matching_existing_timeline_event(
+        self,
+        event_doc: dict[str, Any],
+        *,
+        existing_by_ref: dict[str, list[dict[str, Any]]],
+        existing_by_identity: dict[str, list[dict[str, Any]]],
+        existing_by_date: dict[str, list[dict[str, Any]]],
+        fresh_identity_counts: Counter,
+        fresh_date_counts: Counter,
+    ) -> dict[str, Any] | None:
+        source_ref = str(event_doc.get("source_ref") or "")
+        if source_ref and len(existing_by_ref.get(source_ref) or []) == 1:
+            return existing_by_ref[source_ref][0]
+        for identity_key in self._timeline_identity_candidates(event_doc):
+            existing_matches = existing_by_identity.get(identity_key) or []
+            if len(existing_matches) == 1 and fresh_identity_counts.get(identity_key) == 1:
+                return existing_matches[0]
+        date_key = self._timeline_event_date_key(event_doc)
+        # Date-only fallback is intentionally narrow. Many Indian court rows
+        # share the same date, so date-only matching is safe only for the common
+        # compact-to-rich enrichment case with exactly one row on both sides.
+        if date_key and fresh_date_counts.get(date_key) == 1 and len(existing_by_date.get(date_key) or []) == 1:
+            return existing_by_date[date_key][0]
+        return None
 
     def _should_enrich_timeline_entry(self, existing: dict[str, Any], fresh: dict[str, Any]) -> bool:
         """Check if the existing timeline entry should be updated with richer data."""
@@ -84,7 +150,7 @@ class LegalMatterSyncDiffingMixin:
             updates["next_hearing_date"] = fresh["next_hearing_date"]
         if fresh.get("title") and fresh["title"] != "Court hearing" and existing.get("title") == "Court hearing":
             updates["title"] = fresh["title"]
-        if fresh.get("source_ref") and str(existing.get("source_ref") or "").startswith("hearing_history["):
+        if fresh.get("source_ref") and self._is_compact_hearing_source_ref(existing.get("source_ref")):
             updates["source_ref"] = fresh["source_ref"]
         if not updates:
             return None
@@ -94,6 +160,10 @@ class LegalMatterSyncDiffingMixin:
             event_id=event_id,
             updates=updates,
         )
+
+    def _is_compact_hearing_source_ref(self, source_ref: Any) -> bool:
+        value = str(source_ref or "")
+        return value.startswith("hearing_history[") or "historyOfCaseHearings" in value
 
     def _new_obligation_docs(
         self,
@@ -125,6 +195,11 @@ class LegalMatterSyncDiffingMixin:
         snapshot_id: str,
         existing_signals: list[dict[str, Any]],
         new_pdf_available_count: int = 0,
+        created_timeline_refs: list[str] | None = None,
+        created_obligation_refs: list[str] | None = None,
+        new_pdf_available_refs: list[str] | None = None,
+        previous_normalized_payload: dict[str, Any] | None = None,
+        fresh_normalized_payload: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         detected_at = datetime.now(timezone.utc)
         candidates: list[LegalChangeSignalDraft] = []
@@ -245,6 +320,7 @@ class LegalMatterSyncDiffingMixin:
                     detected_at=detected_at,
                     source_type="provider",
                     source_ref=f"refresh:{snapshot_id}:timeline",
+                    source_refs=created_timeline_refs or [],
                     previous_value=0,
                     new_value=created_timeline_count,
                     trust_state=LegalProviderTrustState.provider_verified,
@@ -260,6 +336,7 @@ class LegalMatterSyncDiffingMixin:
                     detected_at=detected_at,
                     source_type="provider",
                     source_ref=f"refresh:{snapshot_id}:orders",
+                    source_refs=created_obligation_refs or [],
                     previous_value=0,
                     new_value=created_obligation_count,
                     trust_state=LegalProviderTrustState.provider_verified,
@@ -277,24 +354,38 @@ class LegalMatterSyncDiffingMixin:
                     detected_at=detected_at,
                     source_type="provider",
                     source_ref=f"refresh:{snapshot_id}:order-pdfs",
+                    source_refs=new_pdf_available_refs or [],
                     previous_value=0,
                     new_value=new_pdf_available_count,
                     trust_state=LegalProviderTrustState.provider_verified,
                 )
             )
+        if fresh_normalized_payload:
+            candidates.extend(
+                evidence_change_signal_drafts(
+                    previous_payload=previous_normalized_payload,
+                    fresh_payload=fresh_normalized_payload,
+                    detected_at=detected_at,
+                )
+            )
 
         existing_keys = {
-            self._signal_duplicate_key(signal.get("change_kind"), signal.get("new_value"))
+            signal.get("resolution_key")
+            or self._signal_duplicate_key(signal.get("change_kind"), signal.get("new_value"))
             for signal in existing_signals
             if signal.get("is_new_since_last_review")
         }
         docs: list[dict[str, Any]] = []
         for signal in candidates:
-            key = self._signal_duplicate_key(signal.change_kind, signal.new_value)
+            evaluated_signal = evaluate_change_signal(signal, matter=matter)
+            key = evaluated_signal.resolution_key or self._signal_duplicate_key(
+                evaluated_signal.change_kind,
+                evaluated_signal.new_value,
+            )
             if key in existing_keys:
                 continue
             existing_keys.add(key)
-            docs.append(self._change_doc(signal))
+            docs.append(self._change_doc(evaluated_signal))
         return docs
 
     def _provider_state_update(

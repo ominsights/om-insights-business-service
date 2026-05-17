@@ -5,6 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 from models.verticals.legal import normalize_court_status
+from services.verticals.legal.policies.change_signal_evaluator import (
+    sort_change_signals,
+)
 
 BASELINE_PROVIDER_OBSERVATION_SIGNAL_KINDS = {
     "next_date_seen",
@@ -52,6 +55,7 @@ def reviewable_change_signals_for_matter(
     """Filter to court updates that still need lawyer review for this matter."""
 
     matter_status = matter.get("status")
-    return [
+    reviewable = [
         signal for signal in signals if not is_resolved_change_signal_for_matter(signal, matter_status=matter_status)
     ]
+    return sort_change_signals(reviewable, matter=matter)

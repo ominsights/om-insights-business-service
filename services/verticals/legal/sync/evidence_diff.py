@@ -171,8 +171,7 @@ def evidence_change_signal_drafts(
                 trust_state=LegalProviderTrustState.provider_verified,
                 severity=spec.severity,
                 resolution_key=(
-                    f"{spec.change_kind}:"
-                    f"{_identity_digest([_item_identity(spec, item) for item in new_items])}"
+                    f"{spec.change_kind}:" f"{_identity_digest([_item_identity(spec, item) for item in new_items])}"
                 ),
             )
         )
@@ -204,11 +203,7 @@ def _item_identity(spec: EvidenceFamilySpec, item: dict[str, Any]) -> str:
 
 
 def _item_summary(spec: EvidenceFamilySpec, item: dict[str, Any]) -> dict[str, Any]:
-    summary = {
-        field: item.get(field)
-        for field in spec.summary_fields
-        if item.get(field) not in (None, "", [], {})
-    }
+    summary = {field: item.get(field) for field in spec.summary_fields if item.get(field) not in (None, "", [], {})}
     if item.get("source_ref"):
         summary["source_ref"] = item.get("source_ref")
     return summary

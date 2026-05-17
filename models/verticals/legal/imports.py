@@ -234,18 +234,10 @@ class LegalChangeSignalDraft(BaseModel):
     resolution_key: str | None = Field(default=None, max_length=300)
     is_new_since_last_review: bool = True
 
-    _normalize_reason_codes = field_validator("reason_codes", mode="before")(
-        _normalize_string_list
-    )
-    _trim_unique_reason_codes = field_validator("reason_codes")(
-        _trim_unique_string_list
-    )
-    _normalize_source_refs = field_validator("source_refs", mode="before")(
-        _normalize_string_list
-    )
-    _trim_unique_source_refs = field_validator("source_refs")(
-        _trim_unique_string_list
-    )
+    _normalize_reason_codes = field_validator("reason_codes", mode="before")(_normalize_string_list)
+    _trim_unique_reason_codes = field_validator("reason_codes")(_trim_unique_string_list)
+    _normalize_source_refs = field_validator("source_refs", mode="before")(_normalize_string_list)
+    _trim_unique_source_refs = field_validator("source_refs")(_trim_unique_string_list)
 
 
 class LegalCourtImportSnapshot(BaseModel):

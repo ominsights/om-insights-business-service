@@ -7,7 +7,6 @@ stay reviewable as the Legal vertical grows.
 
 from __future__ import annotations
 
-from repositories.documents import DocumentRepository
 from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
@@ -16,6 +15,7 @@ from repositories.verticals.legal import (
     LegalReadinessPacketRepository,
     LegalTimelineRepository,
 )
+from services.verticals.legal.ports import LegalDocumentMetadataPort
 from services.verticals.legal.readiness.ai_merge import LegalReadinessAiMergeMixin
 from services.verticals.legal.readiness.assembly import LegalReadinessAssemblyMixin
 from services.verticals.legal.readiness.context import LegalReadinessContextMixin
@@ -48,7 +48,7 @@ class LegalReadinessService(
         action_repository: LegalActionLedgerRepository,
         change_signal_repository: LegalChangeSignalRepository,
         readiness_repository: LegalReadinessPacketRepository,
-        document_repository: DocumentRepository,
+        document_repository: LegalDocumentMetadataPort,
     ):
         self.matter_repository = matter_repository
         self.import_repository = import_repository

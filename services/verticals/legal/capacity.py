@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from repositories.verticals.legal import LegalMatterRepository
-from services.business_mode.ports import CapacityResourceHandlerPort, ResourceCounterPort
+from services.business_mode.ports import CapacityResourceHandlerPort
 from services.verticals.legal.policies.matter_status_policy import counts_against_active_matter_limit
+from services.verticals.legal.ports import LegalResourceCounterPort
 
 _CAPACITY_STATUSES = tuple(status for status in ("active", "stayed") if counts_against_active_matter_limit(status))
 
@@ -17,7 +18,7 @@ class LegalMatterCapacityHandler(CapacityResourceHandlerPort):
     def __init__(
         self,
         repo: LegalMatterRepository,
-        resource_counter: ResourceCounterPort,
+        resource_counter: LegalResourceCounterPort,
     ):
         self._repo = repo
         self._resource_counter = resource_counter

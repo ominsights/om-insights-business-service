@@ -10,12 +10,9 @@ from pymongo import ReturnDocument
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 
 from models.verticals.legal import (
-    LegalActionLedgerItemResponse,
-    LegalConfidenceLabel,
     LegalObligationLifecycleStatus,
     LegalObligationRelevance,
     LegalObligationReviewStatus,
-    LegalProofStatus,
     ReviewState,
 )
 from repositories.verticals.legal.common._helpers import (
@@ -24,9 +21,18 @@ from repositories.verticals.legal.common._helpers import (
     _normalized_action_text,
     _review_state_from_provenance,
 )
+from repositories.verticals.legal.matters.timeline.action_order_pdfs import (
+    LegalActionLedgerOrderPdfMixin,
+)
+from repositories.verticals.legal.matters.timeline.action_serialization import (
+    LegalActionLedgerSerializationMixin,
+)
 
 
-class LegalActionLedgerRepository:
+class LegalActionLedgerRepository(
+    LegalActionLedgerOrderPdfMixin,
+    LegalActionLedgerSerializationMixin,
+):
     """Persistence boundary for legal matter obligations and action ledger items."""
 
     COLLECTION_NAME = "vertical_legal_action_ledger"
@@ -404,78 +410,6 @@ class LegalActionLedgerRepository:
             return None
         return self._to_response_doc(result)
 
-    def set_order_pdf_status(
-        self,
-        *,
-        business_id: str,
-        matter_id: str,
-        source_order_id: str,
-        pdf_status: str,
-        document_id: str | None = None,
-        download_error: str | None = None,
-        attempted_at: datetime | None = None,
-        set_attempted: bool = True,
-    ) -> int:
-        self._ensure_indexes()
-
-        updates: dict[str, Any] = {
-            "source_order_pdf_status": pdf_status,
-            "source_order_download_error": download_error,
-            "updated_at": datetime.now(timezone.utc),
-        }
-        if set_attempted:
-            updates["source_order_download_attempted_at"] = attempted_at or datetime.now(timezone.utc)
-        if document_id:
-            updates["source_order_document_id"] = document_id
-            updates["source_document_id"] = document_id
-        result = self.collection.update_many(
-            {
-                "business_id": business_id,
-                "matter_id": matter_id,
-                "source_order_id": source_order_id,
-                "is_active": True,
-            },
-            {"$set": updates},
-        )
-        return result.modified_count
-
-    def claim_order_pdf_download(
-        self,
-        *,
-        business_id: str,
-        matter_id: str,
-        source_order_id: str,
-        attempted_at: datetime,
-    ) -> bool:
-        self._ensure_indexes()
-
-        result = self.collection.find_one_and_update(
-            {
-                "business_id": business_id,
-                "matter_id": matter_id,
-                "source_order_id": source_order_id,
-                "is_active": True,
-                "$or": [
-                    {"source_order_document_id": {"$exists": False}},
-                    {"source_order_document_id": None},
-                    {"source_order_document_id": ""},
-                ],
-                "source_order_pdf_status": {
-                    "$nin": ["downloading", "downloaded"],
-                },
-            },
-            {
-                "$set": {
-                    "source_order_pdf_status": "downloading",
-                    "source_order_download_attempted_at": attempted_at,
-                    "source_order_download_error": None,
-                    "updated_at": datetime.now(timezone.utc),
-                }
-            },
-            return_document=ReturnDocument.AFTER,
-        )
-        return result is not None
-
     def soft_delete_by_matter(self, business_id: str, matter_id: str) -> int:
         self._ensure_indexes()
 
@@ -490,49 +424,3 @@ class LegalActionLedgerRepository:
         """Hard-delete all action ledger records for a matter."""
         result = self.collection.delete_many({"business_id": business_id, "matter_id": matter_id})
         return result.deleted_count
-
-    def _to_response_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
-        response = dict(doc)
-        response.pop("_id", None)
-        response.setdefault(
-            "provenance",
-            _default_provenance(
-                source_type=("provider_import" if response.get("source_snapshot_id") else "user_manual"),
-                snapshot_id=response.get("source_snapshot_id"),
-                source_document_ids=[
-                    document_id for document_id in [response.get("source_document_id")] if document_id
-                ],
-                source_refs=([response["source_ref"]] if response.get("source_ref") else None),
-                confidence=("cannot_determine" if response.get("trust_state") == "cannot_determine" else None),
-            ),
-        )
-        response.setdefault("review_state", _review_state_from_provenance(response.get("provenance")))
-        response.setdefault("review_status", LegalObligationReviewStatus.unreviewed.value)
-        response.setdefault("lifecycle_status", LegalObligationLifecycleStatus.open.value)
-        response.setdefault(
-            "proof_status",
-            self._proof_status_for(response.get("proof_document_ids") or []),
-        )
-        response.setdefault("relevance", LegalObligationRelevance.unknown.value)
-        response.setdefault("confidence_label", self._confidence_label_for(response))
-        return LegalActionLedgerItemResponse.model_validate(response).model_dump(mode="json")
-
-    def _proof_status_for(self, proof_document_ids: list[str]) -> str:
-        return LegalProofStatus.proof_linked.value if proof_document_ids else LegalProofStatus.no_proof.value
-
-    def _confidence_label_for(self, action_doc: dict[str, Any]) -> str:
-        if action_doc.get("review_status") == LegalObligationReviewStatus.cannot_determine.value:
-            return LegalConfidenceLabel.cannot_determine.value
-        confidence = action_doc.get("confidence")
-        try:
-            numeric_confidence = float(confidence)
-        except (TypeError, ValueError):
-            provenance = action_doc.get("provenance") or {}
-            if provenance.get("confidence") == "cannot_determine":
-                return LegalConfidenceLabel.cannot_determine.value
-            return LegalConfidenceLabel.candidate.value
-        if numeric_confidence < 0.6:
-            return LegalConfidenceLabel.cannot_determine.value
-        if numeric_confidence < 0.75:
-            return LegalConfidenceLabel.needs_careful_review.value
-        return LegalConfidenceLabel.candidate.value

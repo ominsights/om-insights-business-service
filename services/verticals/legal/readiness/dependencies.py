@@ -18,7 +18,6 @@ from models.verticals.legal import (
     ReviewState,
     normalize_court_status,
 )
-from repositories.documents import DocumentRepository
 from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
@@ -41,6 +40,7 @@ from services.verticals.legal.policies.court_practitioner_signals import (
     has_reserved_signal,
     has_sine_die_signal,
 )
+from services.verticals.legal.ports import LegalDocumentMetadataPort
 
 READINESS_SOURCE_TYPES = {source_type.value for source_type in LegalSourceType}
 AI_READINESS_SECTION_KEYS = {

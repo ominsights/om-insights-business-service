@@ -9,8 +9,8 @@ from typing import Optional
 
 from shared_layer.logging import StructuredLogger
 
-from models.business import Business
-from models.business.profile import BusinessResponse, UpdateBusinessRequest
+from models.business_profile import Business
+from models.business_profile.profile import BusinessResponse, UpdateBusinessRequest
 from repositories.business_profile import BusinessRepository
 
 logger = StructuredLogger.get_logger("business-service")
@@ -176,7 +176,7 @@ class ProfileService:
         Returns:
                 Dictionary with businesses list and pagination info
         """
-        from models.business.admin import BusinessListItem
+        from models.business_profile.admin import BusinessListItem
 
         businesses, total = self._business_repo.list_businesses(
             status=status,

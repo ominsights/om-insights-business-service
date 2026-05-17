@@ -5,7 +5,7 @@ shapes, indexes, pagination, and tenant filters. Services tell the business
 story; repositories make the database answer safely.
 
 Do not import concrete repositories from this root. Import from the owning
-package (`repositories.documents`, `repositories.business_mode`, etc.) and wire
+package (`repositories.documents`, `repositories.billing_entitlements`, etc.) and wire
 instances through `container.py` or a vertical-local container.
 
 `repositories.ownership` is the collection ownership register. Keep it updated

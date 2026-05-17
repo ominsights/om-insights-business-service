@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.v1.user.documents import document_routes as user_routes
+from api.v1.owner_workspace.documents import document_routes as user_routes
 from services.documents.document_service import DocumentDeletionCleanupError
 
 

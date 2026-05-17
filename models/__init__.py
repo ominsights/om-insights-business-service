@@ -1,23 +1,23 @@
 """Business Service model namespace.
 
 Most callers should import from the focused subpackages below, for example
-``models.business.profile`` or ``models.tools.custom_tools``. This top-level
+``models.business_profile.profile`` or ``models.tools.custom_tools``. This top-level
 namespace keeps only the long-standing convenience exports used by older code.
 
 Mental model:
 - `core`: shared response/provenance helpers.
-- `identity`: users, sessions, auth/account DTOs.
-- `business`: tenant business profile and registration DTOs.
-- `knowledge_base`, `tools`, `sessions`, `query`: owner workspace contracts by
+- `identity`: users, refresh sessions, auth/account DTOs.
+- `business_profile`: tenant business profile and registration DTOs.
+- `knowledge_base`, `tools`, `chat_sessions`, `ask_ai`: owner workspace contracts by
   product surface.
-- `business_mode`: billing, entitlement, usage, and plan contracts.
+- `billing_entitlements`: billing, entitlement, usage, and plan contracts.
 - `verticals`: domain-specific contracts such as Legal.
 
 Do not recreate a catch-all request/response file here. Put new Pydantic models
 beside the route/service surface that owns the contract.
 """
 
-from models.business import (
+from models.business_profile import (
     Business,
     BusinessResponse,
     BusinessStatus,
@@ -35,8 +35,8 @@ from models.identity import (
     ChangePasswordRequest,
     LoginRequest,
     OTPCode,
+    RefreshSession,
     RegisterUserRequest,
-    Session,
     UpdateProfileRequest,
     User,
     UserResponse,
@@ -54,7 +54,7 @@ __all__ = [
     "User",
     "UserRole",
     "UserStatus",
-    "Session",
+    "RefreshSession",
     "OTPCode",
     "RegisterBusinessRequest",
     "RegisterBusinessResponse",

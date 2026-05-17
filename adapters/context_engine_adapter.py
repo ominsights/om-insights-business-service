@@ -14,12 +14,12 @@ import httpx
 from shared_layer.logging import StructuredLogger
 
 from config.settings import Settings
-from services.ai.errors import (
+from services.context_engine.errors import (
     ContextEngineAdapterError,
     ContextEngineTimeoutError,
     ContextEngineUnavailableError,
 )
-from services.ai.ports import ContextEngineQueryPort, StructuredExtractionPort
+from services.context_engine.ports import ContextEngineQueryPort, StructuredExtractionPort
 
 logger = StructuredLogger.get_logger("business-service")
 

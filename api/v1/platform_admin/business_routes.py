@@ -1,7 +1,7 @@
 """Platform-admin business management routes.
 
 Mounted under `/v1/admin/businesses*` for the internal OmInsights admin shell.
-Business-owner workspace routes belong under `api/v1/user/*`.
+Business-owner workspace routes belong under `api/v1/owner_workspace/*`.
 """
 
 from typing import Optional
@@ -13,9 +13,9 @@ from shared_layer.logging import StructuredLogger
 from api.v1.auth.dependencies import get_current_admin
 from api.v1.platform_admin.dependencies import get_platform_admin_business_service
 from exceptions import BusinessNotFoundException, InvalidStatusTransitionException
-from models.business.admin import BusinessStatsResponse
-from models.business.profile import UpdateBusinessRequest
-from models.business.status import ChangeStatusRequest
+from models.business_profile.admin import BusinessStatsResponse
+from models.business_profile.profile import UpdateBusinessRequest
+from models.business_profile.status import ChangeStatusRequest
 from models.tools.config import ToolConfigRequest
 from services.platform_admin.platform_admin_service import PlatformAdminBusinessService
 

@@ -142,9 +142,7 @@ class EcourtsIndiaCourtDataProvider:
                     "LEGAL_PROVIDER_REFRESH_PENDING",
                 }:
                     status = (
-                        "not_found_after_refresh"
-                        if exc.code == "LEGAL_PROVIDER_NOT_FOUND"
-                        else "refresh_requested"
+                        "not_found_after_refresh" if exc.code == "LEGAL_PROVIDER_NOT_FOUND" else "refresh_requested"
                     )
                     return self._refresh_request_result(
                         raw=raw,

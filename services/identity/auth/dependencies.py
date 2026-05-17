@@ -21,7 +21,7 @@ from models.identity.auth import (
     RegisterUserRequest,
     UpdateProfileRequest,
 )
-from models.identity.entities import OTPCode, Session, User, UserRole, UserStatus
+from models.identity.entities import OTPCode, RefreshSession, User, UserRole, UserStatus
 from repositories.business_profile import BusinessRepository
 from repositories.identity import (
     OTPRepository,

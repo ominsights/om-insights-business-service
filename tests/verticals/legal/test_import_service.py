@@ -12,7 +12,7 @@ import pytest
 
 from adapters.context_engine_adapter import ContextEngineUnavailableError
 from adapters.verticals.legal.order_pdf_adapter import LegalOrderPdfTransportAdapter
-from models.business_mode.enums import PlanCode
+from models.billing_entitlements.enums import PlanCode
 from models.verticals.legal import (
     READINESS_CHANGE_SIGNAL_LIMIT,
     READINESS_HEARING_NOTE_LIMIT,
@@ -2324,11 +2324,7 @@ async def test_check_updates_records_refresh_requested_when_detail_not_ready():
     assert result.snapshot_id is not None
     assert result.matter.sync_status == "refresh_requested"
     snapshots = list(import_repository.snapshots.values())
-    refresh_snapshot = next(
-        snapshot
-        for snapshot in snapshots
-        if snapshot["request_kind"] == "case_refresh_request"
-    )
+    refresh_snapshot = next(snapshot for snapshot in snapshots if snapshot["request_kind"] == "case_refresh_request")
     assert refresh_snapshot["status"] == "refresh_requested"
     assert refresh_snapshot["normalized_payload"]["status"] == "refresh_requested"
 
@@ -2428,12 +2424,8 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
 
     snapshot = import_repository.snapshots[preview.snapshot_id]
     assert preview.snapshot_id
-    assert snapshot["raw_payload"] == {
-        "case": {"cnr": "DLHC010001232026", "next": "10/05/2026"}
-    }
-    assert snapshot["normalized_payload"]["provider_transport"][
-        "import_freshness"
-    ] == "refreshed_case_detail"
+    assert snapshot["raw_payload"] == {"case": {"cnr": "DLHC010001232026", "next": "10/05/2026"}}
+    assert snapshot["normalized_payload"]["provider_transport"]["import_freshness"] == "refreshed_case_detail"
     snapshot["raw_payload"]["secret_token"] = "hidden"
     assert snapshot["normalized_payload"]["matter"]["cnr_number"] == "DLHC010001232026"
     assert len(preview.obligation_candidates) == 1
@@ -2463,9 +2455,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     source_snapshot = service.get_source_snapshot("business-1", confirmed.matter_id)
     assert source_snapshot.snapshot_id == preview.snapshot_id
     assert source_snapshot.matter_id == confirmed.matter_id
-    assert source_snapshot.raw_payload == {
-        "case": {"cnr": "DLHC010001232026", "next": "10/05/2026"}
-    }
+    assert source_snapshot.raw_payload == {"case": {"cnr": "DLHC010001232026", "next": "10/05/2026"}}
     allowed_source_types = {
         "matter_field",
         "court_order",
@@ -4373,9 +4363,7 @@ async def test_import_preview_uses_refreshed_case_detail_when_provider_supports_
     assert preview.matter.next_date == "10/05/2026"
     snapshot = import_repository.snapshots[preview.snapshot_id]
     assert snapshot["status"] == "previewed"
-    assert snapshot["normalized_payload"]["provider_transport"][
-        "import_freshness"
-    ] == "refreshed_case_detail"
+    assert snapshot["normalized_payload"]["provider_transport"]["import_freshness"] == "refreshed_case_detail"
 
 
 @pytest.mark.asyncio

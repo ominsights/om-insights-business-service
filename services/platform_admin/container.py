@@ -25,7 +25,7 @@ class PlatformAdminContainer:
             self._business_service = PlatformAdminBusinessService(
                 profile_service=self._root.business_profile.profile_service,
                 status_service=self._root.business_profile.status_service,
-                tool_service=self._root.tools.tool_service,
+                tool_config_service=self._root.tools.tool_config_service,
                 user_repo=self._root.identity.user_repo,
             )
         return self._business_service

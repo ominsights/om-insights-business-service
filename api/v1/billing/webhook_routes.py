@@ -8,9 +8,9 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from shared_layer.exceptions import api_handler
 
 from api.v1.billing.dependencies import get_payment_service
-from services.business_mode.payment_service import PaymentService
+from services.billing_entitlements.payment_service import PaymentService
 
-router = APIRouter(prefix="/webhooks", tags=["business-mode-webhooks"])
+router = APIRouter(prefix="/webhooks", tags=["billing-entitlements-webhooks"])
 MAX_WEBHOOK_BODY_BYTES = 64 * 1024
 
 

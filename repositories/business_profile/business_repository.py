@@ -12,7 +12,7 @@ from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.logging import StructuredLogger
 from shared_layer.repositories import paginated_query
 
-from models.business import Business, BusinessStatus
+from models.business_profile import Business, BusinessStatus
 
 logger = StructuredLogger.get_logger("business-service")
 

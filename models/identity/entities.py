@@ -91,9 +91,9 @@ class User(MongoModel):
         return self.business_id == business_id
 
 
-class Session(MongoModel):
+class RefreshSession(MongoModel):
     """
-    User session for refresh token management.
+    Refresh-token session for identity authentication.
 
     Stores refresh tokens with device info for security.
     """
@@ -112,9 +112,9 @@ class Session(MongoModel):
 
     # Timestamps
     created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), description="Session creation timestamp"
+        default_factory=lambda: datetime.now(timezone.utc), description="Refresh session creation timestamp"
     )
-    expires_at: datetime = Field(..., description="Session expiry timestamp")
+    expires_at: datetime = Field(..., description="Refresh session expiry timestamp")
     last_used_at: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc), description="Last token refresh timestamp"
     )

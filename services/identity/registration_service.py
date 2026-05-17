@@ -10,8 +10,8 @@ from typing import Any
 
 from shared_layer.logging import StructuredLogger
 
-from models.business import Business, BusinessStatus, Contact, Location, ToolConfig
-from models.business.registration import RegisterBusinessRequest, RegisterBusinessResponse
+from models.business_profile import Business, BusinessStatus, Contact, Location, ToolConfig
+from models.business_profile.registration import RegisterBusinessRequest, RegisterBusinessResponse
 from repositories.business_profile import BusinessRepository
 from services.business_profile.domain_catalog_service import map_category, normalize_subdomain
 

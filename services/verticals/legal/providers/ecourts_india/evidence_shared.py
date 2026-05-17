@@ -51,9 +51,7 @@ class EcourtsIndiaEvidenceSharedMixin:
     _TRUST = LegalProviderTrustState.ai_extracted_needs_review.value
     _PROVIDER_AI_TRUST = LegalProviderTrustState.provider_ai_needs_review.value
 
-    def _enum_description(
-        self, data: dict[str, Any], enum_name: str, code: Any
-    ) -> str | None:
+    def _enum_description(self, data: dict[str, Any], enum_name: str, code: Any) -> str | None:
         code_text = self._string(code)
         if not code_text:
             return None
@@ -106,9 +104,7 @@ class EcourtsIndiaEvidenceSharedMixin:
             return "$.data.caseAiAnalysis"
         return None
 
-    def _records_from_aliases(
-        self, data: dict[str, Any], aliases: list[str]
-    ) -> list[tuple[str, int, Any]]:
+    def _records_from_aliases(self, data: dict[str, Any], aliases: list[str]) -> list[tuple[str, int, Any]]:
         records: list[tuple[str, int, Any]] = []
         for source_key in aliases:
             value = data.get(source_key)
@@ -122,16 +118,12 @@ class EcourtsIndiaEvidenceSharedMixin:
                 records.append((source_key, 0, value))
         return records
 
-    def _record_source_ref(
-        self, data: dict[str, Any], source_key: str, index: int
-    ) -> str:
+    def _record_source_ref(self, data: dict[str, Any], source_key: str, index: int) -> str:
         if isinstance(data.get(source_key), list):
             return f"courtCaseData.{source_key}[{index}]"
         return f"courtCaseData.{source_key}"
 
-    def _first_present_with_key(
-        self, data: dict[str, Any], keys: list[str]
-    ) -> tuple[str | None, Any]:
+    def _first_present_with_key(self, data: dict[str, Any], keys: list[str]) -> tuple[str | None, Any]:
         for key in keys:
             if key in data and self._meaningful(data[key]):
                 return key, data[key]
@@ -144,21 +136,13 @@ class EcourtsIndiaEvidenceSharedMixin:
 
     def _record_text(self, item: Any, keys: list[str]) -> str | None:
         if isinstance(item, dict):
-            values = [
-                self._string(item.get(key))
-                for key in keys
-                if self._string(item.get(key))
-            ]
+            values = [self._string(item.get(key)) for key in keys if self._string(item.get(key))]
             return " ".join(values) if values else None
         return self._string(item)
 
     def _safe_record(self, value: Any) -> Any:
         if isinstance(value, dict):
-            return {
-                str(key): self._safe_record(item)
-                for key, item in value.items()
-                if self._meaningful(item)
-            }
+            return {str(key): self._safe_record(item) for key, item in value.items() if self._meaningful(item)}
         if isinstance(value, list):
             return [self._safe_record(item) for item in value if self._meaningful(item)]
         return self._string(value) if value is not None else None
@@ -170,9 +154,7 @@ class EcourtsIndiaEvidenceSharedMixin:
             return False
         return True
 
-    def _dedupe_records(
-        self, records: list[dict[str, Any]], keys: list[str]
-    ) -> list[dict[str, Any]]:
+    def _dedupe_records(self, records: list[dict[str, Any]], keys: list[str]) -> list[dict[str, Any]]:
         seen: set[tuple[Any, ...]] = set()
         unique: list[dict[str, Any]] = []
         for record in records:

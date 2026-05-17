@@ -14,10 +14,10 @@ from api.verticals.legal.routes.common import (
     ActionId,
     DocumentId,
     MatterId,
-    business_mode_scope,
+    billing_scope,
     provider_http_exception,
 )
-from models.business_mode.enums import ActionKey
+from models.billing_entitlements.enums import ActionKey
 from models.verticals.legal import (
     ExtractLegalObligationsRequest,
     LinkLegalObligationProofDocumentsRequest,
@@ -58,7 +58,7 @@ def extract_matter_obligations(
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
-    entitlement_scope = business_mode_scope(scope)
+    entitlement_scope = billing_scope(scope)
     decision = check_entitlement(action_key=ActionKey.EXTRACT_LEGAL_OBLIGATIONS.value, scope=entitlement_scope)
     try:
         result = container.service.extract_obligations_from_orders(

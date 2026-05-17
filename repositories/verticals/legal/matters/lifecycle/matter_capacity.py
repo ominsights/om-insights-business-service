@@ -11,7 +11,7 @@ from typing import Any
 
 
 class LegalMatterCapacityMixin:
-    """Persistence primitives used by Business Mode capacity enforcement."""
+    """Persistence primitives used by Billing Entitlements capacity enforcement."""
 
     def count_active_matters_by_statuses(self, business_id: str, statuses: list[str] | tuple[str, ...]) -> int:
         """Count active matters matching service-selected capacity statuses."""

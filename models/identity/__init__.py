@@ -5,7 +5,7 @@ Entity models live in ``entities`` while auth/account request DTOs live in
 
 Use this package for "who is the user, how do they authenticate, and what token
 or profile shape do routes return?" Business profile data belongs in
-`models.business`; Ask AI conversation content belongs in `models.sessions`.
+`models.business_profile`; Ask AI conversation content belongs in `models.chat_sessions`.
 """
 
 from models.identity.auth import (
@@ -25,13 +25,13 @@ from models.identity.auth import (
     UserResponse,
     VerifyUserOTPRequest,
 )
-from models.identity.entities import OTPCode, Session, User, UserRole, UserStatus
+from models.identity.entities import OTPCode, RefreshSession, User, UserRole, UserStatus
 
 __all__ = [
     "User",
     "UserRole",
     "UserStatus",
-    "Session",
+    "RefreshSession",
     "OTPCode",
     "RegisterUserRequest",
     "UserResponse",

@@ -6,7 +6,7 @@ from typing import Optional
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.logging import StructuredLogger
 
-from models.identity.entities import Session
+from models.identity.entities import RefreshSession
 
 logger = StructuredLogger.get_logger("business-service")
 
@@ -41,7 +41,7 @@ class SessionRepository:
             # Ignore index conflicts - indexes may already exist with different options
             logger.warning("Index creation warning", collection=self._collection, error=str(e))
 
-    def create(self, session: Session) -> Session:
+    def create(self, session: RefreshSession) -> RefreshSession:
         """Create a new session."""
         doc = session.to_mongo_dict()
         result = self._mongodb.insert_one(self._collection, doc)
@@ -54,14 +54,14 @@ class SessionRepository:
             )
         return session
 
-    def get_by_id(self, session_id: str) -> Optional[Session]:
+    def get_by_id(self, session_id: str) -> Optional[RefreshSession]:
         """Get session by ID."""
         doc = self._mongodb.find_one(self._collection, {"_id": session_id})
         if doc:
-            return Session.from_mongo_dict(doc)
+            return RefreshSession.from_mongo_dict(doc)
         return None
 
-    def get_by_token_hash(self, token_hash: str) -> Optional[Session]:
+    def get_by_token_hash(self, token_hash: str) -> Optional[RefreshSession]:
         """Get session by refresh token hash."""
         doc = self._mongodb.find_one(
             self._collection,
@@ -72,7 +72,7 @@ class SessionRepository:
             },
         )
         if doc:
-            return Session.from_mongo_dict(doc)
+            return RefreshSession.from_mongo_dict(doc)
         return None
 
     def invalidate(self, session_id: str) -> bool:

@@ -28,9 +28,9 @@ The UI today is organized around these surfaces:
 | Public landing, login, register | Account creation and entry into the product | Auth, JWT, OTP, current-user profile |
 | Business registration | Domain/subdomain selection and business profile creation | Domain catalog, registration, business ownership |
 | Owner dashboard | Account/workspace snapshot and warm path into work | Business profile, prefetch data, summaries |
-| Ask AI | Query workbench with sessions, selected tools, documents, KB, sources, and response metadata | Query proxy to Context Engine, session persistence, summaries |
+| Ask AI | Query workbench with sessions, selected tools, documents, KB, sources, and response metadata | Ask AI proxy to Context Engine, session persistence, summaries |
 | My Business workspace | Overview, projects, documents, knowledge base, tools, tool requests, analytics, settings | Generic workspace CRUD and tenant-scoped data |
-| Document chat | Document-scoped conversation around an uploaded file | Document metadata plus query proxy context |
+| Document chat | Document-scoped conversation around an uploaded file | Document metadata plus Ask AI proxy context |
 | Admin portal | Operator view of businesses, users, tools, and platform status | Admin APIs and platform management |
 
 The current product is not the old website-crawling enrichment flow. Do not revive the stale "crawl Google Business profile and prefill 80%" story when adding new work. If legacy enrichment remnants appear in code, treat them as legacy unless a current ticket explicitly reactivates that product path.
@@ -189,25 +189,25 @@ Use `/docs` locally for exact request/response schemas.
 | `api/v1/auth/dependencies.py` | Auth and tenant-scoping dependencies |
 | `api/v1/platform_admin/` | Internal platform-admin route shells for business, user, and support operations |
 | `api/v1/platform_admin/dependencies.py` | Platform-admin service providers |
-| `api/v1/billing/dependencies.py` | Business Mode scope, entitlement guards, and billing service providers |
+| `api/v1/billing/dependencies.py` | Billing Entitlements scope, entitlement guards, and billing service providers |
 | `api/v1/internal/dependencies.py` | Internal service-auth and internal callback service providers |
-| `api/v1/user/dependencies.py` | Owner workspace request context and user route service providers |
+| `api/v1/owner_workspace/dependencies.py` | Owner workspace request context and route service providers |
 | `api/v1/billing/` | Billing/subscription/payment HTTP route shells |
 | `api/v1/internal/` | Internal Context Engine callback routes |
-| `api/v1/user/account/` | Business registration, domain catalog, and owner profile routes |
-| `api/v1/user/dashboard/` | Owner dashboard attention routes |
-| `api/v1/user/documents/` | Document upload/list/delete, project, and storage routes |
-| `api/v1/user/knowledge_base/` | Owner Knowledge Base entry and utility routes |
-| `api/v1/user/tools/` | Tool catalog, tool config, tool requests, and custom-tool routes |
-| `api/v1/user/sessions/` | Ask AI session persistence routes |
-| `api/v1/user/query/` | Thin Ask AI query and session-summary proxy routes |
+| `api/v1/owner_workspace/account/` | Business registration, domain catalog, and owner profile routes |
+| `api/v1/owner_workspace/dashboard/` | Owner dashboard attention routes |
+| `api/v1/owner_workspace/documents/` | Document upload/list/delete, project, and storage routes |
+| `api/v1/owner_workspace/knowledge_base/` | Owner Knowledge Base entry and utility routes |
+| `api/v1/owner_workspace/tools/` | Tool catalog, tool config, tool requests, and custom-tool routes |
+| `api/v1/owner_workspace/chat_sessions/` | Ask AI session persistence routes |
+| `api/v1/owner_workspace/ask_ai/` | Thin Ask AI query and session-summary proxy routes |
 | `container.py` | Lazy DI root for core services/repositories/adapters |
 | `services/platform_admin/` | Internal operator use cases for `/v1/admin/*` |
-| `services/query/` | Context Engine query proxy orchestration, scope resolution, observability, and persistence helpers |
+| `services/ask_ai/` | Context Engine Ask AI proxy orchestration, scope resolution, observability, and persistence helpers |
 | `services/business_profile/` | Business profile, status, and domain-catalog use cases |
-| `services/business_mode/` | Business Mode plan, entitlement, usage, rate-limit, subscription, and payment logic |
-| `repositories/business_mode/` | Business Mode MongoDB persistence |
-| `models/business_mode/` | Business Mode entities and DTOs |
+| `services/billing_entitlements/` | Billing Entitlements plan, entitlement, usage, rate-limit, subscription, and payment logic |
+| `repositories/billing_entitlements/` | Billing Entitlements MongoDB persistence |
+| `models/billing_entitlements/` | Billing Entitlements entities and DTOs |
 | `adapters/payments/` | Payment provider adapters, currently Razorpay |
 | `services/` | Business logic and orchestration |
 | `repositories/` | MongoDB access and tenant-scoped persistence |

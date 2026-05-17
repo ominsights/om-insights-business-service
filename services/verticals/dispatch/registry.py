@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from services.business_mode.ports import CapacityResourceHandlerPort
+from services.billing_entitlements.ports import CapacityResourceHandlerPort
 from services.verticals.contracts import RecordScopeResolverPort, VerticalAttentionCollectorPort
 
 
@@ -60,7 +60,7 @@ def record_scope_resolvers() -> dict[str, RecordScopeResolverPort]:
 
 
 def capacity_handlers(core_container: Any) -> list[CapacityResourceHandlerPort]:
-    """Build all vertical capacity handlers for Business Mode."""
+    """Build all vertical capacity handlers for Billing Entitlements."""
 
     handlers: list[CapacityResourceHandlerPort] = []
     for registration in installed_verticals():

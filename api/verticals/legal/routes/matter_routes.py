@@ -15,12 +15,12 @@ from api.verticals.legal.dependencies import (
 from api.verticals.legal.routes.common import (
     MatterId,
     activates_matter_capacity,
-    business_mode_scope,
+    billing_scope,
     counts_against_active_matter_limit,
     provider_http_exception,
     reject_system_managed_matter_status,
 )
-from models.business_mode.enums import ActionKey
+from models.billing_entitlements.enums import ActionKey
 from models.verticals.legal import (
     CreateLegalMatterRequest,
     LinkLegalMatterDocumentsRequest,
@@ -79,7 +79,7 @@ def create_matter(
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
-    entitlement_scope = business_mode_scope(scope)
+    entitlement_scope = billing_scope(scope)
     reject_system_managed_matter_status(request.status)
     should_count_active_matter = counts_against_active_matter_limit(request.status)
     if should_count_active_matter:
@@ -114,7 +114,7 @@ def update_matter(
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
-    entitlement_scope = business_mode_scope(scope)
+    entitlement_scope = billing_scope(scope)
     should_count_active_matter = False
     if request.status is not None:
         reject_system_managed_matter_status(request.status)
@@ -161,7 +161,7 @@ def link_matter_documents(
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
-    entitlement_scope = business_mode_scope(scope)
+    entitlement_scope = billing_scope(scope)
     check_entitlement(action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=entitlement_scope)
     try:
         matter = container.service.link_documents(scope.business_id, matter_id, request)

@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import HTTPException, Path, status
 
-from api.v1.billing.dependencies import BusinessModeScope
+from api.v1.billing.dependencies import BillingScope
 from api.verticals.legal.dependencies import LegalScope
 from models.verticals.legal import MatterStatus
 from services.verticals.legal.errors import LegalProviderError
@@ -23,9 +23,9 @@ DocumentId = Annotated[str, Path(pattern=OPAQUE_ID_PATH_PATTERN)]
 TimelineEventId = Annotated[str, Path(pattern=OPAQUE_ID_PATH_PATTERN)]
 
 
-def business_mode_scope(scope: LegalScope) -> BusinessModeScope:
+def billing_scope(scope: LegalScope) -> BillingScope:
     """Build the entitlement scope from trusted Legal route scope."""
-    return BusinessModeScope.from_user(scope.user, business_id=scope.business_id, user_id=scope.user_id)
+    return BillingScope.from_user(scope.user, business_id=scope.business_id, user_id=scope.user_id)
 
 
 def reject_system_managed_matter_status(
@@ -64,7 +64,7 @@ __all__ = [
     "PacketId",
     "TimelineEventId",
     "activates_matter_capacity",
-    "business_mode_scope",
+    "billing_scope",
     "counts_against_active_matter_limit",
     "is_system_managed_matter_status",
     "provider_http_exception",

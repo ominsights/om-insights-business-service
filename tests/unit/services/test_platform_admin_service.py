@@ -14,7 +14,7 @@ class FakeStatusService:
     pass
 
 
-class FakeToolService:
+class FakeToolConfigService:
     pass
 
 
@@ -33,7 +33,7 @@ def test_platform_admin_delete_business_soft_deletes_and_unlinks_users():
     service = PlatformAdminBusinessService(
         profile_service=profile_service,
         status_service=FakeStatusService(),
-        tool_service=FakeToolService(),
+        tool_config_service=FakeToolConfigService(),
         user_repo=user_repo,
     )
 

@@ -10,7 +10,7 @@ from shared_layer.logging import StructuredLogger
 
 from api.v1.auth.dependencies import get_current_admin
 from api.v1.platform_admin.dependencies import get_platform_admin_business_service
-from models.business.admin import PhoneLookupResponse
+from models.business_profile.admin import PhoneLookupResponse
 from services.platform_admin.platform_admin_service import PlatformAdminBusinessService
 
 logger = StructuredLogger.get_logger("business-service")

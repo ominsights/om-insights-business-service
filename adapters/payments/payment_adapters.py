@@ -1,10 +1,10 @@
-"""Compatibility re-exports for Business Mode payment provider contracts.
+"""Compatibility re-exports for Billing Entitlements payment provider contracts.
 
-The service-owned contract source is `services.business_mode.payments.ports`.
+The service-owned contract source is `services.billing_entitlements.payments.ports`.
 Keep this module as a stable import path for adapter tests and older callers.
 """
 
-from services.business_mode.payments.ports import (
+from services.billing_entitlements.payments.ports import (
     AnnualOrderRequest,
     MonthlySubscriptionRequest,
     PaymentProviderAdapter,

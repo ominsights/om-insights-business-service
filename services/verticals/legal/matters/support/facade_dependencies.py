@@ -20,7 +20,7 @@ from repositories.verticals.legal import (
     LegalReadinessPacketRepository,
     LegalTimelineRepository,
 )
-from services.ai.ports import StructuredExtractionPort
+from services.context_engine.ports import StructuredExtractionPort
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.matters.ai_extraction.validator import LegalAIExtractionValidator
 from services.verticals.legal.order_pdf_service import LegalOrderPdfDownloadService

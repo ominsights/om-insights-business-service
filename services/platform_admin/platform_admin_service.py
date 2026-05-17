@@ -11,14 +11,14 @@ from typing import Any
 
 from shared_layer.logging import StructuredLogger
 
-from models.business import BusinessStatus
-from models.business.profile import UpdateBusinessRequest
-from models.business.status import ChangeStatusRequest
+from models.business_profile import BusinessStatus
+from models.business_profile.profile import UpdateBusinessRequest
+from models.business_profile.status import ChangeStatusRequest
 from models.tools.config import ToolConfigRequest
 from repositories.identity import UserRepository
 from services.business_profile.profile_service import ProfileService
 from services.business_profile.status_service import StatusService
-from services.tools.tool_service import ToolService
+from services.tools.tool_config_service import ToolConfigService
 
 logger = StructuredLogger.get_logger("business-service")
 
@@ -31,12 +31,12 @@ class PlatformAdminBusinessService:
         *,
         profile_service: ProfileService,
         status_service: StatusService,
-        tool_service: ToolService,
+        tool_config_service: ToolConfigService,
         user_repo: UserRepository,
     ):
         self._profile_service = profile_service
         self._status_service = status_service
-        self._tool_service = tool_service
+        self._tool_config_service = tool_config_service
         self._user_repo = user_repo
 
     def lookup_by_phone(self, phone_number: str) -> dict[str, Any] | None:
@@ -122,11 +122,11 @@ class PlatformAdminBusinessService:
 
     def get_tools(self, business_id: str):
         """Return tool configuration for one tenant business."""
-        return self._tool_service.get_tools(business_id)
+        return self._tool_config_service.get_tools(business_id)
 
     def update_tools(self, business_id: str, request: ToolConfigRequest):
         """Update tool configuration for one tenant business."""
-        return self._tool_service.update_tools(business_id, request)
+        return self._tool_config_service.update_tools(business_id, request)
 
 
 class PlatformAdminUserService:

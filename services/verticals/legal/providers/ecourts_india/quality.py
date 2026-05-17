@@ -46,9 +46,7 @@ class EcourtsIndiaQualityMixin:
                 source_ref="courtCaseData",
             )
         )
-        if not getattr(matter, "court_name", None) and not families.get(
-            "court_context", {}
-        ).get("court_code"):
+        if not getattr(matter, "court_name", None) and not families.get("court_context", {}).get("court_code"):
             checks.append(
                 self._quality_check(
                     check_id="court_context_missing",
@@ -59,25 +57,17 @@ class EcourtsIndiaQualityMixin:
                 )
             )
         warnings = [self._dump_quality_warning(warning) for warning in base_warnings]
-        warnings.extend(
-            check
-            for check in checks
-            if check["status"] in {"warning", "invalid", "conflict"}
-        )
+        warnings.extend(check for check in checks if check["status"] in {"warning", "invalid", "conflict"})
         return {
             "archetype": self._archetype(data, matter, families),
             "checks": checks,
             "warnings": warnings,
             "source_coverage": {
-                key: self._coverage_count(value)
-                for key, value in families.items()
-                if key != "quality"
+                key: self._coverage_count(value) for key, value in families.items() if key != "quality"
             },
         }
 
-    def _date_quality_checks(
-        self, matter: Any, data: dict[str, Any]
-    ) -> list[dict[str, Any]]:
+    def _date_quality_checks(self, matter: Any, data: dict[str, Any]) -> list[dict[str, Any]]:
         checks: list[dict[str, Any]] = []
         date_specs = [
             (
@@ -122,10 +112,7 @@ class EcourtsIndiaQualityMixin:
                         check_id=f"{field}_date_parse_failed",
                         status="warning",
                         severity="low",
-                        message=(
-                            f"Provider date for {field} could not be parsed; "
-                            "raw value preserved."
-                        ),
+                        message=(f"Provider date for {field} could not be parsed; " "raw value preserved."),
                         source_ref=source_ref,
                         field=field,
                     )
@@ -163,9 +150,7 @@ class EcourtsIndiaQualityMixin:
         modified_at = getattr(matter, "provider_data_modified_at", None)
         if (
             data.get("entityInfo")
-            and self._first_present(
-                data["entityInfo"], ["dateModified", "date_modified"]
-            )
+            and self._first_present(data["entityInfo"], ["dateModified", "date_modified"])
             and modified_at is None
         ):
             checks.append(
@@ -174,8 +159,7 @@ class EcourtsIndiaQualityMixin:
                     status="warning",
                     severity="low",
                     message=(
-                        "Provider modified timestamp could not be parsed; "
-                        "raw timestamp remains in raw snapshot."
+                        "Provider modified timestamp could not be parsed; " "raw timestamp remains in raw snapshot."
                     ),
                     source_ref="entityInfo.dateModified",
                 )
@@ -189,11 +173,7 @@ class EcourtsIndiaQualityMixin:
         orders: list[Any],
         families: dict[str, Any],
     ) -> list[dict[str, Any]]:
-        hearing_events = [
-            event
-            for event in timeline
-            if getattr(event, "event_type", None) == "court_hearing"
-        ]
+        hearing_events = [event for event in timeline if getattr(event, "event_type", None) == "court_hearing"]
         comparisons = [
             ("order_count_consistent", "orderCount", self._len(orders), "orders"),
             (
@@ -224,8 +204,7 @@ class EcourtsIndiaQualityMixin:
                         f"Provider {raw_key} matches normalized {family} count."
                         if status == "pass"
                         else (
-                            f"Provider {raw_key}={raw_count} but normalized "
-                            f"{family} count is {normalized_count}."
+                            f"Provider {raw_key}={raw_count} but normalized " f"{family} count is {normalized_count}."
                         )
                     ),
                     source_ref=f"courtCaseData.{raw_key}",
@@ -235,9 +214,7 @@ class EcourtsIndiaQualityMixin:
             )
         return checks
 
-    def _archetype(
-        self, data: dict[str, Any], matter: Any, families: dict[str, Any]
-    ) -> dict[str, Any]:
+    def _archetype(self, data: dict[str, Any], matter: Any, families: dict[str, Any]) -> dict[str, Any]:
         text = " ".join(
             str(value)
             for value in [
@@ -245,10 +222,7 @@ class EcourtsIndiaQualityMixin:
                 getattr(matter, "case_type_full", None),
                 data.get("caseCategoryFacetPath"),
                 getattr(matter, "status", None),
-                " ".join(
-                    item.get("raw_text", "")
-                    for item in families.get("legal_provisions", [])
-                ),
+                " ".join(item.get("raw_text", "") for item in families.get("legal_provisions", [])),
             ]
             if value
         ).lower()
@@ -363,9 +337,5 @@ class EcourtsIndiaQualityMixin:
         if isinstance(value, dict):
             if "items" in value and isinstance(value["items"], list):
                 return len(value["items"])
-            return (
-                1
-                if any(item not in (None, "", [], {}) for item in value.values())
-                else 0
-            )
+            return 1 if any(item not in (None, "", [], {}) for item in value.values()) else 0
         return 1 if value else 0

@@ -72,9 +72,7 @@ class EcourtsIndiaSourceIndexMixin:
             "request_kind": request_kind,
             "provider_request_id": self._provider_request_id(raw),
             "checked_at": checked_at.isoformat(),
-            "provider_modified_at": self._iso_or_none(
-                getattr(matter, "provider_data_modified_at", None)
-            ),
+            "provider_modified_at": self._iso_or_none(getattr(matter, "provider_data_modified_at", None)),
             "raw_payload_retained": include_raw,
         }
 
@@ -127,9 +125,7 @@ class EcourtsIndiaSourceIndexMixin:
                     source_type="matter_field",
                     raw_paths=[raw_path],
                     raw_keys=[source_key],
-                    raw_value_excerpt=self._source_excerpt(
-                        raw_value if raw_value not in (None, "", [], {}) else value
-                    ),
+                    raw_value_excerpt=self._source_excerpt(raw_value if raw_value not in (None, "", [], {}) else value),
                     trust_state=getattr(matter, "trust_state", None),
                     context=context,
                     raw=raw,
@@ -151,16 +147,12 @@ class EcourtsIndiaSourceIndexMixin:
         raw_paths = self._source_paths_from_item(item, source_ref)
         return self._source_entry(
             source_ref=source_ref,
-            source_type=self._string(getattr(item, "source_type", None))
-            or fallback_type,
+            source_type=self._string(getattr(item, "source_type", None)) or fallback_type,
             raw_paths=raw_paths,
             raw_keys=list(getattr(item, "source_raw_keys", []) or []),
-            raw_value_excerpt=self._string(
-                getattr(item, "source_value_excerpt", None)
-            ),
+            raw_value_excerpt=self._string(getattr(item, "source_value_excerpt", None)),
             trust_state=getattr(item, "trust_state", None),
-            document_id=getattr(item, "document_id", None)
-            or getattr(item, "linked_document_id", None),
+            document_id=getattr(item, "document_id", None) or getattr(item, "linked_document_id", None),
             context=context,
             raw=raw,
         )
@@ -221,9 +213,7 @@ class EcourtsIndiaSourceIndexMixin:
             entry["document_id"] = document_id
         return {key: value for key, value in entry.items() if value not in (None, [], {})}
 
-    def _add_source_entry(
-        self, entries: dict[str, dict[str, Any]], entry: dict[str, Any]
-    ) -> None:
+    def _add_source_entry(self, entries: dict[str, dict[str, Any]], entry: dict[str, Any]) -> None:
         source_ref = entry.get("source_ref")
         if not source_ref:
             return
@@ -232,9 +222,7 @@ class EcourtsIndiaSourceIndexMixin:
             entries[source_ref] = entry
             return
         for key in ("raw_paths", "raw_keys"):
-            existing[key] = list(
-                dict.fromkeys([*(existing.get(key) or []), *(entry.get(key) or [])])
-            )
+            existing[key] = list(dict.fromkeys([*(existing.get(key) or []), *(entry.get(key) or [])]))
         if not existing.get("raw_path") and existing.get("raw_paths"):
             existing["raw_path"] = existing["raw_paths"][0]
         if not existing.get("raw_value_excerpt") and entry.get("raw_value_excerpt"):
@@ -250,9 +238,7 @@ class EcourtsIndiaSourceIndexMixin:
             for item in value:
                 yield from self._iter_source_records(item)
 
-    def _matter_raw_value(
-        self, data: dict[str, Any], aliases: tuple[str, ...]
-    ) -> tuple[str | None, Any]:
+    def _matter_raw_value(self, data: dict[str, Any], aliases: tuple[str, ...]) -> tuple[str | None, Any]:
         for alias in aliases:
             if "." in alias:
                 value = self._value_from_data_path(data, alias)
@@ -279,9 +265,7 @@ class EcourtsIndiaSourceIndexMixin:
                 raw_paths.append(fallback)
         return list(dict.fromkeys(raw_paths))
 
-    def _source_paths_from_record(
-        self, record: dict[str, Any], source_ref: str
-    ) -> list[str]:
+    def _source_paths_from_record(self, record: dict[str, Any], source_ref: str) -> list[str]:
         raw_paths = list(record.get("source_raw_paths") or [])
         raw_path = self._string(record.get("source_raw_path") or record.get("raw_path"))
         if raw_path:
@@ -308,11 +292,7 @@ class EcourtsIndiaSourceIndexMixin:
         elif isinstance(value, (int, float, bool)):
             text = str(value)
         elif isinstance(value, list):
-            text = " | ".join(
-                str(item)
-                for item in value[:5]
-                if item not in (None, "", [], {})
-            )
+            text = " | ".join(str(item) for item in value[:5] if item not in (None, "", [], {}))
         elif isinstance(value, dict):
             parts = []
             for key, item in list(value.items())[:10]:
@@ -356,7 +336,7 @@ class EcourtsIndiaSourceIndexMixin:
     def _path_token(self, token: str) -> tuple[str, list[int]]:
         key = token.split("[", 1)[0]
         indexes: list[int] = []
-        remainder = token[len(key):]
+        remainder = token[len(key) :]
         while remainder.startswith("["):
             end = remainder.find("]")
             if end == -1:
@@ -365,7 +345,7 @@ class EcourtsIndiaSourceIndexMixin:
                 indexes.append(int(remainder[1:end]))
             except ValueError:
                 break
-            remainder = remainder[end + 1:]
+            remainder = remainder[end + 1 :]
         return key, indexes
 
     def _iso_or_none(self, value: Any) -> str | None:

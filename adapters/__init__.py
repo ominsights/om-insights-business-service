@@ -10,7 +10,7 @@ URLs. Provider-specific adapters live in subpackages such as `payments` or
 `verticals.legal`.
 
 Async is reserved for user-facing hot paths that already run async, such as the
-CE query proxy. Best-effort background adapters may stay sync when their callers
+CE Ask AI proxy. Best-effort background adapters may stay sync when their callers
 are sync and their timeout/retry windows are deliberately tiny.
 """
 

@@ -22,22 +22,19 @@ class EcourtsIndiaEvidenceHintMixin:
         ),
         (
             "deadline_language",
-            r"\bwithin\s+(?:one|two|three|four|six|eight)\s+"
-            r"(?:day|days|week|weeks|month|months)\b",
+            r"\bwithin\s+(?:one|two|three|four|six|eight)\s+" r"(?:day|days|week|weeks|month|months)\b",
         ),
         ("by_next_date", r"\bby\s+(?:the\s+)?next\s+date\b"),
         ("compliance_direction", r"\bcompliance\b"),
         ("steps_direction", r"\b(?:take|fresh)\s+steps\b|\bsteps\b"),
         (
             "reply_direction",
-            r"\b(?:file|filing)\s+"
-            r"(?:reply|counter|affidavit|objection|written statement)\b",
+            r"\b(?:file|filing)\s+" r"(?:reply|counter|affidavit|objection|written statement)\b",
         ),
         ("service_direction", r"\b(?:serve|service|notice|summons|process fee|dasti)\b"),
         (
             "appearance_direction",
-            r"\bpersonal\s+appearance\b|\baccused\s+present\b|"
-            r"\bappearance\s+(?:exempted|dispensed)\b",
+            r"\bpersonal\s+appearance\b|\baccused\s+present\b|" r"\bappearance\s+(?:exempted|dispensed)\b",
         ),
     )
 
@@ -46,8 +43,7 @@ class EcourtsIndiaEvidenceHintMixin:
         ("no_effective_hearing", r"\bno\s+effective\s+hearing\b|\bno\s+progress\b"),
         (
             "adjournment_reason",
-            r"\bjudge\s+on\s+leave\b|\blawyers?\s+abstain\b|"
-            r"\bat\s+request\s+of\s+counsel\b",
+            r"\bjudge\s+on\s+leave\b|\blawyers?\s+abstain\b|" r"\bat\s+request\s+of\s+counsel\b",
         ),
         (
             "awaiting_record",
@@ -111,9 +107,7 @@ class EcourtsIndiaEvidenceHintMixin:
                 )
         return self._dedupe_records(signals, ["source_ref", "signal_kind"])
 
-    def _monetary_direction_hints(
-        self, timeline: list[Any], data: dict[str, Any]
-    ) -> list[dict[str, Any]]:
+    def _monetary_direction_hints(self, timeline: list[Any], data: dict[str, Any]) -> list[dict[str, Any]]:
         hints: list[dict[str, Any]] = []
         for event in timeline:
             text = " ".join(

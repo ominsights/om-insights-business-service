@@ -29,19 +29,13 @@ class EcourtsIndiaOrderMixin:
         for key in ("judgmentOrders", "interimOrders", "orders", "orderDetails"):
             value = data.get(key)
             if isinstance(value, list):
-                raw_orders.extend(
-                    (key, index, item)
-                    for index, item in enumerate(value)
-                    if isinstance(item, dict)
-                )
+                raw_orders.extend((key, index, item) for index, item in enumerate(value) if isinstance(item, dict))
 
         # The provider's files.files section contains enriched versions of the same
         # orders (with markdown content and CNR-prefixed filenames). Merge this data
         # INTO the existing orders rather than creating duplicates.
         files_by_base_name: dict[str, tuple[int, dict[str, Any]]] = {}
-        if isinstance(data.get("files"), dict) and isinstance(
-            data["files"].get("files"), list
-        ):
+        if isinstance(data.get("files"), dict) and isinstance(data["files"].get("files"), list):
             for file_index, file_item in enumerate(data["files"]["files"]):
                 if not isinstance(file_item, dict):
                     continue
@@ -58,8 +52,7 @@ class EcourtsIndiaOrderMixin:
         # If we have NO raw_orders but DO have files, use files as the source
         if not raw_orders and files_by_base_name:
             raw_orders = [
-                ("files.files", file_index, file_item)
-                for file_index, file_item in files_by_base_name.values()
+                ("files.files", file_index, file_item) for file_index, file_item in files_by_base_name.values()
             ]
 
         orders: list[LegalCourtOrderDraft] = []
@@ -93,9 +86,7 @@ class EcourtsIndiaOrderMixin:
             # Try to merge enriched data from files.files section
             if filename and filename.lower() in files_by_base_name:
                 file_index, enriched = files_by_base_name[filename.lower()]
-                source_raw_paths.append(
-                    self._source_raw_path(f"files.files[{file_index}]")
-                )
+                source_raw_paths.append(self._source_raw_path(f"files.files[{file_index}]"))
                 # Merge markdown content from the enriched version
                 if not item.get("markdownContent") and enriched.get("markdownContent"):
                     item = {**item, "markdownContent": enriched["markdownContent"]}
@@ -118,37 +109,25 @@ class EcourtsIndiaOrderMixin:
                 continue
             seen_order_keys.add(dedup_key)
 
-            text = self._first_present(
-                item, ["markdownContent", "markdown", "text", "orderText"]
-            )
+            text = self._first_present(item, ["markdownContent", "markdown", "text", "orderText"])
 
             orders.append(
                 LegalCourtOrderDraft(
                     provider=self.PROVIDER,
                     order_id=order_id,
-                    order_date=self._string(
-                        self._first_present(item, ["orderDate", "order_date", "date"])
-                    ),
-                    title=self._string(
-                        self._first_present(item, ["title", "orderType", "description"])
-                    ),
+                    order_date=self._string(self._first_present(item, ["orderDate", "order_date", "date"])),
+                    title=self._string(self._first_present(item, ["title", "orderType", "description"])),
                     filename=filename,
                     order_url=order_url,
                     text_available=bool(text),
                     text_excerpt=self._excerpt(text),
-                    markdown_available=bool(
-                        self._first_present(item, ["markdownContent", "markdown"])
-                    ),
+                    markdown_available=bool(self._first_present(item, ["markdownContent", "markdown"])),
                     source_ref=f"orders[{index}]",
-                    source_raw_path=next(
-                        (path for path in source_raw_paths if path), None
-                    ),
+                    source_raw_path=next((path for path in source_raw_paths if path), None),
                     source_raw_paths=[path for path in source_raw_paths if path],
                     source_raw_keys=list(item.keys()),
                     source_value_excerpt=self._excerpt(text)
-                    or self._string(
-                        self._first_present(item, ["title", "orderType", "description"])
-                    )
+                    or self._string(self._first_present(item, ["title", "orderType", "description"]))
                     or filename,
                     trust_state=LegalProviderTrustState.ai_extracted_needs_review,
                 )
@@ -200,9 +179,7 @@ class EcourtsIndiaOrderMixin:
             return True
         return "amazonaws.com" in parsed.netloc.lower() and bool(parsed.query)
 
-    def _order_filename(
-        self, item: dict[str, Any], order_url_source: Any
-    ) -> str | None:
+    def _order_filename(self, item: dict[str, Any], order_url_source: Any) -> str | None:
         for value in [
             self._first_present(item, ["filename", "fileName", "pdfFile"]),
             order_url_source,

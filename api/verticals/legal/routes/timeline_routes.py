@@ -13,10 +13,10 @@ from api.verticals.legal.dependencies import (
 from api.verticals.legal.routes.common import (
     MatterId,
     TimelineEventId,
-    business_mode_scope,
+    billing_scope,
     provider_http_exception,
 )
-from models.business_mode.enums import ActionKey
+from models.billing_entitlements.enums import ActionKey
 from models.verticals.legal import (
     LinkLegalTimelineDocumentRequest,
     LogLegalHearingOutcomeRequest,
@@ -49,7 +49,7 @@ def link_timeline_document(
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
-    entitlement_scope = business_mode_scope(scope)
+    entitlement_scope = billing_scope(scope)
     check_entitlement(action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=entitlement_scope)
     try:
         event = container.service.link_timeline_document(scope.business_id, matter_id, event_id, request)

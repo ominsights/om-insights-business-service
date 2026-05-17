@@ -25,8 +25,7 @@ class EcourtsIndiaEvidenceRecordsMixin:
         ("bail_or_warrant", r"\bbail\b|\bwarrant\b"),
         (
             "documents_on_record",
-            r"\b(document|documents|annexure|paper\s+book).*record\b|"
-            r"\bplace\s+on\s+record\b",
+            r"\b(document|documents|annexure|paper\s+book).*record\b|" r"\bplace\s+on\s+record\b",
         ),
         ("extension_of_time", r"\bextension\s+of\s+time\b|\bextend(?:ing)?\s+time\b"),
     )
@@ -46,25 +45,15 @@ class EcourtsIndiaEvidenceRecordsMixin:
                 {
                     **self._envelope(
                         self._record_source_ref(data, source_key, index),
-                        raw_keys=(
-                            list(item.keys()) if isinstance(item, dict) else [source_key]
-                        ),
+                        raw_keys=(list(item.keys()) if isinstance(item, dict) else [source_key]),
                     ),
-                    "ia_number": self._record_value(
-                        item, ["regNo", "iaNumber", "applicationNumber", "number"]
-                    ),
-                    "particular": self._record_value(
-                        item, ["particular", "type", "description"]
-                    ),
+                    "ia_number": self._record_value(item, ["regNo", "iaNumber", "applicationNumber", "number"]),
+                    "particular": self._record_value(item, ["particular", "type", "description"]),
                     "classification": self._classify_application(text),
                     "filed_by": self._record_value(item, ["filedBy", "party", "side"]),
-                    "filing_date": self._record_value(
-                        item, ["filingDate", "date", "filedOn"]
-                    ),
+                    "filing_date": self._record_value(item, ["filingDate", "date", "filedOn"]),
                     "status": self._record_value(item, ["status", "iaStatus"]),
-                    "remark": self._record_value(
-                        item, ["remark", "remarks", "orderResult"]
-                    ),
+                    "remark": self._record_value(item, ["remark", "remarks", "orderResult"]),
                     "source_text": text,
                 }
             )
@@ -80,37 +69,27 @@ class EcourtsIndiaEvidenceRecordsMixin:
                 {
                     **self._envelope(
                         self._record_source_ref(data, source_key, index),
-                        raw_keys=(
-                            list(item.keys()) if isinstance(item, dict) else [source_key]
-                        ),
+                        raw_keys=(list(item.keys()) if isinstance(item, dict) else [source_key]),
                     ),
-                    "process_id": self._record_value(
-                        item, ["processId", "id", "number"]
-                    ),
+                    "process_id": self._record_value(item, ["processId", "id", "number"]),
                     "process_date": self._record_value(item, ["processDate", "date"]),
                     "title": self._record_value(item, ["processTitle", "title", "type"]),
                     "status": self._record_value(item, ["status", "serviceStatus"]),
-                    "recipient": self._record_value(
-                        item, ["recipient", "party", "servedOn"]
-                    ),
+                    "recipient": self._record_value(item, ["recipient", "party", "servedOn"]),
                     "service_outcome": self._service_outcome(text),
                     "source_text": text,
                 }
             )
         return records
 
-    def _named_records(
-        self, data: dict[str, Any], aliases: list[str], family: str
-    ) -> list[dict[str, Any]]:
+    def _named_records(self, data: dict[str, Any], aliases: list[str], family: str) -> list[dict[str, Any]]:
         records: list[dict[str, Any]] = []
         for source_key, index, item in self._records_from_aliases(data, aliases):
             records.append(
                 {
                     **self._envelope(
                         self._record_source_ref(data, source_key, index),
-                        raw_keys=(
-                            list(item.keys()) if isinstance(item, dict) else [source_key]
-                        ),
+                        raw_keys=(list(item.keys()) if isinstance(item, dict) else [source_key]),
                     ),
                     "family": family,
                     "record": self._safe_record(item),
@@ -132,9 +111,7 @@ class EcourtsIndiaEvidenceRecordsMixin:
             value = data.get(source_key)
             values = value if isinstance(value, list) else []
             for index, item in enumerate(values):
-                text = self._record_text(
-                    item, ["status", "remark", "remarks", "description", "documentName"]
-                )
+                text = self._record_text(item, ["status", "remark", "remarks", "description", "documentName"])
                 if not re.search(
                     r"\b(defect|objection|office report|scrutiny)\b",
                     text or "",
@@ -145,11 +122,7 @@ class EcourtsIndiaEvidenceRecordsMixin:
                     {
                         **self._envelope(
                             self._record_source_ref(data, source_key, index),
-                            raw_keys=(
-                                list(item.keys())
-                                if isinstance(item, dict)
-                                else [source_key]
-                            ),
+                            raw_keys=(list(item.keys()) if isinstance(item, dict) else [source_key]),
                         ),
                         "family": "registry_defect",
                         "record": self._safe_record(item),
@@ -159,21 +132,13 @@ class EcourtsIndiaEvidenceRecordsMixin:
         return records
 
     def _criminal_context(self, data: dict[str, Any]) -> dict[str, Any]:
-        source_key, value = self._first_present_with_key(
-            data, ["firDetails", "fir", "firInfo"]
-        )
+        source_key, value = self._first_present_with_key(data, ["firDetails", "fir", "firInfo"])
         if not self._meaningful(value):
             return {}
         return {
             **self._envelope(
                 f"courtCaseData.{source_key}",
-                raw_keys=(
-                    list(value.keys())
-                    if isinstance(value, dict)
-                    else [source_key]
-                    if source_key
-                    else []
-                ),
+                raw_keys=(list(value.keys()) if isinstance(value, dict) else [source_key] if source_key else []),
                 applicability="expected",
             ),
             "record": self._safe_record(value),
@@ -190,16 +155,10 @@ class EcourtsIndiaEvidenceRecordsMixin:
                     {
                         **self._envelope(
                             self._record_source_ref(data, source_key, index),
-                            raw_keys=(
-                                list(item.keys())
-                                if isinstance(item, dict)
-                                else [source_key]
-                            ),
+                            raw_keys=(list(item.keys()) if isinstance(item, dict) else [source_key]),
                         ),
                         "relationship": relationship,
-                        "case_number": self._record_value(
-                            item, ["caseNumber", "caseNo", "cnr", "cnrNumber"]
-                        ),
+                        "case_number": self._record_value(item, ["caseNumber", "caseNo", "cnr", "cnrNumber"]),
                         "record": self._safe_record(item),
                     }
                 )
@@ -220,20 +179,12 @@ class EcourtsIndiaEvidenceRecordsMixin:
                 {
                     **self._envelope(
                         self._record_source_ref(data, source_key, index),
-                        raw_keys=(
-                            list(item.keys()) if isinstance(item, dict) else [source_key]
-                        ),
+                        raw_keys=(list(item.keys()) if isinstance(item, dict) else [source_key]),
                     ),
-                    "court_name": self._record_value(
-                        item, ["courtName", "court", "lowerCourt"]
-                    ),
+                    "court_name": self._record_value(item, ["courtName", "court", "lowerCourt"]),
                     "case_number": self._record_value(item, ["caseNumber", "caseNo"]),
-                    "decision_date": self._record_value(
-                        item, ["decisionDate", "orderDate", "date"]
-                    ),
-                    "outcome": self._record_value(
-                        item, ["outcome", "decision", "status"]
-                    ),
+                    "decision_date": self._record_value(item, ["decisionDate", "orderDate", "date"]),
+                    "outcome": self._record_value(item, ["outcome", "decision", "status"]),
                     "record": self._safe_record(item),
                 }
             )
@@ -248,21 +199,11 @@ class EcourtsIndiaEvidenceRecordsMixin:
                 {
                     **self._envelope(
                         self._record_source_ref(data, source_key, index),
-                        raw_keys=(
-                            list(item.keys()) if isinstance(item, dict) else [source_key]
-                        ),
-                        source_type=(
-                            "cause_list"
-                            if "cause" in source_key.lower()
-                            else "case_detail"
-                        ),
+                        raw_keys=(list(item.keys()) if isinstance(item, dict) else [source_key]),
+                        source_type=("cause_list" if "cause" in source_key.lower() else "case_detail"),
                     ),
-                    "listing_date": self._record_value(
-                        item, ["date", "listingDate", "hearingDate"]
-                    ),
-                    "listing_no": self._record_value(
-                        item, ["listingNo", "serialNo", "itemNo"]
-                    ),
+                    "listing_date": self._record_value(item, ["date", "listingDate", "hearingDate"]),
+                    "listing_no": self._record_value(item, ["listingNo", "serialNo", "itemNo"]),
                     "case_number": self._record_value(item, ["caseNumber", "caseNo"]),
                     "court_no": self._record_value(item, ["courtNo", "court"]),
                     "judge": self._record_value(item, ["judge", "judgeName"]),
@@ -291,9 +232,7 @@ class EcourtsIndiaEvidenceRecordsMixin:
         file_items = files.get("files") if isinstance(files, dict) else []
         if isinstance(file_items, list):
             for index, item in enumerate(file_items):
-                if not isinstance(item, dict) or not self._meaningful(
-                    item.get("aiAnalysis")
-                ):
+                if not isinstance(item, dict) or not self._meaningful(item.get("aiAnalysis")):
                     continue
                 items.append(
                     {
@@ -331,11 +270,7 @@ class EcourtsIndiaEvidenceRecordsMixin:
         return {
             **self._envelope(
                 "raw_payload",
-                raw_keys=[
-                    key
-                    for key, value in values.items()
-                    if value not in (None, "", {}, [])
-                ],
+                raw_keys=[key for key, value in values.items() if value not in (None, "", {}, [])],
                 source_type="provider_transport",
                 applicability="expected",
             ),

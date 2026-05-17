@@ -91,9 +91,7 @@ def test_ecourts_case_detail_normalizes_sparse_payload_without_crashing():
 
 
 def test_ecourts_normalizes_source_linked_evidence_families():
-    adapter = _ecourts_provider(
-        LegalVerticalSettings(ecourts_india_api_token="token")
-    )
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
     raw = {
         "data": {
             "courtCaseData": {
@@ -142,10 +140,7 @@ def test_ecourts_normalizes_source_linked_evidence_families():
                 "businessOnDateEntries": [
                     {
                         "businessOnDate": "2016-01-05",
-                        "business": (
-                            "Accused absent. File reply within 2 weeks. "
-                            "Costs of Rs.1000 imposed."
-                        ),
+                        "business": ("Accused absent. File reply within 2 weeks. " "Costs of Rs.1000 imposed."),
                     }
                 ],
                 "interlocutoryApplications": [
@@ -166,9 +161,7 @@ def test_ecourts_normalizes_source_linked_evidence_families():
                     }
                 ],
                 "notices": [{"noticeId": "N-1", "status": "Served"}],
-                "filedDocuments": [
-                    {"documentName": "Vakalatnama", "status": "Filed"}
-                ],
+                "filedDocuments": [{"documentName": "Vakalatnama", "status": "Filed"}],
                 "linkCases": [{"caseNumber": "CC/1/2016"}],
                 "taggedMatters": [{"caseNumber": "CC/2/2016"}],
                 "earlierCourtDetails": [
@@ -205,9 +198,7 @@ def test_ecourts_normalizes_source_linked_evidence_families():
             "descriptions": {
                 "enumLookup": {
                     "caseType": {"CC": "Criminal Complaint Case"},
-                    "courtCode": {
-                        "DLND02": "Chief Metropolitan Magistrate, New Delhi, PHC"
-                    },
+                    "courtCode": {"DLND02": "Chief Metropolitan Magistrate, New Delhi, PHC"},
                     "stateCode": {"26": "Delhi"},
                 }
             },
@@ -216,21 +207,14 @@ def test_ecourts_normalizes_source_linked_evidence_families():
         "meta": {"requestId": "req_123"},
     }
 
-    result = adapter._normalize_case_detail(
-        raw, request_kind="case_by_cnr", include_raw=True
-    )
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=True)
     normalized = result["snapshot"].normalized_payload
 
     assert result["matter"].case_type_full == "Criminal Procedure Code."
     assert result["matter"].filing_to_first_hearing_days == 15
     assert result["court_context"]["court_code_label"].startswith("Chief")
-    assert any(
-        item["identifier_type"] == "internal_case_number"
-        for item in result["alternate_identifiers"]
-    )
-    assert result["legal_provisions"][0]["raw_text"] == (
-        "u/s 138 Negotiable Instruments Act"
-    )
+    assert any(item["identifier_type"] == "internal_case_number" for item in result["alternate_identifiers"])
+    assert result["legal_provisions"][0]["raw_text"] == ("u/s 138 Negotiable Instruments Act")
     assert result["legal_provisions"][0]["provision_family"] == "special_statute"
     assert {party["side"] for party in result["parties"]} == {
         "petitioner",
@@ -241,27 +225,16 @@ def test_ecourts_normalizes_source_linked_evidence_families():
     assert result["criminal_context"]["record"]["firNumber"] == "123/2024"
     assert len(result["connected_matters"]) == 2
     assert len(result["lower_court_context"]) == 2
-    assert result["lower_court_context"][1]["source_ref"] == (
-        "courtCaseData.subordinateCourt"
-    )
+    assert result["lower_court_context"][1]["source_ref"] == ("courtCaseData.subordinateCourt")
     assert result["caveats"][0]["record"]["caveatNo"] == "CAV/1/2025"
     assert result["cause_list_entries"][0]["listing_no"] == "14"
     assert result["provider_analysis"]["count"] == 2
-    assert result["provider_analysis"]["items"][0]["trust_state"] == (
-        "provider_ai_needs_review"
-    )
-    assert any(
-        signal["signal_kind"] == "deadline_language"
-        for signal in result["procedural_signals"]
-    )
-    assert any(
-        hint["hint_kind"] == "costs"
-        for hint in result["monetary_direction_hints"]
-    )
+    assert result["provider_analysis"]["items"][0]["trust_state"] == ("provider_ai_needs_review")
+    assert any(signal["signal_kind"] == "deadline_language" for signal in result["procedural_signals"])
+    assert any(hint["hint_kind"] == "costs" for hint in result["monetary_direction_hints"])
     assert result["quality"]["source_coverage"]["applications"] == 1
     assert any(
-        check["check_id"] == "ia_count_consistent"
-        and check["status"] == "pass"
+        check["check_id"] == "ia_count_consistent" and check["status"] == "pass"
         for check in result["quality"]["checks"]
     )
     source_index = result["source_index"]
@@ -269,48 +242,30 @@ def test_ecourts_normalizes_source_linked_evidence_families():
     order_source = result["orders"][0]
     timeline_source = result["timeline_events"][0]
 
-    assert source_index["matter:cnr_number"]["raw_path"] == (
-        "$.data.courtCaseData.cnr"
-    )
-    assert source_index["matter:cnr_number"]["raw_value_excerpt"] == (
-        "DLND020047882015"
-    )
+    assert source_index["matter:cnr_number"]["raw_path"] == ("$.data.courtCaseData.cnr")
+    assert source_index["matter:cnr_number"]["raw_value_excerpt"] == ("DLND020047882015")
     assert result["applications"][0]["source_refs"] == [application_source_ref]
-    assert source_index[application_source_ref]["raw_path"] == (
-        "$.data.courtCaseData.interlocutoryApplications[0]"
-    )
+    assert source_index[application_source_ref]["raw_path"] == ("$.data.courtCaseData.interlocutoryApplications[0]")
     assert source_index[result["lower_court_context"][1]["source_ref"]]["raw_path"] == (
         "$.data.courtCaseData.subordinateCourt"
     )
-    assert timeline_source.source_raw_path == (
-        "$.data.courtCaseData.businessOnDateEntries[0]"
-    )
-    assert source_index[timeline_source.source_ref]["raw_value_excerpt"].startswith(
-        "Accused absent."
-    )
+    assert timeline_source.source_raw_path == ("$.data.courtCaseData.businessOnDateEntries[0]")
+    assert source_index[timeline_source.source_ref]["raw_value_excerpt"].startswith("Accused absent.")
     assert "$.data.courtCaseData.judgmentOrders[0]" in order_source.source_raw_paths
     assert "$.data.files.files[0]" in order_source.source_raw_paths
-    assert source_index[order_source.source_ref]["raw_paths"] == (
-        order_source.source_raw_paths
-    )
-    second_result = adapter._normalize_case_detail(
-        raw, request_kind="case_by_cnr", include_raw=True
-    )
+    assert source_index[order_source.source_ref]["raw_paths"] == (order_source.source_raw_paths)
+    second_result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=True)
     assert second_result["snapshot"].request_hash == result["snapshot"].request_hash
 
     assert "applications" in normalized
     assert "quality" in normalized
     assert "source_index" in normalized
-    assert normalized["source_index"]["matter:cnr_number"] == (
-        source_index["matter:cnr_number"]
-    )
+    assert normalized["source_index"]["matter:cnr_number"] == (source_index["matter:cnr_number"])
     assert normalized["provider_transport"]["request_id"] == "req_123"
 
 
 def test_ecourts_optional_evidence_absence_does_not_create_false_warnings():
-    adapter = _ecourts_provider(
-        LegalVerticalSettings(ecourts_india_api_token="token")
-    )
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
     raw = {
         "data": {
             "courtCaseData": {
@@ -330,9 +285,7 @@ def test_ecourts_optional_evidence_absence_does_not_create_false_warnings():
         }
     }
 
-    result = adapter._normalize_case_detail(
-        raw, request_kind="case_by_cnr", include_raw=False
-    )
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
     quality_warnings = result["quality"]["warnings"]
 
     assert result["applications"] == []
@@ -340,17 +293,13 @@ def test_ecourts_optional_evidence_absence_does_not_create_false_warnings():
     assert result["process_events"] == []
     assert result["warnings"] == []
     assert not any(
-        "fir" in str(warning).lower()
-        or "caveat" in str(warning).lower()
-        or "process" in str(warning).lower()
+        "fir" in str(warning).lower() or "caveat" in str(warning).lower() or "process" in str(warning).lower()
         for warning in quality_warnings
     )
 
 
 def test_ecourts_quality_flags_provider_count_mismatch_without_fake_obligation():
-    adapter = _ecourts_provider(
-        LegalVerticalSettings(ecourts_india_api_token="token")
-    )
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
     raw = {
         "data": {
             "courtCaseData": {
@@ -362,16 +311,12 @@ def test_ecourts_quality_flags_provider_count_mismatch_without_fake_obligation()
                 "respondents": ["B"],
                 "nextHearingDate": "2026-06-22",
                 "iaCount": 2,
-                "interlocutoryApplications": [
-                    {"regNo": "IA/1/2025", "particular": "Interim injunction"}
-                ],
+                "interlocutoryApplications": [{"regNo": "IA/1/2025", "particular": "Interim injunction"}],
             }
         }
     }
 
-    result = adapter._normalize_case_detail(
-        raw, request_kind="case_by_cnr", include_raw=False
-    )
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
 
     assert result["obligation_candidates"] == []
     assert any(
@@ -498,9 +443,7 @@ async def test_ecourts_refresh_case_fetches_detail_after_async_ack(monkeypatch):
 async def test_ecourts_refresh_case_detail_returns_pending_when_detail_not_ready(
     monkeypatch,
 ):
-    adapter = _ecourts_provider(
-        LegalVerticalSettings(ecourts_india_api_token="token")
-    )
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
     adapter.REFRESH_POLL_ATTEMPTS = 2
     calls: list[tuple[str, str | int]] = []
 

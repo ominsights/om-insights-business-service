@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from shared_layer.logging import StructuredLogger
 
-from models.business_mode.enums import PlanCode
+from models.billing_entitlements.enums import PlanCode
 from models.verticals.legal import (
     AIReadinessAugmentationResult,
     AIReadinessSectionCandidate,
@@ -62,12 +62,12 @@ from repositories.verticals.legal import (
     LegalReadinessPacketRepository,
     LegalTimelineRepository,
 )
-from services.ai.errors import (
+from services.common.plan_tiers import ce_tier_for_plan
+from services.context_engine.errors import (
     ContextEngineAdapterError,
     ContextEngineTimeoutError,
     ContextEngineUnavailableError,
 )
-from services.common.plan_tiers import ce_tier_for_plan
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.errors import LegalProviderError
 from services.verticals.legal.matters.ai_extraction.validator import (

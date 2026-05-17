@@ -235,19 +235,22 @@ class LegalReadinessContextMixin:
 
     def _change_signals_for_context(self, change_signals: list[dict[str, Any]]) -> list[dict[str, Any]]:
         unreviewed = [signal for signal in change_signals if signal.get("is_new_since_last_review")]
-        ordered = sorted(
-            unreviewed,
-            key=lambda signal: str(signal.get("detected_at") or signal.get("created_at") or ""),
-            reverse=True,
-        )
+        ordered = sort_change_signals(unreviewed)
         return [
             {
                 "change_id": signal.get("change_id"),
                 "change_kind": signal.get("change_kind"),
                 "title": signal.get("title"),
                 "description": signal.get("description"),
+                "severity": signal.get("severity"),
+                "urgency": signal.get("urgency"),
+                "materiality_score": signal.get("materiality_score"),
+                "reason_codes": signal.get("reason_codes") or [],
+                "action_hint": signal.get("action_hint"),
+                "review_by": signal.get("review_by"),
                 "detected_at": signal.get("detected_at"),
                 "source_ref": signal.get("source_ref") or f"change_signal:{signal.get('change_id')}",
+                "source_refs": signal.get("source_refs") or [],
                 "trust_state": signal.get("trust_state"),
             }
             for signal in ordered[:10]

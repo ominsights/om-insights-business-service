@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from contracts.events import EVENT_CONTRACTS
 from repositories.ownership import BUSINESS_DB, COLLECTION_OWNERSHIP, MCP_DB, ownership_by_collection
 from services.verticals.dispatch import registry
 from services.verticals.dispatch.registry import VerticalDispatchRegistration
@@ -66,6 +67,22 @@ def test_no_new_flat_root_service_modules():
     assert root_files == []
 
 
+def test_service_emitted_outbox_events_are_registered_contracts():
+    offenders: list[str] = []
+    for path in _python_files("services"):
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            if node.func.attr not in {"record_event", "_record_custom_tool_event"}:
+                continue
+            event_type = next((kw.value for kw in node.keywords if kw.arg == "event_type"), None)
+            if isinstance(event_type, ast.Constant) and isinstance(event_type.value, str):
+                if event_type.value not in EVENT_CONTRACTS:
+                    offenders.append(f"{path.relative_to(ROOT)}:{event_type.value}")
+    assert offenders == []
+
+
 def test_direct_mcp_database_access_stays_in_named_repositories():
     allowed = {
         Path("repositories/tools/mcp_custom_tool_repository.py"),
@@ -100,7 +117,7 @@ def test_collection_ownership_has_no_duplicates_and_names_split_targets():
         (BUSINESS_DB, "users"),
         (BUSINESS_DB, "documents"),
         (BUSINESS_DB, "knowledge_base_entries"),
-        (BUSINESS_DB, "business_mode_resource_counts"),
+        (BUSINESS_DB, "billing_resource_counts"),
         (BUSINESS_DB, "outbox_events"),
         (BUSINESS_DB, "vertical_legal_matters"),
         (MCP_DB, "tools"),

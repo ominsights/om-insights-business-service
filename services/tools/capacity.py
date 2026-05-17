@@ -1,8 +1,8 @@
-"""Custom-tool capacity handler for Business Mode plan changes."""
+"""Custom-tool capacity handler for Billing Entitlements plan changes."""
 
 from __future__ import annotations
 
-from services.business_mode.ports import CapacityResourceHandlerPort, ResourceCounterPort
+from services.billing_entitlements.ports import CapacityResourceHandlerPort, ResourceCounterPort
 from services.tools.ports import CustomToolRegistryPort
 
 

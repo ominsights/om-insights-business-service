@@ -1,6 +1,6 @@
 from pymongo.errors import DuplicateKeyError
 
-from repositories.sessions import ChatSessionRepository
+from repositories.chat_sessions import ChatSessionRepository
 from tests.unit.fakes.mongo import FakeMongo, FakeMongoCollection
 
 

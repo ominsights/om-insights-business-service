@@ -1,5 +1,5 @@
 from models.turn_signals import TurnSignalRequest
-from services.sessions.turn_signal_service import TurnSignalService
+from services.chat_sessions.turn_signal_service import TurnSignalService
 
 
 class DummyTurnSignalRepo:

@@ -20,7 +20,7 @@ from config.settings import Settings, get_settings
 
 if TYPE_CHECKING:
     from adapters.payments.razorpay_adapter import RazorpayAdapter
-    from repositories.business_mode import (
+    from repositories.billing_entitlements import (
         AccessGrantRepository,
         BillingProfileRepository,
         CheckoutIntentRepository,
@@ -37,22 +37,22 @@ if TYPE_CHECKING:
         WebhookEventRepository,
     )
     from repositories.common import OutboxEventRepository
-    from services.business_mode.capacity_service import CapacityEnforcementService
-    from services.business_mode.entitlement_service import EntitlementService
-    from services.business_mode.payment_service import PaymentService
-    from services.business_mode.plan_service import PlanService
-    from services.business_mode.rate_limit_service import RateLimitService
-    from services.business_mode.resource_counter_service import (
-        BusinessModeResourceCounterService,
+    from services.ask_ai.ask_ai_proxy_service import AskAiProxyService
+    from services.billing_entitlements.capacity_service import CapacityEnforcementService
+    from services.billing_entitlements.entitlement_service import EntitlementService
+    from services.billing_entitlements.payment_service import PaymentService
+    from services.billing_entitlements.plan_service import PlanService
+    from services.billing_entitlements.rate_limit_service import RateLimitService
+    from services.billing_entitlements.resource_counter_service import (
+        BillingResourceCounterService,
     )
-    from services.business_mode.subscription_service import SubscriptionService
-    from services.business_mode.usage_service import UsageService
+    from services.billing_entitlements.subscription_service import SubscriptionService
+    from services.billing_entitlements.usage_service import UsageService
     from services.common.outbox_service import OutboxService
     from services.platform_admin.platform_admin_service import (
         PlatformAdminBusinessService,
         PlatformAdminUserService,
     )
-    from services.query.query_proxy_service import QueryProxyService
 
 logger = StructuredLogger.get_logger("business-service")
 
@@ -76,11 +76,11 @@ class Container:
         self._documents_container = None
         self._tools_container = None
         self._knowledge_base_container = None
-        self._sessions_container = None
+        self._chat_sessions_container = None
         self._billing_entitlements_container = None
         self._common_container = None
         self._platform_admin_container = None
-        self._query_proxy_service = None
+        self._ask_ai_proxy_service = None
 
         # Adapters
         self._email_adapter = None
@@ -150,24 +150,19 @@ class Container:
         return self._knowledge_base_container
 
     @property
-    def sessions(self):
+    def chat_sessions(self):
         """Ask AI sessions and turn signals composition root."""
-        if self._sessions_container is None:
-            from services.sessions.container import SessionsContainer
+        if self._chat_sessions_container is None:
+            from services.chat_sessions.container import ChatSessionsContainer
 
-            self._sessions_container = SessionsContainer(self)
-        return self._sessions_container
-
-    @property
-    def business_mode(self):
-        """Compatibility alias for the billing/entitlements composition root."""
-        return self.billing_entitlements
+            self._chat_sessions_container = ChatSessionsContainer(self)
+        return self._chat_sessions_container
 
     @property
     def billing_entitlements(self):
         """Billing, entitlement, usage, resource-count, and payment composition root."""
         if self._billing_entitlements_container is None:
-            from services.business_mode.container import BillingEntitlementsContainer
+            from services.billing_entitlements.container import BillingEntitlementsContainer
 
             self._billing_entitlements_container = BillingEntitlementsContainer(self)
         return self._billing_entitlements_container
@@ -236,7 +231,7 @@ class Container:
 
     @property
     def razorpay_adapter(self) -> "RazorpayAdapter":
-        """Payment provider adapter for Business Mode checkout/webhooks."""
+        """Payment provider adapter for Billing Entitlements checkout/webhooks."""
         if self._razorpay_adapter is None:
             from adapters.payments.razorpay_adapter import RazorpayAdapter
 
@@ -289,11 +284,11 @@ class Container:
 
     @property
     def chat_session_repo(self):
-        return self.sessions.chat_session_repo
+        return self.chat_sessions.chat_session_repo
 
     @property
     def turn_signal_repo(self):
-        return self.sessions.turn_signal_repo
+        return self.chat_sessions.turn_signal_repo
 
     @property
     def document_repo(self):
@@ -303,63 +298,63 @@ class Container:
     def project_repo(self):
         return self.documents.project_repo
 
-    # ── Business Mode repositories ────────────────────────────────────
+    # ── Billing Entitlements repositories ────────────────────────────────────
 
     @property
-    def business_mode_plan_config_repo(self) -> "PlanConfigRepository":
-        return self.business_mode.plan_config_repo
+    def billing_entitlements_plan_config_repo(self) -> "PlanConfigRepository":
+        return self.billing_entitlements.plan_config_repo
 
     @property
-    def business_mode_subscription_repo(self) -> "SubscriptionRepository":
-        return self.business_mode.subscription_repo
+    def billing_entitlements_subscription_repo(self) -> "SubscriptionRepository":
+        return self.billing_entitlements.subscription_repo
 
     @property
-    def business_mode_access_grant_repo(self) -> "AccessGrantRepository":
-        return self.business_mode.access_grant_repo
+    def billing_entitlements_access_grant_repo(self) -> "AccessGrantRepository":
+        return self.billing_entitlements.access_grant_repo
 
     @property
-    def business_mode_usage_event_repo(self) -> "UsageEventRepository":
-        return self.business_mode.usage_event_repo
+    def billing_entitlements_usage_event_repo(self) -> "UsageEventRepository":
+        return self.billing_entitlements.usage_event_repo
 
     @property
-    def business_mode_usage_summary_repo(self) -> "UsageSummaryRepository":
-        return self.business_mode.usage_summary_repo
+    def billing_entitlements_usage_summary_repo(self) -> "UsageSummaryRepository":
+        return self.billing_entitlements.usage_summary_repo
 
     @property
-    def business_mode_resource_count_repo(self) -> "ResourceCountRepository":
-        return self.business_mode.resource_count_repo
+    def billing_entitlements_resource_count_repo(self) -> "ResourceCountRepository":
+        return self.billing_entitlements.resource_count_repo
 
     @property
-    def business_mode_rate_limit_repo(self) -> "RateLimitRepository":
-        return self.business_mode.rate_limit_repo
+    def billing_entitlements_rate_limit_repo(self) -> "RateLimitRepository":
+        return self.billing_entitlements.rate_limit_repo
 
     @property
-    def business_mode_checkout_intent_repo(self) -> "CheckoutIntentRepository":
-        return self.business_mode.checkout_intent_repo
+    def billing_entitlements_checkout_intent_repo(self) -> "CheckoutIntentRepository":
+        return self.billing_entitlements.checkout_intent_repo
 
     @property
-    def business_mode_payment_record_repo(self) -> "PaymentRecordRepository":
-        return self.business_mode.payment_record_repo
+    def billing_entitlements_payment_record_repo(self) -> "PaymentRecordRepository":
+        return self.billing_entitlements.payment_record_repo
 
     @property
-    def business_mode_billing_profile_repo(self) -> "BillingProfileRepository":
-        return self.business_mode.billing_profile_repo
+    def billing_entitlements_billing_profile_repo(self) -> "BillingProfileRepository":
+        return self.billing_entitlements.billing_profile_repo
 
     @property
-    def business_mode_invoice_record_repo(self) -> "InvoiceRecordRepository":
-        return self.business_mode.invoice_record_repo
+    def billing_entitlements_invoice_record_repo(self) -> "InvoiceRecordRepository":
+        return self.billing_entitlements.invoice_record_repo
 
     @property
-    def business_mode_webhook_event_repo(self) -> "WebhookEventRepository":
-        return self.business_mode.webhook_event_repo
+    def billing_entitlements_webhook_event_repo(self) -> "WebhookEventRepository":
+        return self.billing_entitlements.webhook_event_repo
 
     @property
-    def business_mode_plan_change_request_repo(self) -> "PlanChangeRequestRepository":
-        return self.business_mode.plan_change_request_repo
+    def billing_entitlements_plan_change_request_repo(self) -> "PlanChangeRequestRepository":
+        return self.billing_entitlements.plan_change_request_repo
 
     @property
-    def business_mode_enterprise_inquiry_repo(self) -> "EnterpriseInquiryRepository":
-        return self.business_mode.enterprise_inquiry_repo
+    def billing_entitlements_enterprise_inquiry_repo(self) -> "EnterpriseInquiryRepository":
+        return self.billing_entitlements.enterprise_inquiry_repo
 
     @property
     def outbox_event_repo(self) -> "OutboxEventRepository":
@@ -385,8 +380,8 @@ class Container:
         return self.business_profile.status_service
 
     @property
-    def tool_service(self):
-        return self.tools.tool_service
+    def tool_config_service(self):
+        return self.tools.tool_config_service
 
     @property
     def tool_request_service(self):
@@ -414,7 +409,7 @@ class Container:
 
     @property
     def turn_signal_service(self):
-        return self.sessions.turn_signal_service
+        return self.chat_sessions.turn_signal_service
 
     @property
     def tool_catalog_service(self):
@@ -422,20 +417,20 @@ class Container:
 
     @property
     def chat_session_service(self):
-        return self.sessions.chat_session_service
+        return self.chat_sessions.chat_session_service
 
     @property
-    def query_proxy_service(self) -> "QueryProxyService":
+    def ask_ai_proxy_service(self) -> "AskAiProxyService":
         """Ask AI proxy orchestration service used by the thin `/v1/query` routes."""
-        if self._query_proxy_service is None:
-            from services.query.dependencies import QueryProxyDependencies
-            from services.query.query_proxy_service import QueryProxyService
+        if self._ask_ai_proxy_service is None:
+            from services.ask_ai.ask_ai_proxy_service import AskAiProxyService
+            from services.ask_ai.dependencies import AskAiDependencies
 
-            self._query_proxy_service = QueryProxyService(
+            self._ask_ai_proxy_service = AskAiProxyService(
                 settings=self.settings,
-                dependencies=QueryProxyDependencies.from_container(self),
+                dependencies=AskAiDependencies.from_container(self),
             )
-        return self._query_proxy_service
+        return self._ask_ai_proxy_service
 
     @property
     def platform_admin_business_service(self) -> "PlatformAdminBusinessService":
@@ -447,43 +442,43 @@ class Container:
         """Internal operator use cases for `/v1/admin/users*` routes."""
         return self.platform_admin.user_service
 
-    # ── Business Mode services ────────────────────────────────────────
+    # ── Billing Entitlements services ────────────────────────────────────────
 
     @property
-    def business_mode_plan_service(self) -> "PlanService":
-        return self.business_mode.plan_service
+    def billing_entitlements_plan_service(self) -> "PlanService":
+        return self.billing_entitlements.plan_service
 
     @property
-    def business_mode_usage_service(self) -> "UsageService":
-        return self.business_mode.usage_service
+    def billing_entitlements_usage_service(self) -> "UsageService":
+        return self.billing_entitlements.usage_service
 
     @property
-    def business_mode_rate_limit_service(self) -> "RateLimitService":
-        return self.business_mode.rate_limit_service
+    def billing_entitlements_rate_limit_service(self) -> "RateLimitService":
+        return self.billing_entitlements.rate_limit_service
 
     @property
-    def business_mode_resource_counter_service(
+    def billing_entitlements_resource_counter_service(
         self,
-    ) -> "BusinessModeResourceCounterService":
-        return self.business_mode.resource_counter_service
+    ) -> "BillingResourceCounterService":
+        return self.billing_entitlements.resource_counter_service
 
     @property
-    def business_mode_capacity_enforcement_service(
+    def billing_entitlements_capacity_enforcement_service(
         self,
     ) -> "CapacityEnforcementService":
-        return self.business_mode.capacity_enforcement_service
+        return self.billing_entitlements.capacity_enforcement_service
 
     @property
-    def business_mode_entitlement_service(self) -> "EntitlementService":
-        return self.business_mode.entitlement_service
+    def billing_entitlements_entitlement_service(self) -> "EntitlementService":
+        return self.billing_entitlements.entitlement_service
 
     @property
-    def business_mode_subscription_service(self) -> "SubscriptionService":
-        return self.business_mode.subscription_service
+    def billing_entitlements_subscription_service(self) -> "SubscriptionService":
+        return self.billing_entitlements.subscription_service
 
     @property
-    def business_mode_payment_service(self) -> "PaymentService":
-        return self.business_mode.payment_service
+    def billing_entitlements_payment_service(self) -> "PaymentService":
+        return self.billing_entitlements.payment_service
 
     @property
     def outbox_service(self) -> "OutboxService":

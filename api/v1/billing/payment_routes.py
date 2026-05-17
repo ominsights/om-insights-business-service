@@ -1,7 +1,7 @@
-"""Authenticated payment and billing routes for Business Mode.
+"""Authenticated payment and billing routes for Billing Entitlements.
 
 Routes are thin HTTP shells. Plan lookup, rate limiting, checkout creation, and
-billing persistence are owned by injected Business Mode services.
+billing persistence are owned by injected Billing Entitlements services.
 """
 
 from typing import Annotated
@@ -10,25 +10,25 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from shared_layer.exceptions import api_handler
 
 from api.v1.billing.dependencies import (
-    BusinessModeScope,
-    get_business_mode_scope,
+    BillingScope,
+    get_billing_scope,
     get_entitlement_service,
     get_payment_service,
     get_rate_limit_service,
     rate_limit_http_exception,
 )
-from models.business_mode.billing_models import (
+from models.billing_entitlements.billing_models import (
     BillingProfileRequest,
     ConfirmCheckoutRequest,
     CreateCheckoutRequest,
     CreateDowngradeRequest,
     EnterpriseInquiryRequest,
 )
-from services.business_mode.entitlement_service import EntitlementService
-from services.business_mode.payment_service import PaymentService
-from services.business_mode.rate_limit_service import RateLimitService
+from services.billing_entitlements.entitlement_service import EntitlementService
+from services.billing_entitlements.payment_service import PaymentService
+from services.billing_entitlements.rate_limit_service import RateLimitService
 
-router = APIRouter(prefix="/businesses", tags=["business-mode-payments"])
+router = APIRouter(prefix="/businesses", tags=["billing-entitlements-payments"])
 
 
 def payment_http_exception(
@@ -59,7 +59,7 @@ def payment_http_exception(
 @api_handler()
 def create_subscription_checkout(
     request: Annotated[CreateCheckoutRequest, Body()],
-    scope: BusinessModeScope = Depends(get_business_mode_scope),
+    scope: BillingScope = Depends(get_billing_scope),
     entitlement_service: EntitlementService = Depends(get_entitlement_service),
     rate_limit_service: RateLimitService = Depends(get_rate_limit_service),
     payment_service: PaymentService = Depends(get_payment_service),
@@ -96,7 +96,7 @@ def create_subscription_checkout(
 @api_handler()
 def confirm_subscription_checkout(
     request: Annotated[ConfirmCheckoutRequest, Body()],
-    scope: BusinessModeScope = Depends(get_business_mode_scope),
+    scope: BillingScope = Depends(get_billing_scope),
     payment_service: PaymentService = Depends(get_payment_service),
 ):
     try:
@@ -123,7 +123,7 @@ def confirm_subscription_checkout(
 @api_handler()
 def request_subscription_downgrade(
     request: Annotated[CreateDowngradeRequest, Body()],
-    scope: BusinessModeScope = Depends(get_business_mode_scope),
+    scope: BillingScope = Depends(get_billing_scope),
     entitlement_service: EntitlementService = Depends(get_entitlement_service),
     rate_limit_service: RateLimitService = Depends(get_rate_limit_service),
     payment_service: PaymentService = Depends(get_payment_service),
@@ -166,7 +166,7 @@ def request_subscription_downgrade(
 @api_handler()
 def create_enterprise_inquiry(
     request: Annotated[EnterpriseInquiryRequest, Body()],
-    scope: BusinessModeScope = Depends(get_business_mode_scope),
+    scope: BillingScope = Depends(get_billing_scope),
     entitlement_service: EntitlementService = Depends(get_entitlement_service),
     rate_limit_service: RateLimitService = Depends(get_rate_limit_service),
     payment_service: PaymentService = Depends(get_payment_service),
@@ -205,7 +205,7 @@ def create_enterprise_inquiry(
 @router.get("/me/subscription/billing-profile", include_in_schema=False)
 @api_handler()
 def get_billing_profile(
-    scope: BusinessModeScope = Depends(get_business_mode_scope),
+    scope: BillingScope = Depends(get_billing_scope),
     payment_service: PaymentService = Depends(get_payment_service),
 ):
     profile = payment_service.get_billing_profile(scope.business_id)
@@ -220,7 +220,7 @@ def get_billing_profile(
 @api_handler()
 def update_billing_profile(
     request: Annotated[BillingProfileRequest, Body()],
-    scope: BusinessModeScope = Depends(get_business_mode_scope),
+    scope: BillingScope = Depends(get_billing_scope),
     payment_service: PaymentService = Depends(get_payment_service),
 ):
     try:
@@ -240,7 +240,7 @@ def update_billing_profile(
 @router.get("/me/subscription/payments", include_in_schema=False)
 @api_handler()
 def list_payments(
-    scope: BusinessModeScope = Depends(get_business_mode_scope),
+    scope: BillingScope = Depends(get_billing_scope),
     payment_service: PaymentService = Depends(get_payment_service),
     limit: int = Query(default=50, ge=1, le=100),
 ):
@@ -255,7 +255,7 @@ def list_payments(
 @router.get("/me/subscription/invoices", include_in_schema=False)
 @api_handler()
 def list_invoices(
-    scope: BusinessModeScope = Depends(get_business_mode_scope),
+    scope: BillingScope = Depends(get_billing_scope),
     payment_service: PaymentService = Depends(get_payment_service),
     limit: int = Query(default=50, ge=1, le=100),
 ):

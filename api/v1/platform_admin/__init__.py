@@ -9,7 +9,7 @@ business management, user management, and admin dashboard data. Do not place
 service-to-service callbacks here; those belong under `api/v1/internal`.
 
 This is "OmInsights staff helping the product," not "a business owner managing
-their workspace." Tenant-facing owner routes stay under `api.v1.user`.
+their workspace." Tenant-facing owner routes stay under `api.v1.owner_workspace`.
 """
 
 from api.v1.platform_admin.router import router

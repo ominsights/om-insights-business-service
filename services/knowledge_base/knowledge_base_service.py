@@ -25,12 +25,12 @@ from typing import Any, Dict, List, Optional
 from shared_layer.logging import StructuredLogger
 
 from repositories.knowledge_base import KnowledgeBaseRepository
-from services.ai.errors import (
+from services.billing_entitlements.ports import ResourceCounterPort
+from services.context_engine.errors import (
     ContextEngineAdapterError,
     ContextEngineTimeoutError,
     ContextEngineUnavailableError,
 )
-from services.business_mode.ports import ResourceCounterPort
 from services.knowledge_base.content import MAX_ENTRIES_PER_BUSINESS, build_content_update, build_entry_doc
 from services.knowledge_base.responses import doc_to_response
 from services.knowledge_base.side_effects import KnowledgeBaseSideEffectsMixin

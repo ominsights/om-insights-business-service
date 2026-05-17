@@ -10,8 +10,8 @@ from typing import Optional
 
 from shared_layer.logging import StructuredLogger
 
-from models.business import BusinessStatus
-from models.business.status import ChangeStatusRequest, ChangeStatusResponse
+from models.business_profile import BusinessStatus
+from models.business_profile.status import ChangeStatusRequest, ChangeStatusResponse
 from repositories.business_profile import BusinessRepository
 
 logger = StructuredLogger.get_logger("business-service")

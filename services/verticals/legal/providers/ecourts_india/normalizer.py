@@ -93,9 +93,7 @@ class EcourtsIndiaCaseNormalizer(
         request_kind: str,
         include_raw: bool,
     ) -> dict[str, Any]:
-        return self._normalize_case_detail(
-            raw, request_kind=request_kind, include_raw=include_raw
-        )
+        return self._normalize_case_detail(raw, request_kind=request_kind, include_raw=include_raw)
 
     def response_data(self, raw: Any) -> dict[str, Any]:
         return self._response_data(raw)
@@ -167,43 +165,27 @@ class EcourtsIndiaCaseNormalizer(
         case_type_full = self._string(
             self._first_present(data, ["caseTypeSub", "caseTypeDescription"])
         ) or self._enum_description(data, "caseType", case_type)
-        court_code = self._string(
-            self._first_present(data, ["courtCode", "court_code", "cnrCourtCode"])
-        )
+        court_code = self._string(self._first_present(data, ["courtCode", "court_code", "cnrCourtCode"]))
         court_name = self._string(
             self._first_present(data, ["courtName", "court", "establishmentName"])
         ) or self._enum_description(data, "courtCode", court_code)
         matter = LegalMatterImportDraft(
             provider=self.PROVIDER,
             provider_request_id=self._provider_request_id(raw),
-            cnr_number=self._string(
-                self._first_present(data, ["cnr", "cnrNumber", "cino"])
-            ),
+            cnr_number=self._string(self._first_present(data, ["cnr", "cnrNumber", "cino"])),
             court_type=self._court_type(data),
             court_name=court_name,
             case_type=case_type,
             case_type_full=case_type_full,
-            case_number=self._string(
-                self._first_present(
-                    data, ["caseNumber", "caseNo", "registrationNumber"]
-                )
-            ),
-            filing_number=self._string(
-                self._first_present(data, ["filingNumber", "filingNo"])
-            ),
-            registration_number=self._string(
-                self._first_present(data, ["registrationNumber", "regNo"])
-            ),
+            case_number=self._string(self._first_present(data, ["caseNumber", "caseNo", "registrationNumber"])),
+            filing_number=self._string(self._first_present(data, ["filingNumber", "filingNo"])),
+            registration_number=self._string(self._first_present(data, ["registrationNumber", "regNo"])),
             status=status_text,
             stage=court_stage,
             current_purpose=current_purpose,
             title=self._case_title(data),
-            petitioners=self._string_list(
-                self._first_present(data, ["petitioners", "petitioner", "appellants"])
-            ),
-            respondents=self._string_list(
-                self._first_present(data, ["respondents", "respondent"])
-            ),
+            petitioners=self._string_list(self._first_present(data, ["petitioners", "petitioner", "appellants"])),
+            respondents=self._string_list(self._first_present(data, ["respondents", "respondent"])),
             advocates=self._string_list(
                 self._first_present(
                     data,
@@ -214,61 +196,31 @@ class EcourtsIndiaCaseNormalizer(
                 self._first_present(data, ["respondentAdvocates", "respondentCounsels"])
             ),
             acts_sections=self._string_list(
-                self._first_present(
-                    data, ["acts", "actsSections", "actsAndSections", "sections"]
-                )
+                self._first_present(data, ["acts", "actsSections", "actsAndSections", "sections"])
             ),
             next_date=self._string(
-                self._first_present(
-                    data, ["nextDate", "next_date", "dateNextList", "nextHearingDate"]
-                )
+                self._first_present(data, ["nextDate", "next_date", "dateNextList", "nextHearingDate"])
             ),
-            filing_date=self._string(
-                self._first_present(data, ["filingDate", "filing_date"])
-            ),
-            registration_date=self._string(
-                self._first_present(data, ["registrationDate", "registration_date"])
-            ),
-            decision_date=self._string(
-                self._first_present(
-                    data, ["decisionDate", "decision_date", "disposalDate"]
-                )
-            ),
-            first_hearing_date=self._string(
-                self._first_present(data, ["firstHearingDate", "first_hearing_date"])
-            ),
-            last_hearing_date=self._string(
-                self._first_present(data, ["lastHearingDate", "last_hearing_date"])
-            ),
+            filing_date=self._string(self._first_present(data, ["filingDate", "filing_date"])),
+            registration_date=self._string(self._first_present(data, ["registrationDate", "registration_date"])),
+            decision_date=self._string(self._first_present(data, ["decisionDate", "decision_date", "disposalDate"])),
+            first_hearing_date=self._string(self._first_present(data, ["firstHearingDate", "first_hearing_date"])),
+            last_hearing_date=self._string(self._first_present(data, ["lastHearingDate", "last_hearing_date"])),
             last_business_text=self._last_business_text(data),
             provider_data_modified_at=self._provider_data_modified_at(data),
             disposal_type=self._string(
-                self._first_present(
-                    data, ["disposalTypeRaw", "disposalType", "natureOfDisposal"]
-                )
+                self._first_present(data, ["disposalTypeRaw", "disposalType", "natureOfDisposal"])
             ),
-            contested_status=self._string(
-                self._first_present(data, ["contestedStatus"])
-            ),
+            contested_status=self._string(self._first_present(data, ["contestedStatus"])),
             case_duration_days=self._positive_int(data.get("caseDurationDays")),
-            filing_to_first_hearing_days=self._positive_int(
-                data.get("filingToFirstHearingDays")
-            ),
+            filing_to_first_hearing_days=self._positive_int(data.get("filingToFirstHearingDays")),
             hearing_count=self._positive_int(data.get("hearingCount")),
             order_count=self._positive_int(
-                data.get("orderCount")
-                or (
-                    (data.get("interimOrderCount") or 0)
-                    + (data.get("judgmentCount") or 0)
-                )
+                data.get("orderCount") or ((data.get("interimOrderCount") or 0) + (data.get("judgmentCount") or 0))
             ),
-            district=self._string(
-                self._first_present(data, ["district", "districtName"])
-            ),
+            district=self._string(self._first_present(data, ["district", "districtName"])),
             state=self._string(self._first_present(data, ["state", "stateName"])),
-            judges=self._string_list(
-                self._first_present(data, ["judges", "judge", "bench"])
-            ),
+            judges=self._string_list(self._first_present(data, ["judges", "judge", "bench"])),
             source_warnings=warnings,
             trust_state=(
                 LegalProviderTrustState.ai_extracted_needs_review
@@ -305,9 +257,7 @@ class EcourtsIndiaCaseNormalizer(
             "timeline_events": [event.model_dump(mode="json") for event in timeline],
             "orders": [order.model_dump(mode="json") for order in orders],
             "obligation_candidates": [],
-            "change_signals": [
-                signal.model_dump(mode="json") for signal in change_signals
-            ],
+            "change_signals": [signal.model_dump(mode="json") for signal in change_signals],
         }
         return {
             "matter": matter,
@@ -344,9 +294,7 @@ class EcourtsIndiaCaseNormalizer(
             provider=self.PROVIDER,
             provider_request_id=self._provider_request_id(raw),
             request_kind=request_kind,
-            request_hash=sha256(
-                repr(self._hashable_normalized_payload(normalized)).encode("utf-8")
-            ).hexdigest(),
+            request_hash=sha256(repr(self._hashable_normalized_payload(normalized)).encode("utf-8")).hexdigest(),
             normalized_payload=normalized,
             source_index=source_index or normalized.get(SOURCE_INDEX_KEY) or {},
             raw_payload=self._redact(raw) if include_raw else None,
@@ -419,11 +367,7 @@ class EcourtsIndiaCaseNormalizer(
         if status:
             return status
         has_next_listing = bool(
-            self._string(
-                self._first_present(
-                    data, ["nextDate", "next_date", "dateNextList", "nextHearingDate"]
-                )
-            )
+            self._string(self._first_present(data, ["nextDate", "next_date", "dateNextList", "nextHearingDate"]))
         )
         disposal_text = self._string(
             self._first_present(
@@ -433,9 +377,7 @@ class EcourtsIndiaCaseNormalizer(
         )
         if disposal_text and not has_next_listing:
             return f"DISPOSED {disposal_text}"
-        disposal_date = self._string(
-            self._first_present(data, ["decisionDate", "disposalDate"])
-        )
+        disposal_date = self._string(self._first_present(data, ["decisionDate", "disposalDate"]))
         if disposal_date and not has_next_listing:
             return f"DISPOSED {disposal_date}"
         generic_status = self._string(data.get("status"))
@@ -477,9 +419,7 @@ class EcourtsIndiaCaseNormalizer(
             ],
         )
 
-    def _specific_court_value(
-        self, data: dict[str, Any], keys: list[str]
-    ) -> str | None:
+    def _specific_court_value(self, data: dict[str, Any], keys: list[str]) -> str | None:
         candidates: list[tuple[int, int, str]] = []
         for index, key in enumerate(keys):
             value = self._string(data.get(key))
@@ -490,9 +430,7 @@ class EcourtsIndiaCaseNormalizer(
             return None
         return max(candidates)[2]
 
-    def _first_non_generic_court_value(
-        self, data: dict[str, Any], keys: list[str]
-    ) -> str | None:
+    def _first_non_generic_court_value(self, data: dict[str, Any], keys: list[str]) -> str | None:
         for key in keys:
             value = self._string(data.get(key))
             if value and not self._is_generic_court_value(value):
@@ -591,26 +529,16 @@ class EcourtsIndiaCaseNormalizer(
         if not data:
             return True
         has_meaningful_detail = self._has_meaningful_case_detail(data)
-        status_text = str(
-            self._first_present(data, ["caseStatus", "status", "message", "error"])
-            or ""
-        ).lower()
+        status_text = str(self._first_present(data, ["caseStatus", "status", "message", "error"]) or "").lower()
         if (
-            any(
-                marker in status_text
-                for marker in ("not found", "no record", "no case", "not available")
-            )
+            any(marker in status_text for marker in ("not found", "no record", "no case", "not available"))
             and not has_meaningful_detail
         ):
             return True
         if not has_meaningful_detail:
             items = data.get("items")
             results = data.get("results") or data.get("cases")
-            return (
-                items == []
-                or results == []
-                or not data.keys() - {"items", "results", "cases", "message", "error"}
-            )
+            return items == [] or results == [] or not data.keys() - {"items", "results", "cases", "message", "error"}
         return False
 
     def _has_meaningful_case_detail(self, data: dict[str, Any]) -> bool:
@@ -652,9 +580,7 @@ class EcourtsIndiaCaseNormalizer(
         value = self._first_present(data, keys)
         return value if isinstance(value, list) else []
 
-    def _first_list_with_key(
-        self, data: dict[str, Any], keys: list[str]
-    ) -> tuple[str | None, list[Any]]:
+    def _first_list_with_key(self, data: dict[str, Any], keys: list[str]) -> tuple[str | None, list[Any]]:
         for key in keys:
             value = data.get(key)
             if isinstance(value, list):
@@ -715,9 +641,7 @@ class EcourtsIndiaCaseNormalizer(
             return self._string(meta.get("requestId") or meta.get("request_id"))
         return self._string(raw.get("requestId") or raw.get("request_id"))
 
-    def _warnings_for_missing(
-        self, data: dict[str, Any], checks: list[tuple[str, str]]
-    ) -> list[LegalProviderWarning]:
+    def _warnings_for_missing(self, data: dict[str, Any], checks: list[tuple[str, str]]) -> list[LegalProviderWarning]:
         warnings: list[LegalProviderWarning] = []
         for field, message in checks:
             if self._first_present(data, [field]) in (None, "", []):
@@ -737,9 +661,7 @@ class EcourtsIndiaCaseNormalizer(
 
     # Disposed status detection is now in models.is_disposed_court_status
 
-    def _warning(
-        self, code: str, message: str, field: str | None = None
-    ) -> LegalProviderWarning:
+    def _warning(self, code: str, message: str, field: str | None = None) -> LegalProviderWarning:
         return LegalProviderWarning(
             code=code,
             message=message,
@@ -766,12 +688,7 @@ class EcourtsIndiaCaseNormalizer(
             return CourtType.consumer_forum
         if "nclt" in text:
             return CourtType.nclt
-        if (
-            "district" in text
-            or "court" in text
-            or "chief judge" in text
-            or "civil judge" in text
-        ):
+        if "district" in text or "court" in text or "chief judge" in text or "civil judge" in text:
             return CourtType.district_court
         return CourtType.other
 
@@ -779,12 +696,8 @@ class EcourtsIndiaCaseNormalizer(
         case_title = self._first_present(data, ["caseTitle", "case_title"])
         if case_title:
             return self._string(case_title)
-        petitioners = self._string_list(
-            self._first_present(data, ["petitioners", "petitioner", "appellants"])
-        )
-        respondents = self._string_list(
-            self._first_present(data, ["respondents", "respondent"])
-        )
+        petitioners = self._string_list(self._first_present(data, ["petitioners", "petitioner", "appellants"]))
+        respondents = self._string_list(self._first_present(data, ["respondents", "respondent"]))
         if petitioners and respondents:
             return f"{petitioners[0]} vs {respondents[0]}"
         title = self._first_present(data, ["title"])
@@ -810,9 +723,7 @@ class EcourtsIndiaCaseNormalizer(
         normalized: list[str] = []
         for item in items:
             if isinstance(item, dict):
-                text = self._string(
-                    self._first_present(item, ["name", "title", "value"])
-                )
+                text = self._string(self._first_present(item, ["name", "title", "value"]))
             else:
                 text = self._string(item)
             if text:

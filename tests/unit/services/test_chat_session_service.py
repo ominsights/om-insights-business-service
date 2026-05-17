@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from services.sessions.chat_session_service import (
+from services.chat_sessions.chat_session_service import (
     ChatSessionService,
     _filter_loading_messages,
     _message_to_doc,

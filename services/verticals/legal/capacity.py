@@ -1,9 +1,9 @@
-"""Legal capacity handler for Business Mode plan changes."""
+"""Legal capacity handler for Billing Entitlements plan changes."""
 
 from __future__ import annotations
 
 from repositories.verticals.legal import LegalMatterRepository
-from services.business_mode.ports import CapacityResourceHandlerPort
+from services.billing_entitlements.ports import CapacityResourceHandlerPort
 from services.verticals.legal.policies.matter_status_policy import counts_against_active_matter_limit
 from services.verticals.legal.ports import LegalResourceCounterPort
 

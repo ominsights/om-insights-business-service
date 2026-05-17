@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TypeAlias
 
-from services.business_mode.ports import ResourceCounterPort
+from services.billing_entitlements.ports import ResourceCounterPort
 from services.documents.ports import (
     DocumentLibraryPort,
     DocumentProcessingPort,

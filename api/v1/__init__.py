@@ -5,9 +5,9 @@ open this folder and answer, "Which product surface owns this endpoint?"
 
 Mental model:
 - `auth`: login, signup, refresh tokens, and current-user account identity.
-- `user`: tenant-owner workspace APIs such as business profile, documents, KB,
-  tools, sessions, and Ask AI.
-- `billing`: Business Mode subscription, checkout, usage, and entitlement HTTP
+- `owner_workspace`: tenant-owner workspace APIs such as business profile,
+  documents, KB, tools, chat sessions, and Ask AI.
+- `billing`: Billing Entitlements subscription, checkout, usage, and entitlement HTTP
   routes.
 - `platform_admin`: OmInsights operator workflows, mounted at `/v1/admin/*`.
 - `internal`: service-to-service callbacks protected by internal auth.

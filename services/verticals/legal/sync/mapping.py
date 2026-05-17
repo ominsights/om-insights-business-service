@@ -3,6 +3,8 @@
 # ruff: noqa: F401,F403,F405
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from services.verticals.legal.sync.dependencies import *
 
 
@@ -88,22 +90,91 @@ class LegalMatterSyncMappingMixin:
             return snapshot.get(field)
         return getattr(snapshot, field, None)
 
-    def _timeline_fallback_key(self, event: dict[str, Any]) -> str:
-        return "|".join(
-            [
-                str(event.get("event_date") or ""),
-                str(event.get("title") or ""),
-                str(event.get("event_type") or ""),
-            ]
-        )
-
     def _timeline_identity_key(self, event: dict[str, Any]) -> str:
-        event_date = str(event.get("event_date") or "").strip()
+        candidates = self._timeline_identity_candidates(event)
+        return candidates[0] if candidates else ""
+
+    def _timeline_identity_candidates(self, event: dict[str, Any]) -> list[str]:
+        """Return stable identity candidates for a provider timeline row.
+
+        The source ref is preferred when it is stable, but provider refreshes
+        can move the same hearing between compact and rich arrays. The
+        date/type/title and order identities keep that row linked without
+        falling back to unsafe date-only matching when multiple rows share a
+        day.
+        """
+
+        event_date = self._timeline_event_date_key(event)
         if not event_date:
-            return ""
-        title = str(event.get("title") or "").strip().lower()
-        event_type = str(event.get("event_type") or "").strip().lower()
-        return "|".join([event_date, title, event_type])
+            return []
+        title = self._timeline_title_identity(event.get("title"))
+        event_type = self._timeline_event_type_identity(event.get("event_type"))
+        description = self._identity_text(event.get("description") or event.get("business_text"))
+        order_ids = self._timeline_order_identity_values(event)
+        candidates: list[str] = []
+        for order_id in order_ids:
+            candidates.append(f"order:{order_id}")
+        if title and event_type:
+            candidates.append(f"date-type-title:{event_date}|{event_type}|{title}")
+        if title and description:
+            candidates.append(f"date-title-desc:{event_date}|{title}|{description[:120]}")
+        if title:
+            candidates.append(f"date-title:{event_date}|{title}")
+        return self._dedupe_identity_values(candidates)
+
+    def _timeline_event_date_key(self, event: dict[str, Any]) -> str:
+        value = str(event.get("event_date") or "").strip()
+        return self._safe_date(value) or value
+
+    def _timeline_order_identity_values(self, event: dict[str, Any]) -> list[str]:
+        values: list[Any] = []
+        values.append(event.get("source_order_id"))
+        values.extend(event.get("source_order_ids") or [])
+        return self._dedupe_identity_values(self._identity_text(value) for value in values)
+
+    def _identity_text(self, value: Any) -> str:
+        return " ".join(str(value or "").strip().lower().split())
+
+    def _timeline_title_identity(self, value: Any) -> str:
+        text = self._identity_text(value)
+        if text in {
+            "hearing",
+            "court hearing",
+            "case hearing",
+            "proceeding",
+            "proceedings",
+            "business",
+            "court business",
+            "business on date",
+            "case proceedings",
+        }:
+            return "hearing"
+        return text
+
+    def _timeline_event_type_identity(self, value: Any) -> str:
+        text = self._identity_text(value).replace("-", "_").replace(" ", "_")
+        if text in {
+            "hearing",
+            "court_hearing",
+            "hearing_history",
+            "business_on_date",
+            "business_on_date_entry",
+            "proceeding",
+            "proceedings",
+        }:
+            return "hearing"
+        return text
+
+    def _dedupe_identity_values(self, values: Iterable[Any]) -> list[str]:
+        seen: set[str] = set()
+        result: list[str] = []
+        for value in values:
+            text = str(value or "").strip()
+            if not text or text in seen:
+                continue
+            seen.add(text)
+            result.append(text)
+        return result
 
     def _signal_duplicate_key(self, change_kind: Any, new_value: Any) -> str:
         return f"{change_kind}:{new_value!r}"
@@ -113,12 +184,19 @@ class LegalMatterSyncMappingMixin:
         existing_obligations: list[dict[str, Any]],
         orders: list[LegalCourtOrderDraft],
     ) -> int:
+        return len(self._new_pdf_available_refs(existing_obligations, orders))
+
+    def _new_pdf_available_refs(
+        self,
+        existing_obligations: list[dict[str, Any]],
+        orders: list[LegalCourtOrderDraft],
+    ) -> list[str]:
         existing_by_order_id = {
             str(obligation.get("source_order_id")): obligation
             for obligation in existing_obligations
             if obligation.get("source_order_id")
         }
-        count = 0
+        refs: list[str] = []
         for order in orders:
             order_id = order.order_id or order.source_ref
             if not order_id or not order.order_url:
@@ -133,8 +211,8 @@ class LegalMatterSyncMappingMixin:
                 LegalOrderPdfStatus.unavailable.value,
                 LegalOrderPdfStatus.failed.value,
             }:
-                count += 1
-        return count
+                refs.append(str(order_id))
+        return self._dedupe_identity_values(refs)
 
     def _safe_date(self, value: str | None) -> str | None:
         if not value:

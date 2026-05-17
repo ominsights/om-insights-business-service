@@ -1,7 +1,7 @@
 """Razorpay webhook parsing and signature verification.
 
 Keep this provider-specific HMAC and payload mapping out of the generic payment
-contracts module. Business Mode services depend on the provider-neutral
+contracts module. Billing Entitlements services depend on the provider-neutral
 ``PaymentProviderAdapter`` protocol; Razorpay details stay here.
 """
 
@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-from services.business_mode.payments.ports import ProviderWebhookEvent
+from services.billing_entitlements.payments.ports import ProviderWebhookEvent
 
 
 def _now() -> datetime:

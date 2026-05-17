@@ -90,7 +90,7 @@ class CustomToolAuthoringDisabledException(BusinessServiceException):
         super().__init__(
             message="Custom tool authoring is paused while the tool boundary is hardened.",
             stage="tool_config_update",
-            component="ToolService",
+            component="ToolConfigService",
             details={"business_id": business_id, "tool_name": tool_name},
         )
 

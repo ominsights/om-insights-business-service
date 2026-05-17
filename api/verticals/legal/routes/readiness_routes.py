@@ -13,10 +13,10 @@ from api.verticals.legal.dependencies import (
 from api.verticals.legal.routes.common import (
     MatterId,
     PacketId,
-    business_mode_scope,
+    billing_scope,
     provider_http_exception,
 )
-from models.business_mode.enums import ActionKey
+from models.billing_entitlements.enums import ActionKey
 from models.verticals.legal import (
     AugmentLegalReadinessRequest,
     LegalReadinessPacketFeedbackRequest,
@@ -33,7 +33,7 @@ def prepare_matter_readiness_packet(
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
-    entitlement_scope = business_mode_scope(scope)
+    entitlement_scope = billing_scope(scope)
     check_entitlement(action_key=ActionKey.GENERATE_HEARING_PACKET.value, scope=entitlement_scope)
     try:
         packet = container.service.prepare_readiness_packet(
@@ -55,7 +55,7 @@ def augment_matter_readiness_packet(
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
-    entitlement_scope = business_mode_scope(scope)
+    entitlement_scope = billing_scope(scope)
     decision = check_entitlement(action_key=ActionKey.GENERATE_HEARING_PACKET.value, scope=entitlement_scope)
     try:
         packet = container.service.augment_readiness_packet(

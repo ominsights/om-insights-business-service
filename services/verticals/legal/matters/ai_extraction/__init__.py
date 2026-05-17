@@ -6,5 +6,5 @@ Service owns the request body, source limits, validation, candidate persistence,
 and review lifecycle.
 
 Keep prompts, run-state bookkeeping, candidate normalization, and extraction
-validation here. Do not place generic query proxy behavior here.
+validation here. Do not place generic Ask AI proxy behavior here.
 """

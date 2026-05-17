@@ -296,7 +296,7 @@ class KnowledgeBaseRepository:
         return self._collection.count_documents({"business_id": business_id})
 
     def count_active(self, business_id: str) -> int:
-        """Count active KB entries that consume Business Mode capacity."""
+        """Count active KB entries that consume Billing Entitlements capacity."""
         return self._collection.count_documents(
             {
                 "business_id": business_id,

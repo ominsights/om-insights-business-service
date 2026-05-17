@@ -9,6 +9,6 @@ not import FastAPI, open Mongo collections directly, create SDK clients, or call
 `get_container()` from inside business methods.
 
 New generic services go in the closest package: `identity`, `business_profile`,
-`documents`, `tools`, `sessions`, `knowledge_base`, `query`, `platform_admin`,
-or `business_mode`. Vertical services go under `services.verticals.{domain}`.
+`documents`, `tools`, `chat_sessions`, `knowledge_base`, `ask_ai`, `platform_admin`,
+or `billing_entitlements`. Vertical services go under `services.verticals.{domain}`.
 """

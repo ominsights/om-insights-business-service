@@ -353,7 +353,7 @@ async def setup_indexes():
     # =========================================================================
     # BUSINESS MODE COLLECTIONS
     # =========================================================================
-    print("\n📁 Setting up business mode collection indexes...")
+    print("\n📁 Setting up billing entitlements collection indexes...")
     plan_configs = db["plan_configs"]
     await plan_configs.create_index([("plan_code", 1)], unique=True)
     await plan_configs.create_index([("is_active", 1), ("sort_order", 1)])
@@ -381,11 +381,11 @@ async def setup_indexes():
     usage_summaries = db["usage_summaries"]
     await usage_summaries.create_index([("business_id", 1), ("cycle_key", 1)], unique=True)
 
-    resource_counts = db["business_mode_resource_counts"]
+    resource_counts = db["billing_resource_counts"]
     await resource_counts.create_index([("business_id", 1), ("resource", 1)], unique=True)
     await resource_counts.create_index([("expires_at", 1)])
 
-    resource_events = db["business_mode_resource_count_events"]
+    resource_events = db["billing_resource_count_events"]
     await resource_events.create_index([("idempotency_key", 1)], unique=True)
     await resource_events.create_index([("business_id", 1), ("resource", 1), ("created_at", -1)])
 
@@ -441,7 +441,7 @@ async def setup_indexes():
     await enterprise_inquiries.create_index([("business_id", 1), ("created_at", -1)])
     await enterprise_inquiries.create_index([("status", 1), ("created_at", -1)])
     await enterprise_inquiries.create_index([("work_email", 1), ("created_at", -1)])
-    print("   ✅ business mode indexes created")
+    print("   ✅ billing entitlements indexes created")
 
     # =========================================================================
     # SUMMARY

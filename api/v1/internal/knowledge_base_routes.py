@@ -2,14 +2,14 @@
 
 These service-to-service endpoints are mounted under `/v1/business/{id}` and
 protected by the shared internal-service key. User-facing KB CRUD lives in
-`api/v1/user/knowledge_base/`.
+`api/v1/owner_workspace/knowledge_base/`.
 """
 
 from fastapi import APIRouter, Depends
 from shared_layer.exceptions import api_handler
 
 from api.v1.internal.dependencies import verify_internal_service_key
-from api.v1.user.dependencies import get_knowledge_base_service
+from api.v1.owner_workspace.dependencies import get_knowledge_base_service
 from models.knowledge_base.schemas import KBResolveRequest, KBTrackUsageRequest
 from services.knowledge_base.knowledge_base_service import KnowledgeBaseService
 

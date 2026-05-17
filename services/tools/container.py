@@ -19,8 +19,8 @@ if TYPE_CHECKING:
     )
     from services.tools.custom_tool_service import CustomToolService
     from services.tools.tool_catalog_service import ToolCatalogService
+    from services.tools.tool_config_service import ToolConfigService
     from services.tools.tool_request_service import ToolRequestService
-    from services.tools.tool_service import ToolService
 
 
 class ToolsContainer:
@@ -32,7 +32,7 @@ class ToolsContainer:
         self._tool_catalog_repo = None
         self._custom_tool_repo = None
         self._custom_tool_draft_repo = None
-        self._tool_service = None
+        self._tool_config_service = None
         self._tool_request_service = None
         self._custom_tool_service = None
         self._tool_catalog_service = None
@@ -70,15 +70,15 @@ class ToolsContainer:
         return self._custom_tool_draft_repo
 
     @property
-    def tool_service(self) -> "ToolService":
-        if self._tool_service is None:
-            from services.tools.tool_service import ToolService
+    def tool_config_service(self) -> "ToolConfigService":
+        if self._tool_config_service is None:
+            from services.tools.tool_config_service import ToolConfigService
 
-            self._tool_service = ToolService(
+            self._tool_config_service = ToolConfigService(
                 self._root.business_profile.business_repo,
                 custom_tool_authoring_enabled=self._root.settings.is_custom_tool_authoring_enabled,
             )
-        return self._tool_service
+        return self._tool_config_service
 
     @property
     def tool_request_service(self) -> "ToolRequestService":

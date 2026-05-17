@@ -11,8 +11,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from models.business import BusinessStatus
-from models.business.registration import RegisterBusinessRequest
+from models.business_profile import BusinessStatus
+from models.business_profile.registration import RegisterBusinessRequest
 from services.identity.registration_service import RegistrationService
 
 

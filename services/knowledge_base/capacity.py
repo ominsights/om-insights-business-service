@@ -1,9 +1,9 @@
-"""Knowledge Base capacity handler for Business Mode plan changes."""
+"""Knowledge Base capacity handler for Billing Entitlements plan changes."""
 
 from __future__ import annotations
 
 from repositories.knowledge_base import KnowledgeBaseRepository
-from services.business_mode.ports import CapacityResourceHandlerPort, ResourceCounterPort
+from services.billing_entitlements.ports import CapacityResourceHandlerPort, ResourceCounterPort
 
 
 class KnowledgeBaseCapacityHandler(CapacityResourceHandlerPort):

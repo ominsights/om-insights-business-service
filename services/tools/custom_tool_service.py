@@ -15,7 +15,7 @@ from typing import Optional
 
 from config.settings import Settings
 from repositories.tools import CustomToolDraftRepository
-from services.business_mode.ports import ResourceCounterPort
+from services.billing_entitlements.ports import ResourceCounterPort
 from services.common.outbox_service import OutboxService
 from services.tools.authoring import (
     CustomToolCompiler,

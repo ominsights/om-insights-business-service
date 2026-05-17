@@ -1,6 +1,6 @@
-"""Vertical capacity hooks for Business Mode enforcement.
+"""Vertical capacity hooks for Billing Entitlements enforcement.
 
-Business Mode owns the generic plan-limit decision. Each vertical owns the
+Billing Entitlements owns the generic plan-limit decision. Each vertical owns the
 record mutations for its own resources. This dispatcher keeps `container.py`
 from importing Legal internals directly while leaving the one-vertical registry
 explicit until a second production vertical arrives.
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from services.business_mode.ports import CapacityResourceHandlerPort
+from services.billing_entitlements.ports import CapacityResourceHandlerPort
 from services.verticals.dispatch.registry import capacity_handlers
 
 

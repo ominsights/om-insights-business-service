@@ -45,6 +45,15 @@ class LegalChangeSignalRepository:
                     ],
                     "unique": False,
                 },
+                {
+                    "keys": [
+                        ("business_id", 1),
+                        ("matter_id", 1),
+                        ("materiality_score", -1),
+                        ("detected_at", -1),
+                    ],
+                    "unique": False,
+                },
             ],
         )
         self._indexes_ready = True
@@ -91,7 +100,7 @@ class LegalChangeSignalRepository:
                     "is_active": True,
                 }
             )
-            .sort("detected_at", -1)
+            .sort([("materiality_score", -1), ("detected_at", -1)])
             .limit(200)
         )
         return [self._to_response_doc(doc) for doc in cursor]

@@ -115,13 +115,16 @@ class LegalMatterSyncRefreshMixin:
         orders = result.get("orders") or []
         timeline_events = result.get("timeline_events") or []
         obligation_candidates = self._candidate_obligations_for_orders(orders)
+        previous_normalized_payload = self._previous_normalized_payload(
+            business_id=business_id,
+            matter=matter,
+        )
         normalized_payload = {
             "matter": self._dump_model(fresh_matter),
             "timeline_events": [self._timeline_doc(event) for event in timeline_events],
             "orders": [self._dump_model(order) for order in orders],
             "obligation_candidates": [
-                self._action_doc_from_obligation(candidate)
-                for candidate in obligation_candidates
+                self._action_doc_from_obligation(candidate) for candidate in obligation_candidates
             ],
             "change_signals": [],
         }
@@ -135,9 +138,7 @@ class LegalMatterSyncRefreshMixin:
             business_id=business_id,
             provider=LegalProviderSource.ecourts_india.value,
             request_kind="case_refresh",
-            provider_request_id=self._snapshot_value(
-                snapshot_model, "provider_request_id"
-            ),
+            provider_request_id=self._snapshot_value(snapshot_model, "provider_request_id"),
             request_hash=self._snapshot_value(snapshot_model, "request_hash"),
             raw_payload=self._snapshot_value(snapshot_model, "raw_payload"),
             normalized_payload=normalized_payload,
@@ -157,9 +158,8 @@ class LegalMatterSyncRefreshMixin:
             business_id=business_id,
             matter_id=matter_id,
         )
-        new_pdf_available_count = self._new_pdf_available_count(
-            existing_obligations, orders
-        )
+        new_pdf_available_refs = self._new_pdf_available_refs(existing_obligations, orders)
+        new_pdf_available_count = len(new_pdf_available_refs)
 
         new_timeline_docs = self._new_timeline_docs(existing_timeline, timeline_events)
         created_timeline = self.timeline_repository.create_many(
@@ -169,9 +169,7 @@ class LegalMatterSyncRefreshMixin:
             events=new_timeline_docs,
         )
 
-        new_obligation_docs = self._new_obligation_docs(
-            existing_obligations, obligation_candidates
-        )
+        new_obligation_docs = self._new_obligation_docs(existing_obligations, obligation_candidates)
         created_obligations = self.action_repository.create_many(
             business_id=business_id,
             matter_id=matter_id,
@@ -200,6 +198,11 @@ class LegalMatterSyncRefreshMixin:
             snapshot_id=snapshot_id,
             existing_signals=existing_signals,
             new_pdf_available_count=new_pdf_available_count,
+            created_timeline_refs=self._source_refs_from_docs(created_timeline),
+            created_obligation_refs=self._source_refs_from_docs(created_obligations),
+            new_pdf_available_refs=new_pdf_available_refs,
+            previous_normalized_payload=previous_normalized_payload,
+            fresh_normalized_payload=normalized_payload,
         )
         created_signals = self.change_signal_repository.create_many(
             business_id=business_id,
@@ -213,12 +216,7 @@ class LegalMatterSyncRefreshMixin:
             provider_status=fresh_status,
         )
         matter_state_changed = self._matter_state_changed(matter, provider_state)
-        changed = bool(
-            created_timeline
-            or created_obligations
-            or created_signals
-            or matter_state_changed
-        )
+        changed = bool(created_timeline or created_obligations or created_signals or matter_state_changed)
         updated_matter = self.matter_repository.mark_checked(
             business_id,
             matter_id,
@@ -251,11 +249,7 @@ class LegalMatterSyncRefreshMixin:
 
         return LegalMatterCheckUpdatesResponse(
             status="changes_found" if changed else "no_changes",
-            message=(
-                "New court activity was detected."
-                if changed
-                else "No new court activity found."
-            ),
+            message=("New court activity was detected." if changed else "No new court activity found."),
             checked_at=checked_at,
             matter=updated_matter or matter,
             snapshot_id=snapshot_id,
@@ -265,6 +259,45 @@ class LegalMatterSyncRefreshMixin:
             changed=changed,
             warnings=warnings,
         )
+
+    def _previous_normalized_payload(
+        self,
+        *,
+        business_id: str,
+        matter: dict[str, Any],
+    ) -> dict[str, Any]:
+        for snapshot_key in ("last_refresh_snapshot_id", "import_snapshot_id"):
+            snapshot_id = matter.get(snapshot_key)
+            if not snapshot_id:
+                continue
+            snapshot = self.import_repository.find_by_id(
+                business_id,
+                str(snapshot_id),
+                include_expired=True,
+            )
+            normalized_payload = (snapshot or {}).get("normalized_payload")
+            if isinstance(normalized_payload, dict) and normalized_payload:
+                return normalized_payload
+        return {}
+
+    def _source_refs_from_docs(self, docs: list[dict[str, Any]]) -> list[str]:
+        refs: list[str] = []
+        seen: set[str] = set()
+        for doc in docs:
+            values = [
+                *(doc.get("source_refs") or []),
+                doc.get("source_ref"),
+                doc.get("source_order_id"),
+                doc.get("event_id"),
+                doc.get("action_id"),
+            ]
+            for value in values:
+                text = str(value or "").strip()
+                if not text or text in seen:
+                    continue
+                seen.add(text)
+                refs.append(text)
+        return refs[:20]
 
     async def _refresh_case_detail(
         self,
@@ -336,9 +369,7 @@ class LegalMatterSyncRefreshMixin:
         provider_transport = refresh_result.get("provider_transport")
         if isinstance(provider_transport, dict):
             normalized_payload["provider_transport"] = provider_transport
-        refresh_warnings = [
-            self._dump_model(item) for item in refresh_result.get("warnings") or []
-        ]
+        refresh_warnings = [self._dump_model(item) for item in refresh_result.get("warnings") or []]
         if warning:
             refresh_warnings.append(
                 {
@@ -348,18 +379,12 @@ class LegalMatterSyncRefreshMixin:
                     "trust_state": LegalProviderTrustState.cannot_determine.value,
                 }
             )
-        request_kind = (
-            "case_refresh_not_found"
-            if status == "not_found_after_refresh"
-            else "case_refresh_request"
-        )
+        request_kind = "case_refresh_not_found" if status == "not_found_after_refresh" else "case_refresh_request"
         snapshot = self.import_repository.create_snapshot(
             business_id=business_id,
             provider=LegalProviderSource.ecourts_india.value,
             request_kind=request_kind,
-            provider_request_id=self._snapshot_value(
-                snapshot_model, "provider_request_id"
-            ),
+            provider_request_id=self._snapshot_value(snapshot_model, "provider_request_id"),
             request_hash=self._snapshot_value(snapshot_model, "request_hash"),
             raw_payload=self._snapshot_value(snapshot_model, "raw_payload"),
             normalized_payload=normalized_payload,
@@ -404,11 +429,7 @@ class LegalMatterSyncRefreshMixin:
             response_warning = (
                 first_warning
                 if isinstance(first_warning, LegalProviderWarning)
-                else (
-                    LegalProviderWarning.model_validate(first_warning)
-                    if isinstance(first_warning, dict)
-                    else None
-                )
+                else (LegalProviderWarning.model_validate(first_warning) if isinstance(first_warning, dict) else None)
             )
         return self._empty_response(
             status=status,

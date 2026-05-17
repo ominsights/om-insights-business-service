@@ -7,13 +7,19 @@ builds the canonical handoff message from Business Service document metadata.
 
 from __future__ import annotations
 
+from time import perf_counter
 from typing import Any
 
+from shared_layer.logging import StructuredLogger
+
+from services.common.observability import duration_ms
 from services.documents.ports import (
     DocumentProcessingMessage,
     DocumentProcessingPort,
     FileProcessingHandoffPort,
 )
+
+logger = StructuredLogger.get_logger("business-service")
 
 
 class DocumentProcessingTriggerService(DocumentProcessingPort):
@@ -34,4 +40,27 @@ class DocumentProcessingTriggerService(DocumentProcessingPort):
             document_meta,
             default_bucket=self._default_bucket,
         )
-        self._adapter.trigger_processing(message)
+        started_at = perf_counter()
+        try:
+            self._adapter.trigger_processing(message)
+        except Exception as exc:
+            logger.warning(
+                "Document processing handoff failed",
+                component="DocumentProcessingTriggerService",
+                operation="trigger_document_processing",
+                business_id=message.business_id,
+                document_id=message.document_id,
+                vertical=message.vertical,
+                duration_ms=duration_ms(started_at),
+                error_type=exc.__class__.__name__,
+            )
+            raise
+        logger.info(
+            "Document processing handoff submitted",
+            component="DocumentProcessingTriggerService",
+            operation="trigger_document_processing",
+            business_id=message.business_id,
+            document_id=message.document_id,
+            vertical=message.vertical,
+            duration_ms=duration_ms(started_at),
+        )

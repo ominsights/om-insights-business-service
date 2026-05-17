@@ -53,9 +53,7 @@ class EcourtsIndiaEvidenceMixin(
             "criminal_context": self._criminal_context(data),
             "connected_matters": self._connected_matters(data),
             "lower_court_context": self._lower_court_context(data),
-            "caveats": self._named_records(
-                data, ["caveatDetails", "caveats"], "caveat"
-            ),
+            "caveats": self._named_records(data, ["caveatDetails", "caveats"], "caveat"),
             "cause_list_entries": self._cause_list_entries(data),
             "provider_analysis": self._provider_analysis(data),
             "provider_transport": self._provider_transport(raw),
@@ -71,57 +69,37 @@ class EcourtsIndiaEvidenceMixin(
         return families
 
     def _court_context(self, data: dict[str, Any], matter: Any) -> dict[str, Any]:
-        court_code = self._string(
-            self._first_present(data, ["courtCode", "court_code", "cnrCourtCode"])
-        )
-        judicial_section = self._string(
-            self._first_present(data, ["judicialSection", "judicialSectionRaw"])
-        )
+        court_code = self._string(self._first_present(data, ["courtCode", "court_code", "cnrCourtCode"]))
+        judicial_section = self._string(self._first_present(data, ["judicialSection", "judicialSectionRaw"]))
         state_code = self._string(self._first_present(data, ["stateCode", "state_code"]))
-        district_code = self._string(
-            self._first_present(data, ["districtCode", "district_code"])
-        )
-        bench_type = self._string(
-            self._first_present(data, ["benchType", "bench_type", "benchName"])
-        )
+        district_code = self._string(self._first_present(data, ["districtCode", "district_code"]))
+        bench_type = self._string(self._first_present(data, ["benchType", "bench_type", "benchName"]))
         values = {
             "court_type": getattr(matter, "court_type", None),
             "court_hierarchy": self._court_hierarchy(getattr(matter, "court_type", None)),
             "court_name": getattr(matter, "court_name", None),
             "court_code": court_code,
             "court_code_label": self._enum_description(data, "courtCode", court_code),
-            "court_no": self._string(
-                self._first_present(data, ["courtNo", "court_no", "court"])
-            ),
-            "court_complex_code": self._string(
-                self._first_present(data, ["complexCode", "courtComplexCode"])
-            ),
+            "court_no": self._string(self._first_present(data, ["courtNo", "court_no", "court"])),
+            "court_complex_code": self._string(self._first_present(data, ["complexCode", "courtComplexCode"])),
             "district": getattr(matter, "district", None),
             "district_code": district_code,
             "state": getattr(matter, "state", None),
             "state_code": state_code,
             "state_code_label": self._enum_description(data, "stateCode", state_code),
-            "establishment": self._string(
-                self._first_present(data, ["establishmentName", "establishment"])
-            ),
+            "establishment": self._string(self._first_present(data, ["establishmentName", "establishment"])),
             "bench_name": self._string(self._first_present(data, ["benchName", "bench"])),
             "bench_type": bench_type,
             "bench_type_label": self._enum_description(data, "benchType", bench_type),
             "judicial_section": judicial_section,
-            "judicial_section_label": self._enum_description(
-                data, "judicialSection", judicial_section
-            ),
+            "judicial_section_label": self._enum_description(data, "judicialSection", judicial_section),
             "judges": getattr(matter, "judges", []),
-            "judge_codes": self._string_list(
-                self._first_present(data, ["judgeCode", "judgeCodes"])
-            ),
+            "judge_codes": self._string_list(self._first_present(data, ["judgeCode", "judgeCodes"])),
         }
         return {
             **self._envelope(
                 "courtCaseData",
-                raw_keys=[
-                    key for key, value in values.items() if value not in (None, "", [])
-                ],
+                raw_keys=[key for key, value in values.items() if value not in (None, "", [])],
                 applicability="expected",
                 presence=(
                     "present"
@@ -193,9 +171,7 @@ class EcourtsIndiaEvidenceMixin(
                             ],
                         )
                     )
-                    act_name = self._string(
-                        self._first_present(item, ["act", "actName", "statute"])
-                    )
+                    act_name = self._string(self._first_present(item, ["act", "actName", "statute"]))
                     provision_reference = self._string(
                         self._first_present(
                             item,
@@ -210,9 +186,7 @@ class EcourtsIndiaEvidenceMixin(
                         )
                     )
                     if not raw_text:
-                        raw_text = " ".join(
-                            part for part in [act_name, provision_reference] if part
-                        ) or None
+                        raw_text = " ".join(part for part in [act_name, provision_reference] if part) or None
                 else:
                     raw_text = self._string(item)
                     provision_reference = self._provision_reference(raw_text)
@@ -226,11 +200,7 @@ class EcourtsIndiaEvidenceMixin(
                     {
                         **self._envelope(
                             f"courtCaseData.{source_key}[{index}]",
-                            raw_keys=(
-                                list(item.keys())
-                                if isinstance(item, dict)
-                                else [source_key]
-                            ),
+                            raw_keys=(list(item.keys()) if isinstance(item, dict) else [source_key]),
                         ),
                         "raw_text": raw_text,
                         "act_name": act_name,
@@ -282,22 +252,12 @@ class EcourtsIndiaEvidenceMixin(
         source_key, raw_parties = self._first_present_with_key(data, party_keys)
         advocates = self._string_list(self._first_present(data, advocate_keys))
         records: list[dict[str, Any]] = []
-        items = (
-            raw_parties
-            if isinstance(raw_parties, list)
-            else ([raw_parties] if raw_parties else [])
-        )
+        items = raw_parties if isinstance(raw_parties, list) else ([raw_parties] if raw_parties else [])
         for index, item in enumerate(items):
             if isinstance(item, dict):
-                name = self._string(
-                    self._first_present(item, ["name", "partyName", "title", "value"])
-                )
-                role = self._string(
-                    self._first_present(item, ["role", "capacity", "type"])
-                )
-                serial = self._string(
-                    self._first_present(item, ["serial", "serialNo", "number"])
-                )
+                name = self._string(self._first_present(item, ["name", "partyName", "title", "value"]))
+                role = self._string(self._first_present(item, ["role", "capacity", "type"]))
+                serial = self._string(self._first_present(item, ["serial", "serialNo", "number"]))
             else:
                 name = self._string(item)
                 role = None
@@ -308,13 +268,7 @@ class EcourtsIndiaEvidenceMixin(
                 {
                     **self._envelope(
                         f"courtCaseData.{source_key}[{index}]",
-                        raw_keys=(
-                            list(item.keys())
-                            if isinstance(item, dict)
-                            else [source_key]
-                            if source_key
-                            else []
-                        ),
+                        raw_keys=(list(item.keys()) if isinstance(item, dict) else [source_key] if source_key else []),
                     ),
                     "side": side,
                     "name": name,
@@ -329,8 +283,7 @@ class EcourtsIndiaEvidenceMixin(
         if not text:
             return None
         match = re.search(
-            r"\b(?:u/s|s\.|sec(?:tion)?|article|art\.|order|rule)\s*[-.:]?\s*"
-            r"([A-Za-z0-9/().& -]+)",
+            r"\b(?:u/s|s\.|sec(?:tion)?|article|art\.|order|rule)\s*[-.:]?\s*" r"([A-Za-z0-9/().& -]+)",
             text,
             flags=re.IGNORECASE,
         )

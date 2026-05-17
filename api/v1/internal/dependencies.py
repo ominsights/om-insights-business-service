@@ -17,7 +17,7 @@ from security.internal_service_auth import (
 )
 
 if TYPE_CHECKING:
-    from services.sessions.turn_signal_service import TurnSignalService
+    from services.chat_sessions.turn_signal_service import TurnSignalService
 
 
 async def verify_internal_service_key(

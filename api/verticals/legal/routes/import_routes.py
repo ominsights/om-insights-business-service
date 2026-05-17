@@ -12,11 +12,11 @@ from api.verticals.legal.dependencies import (
 )
 from api.verticals.legal.routes.common import (
     MatterId,
-    business_mode_scope,
+    billing_scope,
     counts_against_active_matter_limit,
     provider_http_exception,
 )
-from models.business_mode.enums import ActionKey
+from models.billing_entitlements.enums import ActionKey
 from models.verticals.legal import (
     ConfirmLegalMatterImportRequest,
     ImportLegalMatterPreviewRequest,
@@ -68,7 +68,7 @@ def confirm_import_from_cnr(
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
-    entitlement_scope = business_mode_scope(scope)
+    entitlement_scope = billing_scope(scope)
     should_count_active_matter = request.matter is None or counts_against_active_matter_limit(request.matter.status)
     if should_count_active_matter:
         check_entitlement(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=entitlement_scope)

@@ -96,6 +96,8 @@ class LegalOrderPdfQueueMixin:
                 business_id=business_id,
                 matter_id=matter_id,
                 order_id=order_id,
+                idempotency_key_hash=log_fingerprint(message.get("idempotency_key")),
+                **safe_filename_fields(message.get("filename")),
             )
         except Exception as exc:  # noqa: BLE001 - SQS boundary records retryable state.
             self.action_repository.set_order_pdf_status(
@@ -114,6 +116,8 @@ class LegalOrderPdfQueueMixin:
                 matter_id=matter_id,
                 order_id=order_id,
                 error=str(exc),
+                error_type=exc.__class__.__name__,
+                idempotency_key_hash=log_fingerprint(message.get("idempotency_key")),
             )
 
     def _record_production_queue_gap(
@@ -133,6 +137,7 @@ class LegalOrderPdfQueueMixin:
             attempted_at=datetime.now(timezone.utc),
             set_attempted=False,
         )
+        idempotency_key = f"legal-order-pdf:{business_id}:{project_id}:{order_id}"
         message_shape = {
             **ORDER_PDF_SQS_MESSAGE_SHAPE,
             "business_id": business_id,
@@ -140,10 +145,10 @@ class LegalOrderPdfQueueMixin:
             "project_id": project_id,
             "order_id": order_id,
             "order_date": order.get("order_date"),
-            "filename": self._order_filename(order, order_id),
+            "filename": "<provider_order_filename.pdf>",
             "order_url": "<redacted-provider-presigned-url-or-null>",
             "order_md_endpoint": "/api/partner/case/<cnr>/order-md/<filename>",
-            "idempotency_key": f"legal-order-pdf:{business_id}:{project_id}:{order_id}",
+            "idempotency_key": "<redacted-stable-dedup-key>",
         }
         logger.warning(
             "Production legal order PDF download worker is not wired yet",
@@ -152,6 +157,8 @@ class LegalOrderPdfQueueMixin:
             business_id=business_id,
             matter_id=matter_id,
             order_id=order_id,
+            idempotency_key_hash=log_fingerprint(idempotency_key),
+            **safe_filename_fields(self._order_filename(order, order_id)),
             sqs_message_shape=message_shape,
         )
 

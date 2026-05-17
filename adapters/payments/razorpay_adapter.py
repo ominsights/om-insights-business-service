@@ -1,4 +1,4 @@
-"""Razorpay provider adapter for Business Mode payments."""
+"""Razorpay provider adapter for Billing Entitlements payments."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import httpx
 
 from adapters.payments.razorpay_webhooks import RazorpayWebhookMixin
-from services.business_mode.payments.ports import (
+from services.billing_entitlements.payments.ports import (
     AnnualOrderRequest,
     MonthlySubscriptionRequest,
     PaymentProviderError,

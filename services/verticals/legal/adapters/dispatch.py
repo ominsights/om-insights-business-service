@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from services.business_mode.ports import CapacityResourceHandlerPort
+from services.billing_entitlements.ports import CapacityResourceHandlerPort
 from services.verticals.contracts import (
     RecordScopeResolutionError,
     RecordScopeResolverPort,
@@ -48,13 +48,13 @@ class LegalMatterRecordScopeResolver(RecordScopeResolverPort):
 
 
 def build_legal_capacity_handlers(core_container: Any) -> list[CapacityResourceHandlerPort]:
-    """Build Legal-owned capacity handlers for Business Mode plan changes."""
+    """Build Legal-owned capacity handlers for Billing Entitlements plan changes."""
 
     legal_container = get_legal_container()
     return [
         LegalMatterCapacityHandler(
             legal_container.repository,
-            core_container.business_mode_resource_counter_service,
+            core_container.billing_entitlements_resource_counter_service,
         )
     ]
 

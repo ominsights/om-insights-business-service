@@ -115,12 +115,25 @@ class LegalMatterSyncDiffingMixin:
             if len(existing_matches) == 1 and fresh_identity_counts.get(identity_key) == 1:
                 return existing_matches[0]
         date_key = self._timeline_event_date_key(event_doc)
-        # Date-only fallback is intentionally narrow. Many Indian court rows
-        # share the same date, so date-only matching is safe only for the common
-        # compact-to-rich enrichment case with exactly one row on both sides.
-        if date_key and fresh_date_counts.get(date_key) == 1 and len(existing_by_date.get(date_key) or []) == 1:
-            return existing_by_date[date_key][0]
+        # Date fallback is intentionally narrow. Many Indian court rows share a
+        # date, so we only use it for the common compact-to-rich hearing
+        # enrichment case, and only when there is exactly one row on both sides.
+        existing_date_matches = existing_by_date.get(date_key) or []
+        if date_key and fresh_date_counts.get(date_key) == 1 and len(existing_date_matches) == 1:
+            existing_event = existing_date_matches[0]
+            if self._timeline_date_fallback_allowed(existing_event, event_doc):
+                return existing_event
         return None
+
+    def _timeline_date_fallback_allowed(self, existing: dict[str, Any], fresh: dict[str, Any]) -> bool:
+        return self._timeline_fallback_kind(existing) == self._timeline_fallback_kind(fresh) == "hearing"
+
+    def _timeline_fallback_kind(self, event: dict[str, Any]) -> str:
+        event_type = self._timeline_event_type_identity(event.get("event_type"))
+        if event_type:
+            return event_type
+        title = self._timeline_title_identity(event.get("title"))
+        return title if title == "hearing" else ""
 
     def _should_enrich_timeline_entry(self, existing: dict[str, Any], fresh: dict[str, Any]) -> bool:
         """Check if the existing timeline entry should be updated with richer data."""

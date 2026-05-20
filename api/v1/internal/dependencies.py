@@ -6,13 +6,19 @@ KB routes. Public user/admin/auth dependencies live beside their own routes.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from fastapi import Header, HTTPException, status
 
+from container import get_container
 from security.internal_service_auth import (
     INTERNAL_SERVICE_KEY_HEADER,
     InternalServiceAuthError,
     require_internal_service_request,
 )
+
+if TYPE_CHECKING:
+    from services.documents.scope_validation_service import DocumentScopeValidationService
 
 
 async def verify_internal_service_key(
@@ -26,3 +32,8 @@ async def verify_internal_service_key(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"code": "UNAUTHORIZED", "message": "Unauthorized"},
         )
+
+
+def get_document_scope_validation_service() -> "DocumentScopeValidationService":
+    """Return the internal document-scope validator."""
+    return get_container().document_scope_validation_service

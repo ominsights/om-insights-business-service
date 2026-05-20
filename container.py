@@ -396,6 +396,10 @@ class Container:
         return self.documents.project_service
 
     @property
+    def document_scope_validation_service(self):
+        return self.documents.scope_validation_service
+
+    @property
     def custom_tool_service(self):
         return self.tools.custom_tool_service
 

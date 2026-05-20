@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from services.documents.document_service import DocumentService
     from services.documents.processing_trigger import DocumentProcessingTriggerService
     from services.documents.project_service import ProjectService
+    from services.documents.scope_validation_service import DocumentScopeValidationService
 
 
 class DocumentsContainer:
@@ -27,6 +28,7 @@ class DocumentsContainer:
         self._document_service = None
         self._processing_trigger_service = None
         self._project_service = None
+        self._scope_validation_service = None
 
     @property
     def document_repo(self) -> "DocumentRepository":
@@ -82,3 +84,14 @@ class DocumentsContainer:
                 document_service=self.document_service,
             )
         return self._project_service
+
+    @property
+    def scope_validation_service(self) -> "DocumentScopeValidationService":
+        if self._scope_validation_service is None:
+            from services.documents.scope_validation_service import DocumentScopeValidationService
+
+            self._scope_validation_service = DocumentScopeValidationService(
+                document_repo=self.document_repo,
+                project_repo=self.project_repo,
+            )
+        return self._scope_validation_service

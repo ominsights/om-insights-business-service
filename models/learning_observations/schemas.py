@@ -55,7 +55,30 @@ class LearningObservationCandidate(BaseModel):
             "source_refs",
             "turn_id",
         }
-        return {key: value.get(key) for key in allowed if value.get(key) not in (None, "", [])}
+        capped: Dict[str, Any] = {}
+        for key in allowed:
+            item = value.get(key)
+            if item in (None, "", []):
+                continue
+            if key in {"document_ids", "document_filenames", "source_refs"}:
+                capped[key] = cls._bounded_string_list(item)
+            else:
+                capped[key] = str(item)[:240]
+        return capped
+
+    @staticmethod
+    def _bounded_string_list(value: Any) -> List[str]:
+        values = value if isinstance(value, list) else [value]
+        clean: list[str] = []
+        seen: set[str] = set()
+        for item in values:
+            text = str(item or "").strip()[:240]
+            if text and text not in seen:
+                seen.add(text)
+                clean.append(text)
+            if len(clean) >= 20:
+                break
+        return clean
 
 
 class LearningObservationIngestRequest(BaseModel):

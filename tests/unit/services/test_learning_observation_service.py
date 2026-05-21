@@ -77,3 +77,25 @@ def test_learning_observation_request_deduplicates_same_candidate_in_one_turn():
     )
 
     assert len(request.candidates) == 1
+
+
+def test_learning_observation_evidence_is_bounded_before_storage():
+    candidate = LearningObservationCandidate(
+        scope="session",
+        type="durable_fact",
+        text="Acme Agreement requires 90 days written notice.",
+        confidence=0.9,
+        source_type="tool_evidence",
+        evidence={
+            "request_id": "req-1" + ("x" * 500),
+            "document_ids": [f"doc-{index}-" + ("d" * 500) for index in range(30)],
+            "source_refs": [f"clause-{index}-" + ("s" * 500) for index in range(30)],
+            "unexpected_large_blob": "drop me",
+        },
+    )
+
+    assert len(candidate.evidence["request_id"]) == 240
+    assert len(candidate.evidence["document_ids"]) == 20
+    assert all(len(item) <= 240 for item in candidate.evidence["document_ids"])
+    assert len(candidate.evidence["source_refs"]) == 20
+    assert "unexpected_large_blob" not in candidate.evidence

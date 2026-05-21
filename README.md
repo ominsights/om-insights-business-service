@@ -95,7 +95,12 @@ make test-unit  # unit tests only; real network/AWS calls are blocked
 make test       # same unit-only suite used by CI agents
 make lint       # ruff check with current repo behavior
 make build      # package Mangum Lambda artifact
+make release-check # test + app import + Lambda package + CDK synth
 ```
+
+`make build` needs Docker plus CodeArtifact pip auth. Run `make setup-codeartifact`
+first; the package script will use the configured pip index if `PIP_INDEX_URL`
+is not exported.
 
 OpenAPI docs are available locally at:
 

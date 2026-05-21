@@ -104,6 +104,9 @@ build: clean ## Package the Mangum Lambda artifact for production deploys
 	@./scripts/package_lambda.sh
 	@echo "$(GREEN)[✓] Build complete$(RESET)"
 
+release-check: test verify build cdk-synth ## Run the local pre-deploy release gate
+	@echo "$(GREEN)[✓] Release gate passed$(RESET)"
+
 # ── CDK ───────────────────────────────────────────────────────────────
 cdk-synth: ## Synthesize CloudFormation template
 	@echo "$(BLUE)[*] CDK synth$(RESET)"

@@ -19,6 +19,7 @@ from security.internal_service_auth import (
 
 if TYPE_CHECKING:
     from services.documents.scope_validation_service import DocumentScopeValidationService
+    from services.learning_observations import LearningObservationService
 
 
 async def verify_internal_service_key(
@@ -37,3 +38,8 @@ async def verify_internal_service_key(
 def get_document_scope_validation_service() -> "DocumentScopeValidationService":
     """Return the internal document-scope validator."""
     return get_container().document_scope_validation_service
+
+
+def get_learning_observation_service() -> "LearningObservationService":
+    """Return the internal observe-only learning recorder."""
+    return get_container().learning_observation_service

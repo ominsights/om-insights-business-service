@@ -117,6 +117,7 @@ def test_collection_ownership_has_no_duplicates_and_names_split_targets():
         (BUSINESS_DB, "users"),
         (BUSINESS_DB, "documents"),
         (BUSINESS_DB, "knowledge_base_entries"),
+        (BUSINESS_DB, "learning_observations"),
         (BUSINESS_DB, "billing_resource_counts"),
         (BUSINESS_DB, "outbox_events"),
         (BUSINESS_DB, "vertical_legal_matters"),

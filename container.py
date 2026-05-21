@@ -37,6 +37,7 @@ if TYPE_CHECKING:
         WebhookEventRepository,
     )
     from repositories.common import OutboxEventRepository
+    from repositories.learning_observations import LearningObservationRepository
     from services.ask_ai.ask_ai_proxy_service import AskAiProxyService
     from services.billing_entitlements.capacity_service import CapacityEnforcementService
     from services.billing_entitlements.entitlement_service import EntitlementService
@@ -49,6 +50,7 @@ if TYPE_CHECKING:
     from services.billing_entitlements.subscription_service import SubscriptionService
     from services.billing_entitlements.usage_service import UsageService
     from services.common.outbox_service import OutboxService
+    from services.learning_observations import LearningObservationService
     from services.platform_admin.platform_admin_service import (
         PlatformAdminBusinessService,
         PlatformAdminUserService,
@@ -76,6 +78,7 @@ class Container:
         self._documents_container = None
         self._tools_container = None
         self._knowledge_base_container = None
+        self._learning_observation_container = None
         self._chat_sessions_container = None
         self._billing_entitlements_container = None
         self._common_container = None
@@ -148,6 +151,15 @@ class Container:
 
             self._knowledge_base_container = KnowledgeBaseContainer(self)
         return self._knowledge_base_container
+
+    @property
+    def learning_observations(self):
+        """Observe-only learning-candidate composition root."""
+        if self._learning_observation_container is None:
+            from services.learning_observations.container import LearningObservationContainer
+
+            self._learning_observation_container = LearningObservationContainer(self)
+        return self._learning_observation_container
 
     @property
     def chat_sessions(self):
@@ -273,6 +285,10 @@ class Container:
     @property
     def knowledge_base_repo(self):
         return self.knowledge_base.knowledge_base_repo
+
+    @property
+    def learning_observation_repo(self) -> "LearningObservationRepository":
+        return self.learning_observations.learning_observation_repo
 
     @property
     def custom_tool_repo(self):
@@ -406,6 +422,10 @@ class Container:
     @property
     def knowledge_base_service(self):
         return self.knowledge_base.knowledge_base_service
+
+    @property
+    def learning_observation_service(self) -> "LearningObservationService":
+        return self.learning_observations.learning_observation_service
 
     @property
     def tool_catalog_service(self):

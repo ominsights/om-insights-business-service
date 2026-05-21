@@ -13,8 +13,41 @@ DOCKER_IMAGE="${DOCKER_IMAGE:-public.ecr.aws/sam/build-python3.11:latest-arm64}"
 # aligned with the Lambda handler paths in infra/stacks/business_service_stack.py;
 # missing a bootstrap or handler folder can pass local tests but fail only after
 # deploy.
+resolve_pip_index_from_config() {
+  python3 -m pip config get global.index-url 2>/dev/null || true
+}
+
 if [[ -z "${PIP_INDEX_URL:-}" && -z "${PIP_EXTRA_INDEX_URL:-}" ]]; then
-  echo "Set PIP_INDEX_URL or PIP_EXTRA_INDEX_URL to the AWS CodeArtifact Python index URL." >&2
+  PIP_INDEX_URL="$(resolve_pip_index_from_config)"
+  if [[ -n "${PIP_INDEX_URL}" ]]; then
+    export PIP_INDEX_URL
+  fi
+fi
+
+if [[ -z "${PIP_INDEX_URL:-}" && -z "${PIP_EXTRA_INDEX_URL:-}" ]]; then
+  cat >&2 <<'EOF'
+Missing CodeArtifact pip index.
+
+Run:
+  make setup-codeartifact
+
+or export PIP_INDEX_URL / PIP_EXTRA_INDEX_URL before make build.
+EOF
+  exit 1
+fi
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "Docker CLI is required for make build but was not found on PATH." >&2
+  exit 1
+fi
+
+if ! docker info >/dev/null 2>&1; then
+  cat >&2 <<'EOF'
+Docker is installed but the daemon is not reachable.
+
+Start Docker Desktop or your Docker daemon, then rerun:
+  make build
+EOF
   exit 1
 fi
 

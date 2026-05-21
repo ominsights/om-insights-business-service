@@ -116,6 +116,16 @@ COLLECTION_OWNERSHIP: tuple[CollectionOwnership, ...] = (
     ),
     CollectionOwnership(
         BUSINESS_DB,
+        "learning_observations",
+        "learning_observations",
+        "repositories.learning_observations",
+        ("learning_observations",),
+        ("learning_observations",),
+        "learning-observation-service",
+        "Observe-only CE learning candidates; never approved KB or business policy.",
+    ),
+    CollectionOwnership(
+        BUSINESS_DB,
         "chat_sessions",
         "chat_sessions",
         "repositories.chat_sessions",

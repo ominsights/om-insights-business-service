@@ -13,8 +13,9 @@ readability contract for the composed facade surface:
 * shared private helpers come from other Legal matter slices mixed into the same
   facade.
 
-The concrete mixins must appear before this class in the final MRO. The stubs
-raise `NotImplementedError` so any accidental direct use fails loudly.
+The concrete mixins must appear before this class in the final MRO. These
+abstract guard methods raise `NotImplementedError` so any accidental direct use
+fails loudly.
 """
 
 from __future__ import annotations
@@ -28,9 +29,11 @@ if TYPE_CHECKING:
         LegalCourtImportRepository,
         LegalMatterAISummaryRepository,
         LegalMatterRepository,
+        MatterSourceLedgerRepository,
     )
     from services.context_engine.ports import StructuredExtractionPort
     from services.verticals.legal.config import LegalVerticalSettings
+    from services.verticals.legal.ports import LegalDocumentMetadataPort
     from services.verticals.legal.ports.outbound import LegalMatterAISummaryTransportPort
 
 
@@ -45,8 +48,10 @@ class LegalMatterAISummaryHostContract:
     # Constructor-wired collaborators from LegalMatterService.
     settings: LegalVerticalSettings
     repository: LegalMatterRepository
+    document_repository: LegalDocumentMetadataPort
     import_repository: LegalCourtImportRepository
     matter_ai_summary_repository: LegalMatterAISummaryRepository
+    matter_source_ledger_repository: MatterSourceLedgerRepository | None
     context_engine_adapter: StructuredExtractionPort | None
     matter_ai_summary_transport: LegalMatterAISummaryTransportPort | None
 
@@ -67,6 +72,20 @@ class LegalMatterAISummaryHostContract:
         """Process one queued worker message into completed or failed state."""
         raise NotImplementedError
 
+    def request_matter_ai_summary_enrichment(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        generated_by: str | None,
+    ) -> dict[str, Any]:
+        """Create or replay a durable summary enrichment run."""
+        raise NotImplementedError
+
+    def process_matter_ai_summary_enrichment_message(self, message: dict[str, Any]) -> dict[str, Any] | None:
+        """Process one queued summary enrichment message."""
+        raise NotImplementedError
+
     # Queue dispatch helpers implemented by queue_dispatch.py.
     def _queue_matter_ai_summary_generation(self, summary: dict[str, Any]) -> None:
         """Send the SQS message for a pending summary, or mark failure safely."""
@@ -74,6 +93,10 @@ class LegalMatterAISummaryHostContract:
 
     def _matter_ai_summary_message(self, summary: dict[str, Any]) -> dict[str, Any]:
         """Build the versioned worker message from a persisted summary row."""
+        raise NotImplementedError
+
+    def _queue_matter_ai_summary_enrichment(self, summary: dict[str, Any], source_delta: dict[str, Any]) -> None:
+        """Send the SQS message for a pending enrichment run."""
         raise NotImplementedError
 
     # Worker and CE boundary helpers implemented by summary workflow slices.
@@ -159,10 +182,6 @@ class LegalMatterAISummaryHostContract:
 
     def _truncate_text(self, value: Any, max_length: int) -> str | None:
         """Trim text for compact prompts while preserving empty/null semantics."""
-        raise NotImplementedError
-
-    def _error_message(self, exc: Exception) -> str:
-        """Return a safe user/log-facing exception message."""
         raise NotImplementedError
 
     def _log_fingerprint(self, value: Any) -> str:

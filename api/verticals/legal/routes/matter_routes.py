@@ -171,3 +171,64 @@ def link_matter_documents(
         raise provider_http_exception(exc) from exc
     record_entitled_usage(action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=entitlement_scope)
     return {"success": True, "data": {"matter": matter}}
+
+
+@router.post("/matters/{matter_id}/ai-summary/refresh")
+@api_handler()
+def refresh_matter_ai_summary(
+    matter_id: MatterId,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    entitlement_scope = billing_scope(scope)
+    try:
+        current_status = container.service.get_matter_ai_summary_status(
+            business_id=scope.business_id,
+            matter_id=matter_id,
+        )
+        if current_status.get("can_refresh"):
+            check_entitlement(
+                action_key=ActionKey.QUERY.value,
+                scope=entitlement_scope,
+                metadata={"operation": "legal_matter_summary_enrichment", "matter_id": matter_id},
+            )
+        refresh = container.service.request_matter_ai_summary_enrichment(
+            business_id=scope.business_id,
+            matter_id=matter_id,
+            generated_by=scope.user_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except LegalProviderError as exc:
+        raise provider_http_exception(exc) from exc
+    if refresh.get("refresh_status") == "queued":
+        record_entitled_usage(
+            action_key=ActionKey.QUERY.value,
+            scope=entitlement_scope,
+            metadata={
+                "operation": "legal_matter_summary_enrichment",
+                "matter_id": matter_id,
+                "summary_id": refresh.get("summary_id"),
+                "new_source_count": refresh.get("new_source_count"),
+            },
+        )
+    return {"success": True, "data": refresh}
+
+
+@router.get("/matters/{matter_id}/ai-summary/status")
+@api_handler()
+def get_matter_ai_summary_status(
+    matter_id: MatterId,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        summary_status = container.service.get_matter_ai_summary_status(
+            business_id=scope.business_id,
+            matter_id=matter_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except LegalProviderError as exc:
+        raise provider_http_exception(exc) from exc
+    return {"success": True, "data": summary_status}

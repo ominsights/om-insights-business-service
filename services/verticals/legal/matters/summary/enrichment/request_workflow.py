@@ -1,0 +1,231 @@
+"""Request-side orchestration for Legal matter summary enrichment."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from shared_layer.logging import StructuredLogger
+
+from services.verticals.legal.matters.source_context.fingerprints import enrichment_summary_input_hash
+from services.verticals.legal.matters.source_context.packet_builder import MatterSourcePacketBuilder
+from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
+
+logger = StructuredLogger.get_logger("business-service")
+
+
+class LegalMatterAISummaryEnrichmentRequestWorkflowMixin(LegalMatterAISummaryHostContract):
+    """Create or replay durable source-backed summary enrichment runs."""
+
+    def request_matter_ai_summary_enrichment(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        generated_by: str | None,
+    ) -> dict[str, Any]:
+        if not self.matter_ai_summary_repository:
+            raise ValueError("Legal matter AI summary repository is not configured")
+        matter = self._get_matter_or_raise(business_id, matter_id)
+        base_summary = self.matter_ai_summary_repository.find_latest_completed(
+            business_id=business_id,
+            matter_id=matter_id,
+        )
+        if not base_summary:
+            raise ValueError("No completed Legal matter AI summary exists to enrich")
+
+        packet, _full_manifest, source_delta, covered_manifest = self._build_matter_source_context(
+            business_id=business_id,
+            matter=matter,
+            base_summary=base_summary,
+        )
+        if not self._has_source_delta(source_delta):
+            self.repository.mark_summary_delta(business_id, matter_id, pending_count=0, status="clean")
+            return {
+                "refresh_status": "no_new_sources",
+                "latest_summary_id": base_summary.get("summary_id"),
+                "summary_id": None,
+                "base_summary_id": base_summary.get("summary_id"),
+                "new_source_count": 0,
+                "new_source_types": [],
+                "can_refresh": False,
+            }
+
+        delta_document_ids = [
+            str(item.get("document_id"))
+            for item in source_delta.get("documents") or []
+            if isinstance(item, dict) and item.get("document_id")
+        ]
+        delta_note_ids = [
+            str(item.get("note_id"))
+            for item in source_delta.get("lawyer_notes") or []
+            if isinstance(item, dict) and item.get("note_id")
+        ]
+        delta_court_snapshot_ids = [
+            str(item.get("snapshot_id"))
+            for item in source_delta.get("court_snapshot_changes") or []
+            if isinstance(item, dict) and item.get("snapshot_id")
+        ]
+        delta_removed_source_ids = [
+            str(item.get("source_id"))
+            for item in source_delta.get("removed_sources") or []
+            if isinstance(item, dict) and item.get("source_id")
+        ]
+        summary_input_hash = enrichment_summary_input_hash(
+            base_summary_id=str(base_summary["summary_id"]),
+            source_delta_hash=str(source_delta["delta_hash"]),
+            delta_document_ids=delta_document_ids,
+            delta_note_ids=delta_note_ids,
+            delta_court_snapshot_ids=delta_court_snapshot_ids,
+            delta_removed_source_ids=delta_removed_source_ids,
+        )
+        summary, created = self.matter_ai_summary_repository.create_or_get_pending(
+            business_id=business_id,
+            matter_id=matter_id,
+            source_snapshot_id=base_summary.get("source_snapshot_id"),
+            source_normalized_hash=base_summary.get("source_normalized_hash") or summary_input_hash,
+            generated_by=generated_by,
+            generation_mode="enrichment",
+            summary_input_hash=summary_input_hash,
+            base_summary_id=base_summary["summary_id"],
+            source_delta_hash=source_delta["delta_hash"],
+            source_manifest=covered_manifest,
+            refresh_reason="summary_enrichment",
+        )
+        self.repository.mark_summary_delta(
+            business_id,
+            matter_id,
+            pending_count=self._source_delta_count(source_delta),
+            status="has_delta",
+        )
+        if not created and summary.get("status") == "completed":
+            return self._enrichment_refresh_status(summary, base_summary, source_delta, "completed")
+        if not created and summary.get("status") == "pending" and summary.get("queued_at"):
+            return self._enrichment_refresh_status(summary, base_summary, source_delta, "pending")
+        self._queue_matter_ai_summary_enrichment(summary, source_delta)
+        dispatched = (
+            self.matter_ai_summary_repository.find_by_id(
+                business_id=business_id,
+                summary_id=summary["summary_id"],
+            )
+            or summary
+        )
+        if dispatched.get("status") == "failed":
+            return self._enrichment_refresh_status(dispatched, base_summary, source_delta, "failed")
+        if dispatched.get("queued_at"):
+            return self._enrichment_refresh_status(dispatched, base_summary, source_delta, "queued")
+        return self._enrichment_refresh_status(dispatched, base_summary, source_delta, "pending")
+
+    def get_matter_ai_summary_status(self, *, business_id: str, matter_id: str) -> dict[str, Any]:
+        if not self.matter_ai_summary_repository:
+            raise ValueError("Legal matter AI summary repository is not configured")
+        matter = self._get_matter_or_raise(business_id, matter_id)
+        latest = self.matter_ai_summary_repository.find_latest_completed(
+            business_id=business_id,
+            matter_id=matter_id,
+        )
+        if not latest:
+            return {
+                "latest_summary_id": None,
+                "new_source_count": 0,
+                "new_source_types": [],
+                "can_refresh": False,
+            }
+        _packet, _full_manifest, source_delta, _covered_manifest = self._build_matter_source_context(
+            business_id=business_id,
+            matter=matter,
+            base_summary=latest,
+        )
+        count = self._source_delta_count(source_delta)
+        self.repository.mark_summary_delta(
+            business_id,
+            matter_id,
+            pending_count=count,
+            status="has_delta" if count else "clean",
+        )
+        return {
+            "latest_summary_id": latest.get("summary_id"),
+            "new_source_count": count,
+            "new_source_types": self._source_delta_types(source_delta),
+            "can_refresh": count > 0,
+        }
+
+    def _build_matter_source_packet(
+        self,
+        *,
+        business_id: str,
+        matter: dict[str, Any],
+        base_summary: dict[str, Any],
+    ) -> dict[str, Any]:
+        packet, _full_manifest, _source_delta, _covered_manifest = self._build_matter_source_context(
+            business_id=business_id,
+            matter=matter,
+            base_summary=base_summary,
+        )
+        return packet
+
+    def _build_matter_source_context(
+        self,
+        *,
+        business_id: str,
+        matter: dict[str, Any],
+        base_summary: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
+        ledger_entries = (
+            self.matter_source_ledger_repository.list_for_matter(
+                business_id=business_id,
+                matter_id=matter["matter_id"],
+            )
+            if self.matter_source_ledger_repository
+            else []
+        )
+        document_ids = [str(item) for item in matter.get("linked_document_ids") or [] if item]
+        documents = self.document_repository.find_by_ids(business_id, document_ids) if document_ids else []
+        builder = MatterSourcePacketBuilder(
+            max_chars=getattr(self.settings, "matter_ai_summary_source_packet_max_chars", 14000)
+        )
+        return builder.build_with_state(
+            matter=matter,
+            base_summary=base_summary,
+            ledger_entries=ledger_entries,
+            documents=documents,
+        )
+
+    def _has_source_delta(self, source_delta: Any) -> bool:
+        if not isinstance(source_delta, dict):
+            return False
+        return self._source_delta_count(source_delta) > 0
+
+    def _source_delta_count(self, source_delta: dict[str, Any]) -> int:
+        return sum(
+            len(source_delta.get(key) or [])
+            for key in ("documents", "lawyer_notes", "court_snapshot_changes", "removed_sources")
+        )
+
+    def _source_delta_types(self, source_delta: dict[str, Any]) -> list[str]:
+        types = []
+        if source_delta.get("documents"):
+            types.append("uploaded_document")
+        if source_delta.get("lawyer_notes"):
+            types.append("lawyer_note")
+        if source_delta.get("court_snapshot_changes"):
+            types.append("court_snapshot")
+        if source_delta.get("removed_sources"):
+            types.append("removed_source")
+        return types
+
+    def _enrichment_refresh_status(
+        self,
+        summary: dict[str, Any],
+        base_summary: dict[str, Any],
+        source_delta: dict[str, Any],
+        refresh_status: str,
+    ) -> dict[str, Any]:
+        return {
+            "refresh_status": refresh_status,
+            "latest_summary_id": base_summary.get("summary_id"),
+            "summary_id": summary.get("summary_id"),
+            "base_summary_id": base_summary.get("summary_id"),
+            "new_source_count": self._source_delta_count(source_delta),
+            "new_source_types": self._source_delta_types(source_delta),
+            "can_refresh": True,
+        }

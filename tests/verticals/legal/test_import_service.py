@@ -460,6 +460,9 @@ class FakeMatterRepository:
             "sync_status": None,
             "last_refresh_snapshot_id": None,
             "trust_state": None,
+            "pending_summary_delta_count": 0,
+            "last_summary_enrichment_at": None,
+            "summary_delta_status": "clean",
             "is_active": True,
             "created_at": now,
             "updated_at": now,
@@ -493,6 +496,9 @@ class FakeMatterRepository:
             "sync_status": "imported",
             "last_refresh_snapshot_id": None,
             "trust_state": "ai_extracted_needs_review",
+            "pending_summary_delta_count": 0,
+            "last_summary_enrichment_at": None,
+            "summary_delta_status": "clean",
             "is_active": True,
             "created_at": now,
             "updated_at": now,
@@ -591,6 +597,25 @@ class FakeMatterRepository:
         if tombstone and tombstone["business_id"] == business_id and tombstone.get("cnr_number") == cnr_number:
             return tombstone
         return None
+
+    def mark_summary_delta(self, business_id: str, matter_id: str, *, pending_count: int, status: str):
+        matter = self.find_by_id(business_id, matter_id)
+        if not matter:
+            return None
+        matter["pending_summary_delta_count"] = pending_count
+        matter["summary_delta_status"] = status
+        matter["updated_at"] = datetime.now(timezone.utc)
+        return matter
+
+    def mark_summary_enriched(self, business_id: str, matter_id: str, *, pending_count: int = 0):
+        matter = self.find_by_id(business_id, matter_id)
+        if not matter:
+            return None
+        matter["pending_summary_delta_count"] = pending_count
+        matter["summary_delta_status"] = "clean" if pending_count == 0 else "has_delta"
+        matter["last_summary_enrichment_at"] = datetime.now(timezone.utc)
+        matter["updated_at"] = datetime.now(timezone.utc)
+        return matter
 
 
 class FakeDocumentRepository:
@@ -1493,24 +1518,37 @@ class FakeMatterAISummaryRepository:
         payload = json.dumps(normalized_payload or {}, sort_keys=True, separators=(",", ":"), default=str)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
-    def idempotency_key(self, matter_id: str, source_normalized_hash: str) -> str:
-        return f"matter_ai_summary:{matter_id}:{source_normalized_hash}"
+    def idempotency_key(self, matter_id: str, summary_input_hash: str) -> str:
+        return f"matter_ai_summary:{matter_id}:{summary_input_hash}"
 
     def create_or_get_pending(
         self,
         *,
         business_id: str,
         matter_id: str,
-        source_snapshot_id: str,
+        source_snapshot_id: str | None,
         source_normalized_hash: str,
         generated_by: str | None,
+        generation_mode: str = "initial",
+        summary_input_hash: str | None = None,
+        base_summary_id: str | None = None,
+        source_delta_hash: str | None = None,
+        source_manifest: dict | None = None,
+        refresh_reason: str = "initial_import",
     ):
-        existing = self.find_by_source_hash(
+        input_hash = summary_input_hash or source_normalized_hash
+        existing = self.find_by_input_hash(
             business_id=business_id,
             matter_id=matter_id,
-            source_normalized_hash=source_normalized_hash,
+            summary_input_hash=input_hash,
         )
         if existing:
+            if existing["status"] == "failed":
+                return self.reset_failed_to_pending(
+                    business_id=business_id,
+                    summary_id=existing["summary_id"],
+                    generated_by=generated_by,
+                ), False
             return existing, False
         now = datetime.now(timezone.utc)
         previous = next(
@@ -1519,7 +1557,7 @@ class FakeMatterAISummaryRepository:
                 for item in reversed(self.rows)
                 if item["business_id"] == business_id
                 and item["matter_id"] == matter_id
-                and item.get("status") in {"completed", "stale"}
+                and item.get("status") in {"completed", "stale", "superseded"}
             ),
             None,
         )
@@ -1529,8 +1567,17 @@ class FakeMatterAISummaryRepository:
             "matter_id": matter_id,
             "source_snapshot_id": source_snapshot_id,
             "source_normalized_hash": source_normalized_hash,
-            "idempotency_key": self.idempotency_key(matter_id, source_normalized_hash),
+            "summary_input_hash": input_hash,
+            "idempotency_key": self.idempotency_key(matter_id, input_hash),
             "status": "pending",
+            "generation_mode": generation_mode,
+            "base_summary_id": base_summary_id,
+            "source_delta_hash": source_delta_hash,
+            "source_manifest": source_manifest or {},
+            "change_log": [],
+            "patch_history": [],
+            "source_signal_hints": {},
+            "refresh_reason": refresh_reason,
             "summary_sections": {},
             "research_results": {},
             "warnings": [],
@@ -1542,11 +1589,30 @@ class FakeMatterAISummaryRepository:
             "started_at": None,
             "completed_at": None,
             "stale_at": None,
+            "superseded_at": None,
             "created_at": now,
             "updated_at": now,
         }
         self.rows.append(row)
         return dict(row), True
+
+    def reset_failed_to_pending(self, *, business_id: str, summary_id: str, generated_by: str | None = None):
+        row = self.find_by_id(business_id=business_id, summary_id=summary_id)
+        if row and row["status"] == "failed":
+            row.update(
+                {
+                    "status": "pending",
+                    "failure_reason": None,
+                    "queued_at": None,
+                    "started_at": None,
+                    "completed_at": None,
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            )
+            if generated_by is not None:
+                row["generated_by"] = generated_by
+            self._replace(row)
+        return row
 
     def mark_queued(self, *, business_id: str, summary_id: str):
         row = self.find_by_id(business_id=business_id, summary_id=summary_id)
@@ -1571,19 +1637,31 @@ class FakeMatterAISummaryRepository:
         research_results: dict,
         warnings: list,
         model_metadata: dict,
+        source_manifest: dict | None = None,
+        change_log: list | None = None,
+        patch_history: list | None = None,
+        source_signal_hints: dict | None = None,
     ):
         row = self.find_by_id(business_id=business_id, summary_id=summary_id)
         if row:
-            row.update(
-                {
-                    "status": "completed",
-                    "summary_sections": summary_sections,
-                    "research_results": research_results,
-                    "warnings": warnings,
-                    "model_metadata": model_metadata,
-                    "completed_at": datetime.now(timezone.utc),
-                }
-            )
+            update = {
+                "status": "completed",
+                "summary_sections": summary_sections,
+                "research_results": research_results,
+                "warnings": warnings,
+                "model_metadata": model_metadata,
+                "failure_reason": None,
+                "completed_at": datetime.now(timezone.utc),
+            }
+            if source_manifest is not None:
+                update["source_manifest"] = source_manifest
+            if change_log is not None:
+                update["change_log"] = change_log
+            if patch_history is not None:
+                update["patch_history"] = patch_history
+            if source_signal_hints is not None:
+                update["source_signal_hints"] = source_signal_hints
+            row.update(update)
             self._replace(row)
         return row
 
@@ -1624,6 +1702,31 @@ class FakeMatterAISummaryRepository:
                 count += 1
         return count
 
+    def mark_superseded(self, *, business_id: str, summary_id: str):
+        row = self.find_by_id(business_id=business_id, summary_id=summary_id)
+        if row and row["status"] == "completed":
+            now = datetime.now(timezone.utc)
+            row["status"] = "superseded"
+            row["superseded_at"] = now
+            row["updated_at"] = now
+            self._replace(row)
+        return row
+
+    def fail_pending_enrichments_for_matter(self, *, business_id: str, matter_id: str, failure_reason: str):
+        count = 0
+        for row in self.rows:
+            if (
+                row["business_id"] == business_id
+                and row["matter_id"] == matter_id
+                and row["status"] == "pending"
+                and row.get("generation_mode") == "enrichment"
+            ):
+                row["status"] = "failed"
+                row["failure_reason"] = failure_reason
+                row["completed_at"] = datetime.now(timezone.utc)
+                count += 1
+        return count
+
     def find_by_id(self, *, business_id: str, summary_id: str):
         row = next(
             (item for item in self.rows if item["business_id"] == business_id and item["summary_id"] == summary_id),
@@ -1644,21 +1747,165 @@ class FakeMatterAISummaryRepository:
         )
         return dict(row) if row else None
 
+    def find_by_input_hash(self, *, business_id: str, matter_id: str, summary_input_hash: str):
+        row = next(
+            (
+                item
+                for item in self.rows
+                if item["business_id"] == business_id
+                and item["matter_id"] == matter_id
+                and item.get("summary_input_hash") == summary_input_hash
+            ),
+            None,
+        )
+        return dict(row) if row else None
+
+    def find_latest_completed(self, *, business_id: str, matter_id: str):
+        candidates = [
+            item
+            for item in self.rows
+            if item["business_id"] == business_id
+            and item["matter_id"] == matter_id
+            and item.get("status") == "completed"
+        ]
+        return dict(candidates[-1]) if candidates else None
+
     def find_latest(self, *, business_id: str, matter_id: str, include_stale: bool = True):
         candidates = [
             item
             for item in self.rows
             if item["business_id"] == business_id
             and item["matter_id"] == matter_id
-            and (include_stale or item["status"] != "stale")
+            and (include_stale or item["status"] not in {"stale", "superseded"})
         ]
         return dict(candidates[-1]) if candidates else None
+
+    def hard_delete_by_matter(self, business_id: str, matter_id: str):
+        before = len(self.rows)
+        self.rows = [
+            item for item in self.rows if item["business_id"] != business_id or item["matter_id"] != matter_id
+        ]
+        return before - len(self.rows)
 
     def _replace(self, row: dict):
         for index, existing in enumerate(self.rows):
             if existing["summary_id"] == row["summary_id"]:
                 self.rows[index] = row
                 break
+
+
+class FakeMatterSourceLedgerRepository:
+    def __init__(self):
+        self.rows: list[dict] = []
+
+    def upsert_entry(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        source_type: str,
+        source_id: str,
+        source_hash: str,
+        source_role: str | None = None,
+        title: str | None = None,
+        metadata: dict | None = None,
+        linked_at: datetime | None = None,
+        updated_at: datetime | None = None,
+        deleted_at: datetime | None = None,
+    ):
+        now = datetime.now(timezone.utc)
+        existing = next(
+            (
+                item
+                for item in self.rows
+                if item["business_id"] == business_id
+                and item["matter_id"] == matter_id
+                and item["source_type"] == source_type
+                and item["source_id"] == source_id
+            ),
+            None,
+        )
+        if existing:
+            existing.update(
+                {
+                    "source_role": source_role,
+                    "title": title,
+                    "source_hash": source_hash,
+                    "updated_at": updated_at or now,
+                    "deleted_at": deleted_at,
+                    "metadata": metadata or {},
+                }
+            )
+            return dict(existing)
+        row = {
+            "ledger_entry_id": str(uuid4()),
+            "business_id": business_id,
+            "matter_id": matter_id,
+            "source_type": source_type,
+            "source_id": source_id,
+            "source_role": source_role,
+            "title": title,
+            "source_hash": source_hash,
+            "linked_at": linked_at or now,
+            "updated_at": updated_at or now,
+            "deleted_at": deleted_at,
+            "metadata": metadata or {},
+        }
+        self.rows.append(row)
+        return dict(row)
+
+    def list_for_matter(self, *, business_id: str, matter_id: str):
+        return [
+            dict(item)
+            for item in self.rows
+            if item["business_id"] == business_id and item["matter_id"] == matter_id and item.get("deleted_at") is None
+        ]
+
+    def mark_deleted(self, *, business_id: str, matter_id: str, source_type: str, source_id: str):
+        now = datetime.now(timezone.utc)
+        for item in self.rows:
+            if (
+                item["business_id"] == business_id
+                and item["matter_id"] == matter_id
+                and item["source_type"] == source_type
+                and item["source_id"] == source_id
+                and item.get("deleted_at") is None
+            ):
+                item["deleted_at"] = now
+                item["updated_at"] = now
+                return dict(item)
+        return None
+
+    def mark_missing_sources_deleted(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        source_type: str,
+        active_source_ids: list[str],
+    ):
+        now = datetime.now(timezone.utc)
+        active = set(active_source_ids)
+        count = 0
+        for item in self.rows:
+            if (
+                item["business_id"] == business_id
+                and item["matter_id"] == matter_id
+                and item["source_type"] == source_type
+                and item["source_id"] not in active
+                and item.get("deleted_at") is None
+            ):
+                item["deleted_at"] = now
+                item["updated_at"] = now
+                count += 1
+        return count
+
+    def hard_delete_by_matter(self, business_id: str, matter_id: str):
+        before = len(self.rows)
+        self.rows = [
+            item for item in self.rows if item["business_id"] != business_id or item["matter_id"] != matter_id
+        ]
+        return before - len(self.rows)
 
 
 class FakeMatterAISummaryTransport:
@@ -1750,6 +1997,7 @@ def build_service(resource_counter_service=None):
     change_signal_repository = FakeWorkflowRepository("change_id")
     readiness_repository = FakeReadinessRepository()
     matter_ai_summary_repository = FakeMatterAISummaryRepository()
+    matter_source_ledger_repository = FakeMatterSourceLedgerRepository()
     court_provider = FakeCourtProvider()
     project_service = FakeProjectService()
     order_pdf_service = FakeOrderPdfService()
@@ -1765,6 +2013,7 @@ def build_service(resource_counter_service=None):
                 documents=FakeDocumentRepository(),
                 projects=object(),
                 matter_ai_summaries=matter_ai_summary_repository,
+                matter_source_ledger=matter_source_ledger_repository,
             ),
             settings=LegalVerticalSettings(),
             court_data_provider=court_provider,
@@ -3110,7 +3359,7 @@ async def test_matter_ai_summary_worker_builds_matter_brief_and_stores_completed
     call = service.context_engine_adapter.calls[-1]["payload"]
     assert call["active_tools"] == ["legal_case_summary_generation"]
     assert call["response_mode"] == "raw_json"
-    assert call["metadata"]["operation"] == "legal_matter_summary_enrichment"
+    assert call["metadata"]["operation"] == "legal_matter_summary_generation"
     assert call["metadata"]["execution_policy"]["max_tool_calls"] == 5
     assert call["metadata"]["execution_policy"]["skip_cache"] is True
     assert call["metadata"]["execution_policy"]["tool_stage_deadline_seconds"] == 75

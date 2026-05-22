@@ -404,6 +404,26 @@ COLLECTION_OWNERSHIP: tuple[CollectionOwnership, ...] = (
         "legal-service",
         "AI extraction run ledger and degradation state.",
     ),
+    CollectionOwnership(
+        BUSINESS_DB,
+        "vertical_legal_matter_ai_summaries",
+        "verticals.legal",
+        "repositories.verticals.legal",
+        ("verticals.legal",),
+        ("verticals.legal",),
+        "legal-service",
+        "Legal-owned durable matter AI summary versions.",
+    ),
+    CollectionOwnership(
+        BUSINESS_DB,
+        "vertical_legal_matter_source_ledger",
+        "verticals.legal",
+        "repositories.verticals.legal",
+        ("verticals.legal",),
+        ("verticals.legal",),
+        "legal-service",
+        "Legal matter source fingerprints used for summary enrichment, obligations, and readiness deltas.",
+    ),
 )
 
 

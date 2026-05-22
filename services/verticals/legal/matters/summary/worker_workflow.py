@@ -158,6 +158,7 @@ class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
                 "ce_request_id": run_id,
                 "source_normalized_hash": summary.get("source_normalized_hash"),
             },
+            source_manifest=summary.get("source_manifest") or {},
         )
 
     def _matter_ai_summary_record(self, *, business_id: str, summary_id: str) -> dict[str, Any] | None:

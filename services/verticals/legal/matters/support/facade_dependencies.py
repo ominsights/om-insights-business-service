@@ -20,6 +20,7 @@ from repositories.verticals.legal import (
     LegalMatterRepository,
     LegalReadinessPacketRepository,
     LegalTimelineRepository,
+    MatterSourceLedgerRepository,
 )
 from services.context_engine.ports import StructuredExtractionPort
 from services.verticals.legal.config import LegalVerticalSettings
@@ -51,6 +52,7 @@ class LegalMatterRepositories:
     projects: LegalProjectMetadataPort
     extraction_runs: Any | None = None
     matter_ai_summaries: LegalMatterAISummaryRepository | None = None
+    matter_source_ledger: MatterSourceLedgerRepository | None = None
 
 
 @dataclass(frozen=True)

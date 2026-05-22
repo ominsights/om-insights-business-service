@@ -270,6 +270,9 @@ class LegalMatterResponse(BaseModel):
     imported_at: datetime | None = None
     last_synced_at: datetime | None = None
     sync_status: str | None = None
+    pending_summary_delta_count: int = 0
+    last_summary_enrichment_at: datetime | None = None
+    summary_delta_status: str = "clean"
     last_refresh_snapshot_id: str | None = None
     trust_state: str | None = None
     unreviewed_change_signal_count: int = 0

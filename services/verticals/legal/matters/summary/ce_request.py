@@ -45,7 +45,7 @@ class LegalMatterAISummaryCERequestMixin(LegalMatterAISummaryHostContract):
             "active_tools": [MATTER_AI_SUMMARY_TOOL],
             "request_id": run_id,
             "metadata": {
-                "operation": "legal_matter_summary_enrichment",
+                "operation": "legal_matter_summary_generation",
                 "vertical": "legal",
                 "matter_id": matter.get("matter_id"),
                 "source_snapshot_id": summary.get("source_snapshot_id"),

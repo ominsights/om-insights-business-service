@@ -31,15 +31,23 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
         """
         source_matter = normalized_payload.get("matter") if isinstance(normalized_payload, dict) else {}
         source_matter = source_matter if isinstance(source_matter, dict) else {}
+        timeline_events = self._list_or_empty(normalized_payload.get("timeline_events"))
+        orders = self._list_or_empty(normalized_payload.get("orders"))
         brief = {
+            "schema_version": "legal_matter_ai_summary_brief.v1",
             "matter": self._compact_dict(
                 {
                     "matter_id": matter.get("matter_id"),
                     "title": matter.get("title") or source_matter.get("title"),
                     "cnr_number": matter.get("cnr_number") or source_matter.get("cnr_number"),
                     "court_name": matter.get("court_name") or source_matter.get("court_name"),
+                    "court_type": matter.get("court_type") or source_matter.get("court_type"),
                     "case_type": matter.get("case_type") or source_matter.get("case_type"),
                     "case_type_full": matter.get("case_type_full") or source_matter.get("case_type_full"),
+                    "case_number": matter.get("case_number") or source_matter.get("case_number"),
+                    "filing_number": matter.get("filing_number") or source_matter.get("filing_number"),
+                    "registration_number": matter.get("registration_number")
+                    or source_matter.get("registration_number"),
                     "status": matter.get("status") or source_matter.get("status"),
                     "court_stage": matter.get("court_stage") or source_matter.get("stage"),
                     "current_purpose": matter.get("current_purpose") or source_matter.get("current_purpose"),
@@ -49,42 +57,118 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                     "petitioners": matter.get("petitioners") or source_matter.get("petitioners"),
                     "respondents": matter.get("respondents") or source_matter.get("respondents"),
                     "advocates": matter.get("advocates") or source_matter.get("advocates"),
+                    "respondent_advocates": matter.get("respondent_advocates")
+                    or source_matter.get("respondent_advocates"),
                     "acts_sections": matter.get("acts_sections") or source_matter.get("acts_sections"),
                     "next_date": matter.get("next_date") or source_matter.get("next_date"),
                     "filing_date": matter.get("filing_date") or source_matter.get("filing_date"),
                     "registration_date": matter.get("registration_date") or source_matter.get("registration_date"),
+                    "decision_date": matter.get("decision_date") or source_matter.get("decision_date"),
+                    "first_hearing_date": matter.get("first_hearing_date")
+                    or source_matter.get("first_hearing_date"),
+                    "last_hearing_date": matter.get("last_hearing_date") or source_matter.get("last_hearing_date"),
                     "last_business_text": matter.get("last_business_text") or source_matter.get("last_business_text"),
+                    "provider_data_modified_at": matter.get("provider_data_modified_at")
+                    or source_matter.get("provider_data_modified_at"),
+                    "case_duration_days": matter.get("case_duration_days") or source_matter.get("case_duration_days"),
+                    "hearing_count": matter.get("hearing_count") or source_matter.get("hearing_count"),
+                    "order_count": matter.get("order_count") or source_matter.get("order_count"),
                     "judges": matter.get("judges") or source_matter.get("judges"),
                     "district": matter.get("district") or source_matter.get("district"),
                     "state": matter.get("state") or source_matter.get("state"),
                 },
                 max_value_chars=700,
             ),
+            "procedural_posture": self._compact_dict(
+                {
+                    "status": matter.get("status") or source_matter.get("status"),
+                    "stage": matter.get("court_stage") or source_matter.get("stage"),
+                    "current_purpose": matter.get("current_purpose") or source_matter.get("current_purpose"),
+                    "next_date": matter.get("next_date") or source_matter.get("next_date"),
+                    "last_hearing_date": matter.get("last_hearing_date") or source_matter.get("last_hearing_date"),
+                    "last_business_text": matter.get("last_business_text") or source_matter.get("last_business_text"),
+                    "latest_timeline_event": self._latest_dict(timeline_events),
+                    "latest_order": self._latest_dict(orders),
+                },
+                max_value_chars=500,
+            ),
             "timeline_highlights": self._compact_items(
-                normalized_payload.get("timeline_events"),
+                self._edge_preserving_items(timeline_events, limit=12, head_count=2),
                 limit=12,
-                fields=("event_date", "event_type", "title", "description", "business_text", "source_ref"),
+                fields=(
+                    "event_date",
+                    "event_type",
+                    "title",
+                    "description",
+                    "business_text",
+                    "court_officer",
+                    "next_purpose",
+                    "next_hearing_date",
+                    "importance",
+                    "context_reasons",
+                    "source_ref",
+                    "source_order_ids",
+                ),
             ),
             "recent_orders": self._compact_items(
-                normalized_payload.get("orders"),
+                self._edge_preserving_items(orders, limit=8, head_count=1),
                 limit=8,
-                fields=("order_date", "title", "filename", "text_excerpt", "source_ref", "pdf_status"),
+                fields=(
+                    "order_id",
+                    "order_date",
+                    "title",
+                    "filename",
+                    "text_excerpt",
+                    "source_ref",
+                    "pdf_status",
+                    "document_id",
+                    "text_available",
+                    "markdown_available",
+                ),
             ),
             "obligation_candidates": self._compact_items(
                 normalized_payload.get("obligation_candidates"),
                 limit=8,
-                fields=("description", "responsible_party", "due_date", "source_ref", "proof_required"),
+                fields=(
+                    "description",
+                    "responsible_party",
+                    "due_date",
+                    "source_ref",
+                    "proof_required",
+                    "confidence",
+                    "review_status",
+                    "trust_state",
+                ),
             ),
             "change_signals": self._compact_items(
                 normalized_payload.get("change_signals"),
                 limit=8,
-                fields=("change_kind", "title", "description", "severity", "source_refs"),
+                fields=(
+                    "change_kind",
+                    "title",
+                    "description",
+                    "severity",
+                    "urgency",
+                    "materiality_score",
+                    "reason_codes",
+                    "source_refs",
+                    "action_hint",
+                ),
             ),
+            "provider_evidence": self._compact_provider_evidence(normalized_payload),
+            "source_quality": self._compact_source_quality(normalized_payload),
             "source_limits": {
-                "timeline_events_total": len(normalized_payload.get("timeline_events") or []),
-                "orders_total": len(normalized_payload.get("orders") or []),
-                "obligation_candidates_total": len(normalized_payload.get("obligation_candidates") or []),
-                "change_signals_total": len(normalized_payload.get("change_signals") or []),
+                "timeline_events_total": len(timeline_events),
+                "orders_total": len(orders),
+                "obligation_candidates_total": len(
+                    self._list_or_empty(normalized_payload.get("obligation_candidates"))
+                ),
+                "change_signals_total": len(self._list_or_empty(normalized_payload.get("change_signals"))),
+                "applications_total": len(self._list_or_empty(normalized_payload.get("applications"))),
+                "process_events_total": len(self._list_or_empty(normalized_payload.get("process_events"))),
+                "registry_defects_total": len(self._list_or_empty(normalized_payload.get("registry_defects"))),
+                "connected_matters_total": len(self._list_or_empty(normalized_payload.get("connected_matters"))),
+                "lower_court_context_total": len(self._list_or_empty(normalized_payload.get("lower_court_context"))),
             },
         }
         return self._cap_matter_brief(brief)
@@ -102,15 +186,55 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
         if len(payload) <= max_chars:
             brief["truncated"] = False
             return brief
-        trimmed = dict(brief)
-        for key in ("change_signals", "obligation_candidates", "recent_orders", "timeline_highlights"):
-            items = list(trimmed.get(key) or [])
-            while items and len(json.dumps(trimmed, sort_keys=True, separators=(",", ":"), default=str)) > max_chars:
-                items.pop()
-                trimmed[key] = items
+        trimmed = json.loads(payload)
+        truncated_sections: list[str] = []
+        # Reserve room for truncation metadata before the final JSON length
+        # check, otherwise the act of explaining truncation can breach the cap.
+        trim_target_chars = max(1000, max_chars - 350)
+        trim_plan = (
+            ("provider_evidence", "provider_analysis", False, False),
+            ("source_quality", "warnings", False, False),
+            ("source_quality", "checks", False, False),
+            ("change_signals", None, False, True),
+            ("obligation_candidates", None, False, True),
+            ("provider_evidence", "filed_documents", False, True),
+            ("provider_evidence", "notices", False, True),
+            ("provider_evidence", "cause_list_entries", False, True),
+            ("provider_evidence", "applications", False, True),
+            ("provider_evidence", "process_events", False, True),
+            ("provider_evidence", "registry_defects", False, True),
+            ("provider_evidence", "connected_matters", False, True),
+            ("provider_evidence", "lower_court_context", False, True),
+            ("provider_evidence", "procedural_signals", False, True),
+            ("provider_evidence", "monetary_direction_hints", False, True),
+            ("recent_orders", None, False, True),
+            ("timeline_highlights", None, True, True),
+        )
+        for parent, child, preserve_first, preserve_last in trim_plan:
+            container = trimmed.get(parent)
+            items = container.get(child) if child and isinstance(container, dict) else container
+            if not isinstance(items, list):
+                continue
+            while (
+                items
+                and len(json.dumps(trimmed, sort_keys=True, separators=(",", ":"), default=str)) > trim_target_chars
+            ):
+                self._trim_brief_list(items, preserve_first=preserve_first, preserve_last=preserve_last)
+                if child and isinstance(container, dict):
+                    container[child] = items
+                else:
+                    trimmed[parent] = items
+                section_name = f"{parent}.{child}" if child else parent
+                if section_name not in truncated_sections:
+                    truncated_sections.append(section_name)
         trimmed["truncated"] = True
         trimmed["truncation_reason"] = "matter_brief_max_chars"
-        return trimmed
+        trimmed["truncated_sections"] = truncated_sections
+        return self._drop_optional_sections_to_cap(
+            trimmed,
+            max_chars=max_chars,
+            truncated_sections=truncated_sections,
+        )
 
     def _compact_items(
         self,
@@ -141,10 +265,259 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                 compact[key] = self._truncate_text(item, max_value_chars)
             elif isinstance(item, list):
                 compact[key] = [
-                    self._truncate_text(entry, 180) if isinstance(entry, str) else entry
+                    self._truncate_text(entry, 180) if isinstance(entry, str) else self._compact_value(entry, 180)
                     for entry in item[:10]
                     if entry not in (None, "", [], {})
                 ]
+            elif isinstance(item, dict):
+                compact_value = self._compact_value(item, max(80, min(max_value_chars, 260)))
+                if compact_value not in (None, "", [], {}):
+                    compact[key] = compact_value
             else:
                 compact[key] = item
         return compact
+
+    def _compact_provider_evidence(self, normalized_payload: dict[str, Any]) -> dict[str, Any]:
+        """Select normalized provider evidence that can materially shape the summary."""
+        evidence = {
+            "court_context": self._compact_dict(
+                self._dict_or_empty(normalized_payload.get("court_context")),
+                max_value_chars=260,
+            ),
+            "alternate_identifiers": self._compact_items(
+                normalized_payload.get("alternate_identifiers"),
+                limit=8,
+                fields=("identifier_type", "value", "source_ref", "trust_state"),
+            ),
+            "legal_provisions": self._compact_items(
+                normalized_payload.get("legal_provisions"),
+                limit=10,
+                fields=("raw_text", "act_name", "provision_reference", "provision_family", "source_ref"),
+            ),
+            "parties": self._compact_items(
+                normalized_payload.get("parties"),
+                limit=12,
+                fields=("side", "name", "role", "serial", "advocates", "source_ref"),
+            ),
+            "procedural_signals": self._compact_items(
+                normalized_payload.get("procedural_signals"),
+                limit=8,
+                fields=("signal_kind", "event_date", "title", "text_excerpt", "source_ref", "extraction_status"),
+            ),
+            "monetary_direction_hints": self._compact_items(
+                normalized_payload.get("monetary_direction_hints"),
+                limit=6,
+                fields=("hint_kind", "event_date", "text_excerpt", "source_ref", "extraction_status"),
+            ),
+            "applications": self._compact_items(
+                normalized_payload.get("applications"),
+                limit=8,
+                fields=("ia_number", "particular", "classification", "filed_by", "filing_date", "status", "remark"),
+            ),
+            "process_events": self._compact_items(
+                normalized_payload.get("process_events"),
+                limit=6,
+                fields=("process_id", "process_date", "title", "status", "recipient", "service_outcome"),
+            ),
+            "notices": self._compact_items(
+                normalized_payload.get("notices"),
+                limit=6,
+                fields=("family", "record", "source_text", "source_ref"),
+            ),
+            "filed_documents": self._compact_items(
+                normalized_payload.get("filed_documents"),
+                limit=6,
+                fields=("family", "record", "source_text", "source_ref"),
+            ),
+            "registry_defects": self._compact_items(
+                normalized_payload.get("registry_defects"),
+                limit=6,
+                fields=("family", "record", "source_text", "source_ref"),
+            ),
+            "criminal_context": self._compact_dict(
+                self._dict_or_empty(normalized_payload.get("criminal_context")),
+                max_value_chars=260,
+            ),
+            "connected_matters": self._compact_items(
+                normalized_payload.get("connected_matters"),
+                limit=6,
+                fields=("relationship", "case_number", "record", "source_ref"),
+            ),
+            "lower_court_context": self._compact_items(
+                normalized_payload.get("lower_court_context"),
+                limit=6,
+                fields=("court_name", "case_number", "decision_date", "outcome", "record", "source_ref"),
+            ),
+            "caveats": self._compact_items(
+                normalized_payload.get("caveats"),
+                limit=4,
+                fields=("family", "record", "source_text", "source_ref"),
+            ),
+            "cause_list_entries": self._compact_items(
+                normalized_payload.get("cause_list_entries"),
+                limit=6,
+                fields=("listing_date", "listing_no", "case_number", "court_no", "judge", "status"),
+            ),
+            "provider_analysis": self._compact_items(
+                (normalized_payload.get("provider_analysis") or {}).get("items")
+                if isinstance(normalized_payload.get("provider_analysis"), dict)
+                else None,
+                limit=3,
+                fields=("analysis_type", "filename", "record", "trust_state", "source_ref"),
+            ),
+        }
+        return {key: value for key, value in evidence.items() if value not in (None, "", [], {})}
+
+    def _compact_source_quality(self, normalized_payload: dict[str, Any]) -> dict[str, Any]:
+        """Keep quality and provenance hints visible without sending raw provider data."""
+        quality = self._dict_or_empty(normalized_payload.get("quality"))
+        provider_transport = self._dict_or_empty(normalized_payload.get("provider_transport"))
+        checks = [
+            check
+            for check in quality.get("checks", [])
+            if isinstance(check, dict) and check.get("status") in {"warning", "invalid", "conflict"}
+        ]
+        compact = {
+            "archetype": self._compact_dict(self._dict_or_empty(quality.get("archetype")), max_value_chars=180),
+            "warnings": self._compact_items(
+                quality.get("warnings"),
+                limit=6,
+                fields=("check_id", "code", "status", "severity", "message", "source_ref"),
+            ),
+            "checks": self._compact_items(
+                checks,
+                limit=6,
+                fields=("check_id", "status", "severity", "message", "source_ref", "expected", "actual"),
+            ),
+            "source_coverage": self._compact_value(quality.get("source_coverage") or {}, 80),
+            "provider_transport": self._compact_dict(
+                {
+                    "status": provider_transport.get("status"),
+                    "message": provider_transport.get("message"),
+                    "error": provider_transport.get("error"),
+                    "request_id": provider_transport.get("request_id"),
+                    "import_freshness": provider_transport.get("import_freshness"),
+                },
+                max_value_chars=180,
+            ),
+            "normalized_at": normalized_payload.get("normalized_at"),
+        }
+        return {key: value for key, value in compact.items() if value not in (None, "", [], {})}
+
+    def _list_or_empty(self, value: Any) -> list[Any]:
+        """Use only real lists from normalized provider payloads."""
+        return value if isinstance(value, list) else []
+
+    def _dict_or_empty(self, value: Any) -> dict[str, Any]:
+        """Use only real dictionaries from normalized provider payloads."""
+        return value if isinstance(value, dict) else {}
+
+    def _edge_preserving_items(self, values: Any, *, limit: int, head_count: int) -> list[Any]:
+        """Preserve initial context and latest procedural state for long histories."""
+        if not isinstance(values, list):
+            return []
+        limit = max(int(limit), 0)
+        if len(values) <= limit:
+            return values
+        head_count = min(max(int(head_count), 0), limit)
+        tail_count = max(limit - head_count, 0)
+        selected = [*values[:head_count], *values[-tail_count:]] if tail_count else values[:head_count]
+        return selected[:limit]
+
+    def _latest_dict(self, values: Any) -> dict[str, Any]:
+        """Return a compact copy of the latest item in a provider-ordered list."""
+        if not isinstance(values, list):
+            return {}
+        for item in reversed(values):
+            if isinstance(item, dict) and item:
+                return self._compact_dict(item, max_value_chars=360)
+        return {}
+
+    def _trim_brief_list(self, items: list[Any], *, preserve_first: bool, preserve_last: bool) -> None:
+        """Trim a list while keeping edge items when they carry procedural meaning."""
+        if len(items) <= 1:
+            items.pop()
+            return
+        if preserve_first and preserve_last and len(items) > 2:
+            items.pop(1)
+            return
+        if preserve_last:
+            items.pop(0)
+            return
+        items.pop()
+
+    def _drop_optional_sections_to_cap(
+        self,
+        brief: dict[str, Any],
+        *,
+        max_chars: int,
+        truncated_sections: list[str],
+    ) -> dict[str, Any]:
+        """Drop lower-priority optional objects if list trimming is not enough."""
+        if self._brief_length(brief) <= max_chars:
+            return brief
+        drop_paths = (
+            ("provider_evidence", "provider_analysis"),
+            ("source_quality", "provider_transport"),
+            ("source_quality", "source_coverage"),
+            ("source_quality", "archetype"),
+            ("provider_evidence", "caveats"),
+            ("provider_evidence", "criminal_context"),
+            ("provider_evidence", "filed_documents"),
+            ("provider_evidence", "notices"),
+            ("provider_evidence", "cause_list_entries"),
+            ("provider_evidence", "applications"),
+            ("provider_evidence", "process_events"),
+            ("provider_evidence", "registry_defects"),
+            ("provider_evidence", "connected_matters"),
+            ("provider_evidence", "lower_court_context"),
+            ("provider_evidence", "procedural_signals"),
+            ("provider_evidence", "monetary_direction_hints"),
+            ("provider_evidence", "alternate_identifiers"),
+            ("provider_evidence", "parties"),
+            ("provider_evidence", "court_context"),
+            ("provider_evidence", "legal_provisions"),
+            ("procedural_posture", "latest_order"),
+            ("procedural_posture", "latest_timeline_event"),
+        )
+        for parent_key, child_key in drop_paths:
+            parent = brief.get(parent_key)
+            if not isinstance(parent, dict) or child_key not in parent:
+                continue
+            parent.pop(child_key, None)
+            if not parent:
+                brief.pop(parent_key, None)
+            section_name = f"{parent_key}.{child_key}"
+            if section_name not in truncated_sections:
+                truncated_sections.append(section_name)
+            if self._brief_length(brief) <= max_chars:
+                return brief
+        return brief
+
+    def _brief_length(self, brief: dict[str, Any]) -> int:
+        """Return the serialized size that CE will pay for in metadata."""
+        return len(json.dumps(brief, sort_keys=True, separators=(",", ":"), default=str))
+
+    def _compact_value(self, value: Any, max_value_chars: int) -> Any:
+        """Recursively cap nested normalized provider values for CE metadata."""
+        if value in (None, "", [], {}):
+            return None
+        if isinstance(value, str):
+            return self._truncate_text(value, max_value_chars)
+        if isinstance(value, list):
+            compact_items = []
+            for item in value[:10]:
+                if item in (None, "", [], {}):
+                    continue
+                compact_item = self._compact_value(item, max(60, max_value_chars))
+                if compact_item not in (None, "", [], {}):
+                    compact_items.append(compact_item)
+            return compact_items
+        if isinstance(value, dict):
+            compact: dict[str, Any] = {}
+            for key, item in list(value.items())[:20]:
+                compact_item = self._compact_value(item, max(60, max_value_chars))
+                if compact_item not in (None, "", [], {}):
+                    compact[str(key)] = compact_item
+            return compact
+        return value

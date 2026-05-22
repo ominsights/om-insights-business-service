@@ -1,4 +1,10 @@
-"""Request-side orchestration for Legal matter AI summaries."""
+"""Request-side orchestration for Legal matter AI summaries.
+
+This file owns the synchronous path called during matter import confirmation.
+Its job is to record durable intent before any asynchronous work begins. It does
+not call CE directly and it does not shape summary content. Those belong to the
+worker and CE boundary slices.
+"""
 
 from __future__ import annotations
 
@@ -16,7 +22,12 @@ logger = StructuredLogger.get_logger("business-service")
 
 
 class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract):
-    """Create or reuse durable summary runs before asynchronous processing."""
+    """Create or reuse durable summary runs before asynchronous processing.
+
+    This mixin is the entry point used by the Legal import workflow. It protects
+    import confirmation from provider/CE availability by persisting a summary
+    row first, then best-effort enqueueing the worker message.
+    """
 
     def request_matter_ai_summary_generation(
         self,
@@ -30,7 +41,9 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
         """Create or reuse a pending summary run and enqueue async generation.
 
         Import confirmation must not depend on CE or provider availability. This
-        method records durable intent first, then attempts queue dispatch.
+        method records durable intent first, then attempts queue dispatch. If the
+        same normalized source payload is requested again, the repository returns
+        the existing row and this method avoids duplicate worker messages.
         """
 
         if not self.matter_ai_summary_repository:
@@ -73,7 +86,12 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
         normalized_payload: dict[str, Any],
         generated_by: str | None,
     ) -> dict[str, Any] | None:
-        """Direct processor for tests, scripts, or a future job runner."""
+        """Run the same durable workflow inline for tests and scripts.
+
+        This keeps test and maintenance code on the production path: first
+        create or replay the summary row, then process the same versioned worker
+        message the queue would have delivered.
+        """
 
         summary = self.request_matter_ai_summary_generation(
             business_id=business_id,

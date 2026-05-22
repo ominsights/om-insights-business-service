@@ -1,4 +1,10 @@
-"""Legal matter AI summary workflow facade."""
+"""Legal matter AI summary workflow facade.
+
+`LegalMatterService` imports only `LegalMatterAISummaryMixin` from this file.
+The mixin is intentionally empty: it composes the smaller workflow slices below
+and preserves the route-facing service contract while keeping each slice
+readable on its own.
+"""
 
 from __future__ import annotations
 
@@ -23,7 +29,13 @@ class LegalMatterAISummaryMixin(
     LegalMatterAISummaryBriefMixin,
     LegalMatterAISummaryCEResponseMixin,
 ):
-    """Internal Legal matter summary slice mixed into the route-facing facade."""
+    """Compose the complete matter-summary workflow for `LegalMatterService`.
+
+    The inheritance order is part of the contract. Concrete workflow slices come
+    before `LegalMatterAISummaryHostContract` in the MRO, so host-contract stubs
+    are never used at runtime. They exist only to make split-file dependencies
+    explicit to IDEs, type checkers, and future agents.
+    """
 
 
 __all__ = [

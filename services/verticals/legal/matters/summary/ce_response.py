@@ -1,4 +1,9 @@
-"""Context Engine response parsing for Legal matter AI summaries."""
+"""Context Engine response parsing for Legal matter AI summaries.
+
+This file is the inbound CE contract for the summary workflow. It accepts only
+the fields the Legal repository can persist safely and turns malformed CE output
+into a clear `ValueError` for the worker to record as a failed summary row.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +18,13 @@ class LegalMatterAISummaryCEResponseMixin(LegalMatterAISummaryHostContract):
     """Parse and validate CE summary output before persistence."""
 
     def _matter_ai_summary_from_ce_response(self, ce_response: dict[str, Any]) -> dict[str, Any]:
+        """Normalize CE output into repository-ready summary fields.
+
+        CE may return either structured data or a raw JSON response string. This
+        method accepts both shapes, but it requires `matter_ai_summary` and a
+        non-empty `summary_sections` object because those are the minimum product
+        value the persisted summary promises.
+        """
         structured = ce_response.get("structured_data")
         if isinstance(structured, dict) and structured.get("matter_ai_summary") is not None:
             payload = structured

@@ -6,9 +6,10 @@ from typing import Any
 
 from models.billing_entitlements.enums import PlanCode
 from services.verticals.legal.matters.summary.constants import MATTER_AI_SUMMARY_TOOL
+from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
 
 
-class LegalMatterAISummaryCERequestMixin:
+class LegalMatterAISummaryCERequestMixin(LegalMatterAISummaryHostContract):
     """Build the CE structured-extraction payload for matter summaries."""
 
     def _matter_ai_summary_ce_payload(

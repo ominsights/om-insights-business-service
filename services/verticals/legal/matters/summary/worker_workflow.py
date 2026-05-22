@@ -10,9 +10,10 @@ from services.context_engine.errors import (
     ContextEngineUnavailableError,
 )
 from services.verticals.legal.matters.summary.constants import MATTER_AI_SUMMARY_ACTION
+from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
 
 
-class LegalMatterAISummaryWorkerWorkflowMixin:
+class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
     """Process queued matter-summary messages and persist terminal status."""
 
     def process_matter_ai_summary_message(self, message: dict[str, Any]) -> dict[str, Any] | None:

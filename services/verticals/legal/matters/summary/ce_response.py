@@ -6,9 +6,10 @@ import json
 from typing import Any
 
 from services.verticals.legal.matters.summary.constants import MATTER_AI_SUMMARY_TOOL
+from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
 
 
-class LegalMatterAISummaryCEResponseMixin:
+class LegalMatterAISummaryCEResponseMixin(LegalMatterAISummaryHostContract):
     """Parse and validate CE summary output before persistence."""
 
     def _matter_ai_summary_from_ce_response(self, ce_response: dict[str, Any]) -> dict[str, Any]:

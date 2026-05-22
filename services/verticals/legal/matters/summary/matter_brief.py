@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
 
-class LegalMatterAISummaryBriefMixin:
+
+class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
     """Build a compact CE-facing matter brief from normalized import data."""
 
     def _build_matter_ai_summary_brief(

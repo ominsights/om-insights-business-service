@@ -9,7 +9,7 @@ Public mental model:
 - `container.py`: builds Legal repositories, adapters, settings, and services.
 - `config.py`: Legal-only provider/worker settings and secret resolution.
 - `matter_service.py`: facade for matter CRUD, imports, timeline, obligations,
-  dashboard, and readiness context.
+  dashboard, readiness context, and AI summary dispatch.
 - `readiness_service.py`: facade for source-backed readiness packet assembly.
 - `sync_service.py`: facade for provider refresh/diff workflows.
 - `order_pdf_service.py`: facade for order PDF queue/download workflows.

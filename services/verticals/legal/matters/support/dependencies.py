@@ -105,11 +105,11 @@ SNAPSHOT_SECRET_KEY_PARTS = (
 )
 
 LEGAL_AI_TOKEN_BUDGETS: dict[str, dict[str, int]] = {
-    "free": {"readiness_augmentation": 4000, "obligation_extraction": 2000},
-    "starter": {"readiness_augmentation": 8000, "obligation_extraction": 4000},
-    "professional": {"readiness_augmentation": 16000, "obligation_extraction": 8000},
-    "chambers": {"readiness_augmentation": 32000, "obligation_extraction": 16000},
-    "enterprise": {"readiness_augmentation": -1, "obligation_extraction": -1},
+    "free": {"readiness_augmentation": 4000, "obligation_extraction": 2000, "matter_ai_summary": 6000},
+    "starter": {"readiness_augmentation": 8000, "obligation_extraction": 4000, "matter_ai_summary": 8000},
+    "professional": {"readiness_augmentation": 16000, "obligation_extraction": 8000, "matter_ai_summary": 12000},
+    "chambers": {"readiness_augmentation": 32000, "obligation_extraction": 16000, "matter_ai_summary": 16000},
+    "enterprise": {"readiness_augmentation": -1, "obligation_extraction": -1, "matter_ai_summary": -1},
 }
 
 CNR_IMPORT_REFRESH_RETRY_AFTER_SECONDS = 10

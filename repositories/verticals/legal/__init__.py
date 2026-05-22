@@ -13,6 +13,7 @@ from repositories.verticals.legal.matters.court_import import (
     LegalCourtImportRepository,
 )
 from repositories.verticals.legal.matters.lifecycle import LegalMatterRepository
+from repositories.verticals.legal.matters.summary import LegalMatterAISummaryRepository
 from repositories.verticals.legal.matters.timeline import (
     LegalActionLedgerRepository,
     LegalTimelineRepository,
@@ -25,6 +26,7 @@ __all__ = [
     "LegalChangeSignalRepository",
     "LegalCourtImportRepository",
     "LegalMatterRepository",
+    "LegalMatterAISummaryRepository",
     "LegalReadinessPacketRepository",
     "LegalTimelineRepository",
 ]

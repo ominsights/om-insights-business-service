@@ -7,12 +7,10 @@ meaning, normalization, trust labels, and snapshots belong to
 """
 
 from .ecourts_india import EcourtsIndiaCourtDataAdapter
-from .indian_kanoon_adapter import IndianKanoonLegalResearchAdapter
 from .order_pdf_adapter import LegalOrderPdfTransportAdapter, LegalOrderPdfTransportError
 
 __all__ = [
     "EcourtsIndiaCourtDataAdapter",
-    "IndianKanoonLegalResearchAdapter",
     "LegalOrderPdfTransportAdapter",
     "LegalOrderPdfTransportError",
 ]

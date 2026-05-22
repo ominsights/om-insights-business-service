@@ -22,6 +22,7 @@ from services.verticals.legal.matters.court_import.import_refresh import LegalMa
 from services.verticals.legal.matters.lifecycle.dashboard import LegalMatterDashboardMixin
 from services.verticals.legal.matters.lifecycle.lifecycle import LegalMatterLifecycleMixin
 from services.verticals.legal.matters.lifecycle.scope import LegalMatterScopeMixin
+from services.verticals.legal.matters.summary.matter_ai_summary import LegalMatterAISummaryMixin
 from services.verticals.legal.matters.readiness_context.readiness import LegalMatterReadinessMixin
 from services.verticals.legal.matters.support.facade_dependencies import LegalMatterDependencies
 from services.verticals.legal.matters.timeline.obligations import LegalMatterObligationsMixin
@@ -41,6 +42,7 @@ class LegalMatterService(
     LegalMatterExtractionCandidatesMixin,
     LegalMatterReadinessMixin,
     LegalMatterScopeMixin,
+    LegalMatterAISummaryMixin,
     LegalMatterDashboardMixin,
     LegalMatterChangeSignalsMixin,
 ):
@@ -66,10 +68,12 @@ class LegalMatterService(
         self.court_data_provider = dependencies.court_data_provider
         self.resource_counter_service = collaborators.resource_counter
         self.extraction_run_repository = repositories.extraction_runs
+        self.matter_ai_summary_repository = repositories.matter_ai_summaries
         self.project_service = collaborators.projects
         self.document_service = collaborators.documents
         self.order_pdf_service = collaborators.order_pdfs
         self.context_engine_adapter = collaborators.context_engine
+        self.matter_ai_summary_transport = collaborators.matter_ai_summary_transport
         self.extraction_validator = collaborators.extraction_validator or LegalAIExtractionValidator()
         self.readiness_service = collaborators.readiness or LegalReadinessService(
             repositories.matter,

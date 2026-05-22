@@ -12,6 +12,8 @@ file gives the map:
 - `timeline`: hearing outcomes, timeline events, obligations, and proof links.
 - `ai_extraction`: CE-backed obligation extraction, prompts, candidates, run
   state, and validation.
+- `summary`: CE-backed matter AI summary request, worker processing, and durable
+  Legal-owned summary storage.
 - `readiness_context`: deterministic matter context handed to readiness packets.
 
 Callers should still enter through `LegalMatterService`. These modules are

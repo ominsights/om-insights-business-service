@@ -77,28 +77,27 @@ class LegalVerticalSettings(BaseSettings):
         default=15.0,
         validation_alias=AliasChoices("ecourts_india_timeout_seconds", "LEGAL_ECOURTS_INDIA_TIMEOUT_SECONDS"),
     )
-    indian_kanoon_base_url: str = Field(
-        default="https://api.indiankanoon.org",
-        validation_alias=AliasChoices("indian_kanoon_base_url", "LEGAL_INDIAN_KANOON_BASE_URL"),
-    )
-    indian_kanoon_api_token: Optional[str] = Field(
-        default=None,
-        validation_alias=AliasChoices("indian_kanoon_api_token", "LEGAL_INDIAN_KANOON_API_TOKEN"),
-    )
-    indian_kanoon_api_token_secret_name: Optional[str] = Field(
-        default=None,
-        validation_alias=AliasChoices(
-            "indian_kanoon_api_token_secret_name",
-            "LEGAL_INDIAN_KANOON_API_TOKEN_SECRET_NAME",
-        ),
-    )
-    indian_kanoon_timeout_seconds: float = Field(
-        default=15.0,
-        validation_alias=AliasChoices("indian_kanoon_timeout_seconds", "LEGAL_INDIAN_KANOON_TIMEOUT_SECONDS"),
-    )
     order_pdf_download_queue_url: Optional[str] = Field(
         default=None,
         validation_alias=AliasChoices("order_pdf_download_queue_url", "LEGAL_ORDER_PDF_DOWNLOAD_QUEUE_URL"),
+    )
+    matter_ai_summary_queue_url: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("matter_ai_summary_queue_url", "LEGAL_MATTER_AI_SUMMARY_QUEUE_URL"),
+    )
+    matter_ai_summary_ce_timeout_seconds: int = Field(
+        default=75,
+        validation_alias=AliasChoices(
+            "matter_ai_summary_ce_timeout_seconds",
+            "LEGAL_MATTER_AI_SUMMARY_CE_TIMEOUT_SECONDS",
+        ),
+    )
+    matter_ai_summary_matter_brief_max_chars: int = Field(
+        default=8000,
+        validation_alias=AliasChoices(
+            "matter_ai_summary_matter_brief_max_chars",
+            "LEGAL_MATTER_AI_SUMMARY_BRIEF_MAX_CHARS",
+        ),
     )
     order_pdf_conversion_timeout_seconds: int = Field(
         default=300,
@@ -151,9 +150,6 @@ def get_legal_settings() -> LegalVerticalSettings:
     settings = LegalVerticalSettings()
     settings.ecourts_india_api_token = settings.ecourts_india_api_token or _resolve_secret_env_value(
         settings.ecourts_india_api_token_secret_name
-    )
-    settings.indian_kanoon_api_token = settings.indian_kanoon_api_token or _resolve_secret_env_value(
-        settings.indian_kanoon_api_token_secret_name
     )
     _validate_legal_vertical_settings(settings)
     return settings

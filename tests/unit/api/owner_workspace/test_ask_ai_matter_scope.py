@@ -9,6 +9,7 @@ from services.ask_ai.ask_ai_proxy_service import (
     _apply_project_record_scope,
     _ensure_supported_record_scope,
     _resolve_single_document_scope,
+    _strip_client_tool_stage_deadline_policy,
 )
 from services.verticals.dispatch.record_scope import RecordScopeResolutionError
 
@@ -121,6 +122,22 @@ def test_single_filename_scope_requires_explicit_origin():
 
     assert "document_filenames" not in ce_body
     assert "filters" not in ce_body
+
+
+def test_browser_ask_ai_strips_client_tool_stage_deadline_policy():
+    ce_body = {
+        "query": "analyze this",
+        "metadata": {
+            "execution_policy": {
+                "max_tool_calls": 3,
+                "tool_stage_deadline_seconds": 75,
+            }
+        },
+    }
+
+    _strip_client_tool_stage_deadline_policy(ce_body)
+
+    assert ce_body["metadata"]["execution_policy"] == {"max_tool_calls": 3}
 
 
 def test_single_filename_scope_resolves_when_origin_is_explicit():

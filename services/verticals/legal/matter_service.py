@@ -69,6 +69,7 @@ class LegalMatterService(
         self.resource_counter_service = collaborators.resource_counter
         self.extraction_run_repository = repositories.extraction_runs
         self.matter_ai_summary_repository = repositories.matter_ai_summaries
+        self.matter_source_ledger_repository = repositories.matter_source_ledger
         self.project_service = collaborators.projects
         self.document_service = collaborators.documents
         self.order_pdf_service = collaborators.order_pdfs

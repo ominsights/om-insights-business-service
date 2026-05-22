@@ -1,0 +1,213 @@
+"""Worker processing for Legal matter summary enrichment."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from services.context_engine.errors import (
+    ContextEngineAdapterError,
+    ContextEngineTimeoutError,
+    ContextEngineUnavailableError,
+)
+from services.verticals.legal.matters.source_context.source_ref_resolver import MatterSourceRefResolver
+from services.verticals.legal.matters.summary.constants import MATTER_AI_SUMMARY_ENRICHMENT_ACTION
+from services.verticals.legal.matters.summary.enrichment.ce_request import (
+    matter_ai_summary_enrichment_ce_payload,
+)
+from services.verticals.legal.matters.summary.enrichment.ce_response import (
+    matter_ai_summary_patch_from_ce_response,
+)
+from services.verticals.legal.matters.summary.enrichment.patch_applier import (
+    LegalMatterSummaryPatchApplier,
+)
+from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
+
+
+class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
+    """Process source-backed summary enrichment messages."""
+
+    def process_matter_ai_summary_enrichment_message(self, message: dict[str, Any]) -> dict[str, Any] | None:
+        if message.get("action") != MATTER_AI_SUMMARY_ENRICHMENT_ACTION:
+            raise ValueError("Unsupported Legal matter AI summary enrichment worker action")
+        business_id = self._required_message_string(message, "business_id")
+        matter_id = self._required_message_string(message, "matter_id")
+        summary_id = self._required_message_string(message, "summary_id")
+        summary = self._matter_ai_summary_record(business_id=business_id, summary_id=summary_id)
+        if not summary:
+            raise ValueError("Legal matter AI summary enrichment record was not found")
+        if summary.get("status") == "completed":
+            return summary
+        if summary.get("generation_mode") != "enrichment":
+            raise ValueError("Legal matter AI summary record is not an enrichment run")
+        return self._enrich_matter_ai_summary(business_id=business_id, matter_id=matter_id, summary=summary)
+
+    def _enrich_matter_ai_summary(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        summary: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        if not self.context_engine_adapter:
+            return self.matter_ai_summary_repository.mark_failed(
+                business_id=business_id,
+                summary_id=summary["summary_id"],
+                failure_reason="Context Engine adapter is not configured",
+            )
+        matter = self.repository.find_by_id(business_id, matter_id)
+        if not matter:
+            return self.matter_ai_summary_repository.mark_failed(
+                business_id=business_id,
+                summary_id=summary["summary_id"],
+                failure_reason="Legal matter not found",
+            )
+        base_summary_id = summary.get("base_summary_id")
+        base_summary = (
+            self.matter_ai_summary_repository.find_by_id(business_id=business_id, summary_id=base_summary_id)
+            if base_summary_id
+            else None
+        )
+        latest_completed = self.matter_ai_summary_repository.find_latest_completed(
+            business_id=business_id,
+            matter_id=matter_id,
+        )
+        if not base_summary or base_summary.get("status") != "completed":
+            return self.matter_ai_summary_repository.mark_failed(
+                business_id=business_id,
+                summary_id=summary["summary_id"],
+                failure_reason="Base summary is no longer available for enrichment",
+            )
+        if not latest_completed or latest_completed.get("summary_id") != base_summary.get("summary_id"):
+            return self.matter_ai_summary_repository.mark_failed(
+                business_id=business_id,
+                summary_id=summary["summary_id"],
+                failure_reason="Base summary is no longer the latest completed summary",
+            )
+
+        self.matter_ai_summary_repository.mark_started(
+            business_id=business_id,
+            summary_id=summary["summary_id"],
+        )
+        packet, _full_manifest, _source_delta, covered_manifest = self._build_matter_source_context(
+            business_id=business_id,
+            matter=matter,
+            base_summary=base_summary,
+        )
+        run_id = self._request_id(business_id, operation="matter-summary-enrichment")
+        payload = matter_ai_summary_enrichment_ce_payload(
+            service=self,
+            business_id=business_id,
+            matter=matter,
+            summary=summary,
+            run_id=run_id,
+            matter_source_packet=packet,
+        )
+        try:
+            ce_response = self.context_engine_adapter.extract_structured(payload, request_id=run_id)
+            parsed = matter_ai_summary_patch_from_ce_response(ce_response)
+            applied = self._apply_matter_summary_patch(
+                business_id=business_id,
+                matter=matter,
+                base_summary=base_summary,
+                matter_source_packet=packet,
+                patch=parsed["patch"],
+            )
+        except (
+            ContextEngineTimeoutError,
+            ContextEngineUnavailableError,
+            ContextEngineAdapterError,
+        ) as exc:
+            return self.matter_ai_summary_repository.mark_failed(
+                business_id=business_id,
+                summary_id=summary["summary_id"],
+                failure_reason=str(exc),
+            )
+        except ValueError as exc:
+            return self.matter_ai_summary_repository.mark_failed(
+                business_id=business_id,
+                summary_id=summary["summary_id"],
+                failure_reason=str(exc),
+                model_metadata={"raw_response_status": "invalid_schema"},
+            )
+
+        if applied["rejected_count"] and not applied["accepted_count"] and parsed["patch"].get("patch_operations"):
+            return self.matter_ai_summary_repository.mark_failed(
+                business_id=business_id,
+                summary_id=summary["summary_id"],
+                failure_reason="Legal matter summary enrichment patch was rejected",
+                warnings=applied["warnings"],
+                model_metadata={"raw_response_status": "invalid_patch"},
+            )
+
+        completed = self.matter_ai_summary_repository.mark_completed(
+            business_id=business_id,
+            summary_id=summary["summary_id"],
+            summary_sections=applied["summary_sections"],
+            research_results=base_summary.get("research_results") or {},
+            warnings=applied["warnings"],
+            model_metadata={
+                **parsed["model_metadata"],
+                "ce_request_id": run_id,
+                "base_summary_id": base_summary.get("summary_id"),
+                "source_delta_hash": summary.get("source_delta_hash"),
+            },
+            source_manifest=covered_manifest,
+            change_log=applied["change_log"],
+            patch_history=applied["patch_history"],
+            source_signal_hints=applied["source_signal_hints"],
+        )
+        if completed:
+            self.matter_ai_summary_repository.mark_superseded(
+                business_id=business_id,
+                summary_id=base_summary["summary_id"],
+            )
+            self.repository.mark_summary_enriched(business_id, matter_id, pending_count=0)
+        return completed
+
+    def _apply_matter_summary_patch(
+        self,
+        *,
+        business_id: str,
+        matter: dict[str, Any],
+        base_summary: dict[str, Any],
+        matter_source_packet: dict[str, Any],
+        patch: dict[str, Any],
+    ) -> dict[str, Any]:
+        documents = self.document_repository.find_by_ids(
+            business_id,
+            list(
+                dict.fromkeys(
+                    [
+                        *[str(item) for item in matter.get("linked_document_ids") or [] if item],
+                        *self._uploaded_document_source_ids(patch),
+                    ]
+                )
+            ),
+        )
+        resolver = MatterSourceRefResolver(
+            documents_by_id={item["document_id"]: item for item in documents},
+            allowed_refs=self._packet_source_refs(matter_source_packet),
+        )
+        applier = LegalMatterSummaryPatchApplier(source_ref_resolver=resolver)
+        return applier.apply(base_summary=base_summary, patch=patch)
+
+    def _packet_source_refs(self, packet: dict[str, Any]) -> list[dict[str, Any] | str]:
+        source_delta = packet.get("source_delta") if isinstance(packet, dict) else {}
+        refs = source_delta.get("source_refs") if isinstance(source_delta, dict) else []
+        return [ref for ref in refs or [] if isinstance(ref, (dict, str))]
+
+    def _uploaded_document_source_ids(self, patch: dict[str, Any]) -> list[str]:
+        ids: list[str] = []
+
+        def collect(value: Any) -> None:
+            if isinstance(value, dict):
+                if value.get("type") == "uploaded_document" and value.get("source_id"):
+                    ids.append(str(value["source_id"]))
+                for nested in value.values():
+                    collect(nested)
+            elif isinstance(value, list):
+                for nested in value:
+                    collect(nested)
+
+        collect(patch)
+        return [source_id for source_id in dict.fromkeys(ids) if source_id]

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from services.verticals.legal.matters.support.dependencies import *
+from services.verticals.legal.matters.source_context.fingerprints import stable_hash
 
 
 class LegalMatterLifecycleMixin:
@@ -74,6 +75,10 @@ class LegalMatterLifecycleMixin:
             linked_document_ids=payload.linked_document_ids,
         )
         matter = self.repository.create(business_id, payload.model_dump(mode="json"))
+        if matter.get("linked_document_ids"):
+            self._record_matter_document_sources(business_id=business_id, matter=matter)
+        if matter.get("notes"):
+            self._record_matter_note_source(business_id=business_id, matter=matter)
         if self._counts_against_active_matter_limit(matter.get("status")):
             self._record_active_matter_delta(
                 business_id=business_id,
@@ -87,6 +92,8 @@ class LegalMatterLifecycleMixin:
         matter = self.repository.find_by_id(business_id, matter_id)
         if not matter:
             return None
+        self._refresh_summary_delta_counter(business_id=business_id, matter=matter)
+        matter = self.repository.find_by_id(business_id, matter_id) or matter
         matter = self._with_change_signal_counts(business_id, [matter])[0]
         return self._with_case_lifecycle_signals(business_id, [matter], include_matter_graph=True)[0]
 
@@ -109,6 +116,10 @@ class LegalMatterLifecycleMixin:
             matter_id,
             payload.model_dump(exclude_unset=True, mode="json"),
         )
+        if updated_matter and "notes" in values:
+            self._record_matter_note_source(business_id=business_id, matter=updated_matter)
+        if updated_matter and "linked_document_ids" in values:
+            self._record_matter_document_sources(business_id=business_id, matter=updated_matter)
         self._record_active_matter_transition(
             business_id=business_id,
             matter_id=matter_id,
@@ -136,6 +147,13 @@ class LegalMatterLifecycleMixin:
         self.change_signal_repository.hard_delete_by_matter(business_id, matter_id)
         self.import_repository.hard_delete_by_matter(business_id, matter_id)
         self.readiness_repository.hard_delete_by_matter(business_id, matter_id)
+        if self.matter_ai_summary_repository and hasattr(self.matter_ai_summary_repository, "hard_delete_by_matter"):
+            self.matter_ai_summary_repository.hard_delete_by_matter(business_id, matter_id)
+        if self.matter_source_ledger_repository and hasattr(
+            self.matter_source_ledger_repository,
+            "hard_delete_by_matter",
+        ):
+            self.matter_source_ledger_repository.hard_delete_by_matter(business_id, matter_id)
 
         # Delete the matter's project and documents
         project_id = matter.get("linked_project_id")
@@ -197,7 +215,101 @@ class LegalMatterLifecycleMixin:
                 provider="legal",
                 status_code=404,
             )
+        self._record_matter_document_sources(business_id=business_id, matter=matter)
         return self._enrich_matter_for_detail(business_id, matter_id) or matter
+
+    def _record_matter_document_sources(self, *, business_id: str, matter: dict[str, Any]) -> None:
+        if not self.matter_source_ledger_repository:
+            return
+        active_document_ids = [str(item) for item in matter.get("linked_document_ids") or [] if item]
+        documents = self.document_repository.find_by_ids(
+            business_id,
+            active_document_ids,
+        )
+        for document in documents:
+            document_id = str(document.get("document_id") or "").strip()
+            if not document_id:
+                continue
+            link = next(
+                (
+                    item
+                    for item in matter.get("linked_document_links") or []
+                    if str(item.get("document_id") or "") == document_id
+                ),
+                {},
+            )
+            source_hash = stable_hash(
+                {
+                    "document_id": document_id,
+                    "status": document.get("status"),
+                    "updated_at": document.get("updated_at"),
+                    "title": document.get("title") or document.get("filename") or document.get("original_filename"),
+                    "role": link.get("role"),
+                }
+            )
+            self.matter_source_ledger_repository.upsert_entry(
+                business_id=business_id,
+                matter_id=matter["matter_id"],
+                source_type="uploaded_document",
+                source_id=document_id,
+                source_role=link.get("role") or "other",
+                title=document.get("title") or document.get("filename") or document.get("original_filename") or document_id,
+                source_hash=source_hash,
+                metadata={"status": document.get("status"), "project_id": matter.get("linked_project_id")},
+            )
+        if hasattr(self.matter_source_ledger_repository, "mark_missing_sources_deleted"):
+            self.matter_source_ledger_repository.mark_missing_sources_deleted(
+                business_id=business_id,
+                matter_id=matter["matter_id"],
+                source_type="uploaded_document",
+                active_source_ids=active_document_ids,
+            )
+        self._refresh_summary_delta_counter(business_id=business_id, matter=matter)
+
+    def _record_matter_note_source(self, *, business_id: str, matter: dict[str, Any]) -> None:
+        if not self.matter_source_ledger_repository:
+            return
+        notes = str(matter.get("notes") or "").strip()
+        if not notes:
+            marker = f"matter:{matter['matter_id']}:notes"
+            if hasattr(self.matter_source_ledger_repository, "mark_deleted"):
+                self.matter_source_ledger_repository.mark_deleted(
+                    business_id=business_id,
+                    matter_id=matter["matter_id"],
+                    source_type="lawyer_note",
+                    source_id=marker,
+                )
+            self._refresh_summary_delta_counter(business_id=business_id, matter=matter)
+            return
+        self.matter_source_ledger_repository.upsert_entry(
+            business_id=business_id,
+            matter_id=matter["matter_id"],
+            source_type="lawyer_note",
+            source_id=f"matter:{matter['matter_id']}:notes",
+            title="Matter notes",
+            source_hash=stable_hash({"notes": notes}),
+            metadata={"char_count": len(notes), "text_excerpt": notes[:4000]},
+        )
+        self._refresh_summary_delta_counter(business_id=business_id, matter=matter)
+
+    def _refresh_summary_delta_counter(self, *, business_id: str, matter: dict[str, Any]) -> None:
+        if not self.matter_ai_summary_repository:
+            return
+        latest = self.matter_ai_summary_repository.find_latest_completed(
+            business_id=business_id,
+            matter_id=matter["matter_id"],
+        )
+        if not latest:
+            return
+        packet = self._build_matter_source_packet(business_id=business_id, matter=matter, base_summary=latest)
+        source_delta = packet.get("source_delta") or {}
+        count = self._source_delta_count(source_delta)
+        self.repository.mark_summary_delta(
+            business_id,
+            matter["matter_id"],
+            pending_count=count,
+            status="has_delta" if count else "clean",
+        )
 
     def _validate_links(
         self,

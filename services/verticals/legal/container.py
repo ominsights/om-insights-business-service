@@ -20,6 +20,7 @@ from repositories.verticals.legal import (
     LegalMatterRepository,
     LegalReadinessPacketRepository,
     LegalTimelineRepository,
+    MatterSourceLedgerRepository,
 )
 from services.verticals.legal.config import get_legal_settings
 from services.verticals.legal.matter_service import LegalMatterService
@@ -77,6 +78,10 @@ class LegalVerticalContainer:
     @cached_property
     def matter_ai_summary_repository(self) -> LegalMatterAISummaryRepository:
         return LegalMatterAISummaryRepository(self._core.mongodb)
+
+    @cached_property
+    def matter_source_ledger_repository(self) -> MatterSourceLedgerRepository:
+        return MatterSourceLedgerRepository(self._core.mongodb)
 
     @cached_property
     def court_data_adapter(self) -> EcourtsIndiaCourtDataAdapter:
@@ -144,6 +149,7 @@ class LegalVerticalContainer:
                     projects=self._core.documents.project_repo,
                     extraction_runs=self.extraction_run_repository,
                     matter_ai_summaries=self.matter_ai_summary_repository,
+                    matter_source_ledger=self.matter_source_ledger_repository,
                 ),
                 settings=self._settings,
                 court_data_provider=self.court_data_provider,

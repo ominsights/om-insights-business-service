@@ -13,6 +13,7 @@ from shared_layer.logging import StructuredLogger
 
 from services.verticals.legal.matters.summary.constants import (
     MATTER_AI_SUMMARY_ACTION,
+    MATTER_AI_SUMMARY_ENRICHMENT_ACTION,
     MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION,
 )
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
@@ -83,7 +84,7 @@ class LegalMatterAISummaryQueueDispatchMixin(LegalMatterAISummaryHostContract):
             self.matter_ai_summary_repository.mark_failed(
                 business_id=summary["business_id"],
                 summary_id=summary["summary_id"],
-                failure_reason=f"Could not queue matter AI summary generation: {self._error_message(exc)}",
+                failure_reason=f"Could not queue matter AI summary generation: {_safe_error_message(exc)}",
             )
             logger.warning(
                 "Could not queue legal matter AI summary generation",
@@ -114,6 +115,100 @@ class LegalMatterAISummaryQueueDispatchMixin(LegalMatterAISummaryHostContract):
             "idempotency_key": summary["idempotency_key"],
         }
 
+    def _queue_matter_ai_summary_enrichment(
+        self,
+        summary: dict[str, Any],
+        source_delta: dict[str, Any],
+    ) -> None:
+        """Send one pending enrichment row to the worker queue."""
+        if not self.settings.matter_ai_summary_queue_url:
+            if self.settings.is_strict_environment:
+                self.matter_ai_summary_repository.mark_failed(
+                    business_id=summary["business_id"],
+                    summary_id=summary["summary_id"],
+                    failure_reason="Legal matter AI summary queue is not configured",
+                )
+            logger.warning(
+                "Production legal matter AI summary enrichment worker is not wired yet",
+                component="LegalMatterService",
+                operation="queue_matter_ai_summary_enrichment",
+                business_id=summary.get("business_id"),
+                matter_id=summary.get("matter_id"),
+                summary_id=summary.get("summary_id"),
+            )
+            return
+        if not self.matter_ai_summary_transport:
+            self.matter_ai_summary_repository.mark_failed(
+                business_id=summary["business_id"],
+                summary_id=summary["summary_id"],
+                failure_reason="Legal matter AI summary transport is not configured",
+            )
+            return
+        message = self._matter_ai_summary_enrichment_message(summary, source_delta)
+        try:
+            self.matter_ai_summary_transport.send_summary_message(
+                queue_url=self.settings.matter_ai_summary_queue_url,
+                message=message,
+                message_group_id=f"legal-matter-summary:{summary['business_id']}:{summary['matter_id']}",
+                deduplication_id=message["idempotency_key"],
+            )
+            self.matter_ai_summary_repository.mark_queued(
+                business_id=summary["business_id"],
+                summary_id=summary["summary_id"],
+            )
+        except Exception as exc:  # noqa: BLE001 - queue send failure must not fail refresh route.
+            self.matter_ai_summary_repository.mark_failed(
+                business_id=summary["business_id"],
+                summary_id=summary["summary_id"],
+                failure_reason=f"Could not queue matter AI summary enrichment: {_safe_error_message(exc)}",
+            )
+            logger.warning(
+                "Could not queue legal matter AI summary enrichment",
+                component="LegalMatterService",
+                operation="queue_matter_ai_summary_enrichment",
+                business_id=summary.get("business_id"),
+                matter_id=summary.get("matter_id"),
+                summary_id=summary.get("summary_id"),
+                error_type=exc.__class__.__name__,
+            )
+
+    def _matter_ai_summary_enrichment_message(
+        self,
+        summary: dict[str, Any],
+        source_delta: dict[str, Any],
+    ) -> dict[str, Any]:
+        return {
+            "schema_version": MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION,
+            "action": MATTER_AI_SUMMARY_ENRICHMENT_ACTION,
+            "business_id": summary["business_id"],
+            "matter_id": summary["matter_id"],
+            "summary_id": summary["summary_id"],
+            "base_summary_id": summary.get("base_summary_id"),
+            "source_delta_hash": summary.get("source_delta_hash"),
+            "delta_document_ids": [
+                item.get("document_id")
+                for item in source_delta.get("documents") or []
+                if isinstance(item, dict) and item.get("document_id")
+            ],
+            "delta_note_ids": [
+                item.get("note_id")
+                for item in source_delta.get("lawyer_notes") or []
+                if isinstance(item, dict) and item.get("note_id")
+            ],
+            "delta_court_snapshot_ids": [
+                item.get("snapshot_id")
+                for item in source_delta.get("court_snapshot_changes") or []
+                if isinstance(item, dict) and item.get("snapshot_id")
+            ],
+            "delta_removed_source_ids": [
+                item.get("source_id")
+                for item in source_delta.get("removed_sources") or []
+                if isinstance(item, dict) and item.get("source_id")
+            ],
+            "user_id": summary.get("generated_by"),
+            "idempotency_key": summary["idempotency_key"],
+        }
+
     def _log_fingerprint(self, value: Any) -> str:
         """Return a log-safe fingerprint without making logging a hard dependency."""
         try:
@@ -122,3 +217,8 @@ class LegalMatterAISummaryQueueDispatchMixin(LegalMatterAISummaryHostContract):
             return log_fingerprint(value)
         except Exception:  # noqa: BLE001 - logging helper fallback only.
             return "<unavailable>"
+
+
+def _safe_error_message(exc: Exception) -> str:
+    message = str(exc).strip()
+    return (message or exc.__class__.__name__)[:300]

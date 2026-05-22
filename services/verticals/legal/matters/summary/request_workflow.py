@@ -58,6 +58,25 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
             return None
 
         source_hash = self.matter_ai_summary_repository.normalized_hash(normalized_payload)
+        self.matter_ai_summary_repository.fail_pending_enrichments_for_matter(
+            business_id=business_id,
+            matter_id=matter_id,
+            failure_reason="superseded_by_court_refresh",
+        )
+        source_manifest = self._initial_source_manifest(
+            snapshot_id=snapshot_id,
+            source_hash=source_hash,
+        )
+        if self.matter_source_ledger_repository:
+            self.matter_source_ledger_repository.upsert_entry(
+                business_id=business_id,
+                matter_id=matter_id,
+                source_type="court_snapshot",
+                source_id=snapshot_id,
+                source_hash=source_hash,
+                title="Court import snapshot",
+                metadata={"refresh_reason": "initial_import"},
+            )
         self.matter_ai_summary_repository.mark_stale_for_matter(
             business_id=business_id,
             matter_id=matter_id,
@@ -69,6 +88,10 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
             source_snapshot_id=snapshot_id,
             source_normalized_hash=source_hash,
             generated_by=generated_by,
+            generation_mode="initial",
+            summary_input_hash=source_hash,
+            source_manifest=source_manifest,
+            refresh_reason="initial_import",
         )
         if not created and summary.get("status") in {"completed", "stale"}:
             return summary
@@ -115,3 +138,18 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
                 "idempotency_key": summary["idempotency_key"],
             }
         )
+
+    def _initial_source_manifest(self, *, snapshot_id: str, source_hash: str) -> dict[str, Any]:
+        return {
+            "schema_version": "matter_source_manifest.v1",
+            "court_snapshot": {
+                "source_id": snapshot_id,
+                "source_hash": source_hash,
+                "linked_at": None,
+                "updated_at": None,
+                "source_role": None,
+                "title": "Court import snapshot",
+            },
+            "documents": [],
+            "notes": [],
+        }

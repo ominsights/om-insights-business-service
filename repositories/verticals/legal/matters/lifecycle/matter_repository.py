@@ -93,6 +93,9 @@ class LegalMatterRepository(
             "linked_document_links": self._default_document_links(serialized_payload.get("linked_document_ids")),
             "next_date_source": "manual",
             "last_verified_at": None,
+            "pending_summary_delta_count": 0,
+            "last_summary_enrichment_at": None,
+            "summary_delta_status": "clean",
             "is_active": True,
             "created_at": now,
             "updated_at": now,
@@ -130,6 +133,9 @@ class LegalMatterRepository(
             "last_synced_at": now,
             "sync_status": "imported",
             "trust_state": "ai_extracted_needs_review",
+            "pending_summary_delta_count": 0,
+            "last_summary_enrichment_at": None,
+            "summary_delta_status": "clean",
             "is_active": True,
             "created_at": now,
             "updated_at": now,
@@ -297,6 +303,52 @@ class LegalMatterRepository(
         if not result:
             return None
         return self._to_response_doc(result)
+
+    def mark_summary_delta(
+        self,
+        business_id: str,
+        matter_id: str,
+        *,
+        pending_count: int,
+        status: str,
+    ) -> dict[str, Any] | None:
+        self._ensure_indexes()
+        now = datetime.now(timezone.utc)
+        result = self.collection.find_one_and_update(
+            {"business_id": business_id, "matter_id": matter_id, "is_active": True},
+            {
+                "$set": {
+                    "pending_summary_delta_count": max(int(pending_count or 0), 0),
+                    "summary_delta_status": status,
+                    "updated_at": now,
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        return self._to_response_doc(result) if result else None
+
+    def mark_summary_enriched(
+        self,
+        business_id: str,
+        matter_id: str,
+        *,
+        pending_count: int = 0,
+    ) -> dict[str, Any] | None:
+        self._ensure_indexes()
+        now = datetime.now(timezone.utc)
+        result = self.collection.find_one_and_update(
+            {"business_id": business_id, "matter_id": matter_id, "is_active": True},
+            {
+                "$set": {
+                    "pending_summary_delta_count": max(int(pending_count or 0), 0),
+                    "summary_delta_status": "has_delta" if pending_count else "clean",
+                    "last_summary_enrichment_at": now,
+                    "updated_at": now,
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        return self._to_response_doc(result) if result else None
 
     def mark_checked(
         self,

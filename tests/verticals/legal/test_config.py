@@ -28,6 +28,7 @@ def _clear_legal_runtime_env(monkeypatch) -> None:
         "LEGAL_MATTER_AI_SUMMARY_QUEUE_URL",
         "LEGAL_MATTER_AI_SUMMARY_CE_TIMEOUT_SECONDS",
         "LEGAL_MATTER_AI_SUMMARY_BRIEF_MAX_CHARS",
+        "LEGAL_MATTER_AI_SUMMARY_SOURCE_PACKET_MAX_CHARS",
     ]:
         monkeypatch.delenv(key, raising=False)
 
@@ -127,8 +128,10 @@ def test_legal_matter_ai_summary_settings_accept_explicit_legal_env_names():
         LEGAL_MATTER_AI_SUMMARY_QUEUE_URL="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo",
         LEGAL_MATTER_AI_SUMMARY_CE_TIMEOUT_SECONDS=60,
         LEGAL_MATTER_AI_SUMMARY_BRIEF_MAX_CHARS=5000,
+        LEGAL_MATTER_AI_SUMMARY_SOURCE_PACKET_MAX_CHARS=9000,
     )
 
     assert settings.matter_ai_summary_queue_url.endswith("legal-summary.fifo")
     assert settings.matter_ai_summary_ce_timeout_seconds == 60
     assert settings.matter_ai_summary_matter_brief_max_chars == 5000
+    assert settings.matter_ai_summary_source_packet_max_chars == 9000

@@ -99,6 +99,13 @@ class LegalVerticalSettings(BaseSettings):
             "LEGAL_MATTER_AI_SUMMARY_BRIEF_MAX_CHARS",
         ),
     )
+    matter_ai_summary_source_packet_max_chars: int = Field(
+        default=14000,
+        validation_alias=AliasChoices(
+            "matter_ai_summary_source_packet_max_chars",
+            "LEGAL_MATTER_AI_SUMMARY_SOURCE_PACKET_MAX_CHARS",
+        ),
+    )
     order_pdf_conversion_timeout_seconds: int = Field(
         default=300,
         validation_alias=AliasChoices(

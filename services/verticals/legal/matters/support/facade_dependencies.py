@@ -32,8 +32,7 @@ from services.verticals.legal.ports import (
     LegalProjectWorkspacePort,
     LegalResourceCounterPort,
 )
-from services.verticals.legal.ports.outbound import LegalCourtDataProvider
-from services.verticals.legal.ports.outbound import LegalMatterAISummaryTransportPort
+from services.verticals.legal.ports.outbound import LegalCourtDataProvider, LegalMatterAISummaryTransportPort
 from services.verticals.legal.readiness_service import LegalReadinessService
 from services.verticals.legal.sync_service import LegalMatterSyncService
 

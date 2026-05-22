@@ -1,0 +1,98 @@
+"""Request-side orchestration for Legal matter AI summaries."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from shared_layer.logging import StructuredLogger
+
+from services.verticals.legal.matters.summary.constants import (
+    MATTER_AI_SUMMARY_ACTION,
+    MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION,
+)
+
+logger = StructuredLogger.get_logger("business-service")
+
+
+class LegalMatterAISummaryRequestWorkflowMixin:
+    """Create or reuse durable summary runs before asynchronous processing."""
+
+    def request_matter_ai_summary_generation(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        snapshot_id: str,
+        normalized_payload: dict[str, Any],
+        generated_by: str | None,
+    ) -> dict[str, Any] | None:
+        """Create or reuse a pending summary run and enqueue async generation.
+
+        Import confirmation must not depend on CE or provider availability. This
+        method records durable intent first, then attempts queue dispatch.
+        """
+
+        if not self.matter_ai_summary_repository:
+            logger.warning(
+                "Legal matter AI summary repository is not configured",
+                component="LegalMatterService",
+                operation="request_matter_ai_summary_generation",
+                business_id=business_id,
+                matter_id=matter_id,
+                snapshot_id=snapshot_id,
+            )
+            return None
+
+        source_hash = self.matter_ai_summary_repository.normalized_hash(normalized_payload)
+        self.matter_ai_summary_repository.mark_stale_for_matter(
+            business_id=business_id,
+            matter_id=matter_id,
+            except_source_hash=source_hash,
+        )
+        summary, created = self.matter_ai_summary_repository.create_or_get_pending(
+            business_id=business_id,
+            matter_id=matter_id,
+            source_snapshot_id=snapshot_id,
+            source_normalized_hash=source_hash,
+            generated_by=generated_by,
+        )
+        if not created and summary.get("status") in {"completed", "stale"}:
+            return summary
+        if not created and summary.get("status") == "pending" and summary.get("queued_at"):
+            return summary
+        self._queue_matter_ai_summary_generation(summary)
+        return summary
+
+    def generate_matter_ai_summary_now(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        snapshot_id: str,
+        normalized_payload: dict[str, Any],
+        generated_by: str | None,
+    ) -> dict[str, Any] | None:
+        """Direct processor for tests, scripts, or a future job runner."""
+
+        summary = self.request_matter_ai_summary_generation(
+            business_id=business_id,
+            matter_id=matter_id,
+            snapshot_id=snapshot_id,
+            normalized_payload=normalized_payload,
+            generated_by=generated_by,
+        )
+        if not summary:
+            return None
+        return self.process_matter_ai_summary_message(
+            {
+                "schema_version": MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION,
+                "action": MATTER_AI_SUMMARY_ACTION,
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "summary_id": summary["summary_id"],
+                "source_snapshot_id": snapshot_id,
+                "source_normalized_hash": summary["source_normalized_hash"],
+                "user_id": generated_by,
+                "idempotency_key": summary["idempotency_key"],
+            }
+        )

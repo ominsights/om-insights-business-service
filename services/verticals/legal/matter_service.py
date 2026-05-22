@@ -22,8 +22,8 @@ from services.verticals.legal.matters.court_import.import_refresh import LegalMa
 from services.verticals.legal.matters.lifecycle.dashboard import LegalMatterDashboardMixin
 from services.verticals.legal.matters.lifecycle.lifecycle import LegalMatterLifecycleMixin
 from services.verticals.legal.matters.lifecycle.scope import LegalMatterScopeMixin
-from services.verticals.legal.matters.summary.matter_ai_summary import LegalMatterAISummaryMixin
 from services.verticals.legal.matters.readiness_context.readiness import LegalMatterReadinessMixin
+from services.verticals.legal.matters.summary.matter_ai_summary import LegalMatterAISummaryMixin
 from services.verticals.legal.matters.support.facade_dependencies import LegalMatterDependencies
 from services.verticals.legal.matters.timeline.obligations import LegalMatterObligationsMixin
 from services.verticals.legal.matters.timeline.timeline import LegalMatterTimelineMixin

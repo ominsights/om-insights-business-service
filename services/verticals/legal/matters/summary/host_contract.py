@@ -1,8 +1,20 @@
 """Host contract for Legal matter AI summary workflow mixins.
 
-The route-facing `LegalMatterService` composes these mixins. This contract keeps
-the split files readable to IDEs and static analyzers by naming the facade
-attributes and sibling helper methods each workflow slice may call.
+The split summary files are mixins, not standalone services. At runtime they are
+composed into `LegalMatterService`, which supplies repositories, adapters,
+settings, and helper methods from other Legal matter slices. Without this
+contract, each split file works at runtime but looks incomplete to IDEs and
+future readers.
+
+This file is deliberately not a container and not business logic. It is a
+readability contract for the composed facade surface:
+* attributes are supplied by `LegalMatterService.__init__`;
+* public workflow methods are implemented by sibling summary mixins;
+* shared private helpers come from other Legal matter slices mixed into the same
+  facade.
+
+The concrete mixins must appear before this class in the final MRO. The stubs
+raise `NotImplementedError` so any accidental direct use fails loudly.
 """
 
 from __future__ import annotations
@@ -23,8 +35,14 @@ if TYPE_CHECKING:
 
 
 class LegalMatterAISummaryHostContract:
-    """Facade surface required by the split matter-summary workflow mixins."""
+    """Attributes and helpers the composed summary workflow expects.
 
+    Add to this contract when a summary slice starts calling a new facade-owned
+    collaborator or sibling helper. Do not add new behavior here. New behavior
+    belongs in the focused workflow file that owns it.
+    """
+
+    # Constructor-wired collaborators from LegalMatterService.
     settings: LegalVerticalSettings
     repository: LegalMatterRepository
     import_repository: LegalCourtImportRepository
@@ -32,6 +50,7 @@ class LegalMatterAISummaryHostContract:
     context_engine_adapter: StructuredExtractionPort | None
     matter_ai_summary_transport: LegalMatterAISummaryTransportPort | None
 
+    # Public workflow entry points implemented inside this summary package.
     def request_matter_ai_summary_generation(
         self,
         *,
@@ -41,17 +60,23 @@ class LegalMatterAISummaryHostContract:
         normalized_payload: dict[str, Any],
         generated_by: str | None,
     ) -> dict[str, Any] | None:
+        """Create or replay a durable summary run, then enqueue if needed."""
         raise NotImplementedError
 
     def process_matter_ai_summary_message(self, message: dict[str, Any]) -> dict[str, Any] | None:
+        """Process one queued worker message into completed or failed state."""
         raise NotImplementedError
 
+    # Queue dispatch helpers implemented by queue_dispatch.py.
     def _queue_matter_ai_summary_generation(self, summary: dict[str, Any]) -> None:
+        """Send the SQS message for a pending summary, or mark failure safely."""
         raise NotImplementedError
 
     def _matter_ai_summary_message(self, summary: dict[str, Any]) -> dict[str, Any]:
+        """Build the versioned worker message from a persisted summary row."""
         raise NotImplementedError
 
+    # Worker and CE boundary helpers implemented by summary workflow slices.
     def _generate_matter_ai_summary(
         self,
         *,
@@ -60,12 +85,15 @@ class LegalMatterAISummaryHostContract:
         summary: dict[str, Any],
         normalized_payload: dict[str, Any],
     ) -> dict[str, Any] | None:
+        """Call CE for one verified source snapshot and persist terminal status."""
         raise NotImplementedError
 
     def _matter_ai_summary_record(self, *, business_id: str, summary_id: str) -> dict[str, Any] | None:
+        """Load the durable summary row for worker processing."""
         raise NotImplementedError
 
     def _required_message_string(self, message: dict[str, Any], key: str) -> str:
+        """Extract a required worker message string field or fail fast."""
         raise NotImplementedError
 
     def _matter_ai_summary_ce_payload(
@@ -77,20 +105,25 @@ class LegalMatterAISummaryHostContract:
         run_id: str,
         matter_brief: dict[str, Any],
     ) -> dict[str, Any]:
+        """Build the CE structured-extraction payload for this workflow."""
         raise NotImplementedError
 
     def _matter_ai_summary_from_ce_response(self, ce_response: dict[str, Any]) -> dict[str, Any]:
+        """Validate CE output and return repository-ready summary fields."""
         raise NotImplementedError
 
+    # Matter brief helpers implemented by matter_brief.py.
     def _build_matter_ai_summary_brief(
         self,
         *,
         matter: dict[str, Any],
         normalized_payload: dict[str, Any],
     ) -> dict[str, Any]:
+        """Create the compact Legal matter brief passed to CE."""
         raise NotImplementedError
 
     def _cap_matter_brief(self, brief: dict[str, Any]) -> dict[str, Any]:
+        """Enforce the configured matter-brief size cap before CE receives it."""
         raise NotImplementedError
 
     def _compact_items(
@@ -100,28 +133,38 @@ class LegalMatterAISummaryHostContract:
         limit: int,
         fields: tuple[str, ...],
     ) -> list[dict[str, Any]]:
+        """Select a bounded list of source items and compact their fields."""
         raise NotImplementedError
 
     def _compact_dict(self, value: dict[str, Any], *, max_value_chars: int) -> dict[str, Any]:
+        """Drop empty values and truncate large strings inside CE-facing data."""
         raise NotImplementedError
 
+    # Shared Legal matter helpers implemented by other mixins in the facade.
     def _normalized_payload_from_snapshot(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        """Extract the normalized import payload from a source snapshot."""
         raise NotImplementedError
 
     def _request_id(self, business_id: str, operation: str = "proof") -> str:
+        """Build a traceable operation request id for downstream calls."""
         raise NotImplementedError
 
     def _ce_tier_for_plan(self, plan_code: PlanCode | str) -> str:
+        """Translate a BS plan into CE's tier vocabulary."""
         raise NotImplementedError
 
     def derive_token_budget(self, plan_code: PlanCode | str, action: str) -> int:
+        """Return the Legal AI token budget for a plan and action."""
         raise NotImplementedError
 
     def _truncate_text(self, value: Any, max_length: int) -> str | None:
+        """Trim text for compact prompts while preserving empty/null semantics."""
         raise NotImplementedError
 
     def _error_message(self, exc: Exception) -> str:
+        """Return a safe user/log-facing exception message."""
         raise NotImplementedError
 
     def _log_fingerprint(self, value: Any) -> str:
+        """Return a non-sensitive fingerprint for structured logs."""
         raise NotImplementedError

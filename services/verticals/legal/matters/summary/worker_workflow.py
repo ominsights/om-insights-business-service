@@ -1,4 +1,9 @@
-"""Worker-side processing for Legal matter AI summaries."""
+"""Worker-side processing for Legal matter AI summaries.
+
+This file owns the asynchronous execution path. It validates the worker message,
+reloads the current matter and source snapshot, rejects stale source hashes,
+calls CE through the injected adapter, and persists a terminal summary state.
+"""
 
 from __future__ import annotations
 
@@ -14,10 +19,20 @@ from services.verticals.legal.matters.summary.host_contract import LegalMatterAI
 
 
 class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
-    """Process queued matter-summary messages and persist terminal status."""
+    """Process queued matter-summary messages and persist terminal status.
+
+    The worker is intentionally defensive: queue messages carry IDs, not trusted
+    business content. The current matter and import snapshot are reloaded from
+    repositories before CE is called.
+    """
 
     def process_matter_ai_summary_message(self, message: dict[str, Any]) -> dict[str, Any] | None:
-        """Process one worker message created by `request_matter_ai_summary_generation`."""
+        """Process one worker message created by request-side orchestration.
+
+        Returns the existing completed row for idempotent replays. Otherwise it
+        verifies the source snapshot still matches the persisted source hash
+        before doing expensive CE work.
+        """
 
         if message.get("action") != MATTER_AI_SUMMARY_ACTION:
             raise ValueError("Unsupported Legal matter AI summary worker action")
@@ -83,6 +98,12 @@ class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
         summary: dict[str, Any],
         normalized_payload: dict[str, Any],
     ) -> dict[str, Any] | None:
+        """Generate and persist one summary from a verified source payload.
+
+        CE failures and invalid CE schemas become failed summary rows rather than
+        exceptions escaping the worker. That gives the product a visible terminal
+        state and keeps queue retries from repeating unrecoverable schema errors.
+        """
         if not self.context_engine_adapter:
             return self.matter_ai_summary_repository.mark_failed(
                 business_id=business_id,
@@ -140,6 +161,7 @@ class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
         )
 
     def _matter_ai_summary_record(self, *, business_id: str, summary_id: str) -> dict[str, Any] | None:
+        """Read a summary row through the configured repository boundary."""
         if not self.matter_ai_summary_repository:
             return None
         return self.matter_ai_summary_repository.find_by_id(
@@ -148,6 +170,7 @@ class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
         )
 
     def _required_message_string(self, message: dict[str, Any], key: str) -> str:
+        """Fail fast when a worker message lacks a required routing field."""
         value = str(message.get(key) or "").strip()
         if not value:
             raise ValueError(f"Legal matter AI summary worker message missing {key}")

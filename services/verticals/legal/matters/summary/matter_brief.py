@@ -1,4 +1,10 @@
-"""Matter brief shaping for Legal matter AI summaries."""
+"""Matter brief shaping for Legal matter AI summaries.
+
+This file owns the compact, CE-facing representation of an imported Legal
+matter. It is not persistence and it is not prompt writing. It selects the
+matter facts, timeline highlights, orders, obligations, and change signals that
+CE needs, then caps the payload so the worker cannot send an unbounded snapshot.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +23,12 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
         matter: dict[str, Any],
         normalized_payload: dict[str, Any],
     ) -> dict[str, Any]:
+        """Create the compact matter brief embedded in CE request metadata.
+
+        The persisted matter is preferred for business-owned fields, while the
+        normalized provider snapshot fills gaps and provides imported artifacts.
+        The `source_limits` block keeps truncation observable to CE and logs.
+        """
         source_matter = normalized_payload.get("matter") if isinstance(normalized_payload, dict) else {}
         source_matter = source_matter if isinstance(source_matter, dict) else {}
         brief = {
@@ -78,6 +90,12 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
         return self._cap_matter_brief(brief)
 
     def _cap_matter_brief(self, brief: dict[str, Any]) -> dict[str, Any]:
+        """Trim lower-priority evidence lists until the brief fits the size cap.
+
+        Core matter identity stays intact. Lists are reduced in reverse priority
+        order so the prompt retains identity and the most compact high-value
+        context before optional evidence detail.
+        """
         max_chars = int(getattr(self.settings, "matter_ai_summary_matter_brief_max_chars", 0) or 0)
         max_chars = max(max_chars, 2000)
         payload = json.dumps(brief, sort_keys=True, separators=(",", ":"), default=str)
@@ -101,6 +119,7 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
         limit: int,
         fields: tuple[str, ...],
     ) -> list[dict[str, Any]]:
+        """Return a bounded list of compact dictionaries for one evidence group."""
         if not isinstance(values, list):
             return []
         return [
@@ -113,6 +132,7 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
         ]
 
     def _compact_dict(self, value: dict[str, Any], *, max_value_chars: int) -> dict[str, Any]:
+        """Drop empty values and cap string/list values for CE-safe metadata."""
         compact: dict[str, Any] = {}
         for key, item in value.items():
             if item in (None, "", [], {}):

@@ -1,4 +1,10 @@
-"""Context Engine request construction for Legal matter AI summaries."""
+"""Context Engine request construction for Legal matter AI summaries.
+
+This file is the outbound CE contract for the summary workflow. It translates a
+Legal matter brief into the structured-extraction payload CE expects. Business
+Service still owns the workflow state and source validation; CE owns prompt
+assembly, tool execution, and LLM orchestration.
+"""
 
 from __future__ import annotations
 
@@ -21,6 +27,12 @@ class LegalMatterAISummaryCERequestMixin(LegalMatterAISummaryHostContract):
         run_id: str,
         matter_brief: dict[str, Any],
     ) -> dict[str, Any]:
+        """Return the full CE request for the `legal_case_summary_generation` tool.
+
+        This worker path is allowed to request a longer tool deadline because it
+        is not a browser-visible synchronous Ask AI call. Cache is skipped so a
+        regenerated imported-matter summary is based on the current snapshot.
+        """
         return {
             "business_id": business_id,
             "user_id": summary.get("generated_by") or "system:legal-matter-summary",

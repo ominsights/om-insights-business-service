@@ -1,4 +1,9 @@
-"""Queue dispatch helpers for Legal matter AI summary jobs."""
+"""Queue dispatch helpers for Legal matter AI summary jobs.
+
+This file owns transport handoff from Business Service to the async worker. It
+knows how to build the versioned message and how to send it through the injected
+summary transport. It does not decide summary content and it does not touch CE.
+"""
 
 from __future__ import annotations
 
@@ -16,9 +21,20 @@ logger = StructuredLogger.get_logger("business-service")
 
 
 class LegalMatterAISummaryQueueDispatchMixin(LegalMatterAISummaryHostContract):
-    """Build and send asynchronous matter-summary worker messages."""
+    """Build and send asynchronous matter-summary worker messages.
+
+    Queue failure must not fail matter import confirmation. In strict
+    environments missing queue/transport wiring is persisted as a failed summary
+    row so operators see the problem instead of silently losing work.
+    """
 
     def _queue_matter_ai_summary_generation(self, summary: dict[str, Any]) -> None:
+        """Send one pending summary row to the worker queue.
+
+        The repository row already exists before this method runs. That is the
+        durability boundary: if dispatch succeeds, the row becomes queued; if
+        dispatch cannot happen, the row records a safe failure reason.
+        """
         if not self.settings.matter_ai_summary_queue_url:
             if self.settings.is_strict_environment:
                 self.matter_ai_summary_repository.mark_failed(
@@ -80,6 +96,12 @@ class LegalMatterAISummaryQueueDispatchMixin(LegalMatterAISummaryHostContract):
             )
 
     def _matter_ai_summary_message(self, summary: dict[str, Any]) -> dict[str, Any]:
+        """Build the worker payload from persisted summary state.
+
+        Only identifiers and source hashes cross the queue. The worker reloads
+        the matter and import snapshot before calling CE, which prevents stale
+        in-memory data from becoming the source of truth.
+        """
         return {
             "schema_version": MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION,
             "action": MATTER_AI_SUMMARY_ACTION,
@@ -93,6 +115,7 @@ class LegalMatterAISummaryQueueDispatchMixin(LegalMatterAISummaryHostContract):
         }
 
     def _log_fingerprint(self, value: Any) -> str:
+        """Return a log-safe fingerprint without making logging a hard dependency."""
         try:
             from services.common.observability import log_fingerprint
 

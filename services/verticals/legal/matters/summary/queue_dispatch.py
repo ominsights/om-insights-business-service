@@ -10,11 +10,12 @@ from services.verticals.legal.matters.summary.constants import (
     MATTER_AI_SUMMARY_ACTION,
     MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION,
 )
+from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
 
 logger = StructuredLogger.get_logger("business-service")
 
 
-class LegalMatterAISummaryQueueDispatchMixin:
+class LegalMatterAISummaryQueueDispatchMixin(LegalMatterAISummaryHostContract):
     """Build and send asynchronous matter-summary worker messages."""
 
     def _queue_matter_ai_summary_generation(self, summary: dict[str, Any]) -> None:

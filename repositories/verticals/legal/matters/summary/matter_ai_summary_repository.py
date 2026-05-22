@@ -78,11 +78,15 @@ class LegalMatterAISummaryRepository:
         if existing:
             return existing, False
 
-        previous = self.find_latest(
-            business_id=business_id,
-            matter_id=matter_id,
-            include_stale=False,
+        previous_doc = self.collection.find_one(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "status": {"$in": ["completed", "stale"]},
+            },
+            sort=[("updated_at", -1)],
         )
+        previous = self._to_response_doc(previous_doc) if previous_doc else None
         now = _now()
         summary_id = str(uuid4())
         idempotency_key = self.idempotency_key(matter_id, source_normalized_hash)

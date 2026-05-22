@@ -1,6 +1,6 @@
 """Legal matter AI summary generation workflow."""
 
-# ruff: noqa: F401,F403,F405
+# ruff: noqa: F401,F403,F405,I001
 from __future__ import annotations
 
 from services.verticals.legal.matters.support.dependencies import *
@@ -55,6 +55,8 @@ class LegalMatterAISummaryMixin:
         )
         if not created and summary.get("status") in {"completed", "stale"}:
             return summary
+        if not created and summary.get("status") == "pending" and summary.get("queued_at"):
+            return summary
         self._queue_matter_ai_summary_generation(summary)
         return summary
 
@@ -104,7 +106,9 @@ class LegalMatterAISummaryMixin:
                 warnings=[
                     {
                         "code": "LEGAL_MATTER_SUMMARY_SOURCE_CHANGED",
-                        "message": "The normalized court snapshot changed. Import confirm should request a new summary.",
+                        "message": (
+                            "The normalized court snapshot changed. Import confirm should request a new summary."
+                        ),
                     }
                 ],
             )
@@ -190,15 +194,15 @@ class LegalMatterAISummaryMixin:
                 "source_snapshot_id": summary.get("source_snapshot_id"),
                 "source_normalized_hash": summary.get("source_normalized_hash"),
                 "matter_brief": matter_brief,
-				"execution_policy": {
-					"allowed_tools": [MATTER_AI_SUMMARY_TOOL],
-					"max_tool_calls": 5,
-					"skip_cache": True,
-					"tool_stage_deadline_seconds": self.settings.matter_ai_summary_ce_timeout_seconds,
-					"tool_execution_timeout_seconds": self.settings.matter_ai_summary_ce_timeout_seconds,
-				},
-			},
-		}
+                "execution_policy": {
+                    "allowed_tools": [MATTER_AI_SUMMARY_TOOL],
+                    "max_tool_calls": 5,
+                    "skip_cache": True,
+                    "tool_stage_deadline_seconds": self.settings.matter_ai_summary_ce_timeout_seconds,
+                    "tool_execution_timeout_seconds": self.settings.matter_ai_summary_ce_timeout_seconds,
+                },
+            },
+        }
         try:
             ce_response = self.context_engine_adapter.extract_structured(payload, request_id=run_id)
             parsed = self._matter_ai_summary_from_ce_response(ce_response)
@@ -457,7 +461,9 @@ class LegalMatterAISummaryMixin:
             raise ValueError("matter_ai_summary.summary_sections is required")
         research_results = matter_ai_summary.get("research_results")
         if not isinstance(research_results, dict):
-            research_results = payload.get("research_results") if isinstance(payload.get("research_results"), dict) else {}
+            research_results = (
+                payload.get("research_results") if isinstance(payload.get("research_results"), dict) else {}
+            )
         warnings = matter_ai_summary.get("warnings")
         if not isinstance(warnings, list):
             warnings = payload.get("warnings") if isinstance(payload.get("warnings"), list) else []

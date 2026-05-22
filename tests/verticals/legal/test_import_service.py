@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import re
 import threading
 from base64 import b64encode
@@ -1513,7 +1513,16 @@ class FakeMatterAISummaryRepository:
         if existing:
             return existing, False
         now = datetime.now(timezone.utc)
-        previous = self.find_latest(business_id=business_id, matter_id=matter_id, include_stale=False)
+        previous = next(
+            (
+                item
+                for item in reversed(self.rows)
+                if item["business_id"] == business_id
+                and item["matter_id"] == matter_id
+                and item.get("status") in {"completed", "stale"}
+            ),
+            None,
+        )
         row = {
             "summary_id": str(uuid4()),
             "business_id": business_id,

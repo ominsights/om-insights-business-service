@@ -195,6 +195,7 @@ class LegalMatterAISummaryMixin:
 					"max_tool_calls": 5,
 					"skip_cache": True,
 					"tool_stage_deadline_seconds": self.settings.matter_ai_summary_ce_timeout_seconds,
+					"tool_execution_timeout_seconds": self.settings.matter_ai_summary_ce_timeout_seconds,
 				},
 			},
 		}

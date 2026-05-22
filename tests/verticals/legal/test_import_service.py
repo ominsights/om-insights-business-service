@@ -3105,6 +3105,7 @@ async def test_matter_ai_summary_worker_builds_matter_brief_and_stores_completed
     assert call["metadata"]["execution_policy"]["max_tool_calls"] == 5
     assert call["metadata"]["execution_policy"]["skip_cache"] is True
     assert call["metadata"]["execution_policy"]["tool_stage_deadline_seconds"] == 75
+    assert call["metadata"]["execution_policy"]["tool_execution_timeout_seconds"] == 75
     assert "matter_brief" in call["metadata"]
     assert call["metadata"]["matter_brief"]["matter"]["cnr_number"] == "DLHC010001232026"
     assert len(json.dumps(call["metadata"]["matter_brief"], default=str)) <= 8500

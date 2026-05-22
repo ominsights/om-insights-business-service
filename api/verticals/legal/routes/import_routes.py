@@ -73,7 +73,11 @@ def confirm_import_from_cnr(
     if should_count_active_matter:
         check_entitlement(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=entitlement_scope)
     try:
-        result = container.service.confirm_import_from_snapshot(scope.business_id, request)
+        result = container.service.confirm_import_from_snapshot(
+            scope.business_id,
+            request,
+            generated_by=scope.user_id,
+        )
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
     if counts_against_active_matter_limit(result.matter.status):

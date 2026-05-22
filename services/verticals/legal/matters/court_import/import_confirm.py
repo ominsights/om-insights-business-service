@@ -16,6 +16,8 @@ class LegalMatterImportConfirmMixin:
         self,
         business_id: str,
         payload: ConfirmLegalMatterImportRequest,
+        *,
+        generated_by: str | None = None,
     ) -> LegalMatterImportConfirmResponse:
         existing = self.repository.find_by_import_snapshot(business_id, payload.snapshot_id)
         if existing:
@@ -30,6 +32,12 @@ class LegalMatterImportConfirmMixin:
                 matter_id=existing["matter_id"],
                 snapshot_id=payload.snapshot_id,
                 project_id=project_id or existing.get("linked_project_id"),
+            )
+            self._request_matter_ai_summary_from_snapshot(
+                business_id=business_id,
+                matter_id=existing["matter_id"],
+                snapshot_id=payload.snapshot_id,
+                generated_by=generated_by,
             )
             existing = self._enrich_matter_for_detail(business_id, existing["matter_id"]) or existing
             return LegalMatterImportConfirmResponse(
@@ -78,6 +86,7 @@ class LegalMatterImportConfirmMixin:
                     business_id=business_id,
                     matter=duplicate,
                     snapshot_id=payload.snapshot_id,
+                    generated_by=generated_by,
                 )
 
             # Check if this CNR was recently deleted — warn but allow re-import
@@ -137,6 +146,13 @@ class LegalMatterImportConfirmMixin:
             project_id=matter.get("linked_project_id") or project_id,
             orders=normalized.get("orders") or [],
         )
+        self._request_matter_ai_summary_generation_safe(
+            business_id=business_id,
+            matter_id=matter_id,
+            snapshot_id=payload.snapshot_id,
+            normalized_payload=normalized,
+            generated_by=generated_by,
+        )
         matter = self._enrich_matter_for_detail(business_id, matter_id) or matter
         return LegalMatterImportConfirmResponse(
             matter_id=matter_id,
@@ -153,6 +169,7 @@ class LegalMatterImportConfirmMixin:
         business_id: str,
         matter: dict[str, Any],
         snapshot_id: str,
+        generated_by: str | None = None,
     ) -> LegalMatterImportConfirmResponse:
         project_id = self._ensure_matter_project(business_id=business_id, matter=matter)
         if project_id and matter.get("linked_project_id") != project_id:
@@ -163,6 +180,12 @@ class LegalMatterImportConfirmMixin:
             matter_id=matter["matter_id"],
             snapshot_id=snapshot_id,
             project_id=project_id or matter.get("linked_project_id"),
+        )
+        self._request_matter_ai_summary_from_snapshot(
+            business_id=business_id,
+            matter_id=matter["matter_id"],
+            snapshot_id=snapshot_id,
+            generated_by=generated_by,
         )
         matter = self._enrich_matter_for_detail(business_id, matter["matter_id"]) or matter
         return LegalMatterImportConfirmResponse(
@@ -286,6 +309,58 @@ class LegalMatterImportConfirmMixin:
             project_id=project_id,
             orders=orders,
         )
+
+    def _request_matter_ai_summary_from_snapshot(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        snapshot_id: str,
+        generated_by: str | None,
+    ) -> None:
+        snapshot = self.import_repository.find_by_id(
+            business_id,
+            snapshot_id,
+            include_expired=True,
+        )
+        if not snapshot:
+            return
+        normalized = self._normalized_payload_from_snapshot(snapshot)
+        self._request_matter_ai_summary_generation_safe(
+            business_id=business_id,
+            matter_id=matter_id,
+            snapshot_id=snapshot_id,
+            normalized_payload=normalized,
+            generated_by=generated_by,
+        )
+
+    def _request_matter_ai_summary_generation_safe(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        snapshot_id: str,
+        normalized_payload: dict[str, Any],
+        generated_by: str | None,
+    ) -> None:
+        try:
+            self.request_matter_ai_summary_generation(
+                business_id=business_id,
+                matter_id=matter_id,
+                snapshot_id=snapshot_id,
+                normalized_payload=normalized_payload,
+                generated_by=generated_by,
+            )
+        except Exception as exc:  # noqa: BLE001 - AI summary must not fail import confirmation.
+            logger.warning(
+                "Legal matter AI summary request failed after import confirmation",
+                component="LegalMatterService",
+                operation="request_matter_ai_summary_generation",
+                business_id=business_id,
+                matter_id=matter_id,
+                snapshot_id=snapshot_id,
+                error_type=exc.__class__.__name__,
+            )
 
     def _normalized_import_payload(
         self,

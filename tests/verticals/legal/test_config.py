@@ -23,12 +23,11 @@ def _clear_legal_runtime_env(monkeypatch) -> None:
         "LEGAL_ECOURTS_INDIA_AUTH_MODE",
         "LEGAL_ECOURTS_INDIA_API_KEY_QUERY_PARAM",
         "LEGAL_ECOURTS_INDIA_TIMEOUT_SECONDS",
-        "LEGAL_INDIAN_KANOON_BASE_URL",
-        "LEGAL_INDIAN_KANOON_API_TOKEN",
-        "LEGAL_INDIAN_KANOON_API_TOKEN_SECRET_NAME",
-        "LEGAL_INDIAN_KANOON_TIMEOUT_SECONDS",
         "LEGAL_ORDER_PDF_DOWNLOAD_QUEUE_URL",
         "LEGAL_ORDER_PDF_CONVERSION_TIMEOUT_SECONDS",
+        "LEGAL_MATTER_AI_SUMMARY_QUEUE_URL",
+        "LEGAL_MATTER_AI_SUMMARY_CE_TIMEOUT_SECONDS",
+        "LEGAL_MATTER_AI_SUMMARY_BRIEF_MAX_CHARS",
     ]:
         monkeypatch.delenv(key, raising=False)
 
@@ -121,3 +120,15 @@ def test_legal_pdf_timeout_accepts_explicit_legal_env_name():
     settings = LegalVerticalSettings(LEGAL_ORDER_PDF_CONVERSION_TIMEOUT_SECONDS=45)
 
     assert settings.order_pdf_conversion_timeout_seconds == 45
+
+
+def test_legal_matter_ai_summary_settings_accept_explicit_legal_env_names():
+    settings = LegalVerticalSettings(
+        LEGAL_MATTER_AI_SUMMARY_QUEUE_URL="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo",
+        LEGAL_MATTER_AI_SUMMARY_CE_TIMEOUT_SECONDS=60,
+        LEGAL_MATTER_AI_SUMMARY_BRIEF_MAX_CHARS=5000,
+    )
+
+    assert settings.matter_ai_summary_queue_url.endswith("legal-summary.fifo")
+    assert settings.matter_ai_summary_ce_timeout_seconds == 60
+    assert settings.matter_ai_summary_matter_brief_max_chars == 5000

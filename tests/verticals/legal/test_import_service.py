@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import re
 import threading
 from base64 import b64encode
@@ -1484,6 +1485,195 @@ class FakeExtractionRunRepository:
         return None
 
 
+class FakeMatterAISummaryRepository:
+    def __init__(self):
+        self.rows: list[dict] = []
+
+    def normalized_hash(self, normalized_payload: dict) -> str:
+        payload = json.dumps(normalized_payload or {}, sort_keys=True, separators=(",", ":"), default=str)
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def idempotency_key(self, matter_id: str, source_normalized_hash: str) -> str:
+        return f"matter_ai_summary:{matter_id}:{source_normalized_hash}"
+
+    def create_or_get_pending(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        source_snapshot_id: str,
+        source_normalized_hash: str,
+        generated_by: str | None,
+    ):
+        existing = self.find_by_source_hash(
+            business_id=business_id,
+            matter_id=matter_id,
+            source_normalized_hash=source_normalized_hash,
+        )
+        if existing:
+            return existing, False
+        now = datetime.now(timezone.utc)
+        previous = self.find_latest(business_id=business_id, matter_id=matter_id, include_stale=False)
+        row = {
+            "summary_id": str(uuid4()),
+            "business_id": business_id,
+            "matter_id": matter_id,
+            "source_snapshot_id": source_snapshot_id,
+            "source_normalized_hash": source_normalized_hash,
+            "idempotency_key": self.idempotency_key(matter_id, source_normalized_hash),
+            "status": "pending",
+            "summary_sections": {},
+            "research_results": {},
+            "warnings": [],
+            "model_metadata": {},
+            "failure_reason": None,
+            "generated_by": generated_by,
+            "supersedes_summary_id": previous.get("summary_id") if previous else None,
+            "queued_at": None,
+            "started_at": None,
+            "completed_at": None,
+            "stale_at": None,
+            "created_at": now,
+            "updated_at": now,
+        }
+        self.rows.append(row)
+        return dict(row), True
+
+    def mark_queued(self, *, business_id: str, summary_id: str):
+        row = self.find_by_id(business_id=business_id, summary_id=summary_id)
+        if row:
+            row["queued_at"] = datetime.now(timezone.utc)
+            self._replace(row)
+        return row
+
+    def mark_started(self, *, business_id: str, summary_id: str):
+        row = self.find_by_id(business_id=business_id, summary_id=summary_id)
+        if row:
+            row["started_at"] = datetime.now(timezone.utc)
+            self._replace(row)
+        return row
+
+    def mark_completed(
+        self,
+        *,
+        business_id: str,
+        summary_id: str,
+        summary_sections: dict,
+        research_results: dict,
+        warnings: list,
+        model_metadata: dict,
+    ):
+        row = self.find_by_id(business_id=business_id, summary_id=summary_id)
+        if row:
+            row.update(
+                {
+                    "status": "completed",
+                    "summary_sections": summary_sections,
+                    "research_results": research_results,
+                    "warnings": warnings,
+                    "model_metadata": model_metadata,
+                    "completed_at": datetime.now(timezone.utc),
+                }
+            )
+            self._replace(row)
+        return row
+
+    def mark_failed(
+        self,
+        *,
+        business_id: str,
+        summary_id: str,
+        failure_reason: str,
+        warnings: list | None = None,
+        model_metadata: dict | None = None,
+    ):
+        row = self.find_by_id(business_id=business_id, summary_id=summary_id)
+        if row:
+            row.update(
+                {
+                    "status": "failed",
+                    "failure_reason": failure_reason,
+                    "warnings": warnings if warnings is not None else row.get("warnings", []),
+                    "model_metadata": model_metadata if model_metadata is not None else row.get("model_metadata", {}),
+                    "completed_at": datetime.now(timezone.utc),
+                }
+            )
+            self._replace(row)
+        return row
+
+    def mark_stale_for_matter(self, *, business_id: str, matter_id: str, except_source_hash: str):
+        count = 0
+        for row in self.rows:
+            if (
+                row["business_id"] == business_id
+                and row["matter_id"] == matter_id
+                and row["status"] == "completed"
+                and row["source_normalized_hash"] != except_source_hash
+            ):
+                row["status"] = "stale"
+                row["stale_at"] = datetime.now(timezone.utc)
+                count += 1
+        return count
+
+    def find_by_id(self, *, business_id: str, summary_id: str):
+        row = next(
+            (item for item in self.rows if item["business_id"] == business_id and item["summary_id"] == summary_id),
+            None,
+        )
+        return dict(row) if row else None
+
+    def find_by_source_hash(self, *, business_id: str, matter_id: str, source_normalized_hash: str):
+        row = next(
+            (
+                item
+                for item in self.rows
+                if item["business_id"] == business_id
+                and item["matter_id"] == matter_id
+                and item["source_normalized_hash"] == source_normalized_hash
+            ),
+            None,
+        )
+        return dict(row) if row else None
+
+    def find_latest(self, *, business_id: str, matter_id: str, include_stale: bool = True):
+        candidates = [
+            item
+            for item in self.rows
+            if item["business_id"] == business_id
+            and item["matter_id"] == matter_id
+            and (include_stale or item["status"] != "stale")
+        ]
+        return dict(candidates[-1]) if candidates else None
+
+    def _replace(self, row: dict):
+        for index, existing in enumerate(self.rows):
+            if existing["summary_id"] == row["summary_id"]:
+                self.rows[index] = row
+                break
+
+
+class FakeMatterAISummaryTransport:
+    def __init__(self):
+        self.messages: list[dict] = []
+
+    def send_summary_message(
+        self,
+        *,
+        queue_url: str,
+        message: dict,
+        message_group_id: str,
+        deduplication_id: str,
+    ):
+        self.messages.append(
+            {
+                "queue_url": queue_url,
+                "message": message,
+                "message_group_id": message_group_id,
+                "deduplication_id": deduplication_id,
+            }
+        )
+
+
 class FakeContextEngineAdapter:
     def __init__(self, response: dict | None = None):
         self.response = response or {
@@ -1550,6 +1740,7 @@ def build_service(resource_counter_service=None):
     action_repository = FakeWorkflowRepository("action_id")
     change_signal_repository = FakeWorkflowRepository("change_id")
     readiness_repository = FakeReadinessRepository()
+    matter_ai_summary_repository = FakeMatterAISummaryRepository()
     court_provider = FakeCourtProvider()
     project_service = FakeProjectService()
     order_pdf_service = FakeOrderPdfService()
@@ -1564,6 +1755,7 @@ def build_service(resource_counter_service=None):
                 readiness=readiness_repository,
                 documents=FakeDocumentRepository(),
                 projects=object(),
+                matter_ai_summaries=matter_ai_summary_repository,
             ),
             settings=LegalVerticalSettings(),
             court_data_provider=court_provider,
@@ -2467,6 +2659,13 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     }
 
     assert {source["source_type"] for source in source_snapshot.source_refs} <= allowed_source_types
+    assert len(service.matter_ai_summary_repository.rows) == 1
+    summary = service.matter_ai_summary_repository.rows[0]
+    assert summary["business_id"] == "business-1"
+    assert summary["matter_id"] == confirmed.matter_id
+    assert summary["source_snapshot_id"] == preview.snapshot_id
+    assert summary["status"] == "pending"
+    assert summary["idempotency_key"].startswith(f"matter_ai_summary:{confirmed.matter_id}:")
 
     replay = service.confirm_import_from_snapshot(
         "business-1",
@@ -2478,6 +2677,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert len(timeline_repository.rows) == 1
     assert len(action_repository.rows) == 1
     assert len(change_signal_repository.rows) == 0
+    assert len(service.matter_ai_summary_repository.rows) == 1
 
     matters, total = service.list_matters(
         "business-1",
@@ -2774,6 +2974,141 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert not timeline_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
     assert not action_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
     assert not change_signal_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
+
+
+@pytest.mark.asyncio
+async def test_import_confirm_queues_matter_ai_summary_when_worker_queue_is_configured():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+
+    preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+    confirmed = service.confirm_import_from_snapshot(
+        "business-1",
+        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        generated_by="user-1",
+    )
+
+    assert len(transport.messages) == 1
+    queued = transport.messages[0]["message"]
+    assert queued["action"] == "generate_legal_matter_ai_summary"
+    assert queued["business_id"] == "business-1"
+    assert queued["matter_id"] == confirmed.matter_id
+    assert queued["source_snapshot_id"] == preview.snapshot_id
+    assert queued["user_id"] == "user-1"
+    assert service.matter_ai_summary_repository.rows[0]["queued_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_import_confirm_marks_matter_ai_summary_failed_in_strict_runtime_without_queue():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    service.settings = LegalVerticalSettings(environment="prod", provider_sync_enabled=False)
+
+    preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+    service.confirm_import_from_snapshot(
+        "business-1",
+        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        generated_by="user-1",
+    )
+
+    summary = service.matter_ai_summary_repository.rows[0]
+    assert summary["status"] == "failed"
+    assert summary["failure_reason"] == "Legal matter AI summary queue is not configured"
+
+
+@pytest.mark.asyncio
+async def test_matter_ai_summary_worker_builds_matter_brief_and_stores_completed_summary():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    service.context_engine_adapter = FakeContextEngineAdapter(
+        {
+            "matter_ai_summary": {
+                "summary_sections": {
+                    "case_overview": "Alpha challenges Beta's action.",
+                    "precedents": "Provider-backed authorities were considered.",
+                    "risks": ["Limitation and maintainability need review."],
+                    "lawyer_watchouts": ["Verify court order text before filing."],
+                },
+                "research_results": {
+                    "issues": ["writ maintainability"],
+                    "authorities": [{"title": "Alpha v Beta", "provider": "indian_kanoon"}],
+                },
+                "warnings": [{"code": "VERIFY_AUTHORITY", "message": "Review citations before use."}],
+            },
+            "model_name": "unit-test-summary-model",
+            "tokens_used": 321,
+        }
+    )
+
+    preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+    confirmed = service.confirm_import_from_snapshot(
+        "business-1",
+        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        generated_by="user-1",
+    )
+    pending = service.matter_ai_summary_repository.rows[0]
+
+    completed = service.process_matter_ai_summary_message(
+        {
+            "schema_version": "1.0.0",
+            "action": "generate_legal_matter_ai_summary",
+            "business_id": "business-1",
+            "matter_id": confirmed.matter_id,
+            "summary_id": pending["summary_id"],
+            "source_snapshot_id": preview.snapshot_id,
+            "source_normalized_hash": pending["source_normalized_hash"],
+            "user_id": "user-1",
+            "idempotency_key": pending["idempotency_key"],
+        }
+    )
+
+    assert completed["status"] == "completed"
+    assert completed["summary_sections"]["case_overview"] == "Alpha challenges Beta's action."
+    assert completed["research_results"]["issues"] == ["writ maintainability"]
+    assert completed["warnings"][0]["code"] == "VERIFY_AUTHORITY"
+    call = service.context_engine_adapter.calls[-1]["payload"]
+    assert call["active_tools"] == ["legal_case_summary_generation"]
+    assert call["response_mode"] == "raw_json"
+    assert call["metadata"]["operation"] == "legal_matter_summary_enrichment"
+    assert call["metadata"]["execution_policy"]["max_tool_calls"] == 5
+    assert call["metadata"]["execution_policy"]["skip_cache"] is True
+    assert call["metadata"]["execution_policy"]["tool_stage_deadline_seconds"] == 75
+    assert "matter_brief" in call["metadata"]
+    assert call["metadata"]["matter_brief"]["matter"]["cnr_number"] == "DLHC010001232026"
+    assert len(json.dumps(call["metadata"]["matter_brief"], default=str)) <= 8500
+    assert "DLHC010001232026" not in call["query"]
 
 
 @pytest.mark.asyncio

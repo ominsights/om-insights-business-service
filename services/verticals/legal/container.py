@@ -8,6 +8,7 @@ and service registries import this factory instead of rebuilding Legal wiring.
 from functools import cached_property, lru_cache
 
 from adapters.verticals.legal.ecourts_india import EcourtsIndiaCourtDataAdapter
+from adapters.verticals.legal.matter_ai_summary_adapter import LegalMatterAISummaryTransportAdapter
 from adapters.verticals.legal.order_pdf_adapter import LegalOrderPdfTransportAdapter
 from container import get_container
 from repositories.verticals.legal import (
@@ -15,6 +16,7 @@ from repositories.verticals.legal import (
     LegalAIExtractionRunRepository,
     LegalChangeSignalRepository,
     LegalCourtImportRepository,
+    LegalMatterAISummaryRepository,
     LegalMatterRepository,
     LegalReadinessPacketRepository,
     LegalTimelineRepository,
@@ -73,6 +75,10 @@ class LegalVerticalContainer:
         return LegalAIExtractionRunRepository(self._core.mongodb)
 
     @cached_property
+    def matter_ai_summary_repository(self) -> LegalMatterAISummaryRepository:
+        return LegalMatterAISummaryRepository(self._core.mongodb)
+
+    @cached_property
     def court_data_adapter(self) -> EcourtsIndiaCourtDataAdapter:
         return EcourtsIndiaCourtDataAdapter(self._settings)
 
@@ -83,6 +89,10 @@ class LegalVerticalContainer:
     @cached_property
     def order_pdf_transport(self) -> LegalOrderPdfTransportAdapter:
         return LegalOrderPdfTransportAdapter(self._settings)
+
+    @cached_property
+    def matter_ai_summary_transport(self) -> LegalMatterAISummaryTransportAdapter:
+        return LegalMatterAISummaryTransportAdapter(self._settings)
 
     @cached_property
     def readiness_service(self) -> LegalReadinessService:
@@ -133,6 +143,7 @@ class LegalVerticalContainer:
                     documents=self._core.documents.document_repo,
                     projects=self._core.documents.project_repo,
                     extraction_runs=self.extraction_run_repository,
+                    matter_ai_summaries=self.matter_ai_summary_repository,
                 ),
                 settings=self._settings,
                 court_data_provider=self.court_data_provider,
@@ -144,6 +155,7 @@ class LegalVerticalContainer:
                     documents=self._core.documents.document_service,
                     order_pdfs=self.order_pdf_service,
                     context_engine=self._core.context_engine_adapter,
+                    matter_ai_summary_transport=self.matter_ai_summary_transport,
                 ),
             )
         )

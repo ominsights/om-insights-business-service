@@ -7,6 +7,7 @@ single monster schema file.
 
 Mental model:
 - `matter`: lawyer-owned matter profile, documents, and check-update response.
+- `matter_summary`: AI-generated matter summary records owned by Legal.
 - `imports`: court-provider preview/confirm/refresh drafts and snapshots.
 - `timeline`: hearing events and timeline document links.
 - `obligations`: AI-suggested action items, review, restore, and proof links.
@@ -93,6 +94,10 @@ from models.verticals.legal.matter import (
     LinkLegalMatterDocumentsRequest,
     UpdateLegalMatterRequest,
 )
+from models.verticals.legal.matter_summary import (
+    LegalMatterAISummaryRecord,
+    LegalMatterAISummaryStatus,
+)
 from models.verticals.legal.obligations import (
     ExtractLegalObligationsRequest,
     LegalActionLedgerItemResponse,
@@ -162,6 +167,8 @@ __all__ = [
     "LegalMatterResponse",
     "LinkLegalMatterDocumentsRequest",
     "LegalMatterCheckUpdatesResponse",
+    "LegalMatterAISummaryRecord",
+    "LegalMatterAISummaryStatus",
     "LegalDashboardMatterSummary",
     "LegalDashboardObligationSummary",
     "LegalDashboardCoverageGaps",

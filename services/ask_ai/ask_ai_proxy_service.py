@@ -46,6 +46,26 @@ from services.verticals.dispatch.record_scope import build_record_scope_context
 logger = StructuredLogger.get_logger("business-service.ask-ai-proxy")
 
 
+def _strip_client_tool_stage_deadline_policy(ce_body: dict[str, Any]) -> None:
+    """Browser Ask AI must not let clients extend CE's synchronous tool-stage SLA."""
+    metadata = ce_body.get("metadata")
+    if not isinstance(metadata, dict):
+        return
+    policy = metadata.get("execution_policy")
+    if not isinstance(policy, dict):
+        return
+    if "tool_stage_deadline_seconds" not in policy:
+        return
+    policy = dict(policy)
+    policy.pop("tool_stage_deadline_seconds", None)
+    metadata = dict(metadata)
+    if policy:
+        metadata["execution_policy"] = policy
+    else:
+        metadata.pop("execution_policy", None)
+    ce_body["metadata"] = metadata
+
+
 class AskAiProxyService:
     """Coordinates authenticated browser query requests with Context Engine."""
 
@@ -138,6 +158,7 @@ class AskAiProxyService:
         self._check_query_entitlement(identity, metadata=query_usage_metadata)
         # Build CE request from trusted server context; client-supplied tenant fields are ignored.
         ce_body = request.model_dump(exclude_none=True)
+        _strip_client_tool_stage_deadline_policy(ce_body)
         _ensure_supported_record_scope(request)
         ce_body.pop("record_scope", None)
         if request.idempotency_key:

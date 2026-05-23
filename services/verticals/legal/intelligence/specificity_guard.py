@@ -47,6 +47,16 @@ _AUTHORITY_ABSENCE_PHRASES = (
     "authorities were not found",
     "precedent research returned no",
 )
+_FORBIDDEN_VERIFICATION_ASSURANCE_PHRASES = (
+    "no manual verification needed",
+    "no manual verification is needed",
+    "manual verification not needed",
+    "no further verification needed",
+    "no lawyer verification needed",
+    "requires no verification",
+    "does not require manual verification",
+    "without manual verification",
+)
 
 
 class LegalSpecificityGuard:
@@ -144,8 +154,19 @@ class LegalSpecificityGuard:
         patch_index: int | None,
     ) -> list[LegalSpecificityViolation]:
         if not text or not classification:
-            return []
+            return self._verification_assurance_violations(
+                text=text,
+                section=section,
+                patch_index=patch_index,
+            )
         violations: list[LegalSpecificityViolation] = []
+        violations.extend(
+            self._verification_assurance_violations(
+                text=text,
+                section=section,
+                patch_index=patch_index,
+            )
+        )
         marker_coverage = classification.source_coverage.marker_coverage
         for marker, aliases in _MARKER_ALIASES.items():
             if not self._contains_any(text, aliases):
@@ -170,6 +191,32 @@ class LegalSpecificityGuard:
                     )
                 )
         return violations
+
+    def _verification_assurance_violations(
+        self,
+        *,
+        text: str,
+        section: str,
+        patch_index: int | None,
+    ) -> list[LegalSpecificityViolation]:
+        rule_id = "legal_intel.no_final_verification_assurance"
+        if self.enabled_rule_ids is not None and rule_id not in self.enabled_rule_ids:
+            return []
+        if not self._contains_any(text, _FORBIDDEN_VERIFICATION_ASSURANCE_PHRASES):
+            return []
+        return [
+            LegalSpecificityViolation(
+                rule_id=rule_id,
+                marker="manual verification not needed",
+                section=section,
+                reason=(
+                    "The summary implied lawyer/source verification is unnecessary. Legal AI output must remain "
+                    "source-checkable and lawyer-reviewable."
+                ),
+                source_backed=False,
+                patch_index=patch_index,
+            )
+        ]
 
     def _authority_absence_violations(
         self,

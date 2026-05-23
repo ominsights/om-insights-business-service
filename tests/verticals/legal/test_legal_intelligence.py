@@ -229,6 +229,61 @@ def test_authority_absence_guard_allows_honest_absence_language():
     assert result.valid is True
 
 
+def test_specificity_guard_rejects_no_manual_verification_assurance():
+    classification = LegalCourtPayloadClassifier().classify(
+        matter={},
+        normalized_payload={"matter": {"case_type": "OS"}},
+    )
+
+    result = LegalSpecificityGuard(mode="enforce").validate_summary_sections(
+        summary_sections={
+            "precedent_summary": "The provider-backed authorities are strong and no manual verification needed."
+        },
+        classification=classification,
+        research_results={"key_precedents": [{"title": "A v B", "document_id": "123"}]},
+    )
+
+    assert result.valid is False
+    assert result.action == "reject"
+    assert {violation.rule_id for violation in result.violations} == {
+        "legal_intel.no_final_verification_assurance"
+    }
+
+
+def test_specificity_guard_filters_patch_with_no_verification_assurance():
+    patch = {
+        "base_summary_id": "summary-1",
+        "patch_operations": [
+            {
+                "operation": "append",
+                "section": "lawyer_attention_points",
+                "value": "This uploaded authority requires no verification before use.",
+                "reason": "The source appears complete.",
+                "source_refs": [{"type": "uploaded_document", "source_id": "doc-1"}],
+            },
+            {
+                "operation": "append",
+                "section": "lawyer_attention_points",
+                "value": "Verify the uploaded authority against the original source before relying on it.",
+                "reason": "Provider-backed legal output stays lawyer-reviewable.",
+                "source_refs": [{"type": "uploaded_document", "source_id": "doc-1"}],
+            },
+        ],
+    }
+
+    filtered, result = LegalSpecificityGuard(mode="enforce").filter_patch_operations(
+        patch=patch,
+        classification=None,
+        matter_source_packet={"source_delta": {"documents": [{"document_id": "doc-1"}]}},
+    )
+
+    assert [op["value"] for op in filtered["patch_operations"]] == [
+        "Verify the uploaded authority against the original source before relying on it."
+    ]
+    assert result.rejected_patch_indices == [0]
+    assert result.accepted_patch_indices == [1]
+
+
 def test_rule_registry_accepts_partial_mongo_disable_override():
     repository = _RuleRepository(overrides=[{"rule_id": "legal_intel.vague_ia_no_order_39", "disabled": True}])
     registry = LegalIntelligenceRuleRegistry(repository=repository, cache_ttl_seconds=0)

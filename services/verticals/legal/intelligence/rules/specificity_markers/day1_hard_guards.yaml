@@ -39,3 +39,14 @@ rules:
       - strong authority
     trigger:
       source_state: no_usable_authorities
+
+  - rule_id: legal_intel.no_final_verification_assurance
+    rule_type: hard_guard
+    status: enforce
+    description: Legal AI summaries must never imply lawyer or source verification is unnecessary.
+    markers:
+      - no manual verification needed
+      - no further verification needed
+      - no lawyer verification needed
+    trigger:
+      source_state: legal_output_text

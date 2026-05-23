@@ -156,6 +156,7 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                 ),
             ),
             "provider_evidence": self._compact_provider_evidence(normalized_payload),
+            "source_ref_guide": self._compact_source_ref_guide(normalized_payload),
             "source_quality": self._compact_source_quality(normalized_payload),
             "source_limits": {
                 "timeline_events_total": len(timeline_events),
@@ -171,7 +172,57 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                 "lower_court_context_total": len(self._list_or_empty(normalized_payload.get("lower_court_context"))),
             },
         }
+        legal_intelligence = getattr(self, "legal_intelligence", None)
+        if legal_intelligence:
+            classification = legal_intelligence.classify_court_payload(
+                matter=matter,
+                normalized_payload=normalized_payload,
+            )
+            if classification:
+                brief.setdefault("provider_evidence", {})["legal_intelligence"] = (
+                    self._compact_legal_intelligence_classification(classification.model_dump(mode="json"))
+                )
         return self._cap_matter_brief(brief)
+
+    def _compact_legal_intelligence_classification(self, classification: dict[str, Any]) -> dict[str, Any]:
+        """Keep classification useful for guards without letting field lists break prompt caps."""
+
+        compact = {
+            key: classification.get(key)
+            for key in (
+                "schema_version",
+                "classification_id",
+                "data_quality",
+                "matter_category",
+                "stage_specificity",
+                "order_text_available",
+                "authority_search_useful",
+                "allowed_legal_markers",
+                "forbidden_inferences",
+                "summary_mode",
+                "rule_hits",
+            )
+            if classification.get(key) not in (None, "", [], {})
+        }
+        raw_coverage_value = classification.get("source_coverage")
+        raw_coverage = raw_coverage_value if isinstance(raw_coverage_value, dict) else {}
+        coverage = {
+            key: raw_coverage.get(key)
+            for key in (
+                "schema_version",
+                "coverage_level",
+                "source_states",
+                "absence_proof_available",
+            )
+            if raw_coverage.get(key) not in (None, "", [], {})
+        }
+        examined_fields = coverage.get("examined_fields")
+        if not isinstance(examined_fields, list):
+            examined_fields = raw_coverage.get("examined_fields")
+        if isinstance(examined_fields, list):
+            coverage["examined_field_count"] = len(examined_fields)
+        compact["source_coverage"] = coverage
+        return compact
 
     def _cap_matter_brief(self, brief: dict[str, Any]) -> dict[str, Any]:
         """Trim lower-priority evidence lists until the brief fits the size cap.
@@ -193,6 +244,7 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
         trim_target_chars = max(1000, max_chars - 350)
         trim_plan = (
             ("provider_evidence", "provider_analysis", False, False),
+            ("source_ref_guide", "additional_refs", False, True),
             ("source_quality", "warnings", False, False),
             ("source_quality", "checks", False, False),
             ("change_signals", None, False, True),
@@ -404,6 +456,83 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
         }
         return {key: value for key, value in compact.items() if value not in (None, "", [], {})}
 
+    def _compact_source_ref_guide(self, normalized_payload: dict[str, Any]) -> dict[str, Any]:
+        """Expose exact provider refs so downstream LLMs cite checkable sources.
+
+        The full `source_index` is too large for the summary prompt, but without
+        a compact guide the model often writes fuzzy labels such as "matter
+        brief" instead of exact refs. Keep the refs most likely to support
+        status, dates, legal provisions, latest hearing posture, and title.
+        """
+        source_index = self._dict_or_empty(normalized_payload.get("source_index"))
+        preferred_refs = (
+            "matter:case_type_full",
+            "matter:status",
+            "matter:stage",
+            "matter:current_purpose",
+            "matter:next_date",
+            "matter:last_hearing_date",
+            "matter:last_business_text",
+            "matter:title",
+            "matter:court_name",
+            "matter:cnr_number",
+        )
+        core_refs = [
+            self._source_ref_entry(ref, source_index.get(ref))
+            for ref in preferred_refs
+            if isinstance(source_index.get(ref), dict)
+        ]
+        timeline_refs = []
+        for item in reversed(self._list_or_empty(normalized_payload.get("timeline_events"))):
+            if not isinstance(item, dict) or not item.get("source_ref"):
+                continue
+            timeline_refs.append(
+                self._compact_dict(
+                    {
+                        "ref": item.get("source_ref"),
+                        "date": item.get("event_date"),
+                        "title": item.get("title"),
+                        "value_excerpt": item.get("business_text") or item.get("description"),
+                    },
+                    max_value_chars=220,
+                )
+            )
+            if len(timeline_refs) >= 6:
+                break
+        additional_refs = []
+        for ref, entry in source_index.items():
+            if ref in preferred_refs or not isinstance(entry, dict):
+                continue
+            source_type = str(entry.get("source_type") or "")
+            if source_type not in {"legal_provision", "procedural_signal", "matter_field"}:
+                continue
+            additional_refs.append(self._source_ref_entry(str(ref), entry))
+            if len(additional_refs) >= 8:
+                break
+        guide = {
+            "citation_rule": (
+                "Use exact ref strings from this guide in source_refs; "
+                "do not write fuzzy labels like matter brief."
+            ),
+            "core_refs": [entry for entry in core_refs if entry],
+            "timeline_refs": timeline_refs,
+            "additional_refs": [entry for entry in additional_refs if entry],
+        }
+        return {key: value for key, value in guide.items() if value not in (None, "", [], {})}
+
+    def _source_ref_entry(self, ref: str, entry: Any) -> dict[str, Any]:
+        if not isinstance(entry, dict):
+            return {}
+        return self._compact_dict(
+            {
+                "ref": ref,
+                "source_type": entry.get("source_type"),
+                "value_excerpt": entry.get("raw_value_excerpt"),
+                "trust_state": entry.get("trust_state"),
+            },
+            max_value_chars=220,
+        )
+
     def _list_or_empty(self, value: Any) -> list[Any]:
         """Use only real lists from normalized provider payloads."""
         return value if isinstance(value, list) else []
@@ -477,6 +606,7 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
             ("provider_evidence", "parties"),
             ("provider_evidence", "court_context"),
             ("provider_evidence", "legal_provisions"),
+            ("provider_evidence", "legal_intelligence"),
             ("procedural_posture", "latest_order"),
             ("procedural_posture", "latest_timeline_event"),
         )

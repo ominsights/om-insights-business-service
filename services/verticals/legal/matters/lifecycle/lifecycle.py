@@ -3,8 +3,8 @@
 # ruff: noqa: F401,F403,F405
 from __future__ import annotations
 
-from services.verticals.legal.matters.support.dependencies import *
 from services.verticals.legal.matters.source_context.fingerprints import stable_hash
+from services.verticals.legal.matters.support.dependencies import *
 
 
 class LegalMatterLifecycleMixin:
@@ -253,7 +253,12 @@ class LegalMatterLifecycleMixin:
                 source_type="uploaded_document",
                 source_id=document_id,
                 source_role=link.get("role") or "other",
-                title=document.get("title") or document.get("filename") or document.get("original_filename") or document_id,
+                title=(
+                    document.get("title")
+                    or document.get("filename")
+                    or document.get("original_filename")
+                    or document_id
+                ),
                 source_hash=source_hash,
                 metadata={"status": document.get("status"), "project_id": matter.get("linked_project_id")},
             )

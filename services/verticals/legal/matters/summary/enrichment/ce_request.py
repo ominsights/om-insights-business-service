@@ -33,11 +33,12 @@ def matter_ai_summary_enrichment_ce_payload(
         if isinstance(matter_source_packet, dict)
         else []
     )
+    key_issue_text = ", ".join(str(item) for item in key_issues[:6]) if isinstance(key_issues, list) else ""
     query = (
         "Enrich the completed Legal matter summary only from new source evidence. "
         "Retrieval focus: risks, duties, deadlines, obligations, missing documents, admissions, "
         "source removals, limitation, next hearing preparation. Preserve existing precedents and core facts. "
-        f"Existing key issues: {', '.join(str(item) for item in key_issues[:6]) if isinstance(key_issues, list) else ''}"
+        f"Existing key issues: {key_issue_text}"
     )
     payload = {
         "business_id": business_id,
@@ -61,6 +62,7 @@ def matter_ai_summary_enrichment_ce_payload(
             "execution_policy": {
                 "allowed_tools": [MATTER_AI_SUMMARY_ENRICHMENT_TOOL],
                 "max_tool_calls": 3,
+                "return_artifacts": ["evidence_chunks"],
                 "skip_cache": True,
                 "tool_stage_deadline_seconds": service.settings.matter_ai_summary_ce_timeout_seconds,
                 "tool_execution_timeout_seconds": service.settings.matter_ai_summary_ce_timeout_seconds,

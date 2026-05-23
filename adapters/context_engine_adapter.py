@@ -150,12 +150,13 @@ class ContextEngineAdapter(StructuredExtractionPort, ContextEngineQueryPort):
         request_id: str | None = None,
     ) -> dict[str, Any]:
         """Generic structured extraction via CE pipeline."""
+        timeout_seconds = self._structured_request_timeout(payload)
         try:
             response = httpx.post(
                 f"{self._base_url}/v1/context-engine/extract",
                 json=payload,
                 headers=self._headers(request_id),
-                timeout=self._structured_timeout_seconds,
+                timeout=timeout_seconds,
             )
             if response.status_code == 200:
                 data = response.json()
@@ -173,6 +174,34 @@ class ContextEngineAdapter(StructuredExtractionPort, ContextEngineQueryPort):
             raise ContextEngineUnavailableError("Structured extraction service unavailable") from exc
         except httpx.RequestError as exc:
             raise ContextEngineAdapterError("Structured extraction transport failed") from exc
+
+    def _structured_request_timeout(self, payload: dict[str, Any]) -> float:
+        """Honor explicit CE execution-policy deadlines for async workflows."""
+
+        timeout_seconds = self._structured_timeout_seconds
+        metadata = payload.get("metadata") if isinstance(payload, dict) else None
+        policy = metadata.get("execution_policy") if isinstance(metadata, dict) else None
+        if not isinstance(policy, dict):
+            return timeout_seconds
+        requested_deadlines = [
+            policy.get("request_deadline_seconds"),
+            policy.get("tool_stage_deadline_seconds"),
+            policy.get("tool_execution_timeout_seconds"),
+        ]
+        numeric_deadlines: list[float] = []
+        for value in requested_deadlines:
+            try:
+                numeric = float(value)
+            except (TypeError, ValueError):
+                continue
+            if numeric > 0:
+                numeric_deadlines.append(numeric)
+        if not numeric_deadlines:
+            return timeout_seconds
+        # HTTP transport needs a small buffer above CE's own internal deadline
+        # so CE can return a structured failed/degraded result instead of BS
+        # cutting the socket first.
+        return max(timeout_seconds, max(numeric_deadlines) + 15.0)
 
     async def execute_query_proxy(
         self,

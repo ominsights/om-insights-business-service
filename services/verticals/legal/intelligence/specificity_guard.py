@@ -1,0 +1,298 @@
+"""POST validation for Legal summary specificity."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from models.verticals.legal import (
+    LegalCourtPayloadClassification,
+    LegalSpecificityValidationResult,
+    LegalSpecificityViolation,
+)
+
+_MARKER_ALIASES = {
+    "Order XXXIX": ("order xxxix", "order 39 cpc", "order 39 rule", "order 39 rules", "o. xxxix", "o.39"),
+    "Order 39": ("order 39 cpc", "order 39 rule", "order 39 rules", "order xxxix", "o.39", "o. xxxix"),
+    "temporary injunction": ("temporary injunction", "interim injunction"),
+    "interim injunction": ("interim injunction", "temporary injunction"),
+    "Section 138": ("section 138", "s. 138"),
+    "NI Act": ("ni act", "negotiable instruments act", "negotiable instruments"),
+    "Negotiable Instruments Act": ("negotiable instruments act", "negotiable instruments", "ni act"),
+    "Section 5": ("section 5", "s. 5"),
+    "Limitation Act": ("limitation act",),
+    "Section 34": ("section 34", "s. 34"),
+    "Arbitration Act": ("arbitration act", "arbitration and conciliation"),
+    "Specific Relief Act": ("specific relief act",),
+    "Transfer of Property Act": ("transfer of property act", "tpa"),
+}
+_AUTHORITY_SUPPORT_PHRASES = (
+    "binding precedent",
+    "binding authority",
+    "provider-backed precedent",
+    "provider backed precedent",
+    "provider-backed authorities",
+    "provider backed authorities",
+    "strong authority",
+    "strong authorities",
+    "settled by authority",
+    "supported by precedent",
+)
+_AUTHORITY_ABSENCE_PHRASES = (
+    "no provider-backed authorities",
+    "no provider backed authorities",
+    "no usable authorities",
+    "no provider-backed precedents",
+    "no provider backed precedents",
+    "authorities were not found",
+    "precedent research returned no",
+)
+
+
+class LegalSpecificityGuard:
+    """Reject source-unsupported legal specificity before persistence."""
+
+    def __init__(self, *, mode: str = "enforce", enabled_rule_ids: set[str] | None = None):
+        self.mode = mode if mode in {"observe", "warn", "enforce"} else "observe"
+        self.enabled_rule_ids = enabled_rule_ids
+
+    def validate_summary_sections(
+        self,
+        *,
+        summary_sections: dict[str, Any],
+        classification: LegalCourtPayloadClassification | dict[str, Any] | None,
+        research_results: dict[str, Any] | None = None,
+        workflow: str = "initial",
+    ) -> LegalSpecificityValidationResult:
+        classification_model = self._classification(classification)
+        violations: list[LegalSpecificityViolation] = []
+        support_text = self._flatten_text(research_results or {})
+        for section, value in (summary_sections or {}).items():
+            violations.extend(
+                self._authority_absence_violations(
+                    text=self._flatten_text(value),
+                    section=str(section),
+                    research_results=research_results or {},
+                )
+            )
+            violations.extend(
+                self._violations_for_text(
+                    text=self._flatten_text(value),
+                    section=str(section),
+                    classification=classification_model,
+                    support_text=support_text,
+                    patch_index=None,
+                )
+            )
+        return self._result(violations=violations, workflow=workflow)
+
+    def filter_patch_operations(
+        self,
+        *,
+        patch: dict[str, Any],
+        classification: LegalCourtPayloadClassification | dict[str, Any] | None,
+        matter_source_packet: dict[str, Any] | None = None,
+        support_payload: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any], LegalSpecificityValidationResult]:
+        classification_model = self._classification(classification)
+        source_delta = (
+            matter_source_packet.get("source_delta")
+            if isinstance(matter_source_packet, dict) and isinstance(matter_source_packet.get("source_delta"), dict)
+            else {}
+        )
+        support_text = self._flatten_text({"source_delta": source_delta, "support": support_payload or {}})
+        filtered = dict(patch)
+        accepted: list[dict[str, Any]] = []
+        rejected_indices: list[int] = []
+        accepted_indices: list[int] = []
+        violations: list[LegalSpecificityViolation] = []
+        for index, operation in enumerate(patch.get("patch_operations") or []):
+            if not isinstance(operation, dict):
+                accepted.append(operation)
+                accepted_indices.append(index)
+                continue
+            section = str(operation.get("section") or "")
+            text = self._flatten_text({"value": operation.get("value"), "reason": operation.get("reason")})
+            operation_violations = self._violations_for_text(
+                text=text,
+                section=section,
+                classification=classification_model,
+                support_text=support_text,
+                patch_index=index,
+            )
+            if operation_violations and self.mode == "enforce":
+                rejected_indices.append(index)
+                violations.extend(operation_violations)
+                continue
+            if operation_violations:
+                violations.extend(operation_violations)
+            accepted.append(operation)
+            accepted_indices.append(index)
+        filtered["patch_operations"] = accepted
+        result = self._result(violations=violations, workflow="enrichment")
+        result.rejected_patch_indices = rejected_indices
+        result.accepted_patch_indices = accepted_indices
+        return filtered, result
+
+    def _violations_for_text(
+        self,
+        *,
+        text: str,
+        section: str,
+        classification: LegalCourtPayloadClassification | None,
+        support_text: str,
+        patch_index: int | None,
+    ) -> list[LegalSpecificityViolation]:
+        if not text or not classification:
+            return []
+        violations: list[LegalSpecificityViolation] = []
+        marker_coverage = classification.source_coverage.marker_coverage
+        for marker, aliases in _MARKER_ALIASES.items():
+            if not self._contains_any(text, aliases):
+                continue
+            if self._contains_any(support_text, aliases):
+                continue
+            coverage_state = marker_coverage.get(marker)
+            if marker in classification.forbidden_inferences or coverage_state == "absent_in_examined_source":
+                rule_id = self._rule_id_for_marker(marker)
+                if self.enabled_rule_ids is not None and rule_id not in self.enabled_rule_ids:
+                    continue
+                violations.append(
+                    LegalSpecificityViolation(
+                        rule_id=rule_id,
+                        marker=marker,
+                        section=section,
+                        reason=(
+                            f"{marker} was asserted, but examined CNR-native source fields did not support it."
+                        ),
+                        source_backed=False,
+                        patch_index=patch_index,
+                    )
+                )
+        return violations
+
+    def _authority_absence_violations(
+        self,
+        *,
+        text: str,
+        section: str,
+        research_results: dict[str, Any],
+    ) -> list[LegalSpecificityViolation]:
+        rule_id = "legal_intel.authority_absence_guard"
+        if self.enabled_rule_ids is not None and rule_id not in self.enabled_rule_ids:
+            return []
+        if self._has_usable_authorities(research_results):
+            return []
+        if not self._contains_any(text, _AUTHORITY_SUPPORT_PHRASES):
+            return []
+        if self._contains_any(text, _AUTHORITY_ABSENCE_PHRASES):
+            return []
+        return [
+            LegalSpecificityViolation(
+                rule_id=rule_id,
+                marker="provider-backed authority",
+                section=section,
+                reason=(
+                    "The summary presented provider-backed authority support, but research_results "
+                    "did not contain usable authorities."
+                ),
+                source_backed=False,
+            )
+        ]
+
+    def _has_usable_authorities(self, research_results: dict[str, Any]) -> bool:
+        if not isinstance(research_results, dict):
+            return False
+        for key in ("key_precedents", "authority_refs", "authorities", "results"):
+            value = research_results.get(key)
+            if isinstance(value, list) and any(self._authority_item_has_identity(item) for item in value):
+                return True
+        source_quality = research_results.get("source_quality_summary")
+        if isinstance(source_quality, dict):
+            for key in ("document_excerpt_count", "fragment_count", "headline_only_count", "metadata_only_count"):
+                try:
+                    if int(source_quality.get(key) or 0) > 0:
+                        return True
+                except (TypeError, ValueError):
+                    continue
+        return False
+
+    def _authority_item_has_identity(self, item: Any) -> bool:
+        if isinstance(item, str):
+            return bool(item.strip())
+        if not isinstance(item, dict):
+            return False
+        return bool(
+            str(
+                item.get("title")
+                or item.get("citation")
+                or item.get("document_id")
+                or item.get("url")
+                or item.get("provider")
+                or ""
+            ).strip()
+        )
+
+    def _result(
+        self,
+        *,
+        violations: list[LegalSpecificityViolation],
+        workflow: str,
+    ) -> LegalSpecificityValidationResult:
+        if not violations:
+            return LegalSpecificityValidationResult(mode=self.mode, valid=True, action="pass")
+        action = "reject" if self.mode == "enforce" else ("warn" if self.mode == "warn" else "pass")
+        return LegalSpecificityValidationResult(
+            mode=self.mode,
+            valid=self.mode != "enforce",
+            action=action,
+            violations=violations,
+            rule_hits=[
+                {
+                    "rule_id": violation.rule_id,
+                    "marker": violation.marker,
+                    "section": violation.section,
+                    "workflow": workflow,
+                    "action": action,
+                }
+                for violation in violations
+            ],
+            warnings=[
+                {
+                    "code": "LEGAL_INTELLIGENCE_SPECIFICITY_GUARD",
+                    "message": violation.reason,
+                    "marker": violation.marker,
+                    "section": violation.section,
+                }
+                for violation in violations
+            ],
+        )
+
+    def _classification(
+        self,
+        value: LegalCourtPayloadClassification | dict[str, Any] | None,
+    ) -> LegalCourtPayloadClassification | None:
+        if isinstance(value, LegalCourtPayloadClassification):
+            return value
+        if isinstance(value, dict) and value:
+            try:
+                return LegalCourtPayloadClassification.model_validate(value)
+            except Exception:
+                return None
+        return None
+
+    def _rule_id_for_marker(self, marker: str) -> str:
+        if marker in {"Order XXXIX", "Order 39", "temporary injunction", "interim injunction"}:
+            return "legal_intel.vague_ia_no_order_39"
+        return "legal_intel.statute_source_guard"
+
+    def _contains_any(self, text: str, aliases: tuple[str, ...]) -> bool:
+        normalized = text.lower()
+        return any(re.search(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])", normalized) for alias in aliases)
+
+    def _flatten_text(self, value: Any) -> str:
+        if isinstance(value, dict):
+            return " ".join(self._flatten_text(item) for item in value.values()).lower()
+        if isinstance(value, list):
+            return " ".join(self._flatten_text(item) for item in value).lower()
+        return str(value or "").lower()

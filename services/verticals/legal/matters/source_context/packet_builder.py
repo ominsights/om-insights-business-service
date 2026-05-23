@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from models.verticals.legal import MatterSourcePacket
@@ -76,8 +76,9 @@ class MatterSourcePacketBuilder:
             trust_states=self._trust_states(current_sources),
         ).model_dump(mode="json")
         capped_packet = self._cap_packet(packet)
+        base_manifest = base_summary.get("source_manifest")
         covered_manifest = self._covered_manifest_for_packet(
-            base_manifest=base_summary.get("source_manifest") if isinstance(base_summary.get("source_manifest"), dict) else {},
+            base_manifest=base_manifest if isinstance(base_manifest, dict) else {},
             full_manifest=source_manifest,
             packet=capped_packet,
         )
@@ -94,8 +95,6 @@ class MatterSourcePacketBuilder:
         for entry in ledger_entries:
             source_type = str(entry.get("source_type") or "")
             source_id = str(entry.get("source_id") or "")
-            if source_type in {"uploaded_document", "lawyer_note"}:
-                continue
             if source_type and source_id:
                 by_key[(source_type, source_id)] = dict(entry)
 
@@ -106,7 +105,11 @@ class MatterSourcePacketBuilder:
                 {
                     "source_type": "court_snapshot",
                     "source_id": source_id,
-                    "source_hash": str(matter.get("source_normalized_hash") or matter.get("last_refresh_snapshot_id") or source_id),
+                    "source_hash": str(
+                        matter.get("source_normalized_hash")
+                        or matter.get("last_refresh_snapshot_id")
+                        or source_id
+                    ),
                     "title": "Court import snapshot",
                     "linked_at": matter.get("imported_at") or matter.get("created_at"),
                     "updated_at": matter.get("last_synced_at") or matter.get("updated_at"),
@@ -119,15 +122,28 @@ class MatterSourcePacketBuilder:
             if not document_id:
                 continue
             link = self._link_for_document(matter, document_id)
+            existing = by_key.get(("uploaded_document", document_id), {})
+            existing_metadata = existing.get("metadata") if isinstance(existing.get("metadata"), dict) else {}
             by_key[("uploaded_document", document_id)] = {
                 "source_type": "uploaded_document",
                 "source_id": document_id,
-                "source_role": link.get("role"),
-                "title": self._document_title(document),
+                "source_role": link.get("role") or existing.get("source_role"),
+                "title": self._document_title(document) or existing.get("title"),
                 "source_hash": self._document_hash(document, link),
-                "linked_at": link.get("linked_at") or matter.get("updated_at") or document.get("created_at"),
-                "updated_at": document.get("updated_at") or link.get("updated_at") or matter.get("updated_at"),
+                "linked_at": (
+                    existing.get("linked_at")
+                    or link.get("linked_at")
+                    or matter.get("created_at")
+                    or document.get("created_at")
+                ),
+                "updated_at": (
+                    document.get("updated_at")
+                    or existing.get("updated_at")
+                    or link.get("updated_at")
+                    or matter.get("updated_at")
+                ),
                 "metadata": {
+                    **existing_metadata,
                     "status": document.get("status"),
                     "project_id": document.get("project_id") or matter.get("linked_project_id"),
                 },
@@ -136,15 +152,15 @@ class MatterSourcePacketBuilder:
         notes = str(matter.get("notes") or "").strip()
         if notes:
             source_id = f"matter:{matter.get('matter_id')}:notes"
-            by_key[("lawyer_note", source_id)] = {
+            by_key.setdefault(("lawyer_note", source_id), {
                 "source_type": "lawyer_note",
                 "source_id": source_id,
                 "title": "Matter notes",
                 "source_hash": stable_hash({"notes": notes}),
                 "linked_at": matter.get("created_at"),
-                "updated_at": matter.get("updated_at"),
+                "updated_at": matter.get("created_at"),
                 "metadata": {"char_count": len(notes), "text_excerpt": notes[:4000]},
-            }
+            })
 
         grouped = {"court_snapshot": [], "uploaded_document": [], "lawyer_note": []}
         for (source_type, _source_id), entry in by_key.items():
@@ -170,7 +186,8 @@ class MatterSourcePacketBuilder:
         current_sources: dict[str, list[dict[str, Any]]],
         source_manifest: dict[str, Any],
     ) -> dict[str, Any]:
-        base_manifest = base_summary.get("source_manifest") if isinstance(base_summary.get("source_manifest"), dict) else {}
+        base_manifest_value = base_summary.get("source_manifest")
+        base_manifest = base_manifest_value if isinstance(base_manifest_value, dict) else {}
         completed_at = self._parse_dt(base_summary.get("completed_at"))
         documents = [
             self._delta_document(item)
@@ -372,12 +389,18 @@ class MatterSourcePacketBuilder:
             packet.setdefault("truncated_fields", []).append("source_manifest")
         source_delta = packet.get("source_delta")
         if isinstance(source_delta, dict) and isinstance(source_delta.get("source_manifest_after_delta"), dict):
-            source_delta["source_manifest_after_delta"] = self._manifest_prompt_summary(source_delta["source_manifest_after_delta"])
+            source_delta["source_manifest_after_delta"] = self._manifest_prompt_summary(
+                source_delta["source_manifest_after_delta"]
+            )
             packet.setdefault("truncated_fields", []).append("source_delta.source_manifest_after_delta")
         trust_states = packet.get("trust_states")
         if isinstance(trust_states, dict) and len(trust_states) > 40:
             keep_ids = self._delta_source_ids(packet)[:40]
-            packet["trust_states"] = {source_id: trust_states[source_id] for source_id in keep_ids if source_id in trust_states}
+            packet["trust_states"] = {
+                source_id: trust_states[source_id]
+                for source_id in keep_ids
+                if source_id in trust_states
+            }
             packet.setdefault("truncated_fields", []).append("trust_states")
 
     def _manifest_prompt_summary(self, manifest: dict[str, Any]) -> dict[str, Any]:
@@ -431,8 +454,9 @@ class MatterSourcePacketBuilder:
             if isinstance(item, dict) and item.get("note_id") in full_notes:
                 base_notes[str(item["note_id"])] = full_notes[str(item["note_id"])]
         court_snapshot = base_manifest.get("court_snapshot")
+        full_court_snapshot = full_manifest.get("court_snapshot") or {}
         for item in source_delta.get("court_snapshot_changes") or []:
-            if isinstance(item, dict) and item.get("snapshot_id") == (full_manifest.get("court_snapshot") or {}).get("source_id"):
+            if isinstance(item, dict) and item.get("snapshot_id") == full_court_snapshot.get("source_id"):
                 court_snapshot = full_manifest.get("court_snapshot")
         for item in source_delta.get("removed_sources") or []:
             if not isinstance(item, dict):
@@ -668,10 +692,16 @@ class MatterSourcePacketBuilder:
 
     def _parse_dt(self, value: Any) -> datetime | None:
         if isinstance(value, datetime):
-            return value
+            return self._utc_dt(value)
         if not value:
             return None
         try:
-            return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            return self._utc_dt(datetime.fromisoformat(str(value).replace("Z", "+00:00")))
         except ValueError:
             return None
+
+    @staticmethod
+    def _utc_dt(value: datetime) -> datetime:
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)

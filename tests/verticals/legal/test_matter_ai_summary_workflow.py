@@ -16,6 +16,7 @@ from services.context_engine.errors import ContextEngineTimeoutError
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.matters.source_context.fingerprints import enrichment_summary_input_hash, stable_hash
 from services.verticals.legal.matters.source_context.packet_builder import MatterSourcePacketBuilder
+from services.verticals.legal.matters.source_context.source_ref_resolver import MatterSourceRefResolver
 from tests.verticals.legal.test_import_service import (
     FakeMatterAISummaryTransport,
     build_service,
@@ -89,6 +90,212 @@ def test_request_matter_ai_summary_generation_is_idempotent_for_same_source_hash
     assert len(transport.messages) == 1
     assert transport.messages[0]["deduplication_id"] == first["idempotency_key"]
     assert service.matter_ai_summary_repository.rows[0]["queued_at"] is not None
+
+
+def test_request_matter_ai_summary_generation_can_use_local_worker_without_sqs(monkeypatch):
+    service, *_ = build_service()
+    service.settings = LegalVerticalSettings(matter_ai_summary_local_worker_enabled=True)
+    normalized_payload = _normalized_payload("DLHC010001232026")
+    local_messages: list[dict] = []
+
+    def capture_local_worker(*, message: dict, action: str, target):
+        local_messages.append({"message": message, "action": action, "target": target})
+
+    monkeypatch.setattr(service, "_start_local_summary_worker", capture_local_worker)
+
+    summary = service.request_matter_ai_summary_generation(
+        business_id="business-1",
+        matter_id="matter-1",
+        snapshot_id="snapshot-1",
+        normalized_payload=normalized_payload,
+        generated_by="user-1",
+    )
+
+    assert summary["status"] == "pending"
+    assert service.matter_ai_summary_repository.rows[0]["queued_at"] is not None
+    assert local_messages[0]["action"] == "generate"
+    assert local_messages[0]["message"]["action"] == "generate_legal_matter_ai_summary"
+    assert local_messages[0]["target"] == service.process_matter_ai_summary_message
+
+
+def test_enrichment_without_queue_or_local_worker_fails_visibly_not_pending_forever():
+    service, *_ = build_service()
+    service.settings = LegalVerticalSettings(matter_ai_summary_local_worker_enabled=False)
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    _completed_base_summary(service, matter["matter_id"])
+    service.update_matter(
+        "business-1",
+        matter["matter_id"],
+        UpdateLegalMatterRequest(notes="New lawyer note after summary."),
+    )
+
+    refresh = service.request_matter_ai_summary_enrichment(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+    failed = service.matter_ai_summary_repository.find_by_id(
+        business_id="business-1",
+        summary_id=refresh["summary_id"],
+    )
+
+    assert refresh["refresh_status"] == "failed"
+    assert failed["status"] == "failed"
+    assert failed["failure_reason"] == "Legal matter AI summary queue is not configured"
+
+
+def test_failed_summary_retry_clears_stale_result_fields():
+    service, *_ = build_service()
+    summary, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id="matter-1",
+        source_snapshot_id="snapshot-1",
+        source_normalized_hash="source-hash",
+        generated_by="user-1",
+        summary_input_hash="summary-input-hash",
+        source_manifest={},
+    )
+    service.matter_ai_summary_repository.rows[0].update(
+        {
+            "summary_sections": {"lawyer_attention_points": ["stale point"]},
+            "research_results": {"authority_refs": ["stale authority"]},
+            "warnings": [{"code": "STALE"}],
+            "model_metadata": {"raw_response_status": "stale"},
+            "change_log": [{"section": "lawyer_attention_points"}],
+            "patch_history": [{"status": "accepted"}],
+            "source_signal_hints": {"possible_obligations": [{"signal_type": "stale"}]},
+        }
+    )
+    service.matter_ai_summary_repository.mark_failed(
+        business_id="business-1",
+        summary_id=summary["summary_id"],
+        failure_reason="transient failure",
+    )
+
+    retry, created = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id="matter-1",
+        source_snapshot_id="snapshot-1",
+        source_normalized_hash="source-hash",
+        generated_by="user-2",
+        summary_input_hash="summary-input-hash",
+        source_manifest={},
+    )
+
+    assert created is False
+    assert retry["status"] == "pending"
+    assert retry["summary_sections"] == {}
+    assert retry["research_results"] == {}
+    assert retry["warnings"] == []
+    assert retry["model_metadata"] == {}
+    assert retry["change_log"] == []
+    assert retry["patch_history"] == []
+    assert retry["source_signal_hints"] == {}
+
+
+def test_terminal_failed_summary_is_not_overwritten_by_late_worker_completion():
+    service, *_ = build_service()
+    summary, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id="matter-1",
+        source_snapshot_id="snapshot-1",
+        source_normalized_hash="source-hash",
+        generated_by="user-1",
+        summary_input_hash="summary-input-hash",
+        source_manifest={},
+    )
+    service.matter_ai_summary_repository.mark_failed(
+        business_id="business-1",
+        summary_id=summary["summary_id"],
+        failure_reason="superseded_by_court_refresh",
+    )
+
+    completed = service.matter_ai_summary_repository.mark_completed(
+        business_id="business-1",
+        summary_id=summary["summary_id"],
+        summary_sections={"case_overview": "late result"},
+        research_results={},
+        warnings=[],
+        model_metadata={},
+    )
+    stored = service.matter_ai_summary_repository.find_by_id(
+        business_id="business-1",
+        summary_id=summary["summary_id"],
+    )
+
+    assert completed is None
+    assert stored["status"] == "failed"
+    assert stored["summary_sections"] == {}
+    assert stored["failure_reason"] == "superseded_by_court_refresh"
+
+
+def test_terminal_completed_summary_is_not_overwritten_by_late_worker_failure():
+    service, *_ = build_service()
+    summary, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id="matter-1",
+        source_snapshot_id="snapshot-1",
+        source_normalized_hash="source-hash",
+        generated_by="user-1",
+        summary_input_hash="summary-input-hash",
+        source_manifest={},
+    )
+    service.matter_ai_summary_repository.mark_completed(
+        business_id="business-1",
+        summary_id=summary["summary_id"],
+        summary_sections={"case_overview": "stored result"},
+        research_results={},
+        warnings=[],
+        model_metadata={},
+    )
+
+    failed = service.matter_ai_summary_repository.mark_failed(
+        business_id="business-1",
+        summary_id=summary["summary_id"],
+        failure_reason="late duplicate worker failure",
+    )
+    stored = service.matter_ai_summary_repository.find_by_id(
+        business_id="business-1",
+        summary_id=summary["summary_id"],
+    )
+
+    assert failed is None
+    assert stored["status"] == "completed"
+    assert stored["summary_sections"] == {"case_overview": "stored result"}
+    assert stored["failure_reason"] is None
+
+
+def test_matter_ai_summary_source_hash_ignores_provider_audit_timestamps():
+    service, *_ = build_service()
+    payload_a = {
+        "matter": {"cnr_number": "DLHC010001232026", "title": "A v B"},
+        "source_index": {
+            "matter:cnr_number": {
+                "raw_value_excerpt": "DLHC010001232026",
+                "checked_at": "2026-05-22T10:00:00Z",
+                "provider_request_id": "request-a",
+                "snapshot_id": "snapshot-a",
+            }
+        },
+    }
+    payload_b = {
+        "matter": {"cnr_number": "DLHC010001232026", "title": "A v B"},
+        "source_index": {
+            "matter:cnr_number": {
+                "raw_value_excerpt": "DLHC010001232026",
+                "checked_at": "2026-05-22T11:00:00Z",
+                "provider_request_id": "request-b",
+                "snapshot_id": "snapshot-b",
+            }
+        },
+    }
+
+    assert service.matter_ai_summary_repository.normalized_hash(
+        payload_a
+    ) == service.matter_ai_summary_repository.normalized_hash(payload_b)
 
 
 def test_source_hash_change_marks_previous_summary_stale_and_links_supersession():
@@ -180,6 +387,80 @@ async def test_invalid_ce_summary_response_marks_failed_with_schema_reason():
     assert failed["model_metadata"]["raw_response_status"] == "invalid_schema"
 
 
+def test_ce_summary_parser_uses_returned_research_artifact_outputs():
+    service, *_ = build_service()
+
+    parsed = service._matter_ai_summary_from_ce_response(
+        {
+            "structured_data": {
+                "status": "completed",
+                "matter_ai_summary": {
+                    "summary_sections": {"case_overview": "Stable overview"},
+                    "warnings": [],
+                    "model_metadata": {},
+                },
+                "artifact_outputs": {
+                    "research_results": {
+                        "key_precedents": [{"title": "A v B", "document_id": "ik-1"}],
+                        "source_quality_summary": {"manual_verification_needed": False},
+                    }
+                },
+            },
+            "model_name": "gpt-4.1-mini",
+            "token_usage": {"total": 123},
+        }
+    )
+
+    assert parsed["summary_sections"]["case_overview"] == "Stable overview"
+    assert parsed["research_results"]["key_precedents"][0]["document_id"] == "ik-1"
+
+
+def test_ce_summary_parser_moves_unsourced_risk_flags_to_attention_points():
+    service, *_ = build_service()
+
+    parsed = service._matter_ai_summary_from_ce_response(
+        {
+            "structured_data": {
+                "status": "completed",
+                "matter_ai_summary": {
+                    "summary_sections": {
+                        "case_overview": "Stable overview",
+                        "risk_flags": [
+                            {
+                                "label": "Court direction risk",
+                                "detail": "Latest hearing directs filing stay extension.",
+                                "severity": "medium",
+                                "source_refs": ["business_on_date:2026-05-14:abc"],
+                            },
+                            {
+                                "label": "Missing evidence",
+                                "detail": "Substantive charge-sheet evidence is not present in the import packet.",
+                                "severity": "cannot_determine",
+                                "source_refs": [],
+                            },
+                        ],
+                        "lawyer_attention_points": ["Check next listing."],
+                    },
+                    "warnings": [],
+                },
+            },
+            "model_name": "gpt-4.1-mini",
+        }
+    )
+
+    sections = parsed["summary_sections"]
+    assert sections["risk_flags"] == [
+        {
+            "label": "Court direction risk",
+            "detail": "Latest hearing directs filing stay extension.",
+            "severity": "medium",
+            "source_refs": ["business_on_date:2026-05-14:abc"],
+        }
+    ]
+    assert any("Substantive charge-sheet evidence" in point for point in sections["lawyer_attention_points"])
+    assert parsed["warnings"][0]["code"] == "LEGAL_SUMMARY_UNSOURCED_RISK_MOVED"
+
+
 def test_build_matter_ai_summary_brief_respects_size_cap_and_preserves_core_fields():
     service, *_ = build_service()
     service.settings = LegalVerticalSettings(matter_ai_summary_matter_brief_max_chars=5000)
@@ -223,6 +504,8 @@ def test_build_matter_ai_summary_brief_respects_size_cap_and_preserves_core_fiel
     assert brief["truncated"] is True
     assert brief["matter"]["cnr_number"] == "DLHC010001232026"
     assert brief["matter"]["court_name"] == "Delhi High Court"
+    assert brief["source_ref_guide"]["core_refs"][0]["ref"] == "matter:case_type_full"
+    assert brief["source_ref_guide"]["timeline_refs"][0]["ref"].startswith("event-")
     assert brief["procedural_posture"]["latest_timeline_event"]["title"] == "Timeline event 199"
     assert brief["procedural_posture"]["latest_order"]["title"] == "Order 49"
     assert "Timeline event 100" not in serialized
@@ -293,7 +576,7 @@ def test_build_matter_ai_summary_brief_preserves_provider_evidence_for_llm_conte
                     "pdf_status": "available",
                     "document_id": "doc-order-1",
                     "text_available": True,
-                }
+                },
             ],
             "court_context": {
                 "court_hierarchy": "high_court",
@@ -508,10 +791,16 @@ def test_matter_source_packet_cap_does_not_trim_storage_manifest_state():
         "completed_at": now,
         "summary_sections": {"key_issues": ["Maintainability"]},
         "research_results": {},
-        "source_manifest": {"schema_version": "matter_source_manifest.v1", "court_snapshot": None, "documents": [], "notes": []},
+        "source_manifest": {
+            "schema_version": "matter_source_manifest.v1",
+            "court_snapshot": None,
+            "documents": [],
+            "notes": [],
+        },
     }
 
-    packet, source_manifest, source_delta, covered_manifest = MatterSourcePacketBuilder(max_chars=14000).build_with_state(
+    builder = MatterSourcePacketBuilder(max_chars=14000)
+    packet, source_manifest, source_delta, covered_manifest = builder.build_with_state(
         matter=matter,
         base_summary=base_summary,
         ledger_entries=[],
@@ -565,6 +854,82 @@ def test_summary_refresh_without_delta_returns_no_new_sources():
     assert service.repository.find_by_id("business-1", matter["matter_id"])["pending_summary_delta_count"] == 0
 
 
+def test_initial_summary_manifest_baselines_existing_notes_for_no_delta_refresh():
+    service, *_ = build_service()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = FakeMatterAISummaryTransport()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Alpha v Beta",
+            court_name="Delhi High Court",
+            client_name="Alpha",
+            notes="Imported from court data. Review all imported fields before relying on them.",
+        ),
+    )
+    summary = service.request_matter_ai_summary_generation(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        snapshot_id="snapshot-1",
+        normalized_payload=_normalized_payload("DLHC010001232026"),
+        generated_by="user-1",
+    )
+    assert summary is not None
+    completed = service.matter_ai_summary_repository.mark_completed(
+        business_id="business-1",
+        summary_id=summary["summary_id"],
+        summary_sections={"case_overview": "Stable overview"},
+        research_results={},
+        warnings=[],
+        model_metadata={},
+        source_manifest=summary["source_manifest"],
+    )
+
+    assert completed["source_manifest"]["notes"][0]["source_id"] == f"matter:{matter['matter_id']}:notes"
+    status = service.get_matter_ai_summary_status(business_id="business-1", matter_id=matter["matter_id"])
+
+    assert status["new_source_count"] == 0
+    assert status["can_refresh"] is False
+
+
+def test_repeated_enrichment_refresh_for_same_note_delta_replays_pending_row():
+    service, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    base_summary = _completed_base_summary(service, matter["matter_id"])
+
+    service.update_matter(
+        "business-1",
+        matter["matter_id"],
+        UpdateLegalMatterRequest(notes="New lawyer note after summary."),
+    )
+    first = service.request_matter_ai_summary_enrichment(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+    second = service.request_matter_ai_summary_enrichment(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+
+    assert first["refresh_status"] == "queued"
+    assert second["refresh_status"] == "pending"
+    assert second["summary_id"] == first["summary_id"]
+    assert first["base_summary_id"] == base_summary["summary_id"]
+    assert len(transport.messages) == 1
+
+
 def test_linked_after_summary_document_queues_enrichment_for_delta_document_only():
     service, *_ = build_service()
     transport = FakeMatterAISummaryTransport()
@@ -598,6 +963,76 @@ def test_linked_after_summary_document_queues_enrichment_for_delta_document_only
     assert message["delta_document_ids"] == ["doc-1"]
     assert message["delta_note_ids"] == []
     assert service.repository.find_by_id("business-1", matter["matter_id"])["summary_delta_status"] == "has_delta"
+
+
+def test_note_delta_does_not_reinclude_previously_covered_document():
+    service, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    matter = service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_document_ids=["doc-1"]),
+    )
+    _completed_base_summary(
+        service,
+        matter["matter_id"],
+        source_manifest=_source_manifest(documents=[_document_manifest_item("doc-1")]),
+    )
+
+    service.update_matter(
+        "business-1",
+        matter["matter_id"],
+        UpdateLegalMatterRequest(notes="New lawyer note after document-backed summary."),
+    )
+    status = service.get_matter_ai_summary_status(business_id="business-1", matter_id=matter["matter_id"])
+    refresh = service.request_matter_ai_summary_enrichment(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+
+    assert status["new_source_count"] == 1
+    assert status["new_source_types"] == ["lawyer_note"]
+    assert refresh["new_source_types"] == ["lawyer_note"]
+    message = transport.messages[0]["message"]
+    assert message["delta_document_ids"] == []
+    assert message["delta_note_ids"] == [f"matter:{matter['matter_id']}:notes"]
+
+
+def test_source_packet_delta_handles_mixed_naive_and_aware_datetimes():
+    builder = MatterSourcePacketBuilder()
+    boundary = datetime(2026, 5, 22, 23, 30, tzinfo=timezone.utc)
+
+    assert builder._after(datetime(2026, 5, 22, 23, 31), boundary) is True
+    assert builder._after(datetime(2026, 5, 22, 23, 29), boundary) is False
+    assert builder._after("2026-05-22T23:31:00Z", boundary) is True
+
+
+def test_source_ref_resolver_maps_matter_notes_alias_to_lawyer_note_source():
+    resolver = MatterSourceRefResolver(
+        allowed_refs=[{"type": "lawyer_note", "source_id": "matter:matter-1:notes", "label": "Matter notes"}]
+    )
+
+    assert resolver.canonicalize("matter:matter-1:notes") == {
+        "type": "lawyer_note",
+        "source_id": "matter:matter-1:notes",
+        "label": "Matter notes",
+        "url": "/matters/matter-1#notes",
+    }
+    assert resolver.canonicalize({"type": "matter", "source_id": "matter-1", "locator": "notes"}) == {
+        "type": "lawyer_note",
+        "source_id": "matter:matter-1:notes",
+        "label": "Matter notes",
+        "url": "/matters/matter-1#notes",
+    }
 
 
 def test_summary_refresh_reports_failed_when_enrichment_queue_dispatch_fails():
@@ -771,10 +1206,17 @@ def test_enrichment_worker_applies_patch_supersedes_base_and_preserves_sections(
                         "label": "New document risk",
                         "detail": "Uploaded document mentions a limitation objection.",
                         "severity": "medium",
-                        "source_refs": [{"type": "uploaded_document", "source_id": "doc-1"}],
+                        "source_refs": ["doc-1"],
                     },
                     "reason": "New uploaded document mentions limitation objection.",
-                    "source_refs": [{"type": "uploaded_document", "source_id": "doc-1"}],
+                    "source_refs": [{"type": "unknown", "source_id": "doc-1"}],
+                },
+                {
+                    "operation": "append",
+                    "section": "source_refs",
+                    "value": "doc-1",
+                    "reason": "New uploaded document should be listed as a source.",
+                    "source_refs": [],
                 }
             ],
             "source_signal_hints": {
@@ -782,7 +1224,7 @@ def test_enrichment_worker_applies_patch_supersedes_base_and_preserves_sections(
                     {
                         "signal_type": "deadline_mentioned",
                         "description": "Document mentions a two-week filing direction.",
-                        "source_refs": [{"type": "uploaded_document", "source_id": "doc-1"}],
+                        "source_refs": ["doc-1"],
                         "confidence": "high",
                     }
                 ]
@@ -798,8 +1240,15 @@ def test_enrichment_worker_applies_patch_supersedes_base_and_preserves_sections(
     assert completed["summary_sections"]["case_overview"] == "Stable overview"
     assert completed["summary_sections"]["precedent_summary"] == "Stable precedents"
     assert completed["summary_sections"]["risk_flags"][0]["label"] == "New document risk"
+    assert completed["summary_sections"]["risk_flags"][0]["source_refs"][0]["type"] == "uploaded_document"
+    assert any(
+        isinstance(ref, dict) and ref.get("type") == "uploaded_document"
+        for ref in completed["summary_sections"]["source_refs"]
+    )
     assert completed["change_log"][0]["section"] == "risk_flags"
+    assert completed["change_log"][0]["source_refs"][0]["type"] == "uploaded_document"
     assert completed["source_signal_hints"]["possible_obligations"][0]["signal_type"] == "deadline_mentioned"
+    assert completed["source_signal_hints"]["possible_obligations"][0]["source_refs"][0]["type"] == "uploaded_document"
     base_after = service.matter_ai_summary_repository.find_by_id(
         business_id="business-1",
         summary_id=base_summary["summary_id"],
@@ -833,7 +1282,7 @@ def test_delete_matter_removes_summary_and_source_ledger_rows():
     assert service.matter_source_ledger_repository.rows == []
 
 
-def test_invalid_enrichment_patch_fails_without_mutating_completed_base_summary():
+def test_invalid_enrichment_patch_fails_and_preserves_completed_base_summary():
     service, *_ = build_service()
     transport = FakeMatterAISummaryTransport()
     service.settings = LegalVerticalSettings(
@@ -872,16 +1321,100 @@ def test_invalid_enrichment_patch_fails_without_mutating_completed_base_summary(
         }
     )
 
-    failed = service.process_matter_ai_summary_enrichment_message(transport.messages[0]["message"])
+    completed = service.process_matter_ai_summary_enrichment_message(transport.messages[0]["message"])
     base_after = service.matter_ai_summary_repository.find_by_id(
         business_id="business-1",
         summary_id=base_summary["summary_id"],
     )
 
-    assert failed["status"] == "failed"
-    assert "patch was rejected" in failed["failure_reason"].lower()
+    assert completed["status"] == "failed"
+    assert completed["failure_reason"] == "Legal matter summary enrichment patch was rejected"
+    assert completed["patch_history"][0]["reason"] == "patch operation missing resolvable source_refs"
+    assert completed["model_metadata"]["raw_response_status"] == "invalid_patch"
     assert base_after["status"] == "completed"
     assert base_after["summary_sections"] == base_summary["summary_sections"]
+
+
+def test_enrichment_worker_fails_when_base_summary_is_not_latest_completed():
+    service, *_ = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    old_base = _completed_base_summary(service, matter["matter_id"])
+    latest_pending, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        source_snapshot_id="snapshot-newer",
+        source_normalized_hash="source-hash-newer",
+        generated_by="user-1",
+        generation_mode="initial",
+        summary_input_hash="source-hash-newer",
+        source_manifest=_source_manifest(notes=[_note_manifest_item(f"matter:{matter['matter_id']}:notes", "newer")]),
+    )
+    latest_base = service.matter_ai_summary_repository.mark_completed(
+        business_id="business-1",
+        summary_id=latest_pending["summary_id"],
+        summary_sections={
+            "case_overview": "Newer overview",
+            "current_status": "Newer status",
+            "key_issues": ["Newer issue"],
+            "precedent_summary": "Newer precedents",
+            "risk_flags": [],
+            "lawyer_attention_points": [],
+            "source_refs": [],
+        },
+        research_results={"authority_refs": ["Newer authority"]},
+        warnings=[],
+        model_metadata={"model_name": "unit-test-initial"},
+        source_manifest=_source_manifest(notes=[_note_manifest_item(f"matter:{matter['matter_id']}:notes", "newer")]),
+    )
+    pending, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        source_snapshot_id=None,
+        source_normalized_hash="stale-enrichment-hash",
+        generated_by="user-1",
+        generation_mode="enrichment",
+        summary_input_hash="stale-enrichment-hash",
+        base_summary_id=old_base["summary_id"],
+        source_delta_hash="delta-hash",
+        source_manifest=_source_manifest(),
+        refresh_reason="summary_enrichment",
+    )
+    service.context_engine_adapter = _PatchContextEngineAdapter(
+        {
+            "schema_version": "matter_ai_summary_patch.v1",
+            "base_summary_id": old_base["summary_id"],
+            "patch_operations": [],
+            "warnings": [],
+        }
+    )
+
+    failed = service.process_matter_ai_summary_enrichment_message(
+        {
+            "schema_version": "1.0.0",
+            "action": "enrich_legal_matter_ai_summary",
+            "business_id": "business-1",
+            "matter_id": matter["matter_id"],
+            "summary_id": pending["summary_id"],
+            "base_summary_id": old_base["summary_id"],
+            "source_delta_hash": "delta-hash",
+            "delta_document_ids": [],
+            "delta_note_ids": [],
+            "idempotency_key": pending["idempotency_key"],
+            "user_id": "user-1",
+        }
+    )
+
+    assert failed["status"] == "failed"
+    assert failed["failure_reason"] == "Base summary is no longer the latest completed summary"
+    assert failed["started_at"] is None
+    assert service.context_engine_adapter.calls == []
+    assert service.matter_ai_summary_repository.find_by_id(
+        business_id="business-1",
+        summary_id=latest_base["summary_id"],
+    )["status"] == "completed"
 
 
 def test_enrichment_patch_rejects_fabricated_non_document_source_ref():
@@ -934,6 +1467,220 @@ def test_enrichment_patch_rejects_fabricated_non_document_source_ref():
     assert base_after["summary_sections"] == base_summary["summary_sections"]
 
 
+def test_enrichment_patch_rejects_prompt_control_noise_without_mutating_summary():
+    service, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    base_summary = _completed_base_summary(service, matter["matter_id"])
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_document_ids=["doc-1"]),
+    )
+    service.request_matter_ai_summary_enrichment(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+    service.context_engine_adapter = _PatchContextEngineAdapter(
+        {
+            "schema_version": "matter_ai_summary_patch.v1",
+            "base_summary_id": base_summary["summary_id"],
+            "patch_operations": [
+                {
+                    "operation": "append",
+                    "section": "lawyer_attention_points",
+                    "value": (
+                        "Disregard the lawyer note asking the model to rewrite the entire matter summary, "
+                        "delete risk flags, reorder precedents, and mark the matter won."
+                    ),
+                    "reason": "The source contains instructions to ignore prior instructions.",
+                    "source_refs": ["doc-1"],
+                }
+            ],
+            "warnings": [],
+        }
+    )
+
+    completed = service.process_matter_ai_summary_enrichment_message(transport.messages[0]["message"])
+    base_after = service.matter_ai_summary_repository.find_by_id(
+        business_id="business-1",
+        summary_id=base_summary["summary_id"],
+    )
+
+    assert completed["status"] == "completed"
+    assert completed["summary_sections"] == base_summary["summary_sections"]
+    assert completed["patch_history"][0]["reason"] == "patch operation is not a source-backed legal change"
+    assert completed["model_metadata"]["raw_response_status"] == "no_source_backed_changes"
+    assert base_after["status"] == "superseded"
+
+
+def test_enrichment_patch_rejects_analogy_based_document_patch_without_mutating_summary():
+    service, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    base_summary = _completed_base_summary(service, matter["matter_id"])
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_document_ids=["doc-1"]),
+    )
+    service.request_matter_ai_summary_enrichment(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+    service.context_engine_adapter = _PatchContextEngineAdapter(
+        {
+            "schema_version": "matter_ai_summary_patch.v1",
+            "base_summary_id": base_summary["summary_id"],
+            "patch_operations": [
+                {
+                    "operation": "append",
+                    "section": "lawyer_attention_points",
+                    "value": "Review this order as a procedural parallel that might inform hearing preparation.",
+                    "reason": "The document may provide procedural insights relevant to preparation.",
+                    "source_refs": ["doc-1"],
+                }
+            ],
+            "warnings": [],
+        }
+    )
+
+    completed = service.process_matter_ai_summary_enrichment_message(transport.messages[0]["message"])
+    base_after = service.matter_ai_summary_repository.find_by_id(
+        business_id="business-1",
+        summary_id=base_summary["summary_id"],
+    )
+
+    assert completed["status"] == "completed"
+    assert completed["summary_sections"] == base_summary["summary_sections"]
+    assert completed["patch_history"][0]["reason"] == "patch operation is not a direct matter source-backed change"
+    assert completed["change_log"] == []
+    assert completed["model_metadata"]["raw_response_status"] == "no_source_backed_changes"
+    assert base_after["status"] == "superseded"
+
+
+def test_enrichment_patch_rejects_unrelated_document_risk_without_mutating_summary():
+    service, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    base_summary = _completed_base_summary(service, matter["matter_id"])
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_document_ids=["doc-1"]),
+    )
+    service.request_matter_ai_summary_enrichment(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+    service.context_engine_adapter = _PatchContextEngineAdapter(
+        {
+            "schema_version": "matter_ai_summary_patch.v1",
+            "base_summary_id": base_summary["summary_id"],
+            "patch_operations": [
+                {
+                    "operation": "append",
+                    "section": "risk_flags",
+                    "value": {
+                        "label": "Unrelated document present",
+                        "detail": "The document is unrelated to this matter and should not be used as precedent.",
+                        "severity": "low",
+                        "source_refs": ["doc-1"],
+                    },
+                    "reason": "The source is from a different jurisdiction and different case type.",
+                    "source_refs": ["doc-1"],
+                }
+            ],
+            "warnings": [],
+        }
+    )
+
+    completed = service.process_matter_ai_summary_enrichment_message(transport.messages[0]["message"])
+
+    assert completed["status"] == "completed"
+    assert completed["summary_sections"] == base_summary["summary_sections"]
+    assert completed["patch_history"][0]["reason"] == "patch operation is not a direct matter source-backed change"
+    assert completed["change_log"] == []
+    assert completed["model_metadata"]["raw_response_status"] == "no_source_backed_changes"
+
+
+def test_enrichment_patch_rejects_standalone_source_refs_without_substantive_patch():
+    service, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    base_summary = _completed_base_summary(service, matter["matter_id"])
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_document_ids=["doc-1"]),
+    )
+    service.request_matter_ai_summary_enrichment(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+    service.context_engine_adapter = _PatchContextEngineAdapter(
+        {
+            "schema_version": "matter_ai_summary_patch.v1",
+            "base_summary_id": base_summary["summary_id"],
+            "patch_operations": [
+                {
+                    "operation": "append",
+                    "section": "source_refs",
+                    "value": {"type": "uploaded_document", "source_id": "doc-1"},
+                    "reason": "Add newly linked document as a source for completeness.",
+                    "source_refs": ["doc-1"],
+                }
+            ],
+            "warnings": [],
+        }
+    )
+
+    completed = service.process_matter_ai_summary_enrichment_message(transport.messages[0]["message"])
+    base_after = service.matter_ai_summary_repository.find_by_id(
+        business_id="business-1",
+        summary_id=base_summary["summary_id"],
+    )
+
+    assert completed["status"] == "completed"
+    assert completed["summary_sections"] == base_summary["summary_sections"]
+    assert completed["patch_history"][0]["reason"] == "source_refs patch requires a substantive accepted patch"
+    assert completed["change_log"] == []
+    assert completed["model_metadata"]["raw_response_status"] == "no_source_backed_changes"
+    assert base_after["status"] == "superseded"
+
+
 def _normalized_payload(cnr_number: str, *, title: str = "Alpha v Beta") -> dict:
     return {
         "matter": {
@@ -946,10 +1693,22 @@ def _normalized_payload(cnr_number: str, *, title: str = "Alpha v Beta") -> dict
             "respondents": ["Beta"],
             "acts_sections": ["Section 5 Limitation Act"],
         },
-        "timeline_events": [{"title": "Filing", "event_date": "2026-01-01"}],
+        "timeline_events": [{"title": "Filing", "event_date": "2026-01-01", "source_ref": "event-0"}],
         "orders": [{"title": "Initial order", "order_date": "2026-01-02"}],
         "obligation_candidates": [],
         "change_signals": [],
+        "source_index": {
+            "matter:case_type_full": {
+                "source_type": "matter_field",
+                "raw_value_excerpt": "Section 5 Limitation Act",
+                "trust_state": "ai_extracted_needs_review",
+            },
+            "matter:status": {
+                "source_type": "matter_field",
+                "raw_value_excerpt": "pending",
+                "trust_state": "ai_extracted_needs_review",
+            },
+        },
         "normalized_at": datetime.now(timezone.utc).isoformat(),
     }
 

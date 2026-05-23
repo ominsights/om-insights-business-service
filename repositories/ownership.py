@@ -424,6 +424,26 @@ COLLECTION_OWNERSHIP: tuple[CollectionOwnership, ...] = (
         "legal-service",
         "Legal matter source fingerprints used for summary enrichment, obligations, and readiness deltas.",
     ),
+    CollectionOwnership(
+        BUSINESS_DB,
+        "vertical_legal_intelligence_rules",
+        "verticals.legal",
+        "repositories.verticals.legal",
+        ("verticals.legal",),
+        ("verticals.legal",),
+        "legal-service",
+        "Operational overrides for Legal deterministic intelligence rules.",
+    ),
+    CollectionOwnership(
+        BUSINESS_DB,
+        "vertical_legal_intelligence_observations",
+        "verticals.legal",
+        "repositories.verticals.legal",
+        ("verticals.legal",),
+        ("verticals.legal",),
+        "legal-service",
+        "Observe-only Legal intelligence classification and validation telemetry.",
+    ),
 )
 
 

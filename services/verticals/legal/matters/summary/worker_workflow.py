@@ -115,9 +115,15 @@ class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
             summary_id=summary["summary_id"],
         )
         run_id = self._request_id(business_id, operation="matter-summary")
+        workflow = "court_refresh" if summary.get("generation_mode") == "court_refresh" else "initial"
         matter_brief = self._build_matter_ai_summary_brief(
             matter=matter,
             normalized_payload=normalized_payload,
+        )
+        classification = self._classify_legal_summary_source(
+            matter=matter,
+            normalized_payload=normalized_payload,
+            matter_brief=matter_brief,
         )
         payload = self._matter_ai_summary_ce_payload(
             business_id=business_id,
@@ -129,6 +135,15 @@ class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
         try:
             ce_response = self.context_engine_adapter.extract_structured(payload, request_id=run_id)
             parsed = self._matter_ai_summary_from_ce_response(ce_response)
+            validation_result = self._validate_legal_summary_specificity(
+                business_id=business_id,
+                matter_id=matter["matter_id"],
+                summary_id=summary["summary_id"],
+                workflow=workflow,
+                classification=classification,
+                summary_sections=parsed["summary_sections"],
+                research_results=parsed["research_results"],
+            )
         except (
             ContextEngineTimeoutError,
             ContextEngineUnavailableError,
@@ -147,16 +162,37 @@ class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
                 model_metadata={"raw_response_status": "invalid_schema"},
             )
 
+        if validation_result.action == "reject":
+            return self.matter_ai_summary_repository.mark_failed(
+                business_id=business_id,
+                summary_id=summary["summary_id"],
+                failure_reason="Legal intelligence specificity validation failed",
+                warnings=validation_result.warnings,
+                model_metadata={
+                    **parsed["model_metadata"],
+                    "ce_request_id": run_id,
+                    "source_normalized_hash": summary.get("source_normalized_hash"),
+                    "legal_intelligence": self._legal_intelligence_metadata(
+                        classification=classification,
+                        validation_result=validation_result,
+                    ),
+                },
+            )
+
         return self.matter_ai_summary_repository.mark_completed(
             business_id=business_id,
             summary_id=summary["summary_id"],
             summary_sections=parsed["summary_sections"],
             research_results=parsed["research_results"],
-            warnings=parsed["warnings"],
+            warnings=[*parsed["warnings"], *validation_result.warnings],
             model_metadata={
                 **parsed["model_metadata"],
                 "ce_request_id": run_id,
                 "source_normalized_hash": summary.get("source_normalized_hash"),
+                "legal_intelligence": self._legal_intelligence_metadata(
+                    classification=classification,
+                    validation_result=validation_result,
+                ),
             },
             source_manifest=summary.get("source_manifest") or {},
         )
@@ -176,3 +212,73 @@ class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
         if not value:
             raise ValueError(f"Legal matter AI summary worker message missing {key}")
         return value
+
+    def _legal_intelligence_classification_from_brief(self, matter_brief: dict[str, Any]):
+        payload = (
+            ((matter_brief.get("provider_evidence") or {}).get("legal_intelligence"))
+            if isinstance(matter_brief, dict)
+            else None
+        )
+        if not payload:
+            return None
+        from models.verticals.legal import LegalCourtPayloadClassification
+
+        return LegalCourtPayloadClassification.model_validate(payload)
+
+    def _classify_legal_summary_source(
+        self,
+        *,
+        matter: dict[str, Any],
+        normalized_payload: dict[str, Any],
+        matter_brief: dict[str, Any],
+    ):
+        legal_intelligence = getattr(self, "legal_intelligence", None)
+        if legal_intelligence:
+            classification = legal_intelligence.classify_court_payload(
+                matter=matter,
+                normalized_payload=normalized_payload,
+            )
+            if classification:
+                return classification
+        return self._legal_intelligence_classification_from_brief(matter_brief)
+
+    def _validate_legal_summary_specificity(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        summary_id: str,
+        workflow: str,
+        classification,
+        summary_sections: dict[str, Any],
+        research_results: dict[str, Any],
+    ):
+        legal_intelligence = getattr(self, "legal_intelligence", None)
+        if not legal_intelligence:
+            from models.verticals.legal import LegalSpecificityValidationResult
+
+            return LegalSpecificityValidationResult(mode="observe", valid=True, action="pass")
+        result = legal_intelligence.validate_summary_sections(
+            summary_sections=summary_sections,
+            classification=classification,
+            research_results=research_results,
+            workflow=workflow,
+        )
+        legal_intelligence.record_observation(
+            business_id=business_id,
+            matter_id=matter_id,
+            workflow=workflow,
+            summary_id=summary_id,
+            classification=classification,
+            validation_result=result,
+        )
+        return result
+
+    def _legal_intelligence_metadata(self, *, classification, validation_result) -> dict[str, Any]:
+        legal_intelligence = getattr(self, "legal_intelligence", None)
+        if not legal_intelligence:
+            return {"enabled": False}
+        return legal_intelligence.compact_metadata(
+            classification=classification,
+            validation_result=validation_result,
+        )

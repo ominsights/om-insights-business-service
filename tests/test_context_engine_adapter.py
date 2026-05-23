@@ -115,6 +115,36 @@ def test_extract_structured_returns_failed_status_for_vertical_degradation(monke
     assert result["candidates"] == []
 
 
+def test_extract_structured_extends_http_timeout_for_execution_policy(monkeypatch):
+    class OkResponse:
+        status_code = 200
+
+        def json(self):
+            return {"success": True, "data": {"status": "completed"}}
+
+    def fake_post(*args, **kwargs):
+        assert args[0] == "http://context-engine.local/v1/context-engine/extract"
+        assert kwargs["timeout"] == 90.0
+        return OkResponse()
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    adapter = ContextEngineAdapter(FakeSettings())
+    result = adapter.extract_structured(
+        {
+            "query": "extract",
+            "metadata": {
+                "execution_policy": {
+                    "tool_stage_deadline_seconds": 75,
+                    "tool_execution_timeout_seconds": 75,
+                }
+            },
+        }
+    )
+
+    assert result["status"] == "completed"
+
+
 def test_extract_structured_returns_success_false_data_for_vertical_handling(monkeypatch):
     class FailedEnvelopeResponse:
         status_code = 200

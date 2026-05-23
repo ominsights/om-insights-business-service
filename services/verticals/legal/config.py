@@ -85,8 +85,15 @@ class LegalVerticalSettings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("matter_ai_summary_queue_url", "LEGAL_MATTER_AI_SUMMARY_QUEUE_URL"),
     )
+    matter_ai_summary_local_worker_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "matter_ai_summary_local_worker_enabled",
+            "LEGAL_MATTER_AI_SUMMARY_LOCAL_WORKER_ENABLED",
+        ),
+    )
     matter_ai_summary_ce_timeout_seconds: int = Field(
-        default=75,
+        default=120,
         validation_alias=AliasChoices(
             "matter_ai_summary_ce_timeout_seconds",
             "LEGAL_MATTER_AI_SUMMARY_CE_TIMEOUT_SECONDS",

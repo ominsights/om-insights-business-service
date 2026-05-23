@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from models.verticals.legal import MatterSourcePacket
@@ -94,8 +94,6 @@ class MatterSourcePacketBuilder:
         for entry in ledger_entries:
             source_type = str(entry.get("source_type") or "")
             source_id = str(entry.get("source_id") or "")
-            if source_type in {"uploaded_document", "lawyer_note"}:
-                continue
             if source_type and source_id:
                 by_key[(source_type, source_id)] = dict(entry)
 
@@ -119,15 +117,18 @@ class MatterSourcePacketBuilder:
             if not document_id:
                 continue
             link = self._link_for_document(matter, document_id)
+            existing = by_key.get(("uploaded_document", document_id), {})
+            existing_metadata = existing.get("metadata") if isinstance(existing.get("metadata"), dict) else {}
             by_key[("uploaded_document", document_id)] = {
                 "source_type": "uploaded_document",
                 "source_id": document_id,
-                "source_role": link.get("role"),
-                "title": self._document_title(document),
+                "source_role": link.get("role") or existing.get("source_role"),
+                "title": self._document_title(document) or existing.get("title"),
                 "source_hash": self._document_hash(document, link),
-                "linked_at": link.get("linked_at") or matter.get("updated_at") or document.get("created_at"),
-                "updated_at": document.get("updated_at") or link.get("updated_at") or matter.get("updated_at"),
+                "linked_at": existing.get("linked_at") or link.get("linked_at") or matter.get("created_at") or document.get("created_at"),
+                "updated_at": document.get("updated_at") or existing.get("updated_at") or link.get("updated_at") or matter.get("updated_at"),
                 "metadata": {
+                    **existing_metadata,
                     "status": document.get("status"),
                     "project_id": document.get("project_id") or matter.get("linked_project_id"),
                 },
@@ -136,15 +137,15 @@ class MatterSourcePacketBuilder:
         notes = str(matter.get("notes") or "").strip()
         if notes:
             source_id = f"matter:{matter.get('matter_id')}:notes"
-            by_key[("lawyer_note", source_id)] = {
+            by_key.setdefault(("lawyer_note", source_id), {
                 "source_type": "lawyer_note",
                 "source_id": source_id,
                 "title": "Matter notes",
                 "source_hash": stable_hash({"notes": notes}),
                 "linked_at": matter.get("created_at"),
-                "updated_at": matter.get("updated_at"),
+                "updated_at": matter.get("created_at"),
                 "metadata": {"char_count": len(notes), "text_excerpt": notes[:4000]},
-            }
+            })
 
         grouped = {"court_snapshot": [], "uploaded_document": [], "lawyer_note": []}
         for (source_type, _source_id), entry in by_key.items():
@@ -668,10 +669,16 @@ class MatterSourcePacketBuilder:
 
     def _parse_dt(self, value: Any) -> datetime | None:
         if isinstance(value, datetime):
-            return value
+            return self._utc_dt(value)
         if not value:
             return None
         try:
-            return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            return self._utc_dt(datetime.fromisoformat(str(value).replace("Z", "+00:00")))
         except ValueError:
             return None
+
+    @staticmethod
+    def _utc_dt(value: datetime) -> datetime:
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)

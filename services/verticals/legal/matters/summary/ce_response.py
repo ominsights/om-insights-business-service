@@ -48,12 +48,22 @@ class LegalMatterAISummaryCEResponseMixin(LegalMatterAISummaryHostContract):
             raise ValueError("matter_ai_summary.summary_sections is required")
         research_results = matter_ai_summary.get("research_results")
         if not isinstance(research_results, dict):
-            research_results = (
-                payload.get("research_results") if isinstance(payload.get("research_results"), dict) else {}
+            artifact_outputs = payload.get("artifact_outputs")
+            artifact_research = (
+                artifact_outputs.get("research_results")
+                if isinstance(artifact_outputs, dict)
+                else None
             )
+            if isinstance(artifact_research, dict):
+                research_results = artifact_research
+            elif isinstance(payload.get("research_results"), dict):
+                research_results = payload["research_results"]
+            else:
+                research_results = {}
         warnings = matter_ai_summary.get("warnings")
         if not isinstance(warnings, list):
             warnings = payload.get("warnings") if isinstance(payload.get("warnings"), list) else []
+        summary_sections, warnings = self._normalize_summary_sections(summary_sections, warnings)
         token_usage = ce_response.get("token_usage") if isinstance(ce_response.get("token_usage"), dict) else {}
         return {
             "summary_sections": summary_sections,
@@ -65,3 +75,64 @@ class LegalMatterAISummaryCEResponseMixin(LegalMatterAISummaryHostContract):
                 "tool_slug": MATTER_AI_SUMMARY_TOOL,
             },
         }
+
+    def _normalize_summary_sections(
+        self,
+        summary_sections: dict[str, Any],
+        warnings: list[Any],
+    ) -> tuple[dict[str, Any], list[Any]]:
+        """Keep persisted Legal summary risk flags source-backed.
+
+        The LLM may correctly notice that evidence is missing, but a source-less
+        item in `risk_flags` reads like a sourced legal risk to lawyers. Keep
+        those gaps as attention/warning material instead of pretending they are
+        source-backed risk findings.
+        """
+        sections = dict(summary_sections)
+        risk_flags = sections.get("risk_flags")
+        if not isinstance(risk_flags, list):
+            return sections, warnings
+
+        kept_risks: list[Any] = []
+        moved_count = 0
+        attention_points = sections.get("lawyer_attention_points")
+        if not isinstance(attention_points, list):
+            attention_points = []
+        else:
+            attention_points = list(attention_points)
+
+        for risk in risk_flags:
+            if not isinstance(risk, dict):
+                kept_risks.append(risk)
+                continue
+            refs = [str(ref).strip() for ref in risk.get("source_refs") or [] if str(ref).strip()]
+            if refs:
+                kept_risk = dict(risk)
+                kept_risk["source_refs"] = refs
+                kept_risks.append(kept_risk)
+                continue
+
+            moved_count += 1
+            detail = str(risk.get("detail") or risk.get("label") or "").strip()
+            if detail:
+                point = f"Verify source evidence before relying on this risk assessment: {detail}"
+                if point not in attention_points:
+                    attention_points.append(point)
+
+        if moved_count:
+            sections["risk_flags"] = kept_risks
+            sections["lawyer_attention_points"] = attention_points[:10]
+            next_warnings = list(warnings)
+            next_warnings.append(
+                {
+                    "code": "LEGAL_SUMMARY_UNSOURCED_RISK_MOVED",
+                    "message": (
+                        "One or more source-less risk flags were moved to lawyer attention points "
+                        "so persisted risk_flags stay source-backed."
+                    ),
+                    "severity": "warning",
+                    "moved_count": moved_count,
+                }
+            )
+            return sections, next_warnings
+        return sections, warnings

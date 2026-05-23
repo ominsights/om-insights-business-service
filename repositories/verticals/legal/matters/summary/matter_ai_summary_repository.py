@@ -17,6 +17,19 @@ from models.verticals.legal import LegalMatterAISummaryRecord
 
 logger = StructuredLogger.get_logger("business-service.legal.summary")
 
+_VOLATILE_NORMALIZED_HASH_KEYS = {
+    "checked_at",
+    "created_at",
+    "expires_at",
+    "provider_request_id",
+    "request_id",
+    "raw_snapshot_id",
+    "retained_until",
+    "snapshot_expires_at",
+    "snapshot_id",
+    "stored_at",
+}
+
 
 class LegalMatterAISummaryRepository:
     """Stores generated matter summaries as Legal-owned durable state."""
@@ -155,9 +168,20 @@ class LegalMatterAISummaryRepository:
             )
 
     def normalized_hash(self, normalized_payload: dict[str, Any]) -> str:
-        """Return a stable hash for the normalized provider snapshot payload."""
+        """Return a stable hash for the normalized provider snapshot payload.
 
-        payload = json.dumps(normalized_payload or {}, sort_keys=True, separators=(",", ":"), default=str)
+        The eCourts normalizer intentionally stamps evidence metadata such as
+        `checked_at` every time retained raw payloads are normalized. Those
+        fields are audit metadata, not case facts. Keeping them in the hash
+        makes the async worker reject its own freshly confirmed snapshot.
+        """
+
+        payload = json.dumps(
+            _stable_normalized_payload(normalized_payload or {}),
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def create_or_get_pending(
@@ -324,6 +348,13 @@ class LegalMatterAISummaryRepository:
             "queued_at": None,
             "started_at": None,
             "completed_at": None,
+            "summary_sections": {},
+            "research_results": {},
+            "warnings": [],
+            "model_metadata": {},
+            "change_log": [],
+            "patch_history": [],
+            "source_signal_hints": {},
             "updated_at": now,
         }
         if generated_by is not None:
@@ -343,6 +374,9 @@ class LegalMatterAISummaryRepository:
         failure_reason: str,
         warnings: list[dict[str, Any]] | None = None,
         model_metadata: dict[str, Any] | None = None,
+        change_log: list[dict[str, Any]] | None = None,
+        patch_history: list[dict[str, Any]] | None = None,
+        source_signal_hints: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         self._ensure_indexes()
         now = _now()
@@ -356,6 +390,12 @@ class LegalMatterAISummaryRepository:
             update["warnings"] = warnings
         if model_metadata is not None:
             update["model_metadata"] = model_metadata
+        if change_log is not None:
+            update["change_log"] = change_log
+        if patch_history is not None:
+            update["patch_history"] = patch_history
+        if source_signal_hints is not None:
+            update["source_signal_hints"] = source_signal_hints
         doc = self.collection.find_one_and_update(
             {"business_id": business_id, "summary_id": summary_id},
             {"$set": update},
@@ -517,3 +557,15 @@ class LegalMatterAISummaryRepository:
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _stable_normalized_payload(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            key: _stable_normalized_payload(item)
+            for key, item in value.items()
+            if key not in _VOLATILE_NORMALIZED_HASH_KEYS
+        }
+    if isinstance(value, list):
+        return [_stable_normalized_payload(item) for item in value]
+    return value

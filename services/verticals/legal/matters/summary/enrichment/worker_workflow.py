@@ -131,26 +131,67 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
             )
 
         if applied["rejected_count"] and not applied["accepted_count"] and parsed["patch"].get("patch_operations"):
+            if self._all_rejections_are_non_mutating_noops(applied["patch_history"]):
+                return self._complete_enrichment_summary(
+                    business_id=business_id,
+                    matter_id=matter_id,
+                    summary=summary,
+                    base_summary=base_summary,
+                    parsed=parsed,
+                    applied=applied,
+                    covered_manifest=covered_manifest,
+                    run_id=run_id,
+                    raw_response_status="no_source_backed_changes",
+                )
             return self.matter_ai_summary_repository.mark_failed(
                 business_id=business_id,
                 summary_id=summary["summary_id"],
                 failure_reason="Legal matter summary enrichment patch was rejected",
                 warnings=applied["warnings"],
                 model_metadata={"raw_response_status": "invalid_patch"},
+                patch_history=applied["patch_history"],
+                source_signal_hints=applied["source_signal_hints"],
             )
 
+        return self._complete_enrichment_summary(
+            business_id=business_id,
+            matter_id=matter_id,
+            summary=summary,
+            base_summary=base_summary,
+            parsed=parsed,
+            applied=applied,
+            covered_manifest=covered_manifest,
+            run_id=run_id,
+        )
+
+    def _complete_enrichment_summary(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        summary: dict[str, Any],
+        base_summary: dict[str, Any],
+        parsed: dict[str, Any],
+        applied: dict[str, Any],
+        covered_manifest: dict[str, Any],
+        run_id: str,
+        raw_response_status: str | None = None,
+    ) -> dict[str, Any] | None:
+        model_metadata = {
+            **parsed["model_metadata"],
+            "ce_request_id": run_id,
+            "base_summary_id": base_summary.get("summary_id"),
+            "source_delta_hash": summary.get("source_delta_hash"),
+        }
+        if raw_response_status:
+            model_metadata["raw_response_status"] = raw_response_status
         completed = self.matter_ai_summary_repository.mark_completed(
             business_id=business_id,
             summary_id=summary["summary_id"],
             summary_sections=applied["summary_sections"],
             research_results=base_summary.get("research_results") or {},
             warnings=applied["warnings"],
-            model_metadata={
-                **parsed["model_metadata"],
-                "ce_request_id": run_id,
-                "base_summary_id": base_summary.get("summary_id"),
-                "source_delta_hash": summary.get("source_delta_hash"),
-            },
+            model_metadata=model_metadata,
             source_manifest=covered_manifest,
             change_log=applied["change_log"],
             patch_history=applied["patch_history"],
@@ -163,6 +204,15 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
             )
             self.repository.mark_summary_enriched(business_id, matter_id, pending_count=0)
         return completed
+
+    def _all_rejections_are_non_mutating_noops(self, patch_history: list[dict[str, Any]]) -> bool:
+        allowed_reasons = {
+            "patch operation is not a source-backed legal change",
+            "patch operation is not a direct matter source-backed change",
+            "source_refs patch requires a substantive accepted patch",
+        }
+        rejected = [item for item in patch_history if item.get("status") == "rejected"]
+        return bool(rejected) and all(str(item.get("reason") or "") in allowed_reasons for item in rejected)
 
     def _apply_matter_summary_patch(
         self,

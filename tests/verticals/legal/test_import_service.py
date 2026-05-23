@@ -43,6 +43,7 @@ from models.verticals.legal import (
     UpdateLegalMatterRequest,
     normalize_court_status,
 )
+from repositories.verticals.legal.matters.summary.matter_ai_summary_repository import _stable_normalized_payload
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.errors import LegalProviderError
 from services.verticals.legal.matter_service import LegalMatterService
@@ -1515,7 +1516,12 @@ class FakeMatterAISummaryRepository:
         self.rows: list[dict] = []
 
     def normalized_hash(self, normalized_payload: dict) -> str:
-        payload = json.dumps(normalized_payload or {}, sort_keys=True, separators=(",", ":"), default=str)
+        payload = json.dumps(
+            _stable_normalized_payload(normalized_payload or {}),
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def idempotency_key(self, matter_id: str, summary_input_hash: str) -> str:
@@ -1606,6 +1612,13 @@ class FakeMatterAISummaryRepository:
                     "queued_at": None,
                     "started_at": None,
                     "completed_at": None,
+                    "summary_sections": {},
+                    "research_results": {},
+                    "warnings": [],
+                    "model_metadata": {},
+                    "change_log": [],
+                    "patch_history": [],
+                    "source_signal_hints": {},
                     "updated_at": datetime.now(timezone.utc),
                 }
             )
@@ -1673,18 +1686,26 @@ class FakeMatterAISummaryRepository:
         failure_reason: str,
         warnings: list | None = None,
         model_metadata: dict | None = None,
+        change_log: list | None = None,
+        patch_history: list | None = None,
+        source_signal_hints: dict | None = None,
     ):
         row = self.find_by_id(business_id=business_id, summary_id=summary_id)
         if row:
-            row.update(
-                {
-                    "status": "failed",
-                    "failure_reason": failure_reason,
-                    "warnings": warnings if warnings is not None else row.get("warnings", []),
-                    "model_metadata": model_metadata if model_metadata is not None else row.get("model_metadata", {}),
-                    "completed_at": datetime.now(timezone.utc),
-                }
-            )
+            update = {
+                "status": "failed",
+                "failure_reason": failure_reason,
+                "warnings": warnings if warnings is not None else row.get("warnings", []),
+                "model_metadata": model_metadata if model_metadata is not None else row.get("model_metadata", {}),
+                "completed_at": datetime.now(timezone.utc),
+            }
+            if change_log is not None:
+                update["change_log"] = change_log
+            if patch_history is not None:
+                update["patch_history"] = patch_history
+            if source_signal_hints is not None:
+                update["source_signal_hints"] = source_signal_hints
+            row.update(update)
             self._replace(row)
         return row
 
@@ -2922,7 +2943,8 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert summary["business_id"] == "business-1"
     assert summary["matter_id"] == confirmed.matter_id
     assert summary["source_snapshot_id"] == preview.snapshot_id
-    assert summary["status"] == "pending"
+    assert summary["status"] == "failed"
+    assert summary["failure_reason"] == "Legal matter AI summary queue is not configured"
     assert summary["idempotency_key"].startswith(f"matter_ai_summary:{confirmed.matter_id}:")
 
     replay = service.confirm_import_from_snapshot(
@@ -3361,9 +3383,10 @@ async def test_matter_ai_summary_worker_builds_matter_brief_and_stores_completed
     assert call["response_mode"] == "raw_json"
     assert call["metadata"]["operation"] == "legal_matter_summary_generation"
     assert call["metadata"]["execution_policy"]["max_tool_calls"] == 5
+    assert call["metadata"]["execution_policy"]["return_artifacts"] == ["research_results"]
     assert call["metadata"]["execution_policy"]["skip_cache"] is True
-    assert call["metadata"]["execution_policy"]["tool_stage_deadline_seconds"] == 75
-    assert call["metadata"]["execution_policy"]["tool_execution_timeout_seconds"] == 75
+    assert call["metadata"]["execution_policy"]["tool_stage_deadline_seconds"] == 120
+    assert call["metadata"]["execution_policy"]["tool_execution_timeout_seconds"] == 120
     assert "matter_brief" in call["metadata"]
     assert call["metadata"]["matter_brief"]["matter"]["cnr_number"] == "DLHC010001232026"
     assert len(json.dumps(call["metadata"]["matter_brief"], default=str)) <= 8500

@@ -17,6 +17,7 @@ from services.verticals.legal.matters.summary.constants import (
     MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION,
 )
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
+from services.verticals.legal.matters.source_context.fingerprints import stable_hash
 
 logger = StructuredLogger.get_logger("business-service")
 
@@ -63,9 +64,11 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
             matter_id=matter_id,
             failure_reason="superseded_by_court_refresh",
         )
+        matter = self.repository.find_by_id(business_id, matter_id)
         source_manifest = self._initial_source_manifest(
             snapshot_id=snapshot_id,
             source_hash=source_hash,
+            matter=matter,
         )
         if self.matter_source_ledger_repository:
             self.matter_source_ledger_repository.upsert_entry(
@@ -139,7 +142,26 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
             }
         )
 
-    def _initial_source_manifest(self, *, snapshot_id: str, source_hash: str) -> dict[str, Any]:
+    def _initial_source_manifest(
+        self,
+        *,
+        snapshot_id: str,
+        source_hash: str,
+        matter: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        notes = str((matter or {}).get("notes") or "").strip()
+        note_items = []
+        if notes and (matter or {}).get("matter_id"):
+            note_items.append(
+                {
+                    "source_id": f"matter:{matter['matter_id']}:notes",
+                    "source_hash": stable_hash({"notes": notes}),
+                    "linked_at": matter.get("created_at"),
+                    "updated_at": matter.get("created_at"),
+                    "source_role": None,
+                    "title": "Matter notes",
+                }
+            )
         return {
             "schema_version": "matter_source_manifest.v1",
             "court_snapshot": {
@@ -151,5 +173,5 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
                 "title": "Court import snapshot",
             },
             "documents": [],
-            "notes": [],
+            "notes": note_items,
         }

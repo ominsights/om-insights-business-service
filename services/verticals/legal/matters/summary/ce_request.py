@@ -54,6 +54,7 @@ class LegalMatterAISummaryCERequestMixin(LegalMatterAISummaryHostContract):
                 "execution_policy": {
                     "allowed_tools": [MATTER_AI_SUMMARY_TOOL],
                     "max_tool_calls": 5,
+                    "return_artifacts": ["research_results"],
                     "skip_cache": True,
                     "tool_stage_deadline_seconds": self.settings.matter_ai_summary_ce_timeout_seconds,
                     "tool_execution_timeout_seconds": self.settings.matter_ai_summary_ce_timeout_seconds,

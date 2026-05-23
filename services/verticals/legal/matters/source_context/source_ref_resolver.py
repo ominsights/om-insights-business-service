@@ -22,10 +22,29 @@ class MatterSourceRefResolver:
         allowed_refs: list[dict[str, Any] | str] | None = None,
     ):
         self.documents_by_id = documents_by_id or {}
+        structured_allowed_refs = [
+            structured
+            for ref in allowed_refs or []
+            if (structured := self._direct_structured_ref(ref))
+        ]
         self.allowed_ref_keys = {
             (structured["type"], structured["source_id"])
-            for ref in allowed_refs or []
-            if (structured := self._structured_ref(ref))
+            for structured in structured_allowed_refs
+        }
+        refs_by_source_id: dict[str, dict[str, Any] | None] = {}
+        for structured in structured_allowed_refs:
+            source_id = structured["source_id"]
+            existing = refs_by_source_id.get(source_id)
+            if existing is None and source_id in refs_by_source_id:
+                continue
+            if existing and existing["type"] != structured["type"]:
+                refs_by_source_id[source_id] = None
+                continue
+            refs_by_source_id[source_id] = structured
+        self.allowed_refs_by_source_id = {
+            source_id: structured
+            for source_id, structured in refs_by_source_id.items()
+            if structured is not None
         }
 
     def resolve(self, ref: dict[str, Any] | str) -> dict[str, Any]:
@@ -77,10 +96,48 @@ class MatterSourceRefResolver:
             "available": True,
         }
 
+    def canonicalize(self, ref: dict[str, Any] | str) -> dict[str, Any] | None:
+        """Return the canonical structured source ref when it resolves safely."""
+        resolved = self.resolve(ref)
+        if not resolved.get("available"):
+            return None
+        canonical = {
+            "type": resolved["type"],
+            "source_id": resolved["source_id"],
+        }
+        if resolved.get("locator"):
+            canonical["locator"] = resolved["locator"]
+        if resolved.get("label") or resolved.get("title"):
+            canonical["label"] = resolved.get("label") or resolved.get("title")
+        if resolved.get("url"):
+            canonical["url"] = resolved.get("url")
+        return canonical
+
     def all_resolvable(self, refs: list[dict[str, Any] | str]) -> bool:
         return bool(refs) and all(self.resolve(ref).get("available") for ref in refs)
 
     def _structured_ref(self, ref: dict[str, Any] | str) -> dict[str, Any] | None:
+        direct = self._direct_structured_ref(ref)
+        if direct:
+            if direct["type"] == "matter" and str(direct.get("locator") or "").strip() == "notes":
+                inferred_note = self._infer_allowed_ref(source_id=f"matter:{direct['source_id']}:notes")
+                if inferred_note:
+                    return inferred_note
+            inferred = self._infer_allowed_ref(
+                source_id=direct["source_id"],
+                locator=direct.get("locator"),
+                label=direct.get("label"),
+                url=direct.get("url"),
+            )
+            if direct["type"] == "unknown" and inferred:
+                return inferred
+            return direct
+        bare = str(ref or "").strip()
+        if bare and ":" not in bare:
+            return self._infer_allowed_ref(source_id=bare)
+        return None
+
+    def _direct_structured_ref(self, ref: dict[str, Any] | str) -> dict[str, Any] | None:
         if isinstance(ref, dict):
             source_type = str(ref.get("type") or "").strip()
             source_id = str(ref.get("source_id") or "").strip()
@@ -101,4 +158,22 @@ class MatterSourceRefResolver:
             "source_id": parts[1],
             "locator": parts[2] if len(parts) > 2 else None,
             "label": None,
+        }
+
+    def _infer_allowed_ref(
+        self,
+        *,
+        source_id: str,
+        locator: Any = None,
+        label: Any = None,
+        url: Any = None,
+    ) -> dict[str, Any] | None:
+        allowed = self.allowed_refs_by_source_id.get(str(source_id or "").strip())
+        if not allowed:
+            return None
+        return {
+            **allowed,
+            "locator": locator or allowed.get("locator"),
+            "label": label or allowed.get("label"),
+            **({"url": url or allowed.get("url")} if (url or allowed.get("url")) else {}),
         }

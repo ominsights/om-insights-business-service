@@ -7,6 +7,7 @@ summary transport. It does not decide summary content and it does not touch CE.
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from shared_layer.logging import StructuredLogger
@@ -37,12 +38,23 @@ class LegalMatterAISummaryQueueDispatchMixin(LegalMatterAISummaryHostContract):
         dispatch cannot happen, the row records a safe failure reason.
         """
         if not self.settings.matter_ai_summary_queue_url:
-            if self.settings.is_strict_environment:
-                self.matter_ai_summary_repository.mark_failed(
+            if self._local_summary_worker_enabled():
+                message = self._matter_ai_summary_message(summary)
+                self.matter_ai_summary_repository.mark_queued(
                     business_id=summary["business_id"],
                     summary_id=summary["summary_id"],
-                    failure_reason="Legal matter AI summary queue is not configured",
                 )
+                self._start_local_summary_worker(
+                    message=message,
+                    action="generate",
+                    target=self.process_matter_ai_summary_message,
+                )
+                return
+            self.matter_ai_summary_repository.mark_failed(
+                business_id=summary["business_id"],
+                summary_id=summary["summary_id"],
+                failure_reason="Legal matter AI summary queue is not configured",
+            )
             logger.warning(
                 "Production legal matter AI summary worker is not wired yet",
                 component="LegalMatterService",
@@ -122,12 +134,23 @@ class LegalMatterAISummaryQueueDispatchMixin(LegalMatterAISummaryHostContract):
     ) -> None:
         """Send one pending enrichment row to the worker queue."""
         if not self.settings.matter_ai_summary_queue_url:
-            if self.settings.is_strict_environment:
-                self.matter_ai_summary_repository.mark_failed(
+            if self._local_summary_worker_enabled():
+                message = self._matter_ai_summary_enrichment_message(summary, source_delta)
+                self.matter_ai_summary_repository.mark_queued(
                     business_id=summary["business_id"],
                     summary_id=summary["summary_id"],
-                    failure_reason="Legal matter AI summary queue is not configured",
                 )
+                self._start_local_summary_worker(
+                    message=message,
+                    action="enrich",
+                    target=self.process_matter_ai_summary_enrichment_message,
+                )
+                return
+            self.matter_ai_summary_repository.mark_failed(
+                business_id=summary["business_id"],
+                summary_id=summary["summary_id"],
+                failure_reason="Legal matter AI summary queue is not configured",
+            )
             logger.warning(
                 "Production legal matter AI summary enrichment worker is not wired yet",
                 component="LegalMatterService",
@@ -217,6 +240,62 @@ class LegalMatterAISummaryQueueDispatchMixin(LegalMatterAISummaryHostContract):
             return log_fingerprint(value)
         except Exception:  # noqa: BLE001 - logging helper fallback only.
             return "<unavailable>"
+
+    def _local_summary_worker_enabled(self) -> bool:
+        """Whether local/dev may execute the real worker in-process.
+
+        This is intentionally opt-in. Production-like environments must use SQS
+        so import confirmation remains durable across process restarts.
+        """
+
+        return bool(
+            getattr(self.settings, "matter_ai_summary_local_worker_enabled", False)
+            and not self.settings.is_strict_environment
+        )
+
+    def _start_local_summary_worker(self, *, message: dict[str, Any], action: str, target) -> None:
+        """Run the real summary worker off the request path for local QA/dev."""
+
+        thread = threading.Thread(
+            target=self._run_local_summary_worker,
+            kwargs={"message": message, "action": action, "target": target},
+            daemon=True,
+            name=f"legal-matter-ai-summary-{action}-{message.get('summary_id')}",
+        )
+        thread.start()
+        logger.info(
+            "Started local Legal matter AI summary worker",
+            component="LegalMatterService",
+            operation="queue_matter_ai_summary_local_worker",
+            business_id=message.get("business_id"),
+            matter_id=message.get("matter_id"),
+            summary_id=message.get("summary_id"),
+            action=message.get("action"),
+            idempotency_key_hash=self._log_fingerprint(message.get("idempotency_key")),
+        )
+
+    def _run_local_summary_worker(self, *, message: dict[str, Any], action: str, target) -> None:
+        try:
+            target(message)
+        except Exception as exc:  # noqa: BLE001 - background worker must not crash the API process.
+            summary_id = message.get("summary_id")
+            business_id = message.get("business_id")
+            if business_id and summary_id and self.matter_ai_summary_repository:
+                self.matter_ai_summary_repository.mark_failed(
+                    business_id=business_id,
+                    summary_id=summary_id,
+                    failure_reason=f"Local matter AI summary worker failed: {_safe_error_message(exc)}",
+                )
+            logger.warning(
+                "Local Legal matter AI summary worker failed",
+                component="LegalMatterService",
+                operation="run_local_matter_ai_summary_worker",
+                business_id=business_id,
+                matter_id=message.get("matter_id"),
+                summary_id=summary_id,
+                action=action,
+                error_type=exc.__class__.__name__,
+            )
 
 
 def _safe_error_message(exc: Exception) -> str:

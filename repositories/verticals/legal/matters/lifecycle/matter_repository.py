@@ -320,7 +320,7 @@ class LegalMatterRepository(
                 "$set": {
                     "pending_summary_delta_count": max(int(pending_count or 0), 0),
                     "summary_delta_status": status,
-                    "updated_at": now,
+                    "summary_delta_checked_at": now,
                 }
             },
             return_document=ReturnDocument.AFTER,
@@ -343,7 +343,6 @@ class LegalMatterRepository(
                     "pending_summary_delta_count": max(int(pending_count or 0), 0),
                     "summary_delta_status": "has_delta" if pending_count else "clean",
                     "last_summary_enrichment_at": now,
-                    "updated_at": now,
                 }
             },
             return_document=ReturnDocument.AFTER,

@@ -93,6 +93,10 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
             matter=matter,
             base_summary=base_summary,
         )
+        classification = self._legal_intelligence_classification_for_enrichment(
+            matter=matter,
+            matter_source_packet=packet,
+        )
         run_id = self._request_id(business_id, operation="matter-summary-enrichment")
         payload = matter_ai_summary_enrichment_ce_payload(
             service=self,
@@ -105,12 +109,25 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
         try:
             ce_response = self.context_engine_adapter.extract_structured(payload, request_id=run_id)
             parsed = matter_ai_summary_patch_from_ce_response(ce_response)
+            parsed["patch"], validation_result = self._filter_legal_summary_enrichment_patch(
+                business_id=business_id,
+                matter_id=matter_id,
+                summary_id=summary["summary_id"],
+                classification=classification,
+                matter_source_packet=packet,
+                parsed=parsed,
+            )
             applied = self._apply_matter_summary_patch(
                 business_id=business_id,
                 matter=matter,
                 base_summary=base_summary,
                 matter_source_packet=packet,
                 patch=parsed["patch"],
+            )
+            applied = self._add_legal_intelligence_patch_rejections(
+                applied=applied,
+                validation_result=validation_result,
+                original_patch_operations=parsed.get("original_patch_operations") or [],
             )
         except (
             ContextEngineTimeoutError,
@@ -182,6 +199,10 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
             "ce_request_id": run_id,
             "base_summary_id": base_summary.get("summary_id"),
             "source_delta_hash": summary.get("source_delta_hash"),
+            "legal_intelligence": self._legal_intelligence_metadata(
+                classification=parsed.get("legal_intelligence_classification"),
+                validation_result=parsed.get("legal_intelligence_validation"),
+            ),
         }
         if raw_response_status:
             model_metadata["raw_response_status"] = raw_response_status
@@ -210,6 +231,7 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
             "patch operation is not a source-backed legal change",
             "patch operation is not a direct matter source-backed change",
             "source_refs patch requires a substantive accepted patch",
+            "legal specificity guard rejected unsupported legal marker",
         }
         rejected = [item for item in patch_history if item.get("status") == "rejected"]
         return bool(rejected) and all(str(item.get("reason") or "") in allowed_reasons for item in rejected)
@@ -240,6 +262,105 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
         )
         applier = LegalMatterSummaryPatchApplier(source_ref_resolver=resolver)
         return applier.apply(base_summary=base_summary, patch=patch)
+
+    def _legal_intelligence_classification_for_enrichment(
+        self,
+        *,
+        matter: dict[str, Any],
+        matter_source_packet: dict[str, Any],
+    ):
+        legal_intelligence = getattr(self, "legal_intelligence", None)
+        if not legal_intelligence:
+            return None
+        normalized_payload = {
+            "matter": matter_source_packet.get("core_matter_facts") or matter,
+            "source_quality": matter_source_packet.get("source_coverage") or {},
+        }
+        return legal_intelligence.classify_court_payload(
+            matter=matter,
+            normalized_payload=normalized_payload,
+        )
+
+    def _filter_legal_summary_enrichment_patch(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        summary_id: str,
+        classification,
+        matter_source_packet: dict[str, Any],
+        parsed: dict[str, Any],
+    ):
+        legal_intelligence = getattr(self, "legal_intelligence", None)
+        if not legal_intelligence:
+            from models.verticals.legal import LegalSpecificityValidationResult
+
+            return parsed["patch"], LegalSpecificityValidationResult(mode="observe", valid=True, action="pass")
+        original_operations = list(parsed["patch"].get("patch_operations") or [])
+        filtered_patch, validation_result = legal_intelligence.filter_enrichment_patch(
+            patch=parsed["patch"],
+            classification=classification,
+            matter_source_packet=matter_source_packet,
+            support_payload=parsed.get("artifact_outputs") or {},
+        )
+        if validation_result.rejected_patch_indices:
+            warnings = list(filtered_patch.get("warnings") or [])
+            warnings.append(
+                {
+                    "code": (
+                        "LEGAL_INTELLIGENCE_NO_SAFE_PATCHES_APPLIED"
+                        if not filtered_patch.get("patch_operations")
+                        else "LEGAL_INTELLIGENCE_PATCHES_REJECTED"
+                    ),
+                    "message": "One or more enrichment patches were rejected by Legal specificity guards.",
+                    "rejected_patch_indices": validation_result.rejected_patch_indices,
+                }
+            )
+            filtered_patch["warnings"] = warnings
+        legal_intelligence.record_observation(
+            business_id=business_id,
+            matter_id=matter_id,
+            workflow="enrichment",
+            summary_id=summary_id,
+            classification=classification,
+            validation_result=validation_result,
+        )
+        parsed["original_patch_operations"] = original_operations
+        parsed["legal_intelligence_classification"] = classification
+        parsed["legal_intelligence_validation"] = validation_result
+        return filtered_patch, validation_result
+
+    def _add_legal_intelligence_patch_rejections(
+        self,
+        *,
+        applied: dict[str, Any],
+        validation_result,
+        original_patch_operations: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        if not getattr(validation_result, "rejected_patch_indices", None):
+            return applied
+        history = list(applied.get("patch_history") or [])
+        for violation in validation_result.violations:
+            operation = (
+                original_patch_operations[violation.patch_index]
+                if violation.patch_index is not None and violation.patch_index < len(original_patch_operations)
+                else {}
+            )
+            history.append(
+                {
+                    "status": "rejected",
+                    "reason": "legal specificity guard rejected unsupported legal marker",
+                    "rule_id": violation.rule_id,
+                    "marker": violation.marker,
+                    "operation": operation,
+                }
+            )
+        applied["patch_history"] = history
+        applied["rejected_count"] = len([item for item in history if item.get("status") == "rejected"])
+        warnings = list(applied.get("warnings") or [])
+        warnings.extend(validation_result.warnings)
+        applied["warnings"] = warnings
+        return applied
 
     def _packet_source_refs(self, packet: dict[str, Any]) -> list[dict[str, Any] | str]:
         source_delta = packet.get("source_delta") if isinstance(packet, dict) else {}

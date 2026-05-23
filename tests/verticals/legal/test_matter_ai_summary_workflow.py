@@ -14,9 +14,9 @@ from models.verticals.legal import (
 )
 from services.context_engine.errors import ContextEngineTimeoutError
 from services.verticals.legal.config import LegalVerticalSettings
-from services.verticals.legal.matters.source_context.source_ref_resolver import MatterSourceRefResolver
 from services.verticals.legal.matters.source_context.fingerprints import enrichment_summary_input_hash, stable_hash
 from services.verticals.legal.matters.source_context.packet_builder import MatterSourcePacketBuilder
+from services.verticals.legal.matters.source_context.source_ref_resolver import MatterSourceRefResolver
 from tests.verticals.legal.test_import_service import (
     FakeMatterAISummaryTransport,
     build_service,
@@ -158,16 +158,16 @@ def test_failed_summary_retry_clears_stale_result_fields():
         summary_input_hash="summary-input-hash",
         source_manifest={},
     )
-    service.matter_ai_summary_repository.mark_completed(
-        business_id="business-1",
-        summary_id=summary["summary_id"],
-        summary_sections={"lawyer_attention_points": ["stale point"]},
-        research_results={"authority_refs": ["stale authority"]},
-        warnings=[{"code": "STALE"}],
-        model_metadata={"raw_response_status": "stale"},
-        change_log=[{"section": "lawyer_attention_points"}],
-        patch_history=[{"status": "accepted"}],
-        source_signal_hints={"possible_obligations": [{"signal_type": "stale"}]},
+    service.matter_ai_summary_repository.rows[0].update(
+        {
+            "summary_sections": {"lawyer_attention_points": ["stale point"]},
+            "research_results": {"authority_refs": ["stale authority"]},
+            "warnings": [{"code": "STALE"}],
+            "model_metadata": {"raw_response_status": "stale"},
+            "change_log": [{"section": "lawyer_attention_points"}],
+            "patch_history": [{"status": "accepted"}],
+            "source_signal_hints": {"possible_obligations": [{"signal_type": "stale"}]},
+        }
     )
     service.matter_ai_summary_repository.mark_failed(
         business_id="business-1",
@@ -194,6 +194,78 @@ def test_failed_summary_retry_clears_stale_result_fields():
     assert retry["change_log"] == []
     assert retry["patch_history"] == []
     assert retry["source_signal_hints"] == {}
+
+
+def test_terminal_failed_summary_is_not_overwritten_by_late_worker_completion():
+    service, *_ = build_service()
+    summary, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id="matter-1",
+        source_snapshot_id="snapshot-1",
+        source_normalized_hash="source-hash",
+        generated_by="user-1",
+        summary_input_hash="summary-input-hash",
+        source_manifest={},
+    )
+    service.matter_ai_summary_repository.mark_failed(
+        business_id="business-1",
+        summary_id=summary["summary_id"],
+        failure_reason="superseded_by_court_refresh",
+    )
+
+    completed = service.matter_ai_summary_repository.mark_completed(
+        business_id="business-1",
+        summary_id=summary["summary_id"],
+        summary_sections={"case_overview": "late result"},
+        research_results={},
+        warnings=[],
+        model_metadata={},
+    )
+    stored = service.matter_ai_summary_repository.find_by_id(
+        business_id="business-1",
+        summary_id=summary["summary_id"],
+    )
+
+    assert completed is None
+    assert stored["status"] == "failed"
+    assert stored["summary_sections"] == {}
+    assert stored["failure_reason"] == "superseded_by_court_refresh"
+
+
+def test_terminal_completed_summary_is_not_overwritten_by_late_worker_failure():
+    service, *_ = build_service()
+    summary, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id="matter-1",
+        source_snapshot_id="snapshot-1",
+        source_normalized_hash="source-hash",
+        generated_by="user-1",
+        summary_input_hash="summary-input-hash",
+        source_manifest={},
+    )
+    service.matter_ai_summary_repository.mark_completed(
+        business_id="business-1",
+        summary_id=summary["summary_id"],
+        summary_sections={"case_overview": "stored result"},
+        research_results={},
+        warnings=[],
+        model_metadata={},
+    )
+
+    failed = service.matter_ai_summary_repository.mark_failed(
+        business_id="business-1",
+        summary_id=summary["summary_id"],
+        failure_reason="late duplicate worker failure",
+    )
+    stored = service.matter_ai_summary_repository.find_by_id(
+        business_id="business-1",
+        summary_id=summary["summary_id"],
+    )
+
+    assert failed is None
+    assert stored["status"] == "completed"
+    assert stored["summary_sections"] == {"case_overview": "stored result"}
+    assert stored["failure_reason"] is None
 
 
 def test_matter_ai_summary_source_hash_ignores_provider_audit_timestamps():
@@ -719,10 +791,16 @@ def test_matter_source_packet_cap_does_not_trim_storage_manifest_state():
         "completed_at": now,
         "summary_sections": {"key_issues": ["Maintainability"]},
         "research_results": {},
-        "source_manifest": {"schema_version": "matter_source_manifest.v1", "court_snapshot": None, "documents": [], "notes": []},
+        "source_manifest": {
+            "schema_version": "matter_source_manifest.v1",
+            "court_snapshot": None,
+            "documents": [],
+            "notes": [],
+        },
     }
 
-    packet, source_manifest, source_delta, covered_manifest = MatterSourcePacketBuilder(max_chars=14000).build_with_state(
+    builder = MatterSourcePacketBuilder(max_chars=14000)
+    packet, source_manifest, source_delta, covered_manifest = builder.build_with_state(
         matter=matter,
         base_summary=base_summary,
         ledger_entries=[],
@@ -778,6 +856,10 @@ def test_summary_refresh_without_delta_returns_no_new_sources():
 
 def test_initial_summary_manifest_baselines_existing_notes_for_no_delta_refresh():
     service, *_ = build_service()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = FakeMatterAISummaryTransport()
     matter = service.create_matter(
         "business-1",
         CreateLegalMatterRequest(

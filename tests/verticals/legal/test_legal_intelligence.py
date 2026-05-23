@@ -1,0 +1,261 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from models.verticals.legal import LegalSpecificityValidationResult
+from services.verticals.legal.config import LegalVerticalSettings
+from services.verticals.legal.intelligence.classifier import LegalCourtPayloadClassifier
+from services.verticals.legal.intelligence.observation_writer import LegalIntelligenceObservationWriter
+from services.verticals.legal.intelligence.rule_registry import LegalIntelligenceRuleRegistry
+from services.verticals.legal.intelligence.service import LegalCourtIntelligenceService
+from services.verticals.legal.intelligence.specificity_guard import LegalSpecificityGuard
+
+
+class _RuleRepository:
+    def __init__(self, overrides: list[dict] | None = None):
+        self.overrides = overrides or []
+        self.observations: list[dict] = []
+
+    def list_rule_overrides(self):
+        return list(self.overrides)
+
+    def record_observation(self, **kwargs):
+        observation = {
+            "observation_id": "obs-1",
+            **kwargs,
+            "created_at": datetime.now(timezone.utc),
+        }
+        self.observations.append(observation)
+        return observation
+
+
+def test_classifier_marks_missing_order_text_as_unknown_not_absent():
+    classification = LegalCourtPayloadClassifier().classify(
+        matter={"current_purpose": "CALL WITH IAS"},
+        normalized_payload={
+            "matter": {"current_purpose": "CALL WITH IAS"},
+            "orders": [{"title": "Order dated 01 Apr 2026", "text_available": False}],
+        },
+    )
+
+    assert classification.stage_specificity == "vague"
+    assert classification.source_coverage.marker_coverage["Order XXXIX"] == "unknown_because_order_text_missing"
+    assert "Order XXXIX" in classification.forbidden_inferences
+
+
+def test_specificity_guard_allows_marker_when_examined_source_supports_it():
+    classification = LegalCourtPayloadClassifier().classify(
+        matter={},
+        normalized_payload={
+            "orders": [
+                {
+                    "title": "Order on IA",
+                    "text_available": True,
+                    "text_excerpt": "Application under Order XXXIX for temporary injunction was listed.",
+                }
+            ]
+        },
+    )
+
+    result = LegalSpecificityGuard(mode="enforce").validate_summary_sections(
+        summary_sections={"key_issues": ["Order XXXIX temporary injunction"]},
+        classification=classification,
+        research_results={},
+    )
+
+    assert result.valid is True
+    assert result.action == "pass"
+
+
+def test_specificity_guard_rejects_unsupported_order_39_claim():
+    classification = LegalCourtPayloadClassifier().classify(
+        matter={},
+        normalized_payload={
+            "orders": [
+                {
+                    "title": "Order on IA",
+                    "text_available": True,
+                    "text_excerpt": "The matter was called with IAs. No relief type is visible.",
+                }
+            ]
+        },
+    )
+
+    result = LegalSpecificityGuard(mode="enforce").validate_summary_sections(
+        summary_sections={"risk_flags": [{"detail": "Order XXXIX temporary injunction risk is central."}]},
+        classification=classification,
+        research_results={},
+    )
+
+    assert result.valid is False
+    assert result.action == "reject"
+    assert {violation.rule_id for violation in result.violations} == {"legal_intel.vague_ia_no_order_39"}
+
+
+def test_serial_order_number_does_not_support_cpc_order_39():
+    classification = LegalCourtPayloadClassifier().classify(
+        matter={},
+        normalized_payload={
+            "orders": [
+                {
+                    "title": "Order 39",
+                    "text_available": True,
+                    "text_excerpt": "The matter was listed and adjourned.",
+                }
+            ]
+        },
+    )
+
+    result = LegalSpecificityGuard(mode="enforce").validate_summary_sections(
+        summary_sections={"key_issues": ["Order 39 CPC temporary injunction"]},
+        classification=classification,
+        research_results={},
+    )
+
+    assert classification.source_coverage.marker_coverage["Order 39"] == "absent_in_examined_source"
+    assert result.valid is False
+
+
+def test_specificity_guard_filters_only_offending_enrichment_patch():
+    classification = LegalCourtPayloadClassifier().classify(
+        matter={},
+        normalized_payload={
+            "orders": [
+                {
+                    "title": "Order on IA",
+                    "text_available": True,
+                    "text_excerpt": "The matter was called with IAs. No injunction relief is visible.",
+                }
+            ]
+        },
+    )
+    patch = {
+        "base_summary_id": "summary-1",
+        "patch_operations": [
+            {
+                "operation": "append",
+                "section": "risk_flags",
+                "value": {"detail": "Order XXXIX temporary injunction risk exists."},
+                "reason": "The new source mentions an IA.",
+                "source_refs": [{"type": "court_snapshot", "source_id": "snap-1", "locator": "order-1"}],
+            },
+            {
+                "operation": "append",
+                "section": "lawyer_attention_points",
+                "value": "Verify the latest IA papers before the next date.",
+                "reason": "The new source shows IA listing but not relief details.",
+                "source_refs": [{"type": "court_snapshot", "source_id": "snap-1", "locator": "order-1"}],
+            },
+        ],
+    }
+
+    filtered, result = LegalSpecificityGuard(mode="enforce").filter_patch_operations(
+        patch=patch,
+        classification=classification,
+        matter_source_packet={"source_delta": {"court_snapshot_changes": [{"source_id": "snap-1"}]}},
+    )
+
+    assert [op["section"] for op in filtered["patch_operations"]] == ["lawyer_attention_points"]
+    assert result.rejected_patch_indices == [0]
+    assert result.accepted_patch_indices == [1]
+
+
+def test_specificity_guard_allows_enrichment_marker_when_evidence_supports_it():
+    classification = LegalCourtPayloadClassifier().classify(
+        matter={},
+        normalized_payload={
+            "orders": [
+                {
+                    "title": "Order on IA",
+                    "text_available": True,
+                    "text_excerpt": "The matter was called with IAs. No relief type is visible.",
+                }
+            ]
+        },
+    )
+    patch = {
+        "base_summary_id": "summary-1",
+        "patch_operations": [
+            {
+                "operation": "append",
+                "section": "risk_flags",
+                "value": {"detail": "Order XXXIX temporary injunction risk exists."},
+                "reason": "The uploaded document says the IA is under Order XXXIX.",
+                "source_refs": [{"type": "uploaded_document", "source_id": "doc-1", "locator": "chunk-1"}],
+            }
+        ],
+    }
+
+    filtered, result = LegalSpecificityGuard(mode="enforce").filter_patch_operations(
+        patch=patch,
+        classification=classification,
+        matter_source_packet={"source_delta": {"documents": [{"document_id": "doc-1"}]}},
+        support_payload={"evidence_chunks": [{"text": "IA under Order XXXIX for temporary injunction"}]},
+    )
+
+    assert len(filtered["patch_operations"]) == 1
+    assert result.rejected_patch_indices == []
+    assert result.action == "pass"
+
+
+def test_authority_absence_guard_rejects_false_precedent_support():
+    classification = LegalCourtPayloadClassifier().classify(
+        matter={},
+        normalized_payload={"matter": {"case_type": "OS"}},
+    )
+
+    result = LegalSpecificityGuard(mode="enforce").validate_summary_sections(
+        summary_sections={"precedent_summary": "This issue is supported by strong authority."},
+        classification=classification,
+        research_results={"key_precedents": [], "authority_refs": []},
+    )
+
+    assert result.valid is False
+    assert {violation.rule_id for violation in result.violations} == {"legal_intel.authority_absence_guard"}
+
+
+def test_authority_absence_guard_allows_honest_absence_language():
+    classification = LegalCourtPayloadClassifier().classify(
+        matter={},
+        normalized_payload={"matter": {"case_type": "OS"}},
+    )
+
+    result = LegalSpecificityGuard(mode="enforce").validate_summary_sections(
+        summary_sections={"precedent_summary": "No provider-backed authorities were found for this issue."},
+        classification=classification,
+        research_results={"key_precedents": [], "authority_refs": []},
+    )
+
+    assert result.valid is True
+
+
+def test_rule_registry_accepts_partial_mongo_disable_override():
+    repository = _RuleRepository(overrides=[{"rule_id": "legal_intel.vague_ia_no_order_39", "disabled": True}])
+    registry = LegalIntelligenceRuleRegistry(repository=repository, cache_ttl_seconds=0)
+
+    rule_ids = {rule.rule_id for rule in registry.active_rules()}
+
+    assert "legal_intel.vague_ia_no_order_39" not in rule_ids
+    assert "legal_intel.statute_source_guard" in rule_ids
+
+
+def test_global_kill_switch_bypasses_classification_and_validation():
+    repository = _RuleRepository()
+    service = LegalCourtIntelligenceService(
+        settings=LegalVerticalSettings(legal_intelligence_kill_all=True),
+        rule_registry=LegalIntelligenceRuleRegistry(repository=repository),
+        observation_writer=LegalIntelligenceObservationWriter(repository=repository),
+    )
+
+    classification = service.classify_court_payload(matter={}, normalized_payload={"matter": {"case_type": "OS"}})
+    result = service.validate_summary_sections(
+        summary_sections={"risk_flags": [{"detail": "Order XXXIX risk"}]},
+        classification=None,
+        research_results={},
+        workflow="initial",
+    )
+
+    assert classification is None
+    assert isinstance(result, LegalSpecificityValidationResult)
+    assert result.action == "pass"
+    assert result.valid is True

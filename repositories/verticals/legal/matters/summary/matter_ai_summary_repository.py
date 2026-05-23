@@ -64,8 +64,20 @@ class LegalMatterAISummaryRepository:
                     "unique": True,
                 },
                 {"keys": [("business_id", 1), ("summary_id", 1)], "unique": True},
-                {"keys": [("business_id", 1), ("matter_id", 1), ("source_normalized_hash", 1), ("status", 1)], "unique": False},
-                {"keys": [("business_id", 1), ("matter_id", 1), ("generation_mode", 1), ("status", 1), ("completed_at", -1)], "unique": False},
+                {
+                    "keys": [("business_id", 1), ("matter_id", 1), ("source_normalized_hash", 1), ("status", 1)],
+                    "unique": False,
+                },
+                {
+                    "keys": [
+                        ("business_id", 1),
+                        ("matter_id", 1),
+                        ("generation_mode", 1),
+                        ("status", 1),
+                        ("completed_at", -1),
+                    ],
+                    "unique": False,
+                },
                 {"keys": [("business_id", 1), ("matter_id", 1), ("status", 1)], "unique": False},
                 {"keys": [("business_id", 1), ("matter_id", 1), ("updated_at", -1)], "unique": False},
             ],
@@ -312,7 +324,7 @@ class LegalMatterAISummaryRepository:
         self._ensure_indexes()
         now = _now()
         doc = self.collection.find_one_and_update(
-            {"business_id": business_id, "summary_id": summary_id},
+            {"business_id": business_id, "summary_id": summary_id, "status": "pending"},
             {
                 "$set": {
                     "status": "completed",
@@ -397,7 +409,7 @@ class LegalMatterAISummaryRepository:
         if source_signal_hints is not None:
             update["source_signal_hints"] = source_signal_hints
         doc = self.collection.find_one_and_update(
-            {"business_id": business_id, "summary_id": summary_id},
+            {"business_id": business_id, "summary_id": summary_id, "status": {"$in": ["pending", "failed"]}},
             {"$set": update},
             return_document=ReturnDocument.AFTER,
         )

@@ -29,6 +29,7 @@ httpx==0.28.1
 
 # Utilities
 python-dotenv==1.2.2
+PyYAML==6.0.3
 
 # File Upload
 python-multipart==0.0.27

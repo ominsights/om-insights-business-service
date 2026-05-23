@@ -46,6 +46,9 @@ from models.verticals.legal import (
 from repositories.verticals.legal.matters.summary.matter_ai_summary_repository import _stable_normalized_payload
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.errors import LegalProviderError
+from services.verticals.legal.intelligence import LegalCourtIntelligenceService
+from services.verticals.legal.intelligence.observation_writer import LegalIntelligenceObservationWriter
+from services.verticals.legal.intelligence.rule_registry import LegalIntelligenceRuleRegistry
 from services.verticals.legal.matter_service import LegalMatterService
 from services.verticals.legal.matters.ai_extraction.validator import (
     LegalAIExtractionValidator,
@@ -1632,7 +1635,8 @@ class FakeMatterAISummaryRepository:
         if row:
             row["queued_at"] = datetime.now(timezone.utc)
             self._replace(row)
-        return row
+            return row
+        return None
 
     def mark_started(self, *, business_id: str, summary_id: str):
         row = self.find_by_id(business_id=business_id, summary_id=summary_id)
@@ -1656,7 +1660,7 @@ class FakeMatterAISummaryRepository:
         source_signal_hints: dict | None = None,
     ):
         row = self.find_by_id(business_id=business_id, summary_id=summary_id)
-        if row:
+        if row and row["status"] == "pending":
             update = {
                 "status": "completed",
                 "summary_sections": summary_sections,
@@ -1676,7 +1680,8 @@ class FakeMatterAISummaryRepository:
                 update["source_signal_hints"] = source_signal_hints
             row.update(update)
             self._replace(row)
-        return row
+            return row
+        return None
 
     def mark_failed(
         self,
@@ -1691,7 +1696,7 @@ class FakeMatterAISummaryRepository:
         source_signal_hints: dict | None = None,
     ):
         row = self.find_by_id(business_id=business_id, summary_id=summary_id)
-        if row:
+        if row and row["status"] in {"pending", "failed"}:
             update = {
                 "status": "failed",
                 "failure_reason": failure_reason,
@@ -1707,7 +1712,8 @@ class FakeMatterAISummaryRepository:
                 update["source_signal_hints"] = source_signal_hints
             row.update(update)
             self._replace(row)
-        return row
+            return row
+        return None
 
     def mark_stale_for_matter(self, *, business_id: str, matter_id: str, except_source_hash: str):
         count = 0
@@ -1929,6 +1935,24 @@ class FakeMatterSourceLedgerRepository:
         return before - len(self.rows)
 
 
+class FakeLegalIntelligenceRepository:
+    def __init__(self):
+        self.rule_overrides: list[dict] = []
+        self.observations: list[dict] = []
+
+    def list_rule_overrides(self):
+        return list(self.rule_overrides)
+
+    def record_observation(self, **kwargs):
+        observation = {
+            "observation_id": str(uuid4()),
+            **kwargs,
+            "created_at": datetime.now(timezone.utc),
+        }
+        self.observations.append(observation)
+        return dict(observation)
+
+
 class FakeMatterAISummaryTransport:
     def __init__(self):
         self.messages: list[dict] = []
@@ -2019,6 +2043,7 @@ def build_service(resource_counter_service=None):
     readiness_repository = FakeReadinessRepository()
     matter_ai_summary_repository = FakeMatterAISummaryRepository()
     matter_source_ledger_repository = FakeMatterSourceLedgerRepository()
+    legal_intelligence_repository = FakeLegalIntelligenceRepository()
     court_provider = FakeCourtProvider()
     project_service = FakeProjectService()
     order_pdf_service = FakeOrderPdfService()
@@ -2035,6 +2060,7 @@ def build_service(resource_counter_service=None):
                 projects=object(),
                 matter_ai_summaries=matter_ai_summary_repository,
                 matter_source_ledger=matter_source_ledger_repository,
+                intelligence=legal_intelligence_repository,
             ),
             settings=LegalVerticalSettings(),
             court_data_provider=court_provider,
@@ -2043,6 +2069,11 @@ def build_service(resource_counter_service=None):
                 projects=project_service,
                 documents=None,
                 order_pdfs=order_pdf_service,
+                legal_intelligence=LegalCourtIntelligenceService(
+                    settings=LegalVerticalSettings(),
+                    rule_registry=LegalIntelligenceRuleRegistry(repository=legal_intelligence_repository),
+                    observation_writer=LegalIntelligenceObservationWriter(repository=legal_intelligence_repository),
+                ),
             ),
         )
     )
@@ -3348,6 +3379,10 @@ async def test_matter_ai_summary_worker_builds_matter_brief_and_stores_completed
             "tokens_used": 321,
         }
     )
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = FakeMatterAISummaryTransport()
 
     preview = await service.preview_import_from_cnr(
         "business-1",
@@ -3391,6 +3426,83 @@ async def test_matter_ai_summary_worker_builds_matter_brief_and_stores_completed
     assert call["metadata"]["matter_brief"]["matter"]["cnr_number"] == "DLHC010001232026"
     assert len(json.dumps(call["metadata"]["matter_brief"], default=str)) <= 8500
     assert "DLHC010001232026" not in call["query"]
+
+
+@pytest.mark.asyncio
+async def test_matter_ai_summary_worker_rejects_unsupported_legal_specificity_before_persistence():
+    (
+        service,
+        import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    service.context_engine_adapter = FakeContextEngineAdapter(
+        {
+            "matter_ai_summary": {
+                "summary_sections": {
+                    "case_overview": "Alpha vs Beta involves pending IAs.",
+                    "current_status": "The matter is pending.",
+                    "key_issues": ["Order XXXIX temporary injunction"],
+                    "precedent_summary": "No provider-backed authorities were found for this issue.",
+                    "risk_flags": [{"detail": "Order XXXIX injunction risk is central."}],
+                    "lawyer_attention_points": ["Verify IA papers."],
+                    "source_refs": ["order-1"],
+                },
+                "research_results": {"key_precedents": [], "authority_refs": []},
+                "warnings": [],
+            },
+            "model_name": "unit-test-summary-model",
+            "tokens_used": 321,
+        }
+    )
+
+    preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+    snapshot = import_repository.snapshots[preview.snapshot_id]
+    snapshot["normalized_payload"]["matter"]["current_purpose"] = "CALL WITH IAS"
+    snapshot["normalized_payload"]["orders"][0]["text_available"] = True
+    snapshot["normalized_payload"]["orders"][0]["text_excerpt"] = (
+        "The matter was called with IAs. No relief type or CPC order is visible."
+    )
+    snapshot["raw_payload"] = None
+
+    confirmed = service.confirm_import_from_snapshot(
+        "business-1",
+        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        generated_by="user-1",
+    )
+    pending = service.matter_ai_summary_repository.rows[0]
+
+    failed = service.process_matter_ai_summary_message(
+        {
+            "schema_version": "1.0.0",
+            "action": "generate_legal_matter_ai_summary",
+            "business_id": "business-1",
+            "matter_id": confirmed.matter_id,
+            "summary_id": pending["summary_id"],
+            "source_snapshot_id": preview.snapshot_id,
+            "source_normalized_hash": pending["source_normalized_hash"],
+            "user_id": "user-1",
+            "idempotency_key": pending["idempotency_key"],
+        }
+    )
+
+    assert failed["status"] == "failed"
+    assert failed["failure_reason"] == "Legal intelligence specificity validation failed"
+    assert failed["model_metadata"]["legal_intelligence"]["validation_status"] == "reject"
+    assert failed["model_metadata"]["legal_intelligence"]["rule_hit_count"] >= 1
+    assert any(
+        warning.get("code") == "LEGAL_INTELLIGENCE_SPECIFICITY_GUARD"
+        for warning in failed["warnings"]
+    )
+    assert service.matter_ai_summary_repository.find_by_id(
+        business_id="business-1",
+        summary_id=pending["summary_id"],
+    )["summary_sections"] == {}
 
 
 @pytest.mark.asyncio

@@ -83,6 +83,18 @@ from models.verticals.legal.imports import (
     LegalObligationCandidateDraft,
     LegalTimelineEventDraft,
 )
+from models.verticals.legal.intelligence import (
+    LegalCourtPayloadClassification,
+    LegalIntelligenceObservation,
+    LegalIntelligenceRule,
+    LegalIntelligenceRuleStatus,
+    LegalIntelligenceRuleType,
+    LegalIntelligenceValidationMode,
+    LegalIntelligenceWorkflow,
+    LegalSourceCoverageSnapshot,
+    LegalSpecificityValidationResult,
+    LegalSpecificityViolation,
+)
 from models.verticals.legal.matter import (
     ClientRole,
     CreateLegalMatterRequest,
@@ -94,17 +106,17 @@ from models.verticals.legal.matter import (
     LinkLegalMatterDocumentsRequest,
     UpdateLegalMatterRequest,
 )
-from models.verticals.legal.matter_summary import (
-    LegalMatterAISummaryGenerationMode,
-    LegalMatterAISummaryRecord,
-    LegalMatterAISummaryRefreshReason,
-    LegalMatterAISummaryStatus,
-)
 from models.verticals.legal.matter_source import (
     MatterSourceLedgerEntry,
     MatterSourcePacket,
     MatterSourceRef,
     MatterSourceType,
+)
+from models.verticals.legal.matter_summary import (
+    LegalMatterAISummaryGenerationMode,
+    LegalMatterAISummaryRecord,
+    LegalMatterAISummaryRefreshReason,
+    LegalMatterAISummaryStatus,
 )
 from models.verticals.legal.matter_summary_enrichment import (
     MatterAISummaryPatch,
@@ -211,6 +223,16 @@ __all__ = [
     "LegalMatterImportRefreshResponse",
     "LegalMatterImportConfirmResponse",
     "LegalMatterSourceSnapshotResponse",
+    "LegalCourtPayloadClassification",
+    "LegalSourceCoverageSnapshot",
+    "LegalSpecificityValidationResult",
+    "LegalSpecificityViolation",
+    "LegalIntelligenceRule",
+    "LegalIntelligenceObservation",
+    "LegalIntelligenceRuleType",
+    "LegalIntelligenceRuleStatus",
+    "LegalIntelligenceValidationMode",
+    "LegalIntelligenceWorkflow",
     "LegalAuthoritySearchResult",
     "LegalAuthorityFragment",
     "LegalCitationCandidate",

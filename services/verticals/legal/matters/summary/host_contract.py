@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     )
     from services.context_engine.ports import StructuredExtractionPort
     from services.verticals.legal.config import LegalVerticalSettings
+    from services.verticals.legal.intelligence import LegalCourtIntelligenceService
     from services.verticals.legal.ports import LegalDocumentMetadataPort
     from services.verticals.legal.ports.outbound import LegalMatterAISummaryTransportPort
 
@@ -54,6 +55,7 @@ class LegalMatterAISummaryHostContract:
     matter_source_ledger_repository: MatterSourceLedgerRepository | None
     context_engine_adapter: StructuredExtractionPort | None
     matter_ai_summary_transport: LegalMatterAISummaryTransportPort | None
+    legal_intelligence: LegalCourtIntelligenceService | None
 
     # Public workflow entry points implemented inside this summary package.
     def request_matter_ai_summary_generation(

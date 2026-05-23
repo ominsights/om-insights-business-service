@@ -113,6 +113,38 @@ class LegalVerticalSettings(BaseSettings):
             "LEGAL_MATTER_AI_SUMMARY_SOURCE_PACKET_MAX_CHARS",
         ),
     )
+    legal_intelligence_kill_all: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("legal_intelligence_kill_all", "LEGAL_INTELLIGENCE_KILL_ALL"),
+    )
+    legal_intelligence_pre_classification_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices(
+            "legal_intelligence_pre_classification_enabled",
+            "LEGAL_INTELLIGENCE_PRE_CLASSIFICATION_ENABLED",
+        ),
+    )
+    legal_intelligence_post_validation_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices(
+            "legal_intelligence_post_validation_enabled",
+            "LEGAL_INTELLIGENCE_POST_VALIDATION_ENABLED",
+        ),
+    )
+    legal_intelligence_post_validation_mode: str = Field(
+        default="enforce",
+        validation_alias=AliasChoices(
+            "legal_intelligence_post_validation_mode",
+            "LEGAL_INTELLIGENCE_POST_VALIDATION_MODE",
+        ),
+    )
+    legal_intelligence_rule_cache_ttl_seconds: int = Field(
+        default=300,
+        validation_alias=AliasChoices(
+            "legal_intelligence_rule_cache_ttl_seconds",
+            "LEGAL_INTELLIGENCE_RULE_CACHE_TTL_SECONDS",
+        ),
+    )
     order_pdf_conversion_timeout_seconds: int = Field(
         default=300,
         validation_alias=AliasChoices(

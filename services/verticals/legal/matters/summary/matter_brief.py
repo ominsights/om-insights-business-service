@@ -172,7 +172,57 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                 "lower_court_context_total": len(self._list_or_empty(normalized_payload.get("lower_court_context"))),
             },
         }
+        legal_intelligence = getattr(self, "legal_intelligence", None)
+        if legal_intelligence:
+            classification = legal_intelligence.classify_court_payload(
+                matter=matter,
+                normalized_payload=normalized_payload,
+            )
+            if classification:
+                brief.setdefault("provider_evidence", {})["legal_intelligence"] = (
+                    self._compact_legal_intelligence_classification(classification.model_dump(mode="json"))
+                )
         return self._cap_matter_brief(brief)
+
+    def _compact_legal_intelligence_classification(self, classification: dict[str, Any]) -> dict[str, Any]:
+        """Keep classification useful for guards without letting field lists break prompt caps."""
+
+        compact = {
+            key: classification.get(key)
+            for key in (
+                "schema_version",
+                "classification_id",
+                "data_quality",
+                "matter_category",
+                "stage_specificity",
+                "order_text_available",
+                "authority_search_useful",
+                "allowed_legal_markers",
+                "forbidden_inferences",
+                "summary_mode",
+                "rule_hits",
+            )
+            if classification.get(key) not in (None, "", [], {})
+        }
+        raw_coverage_value = classification.get("source_coverage")
+        raw_coverage = raw_coverage_value if isinstance(raw_coverage_value, dict) else {}
+        coverage = {
+            key: raw_coverage.get(key)
+            for key in (
+                "schema_version",
+                "coverage_level",
+                "source_states",
+                "absence_proof_available",
+            )
+            if raw_coverage.get(key) not in (None, "", [], {})
+        }
+        examined_fields = coverage.get("examined_fields")
+        if not isinstance(examined_fields, list):
+            examined_fields = raw_coverage.get("examined_fields")
+        if isinstance(examined_fields, list):
+            coverage["examined_field_count"] = len(examined_fields)
+        compact["source_coverage"] = coverage
+        return compact
 
     def _cap_matter_brief(self, brief: dict[str, Any]) -> dict[str, Any]:
         """Trim lower-priority evidence lists until the brief fits the size cap.
@@ -460,7 +510,10 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
             if len(additional_refs) >= 8:
                 break
         guide = {
-            "citation_rule": "Use exact ref strings from this guide in source_refs; do not write fuzzy labels like matter brief.",
+            "citation_rule": (
+                "Use exact ref strings from this guide in source_refs; "
+                "do not write fuzzy labels like matter brief."
+            ),
             "core_refs": [entry for entry in core_refs if entry],
             "timeline_refs": timeline_refs,
             "additional_refs": [entry for entry in additional_refs if entry],
@@ -553,6 +606,7 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
             ("provider_evidence", "parties"),
             ("provider_evidence", "court_context"),
             ("provider_evidence", "legal_provisions"),
+            ("provider_evidence", "legal_intelligence"),
             ("procedural_posture", "latest_order"),
             ("procedural_posture", "latest_timeline_event"),
         )

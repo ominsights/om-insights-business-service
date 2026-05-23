@@ -16,6 +16,7 @@ from repositories.verticals.legal import (
     LegalAIExtractionRunRepository,
     LegalChangeSignalRepository,
     LegalCourtImportRepository,
+    LegalIntelligenceRepository,
     LegalMatterAISummaryRepository,
     LegalMatterRepository,
     LegalReadinessPacketRepository,
@@ -23,6 +24,9 @@ from repositories.verticals.legal import (
     MatterSourceLedgerRepository,
 )
 from services.verticals.legal.config import get_legal_settings
+from services.verticals.legal.intelligence import LegalCourtIntelligenceService
+from services.verticals.legal.intelligence.observation_writer import LegalIntelligenceObservationWriter
+from services.verticals.legal.intelligence.rule_registry import LegalIntelligenceRuleRegistry
 from services.verticals.legal.matter_service import LegalMatterService
 from services.verticals.legal.matters.support.facade_dependencies import (
     LegalMatterCollaborators,
@@ -82,6 +86,23 @@ class LegalVerticalContainer:
     @cached_property
     def matter_source_ledger_repository(self) -> MatterSourceLedgerRepository:
         return MatterSourceLedgerRepository(self._core.mongodb)
+
+    @cached_property
+    def legal_intelligence_repository(self) -> LegalIntelligenceRepository:
+        return LegalIntelligenceRepository(self._core.mongodb)
+
+    @cached_property
+    def legal_intelligence_service(self) -> LegalCourtIntelligenceService:
+        return LegalCourtIntelligenceService(
+            settings=self._settings,
+            rule_registry=LegalIntelligenceRuleRegistry(
+                repository=self.legal_intelligence_repository,
+                cache_ttl_seconds=self._settings.legal_intelligence_rule_cache_ttl_seconds,
+            ),
+            observation_writer=LegalIntelligenceObservationWriter(
+                repository=self.legal_intelligence_repository,
+            ),
+        )
 
     @cached_property
     def court_data_adapter(self) -> EcourtsIndiaCourtDataAdapter:
@@ -150,6 +171,7 @@ class LegalVerticalContainer:
                     extraction_runs=self.extraction_run_repository,
                     matter_ai_summaries=self.matter_ai_summary_repository,
                     matter_source_ledger=self.matter_source_ledger_repository,
+                    intelligence=self.legal_intelligence_repository,
                 ),
                 settings=self._settings,
                 court_data_provider=self.court_data_provider,
@@ -162,6 +184,7 @@ class LegalVerticalContainer:
                     order_pdfs=self.order_pdf_service,
                     context_engine=self._core.context_engine_adapter,
                     matter_ai_summary_transport=self.matter_ai_summary_transport,
+                    legal_intelligence=self.legal_intelligence_service,
                 ),
             )
         )

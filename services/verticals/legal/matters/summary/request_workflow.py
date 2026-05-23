@@ -12,12 +12,12 @@ from typing import Any
 
 from shared_layer.logging import StructuredLogger
 
+from services.verticals.legal.matters.source_context.fingerprints import stable_hash
 from services.verticals.legal.matters.summary.constants import (
     MATTER_AI_SUMMARY_ACTION,
     MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION,
 )
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
-from services.verticals.legal.matters.source_context.fingerprints import stable_hash
 
 logger = StructuredLogger.get_logger("business-service")
 

@@ -35,9 +35,11 @@ def matter_ai_summary_patch_from_ce_response(ce_response: dict[str, Any]) -> dic
         "source_signal_hints",
         {"possible_obligations": [], "readiness_flags": [], "new_issue_candidates": []},
     )
+    artifact_outputs = payload.get("artifact_outputs")
     return {
         "status": payload.get("status") or "completed",
         "patch": patch,
+        "artifact_outputs": artifact_outputs if isinstance(artifact_outputs, dict) else {},
         "model_metadata": {
             "model_name": ce_response.get("model_name"),
             "token_usage": ce_response.get("token_usage") if isinstance(ce_response.get("token_usage"), dict) else {},

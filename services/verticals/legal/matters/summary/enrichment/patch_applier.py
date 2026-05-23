@@ -180,7 +180,12 @@ class LegalMatterSummaryPatchApplier:
         keys = {self._risk_key(item) for item in result}
         for risk in risks:
             if not isinstance(risk, dict):
-                risk = {"label": "Source-backed risk", "detail": str(risk), "severity": "cannot_determine", "source_refs": []}
+                risk = {
+                    "label": "Source-backed risk",
+                    "detail": str(risk),
+                    "severity": "cannot_determine",
+                    "source_refs": [],
+                }
             key = self._risk_key(risk)
             if key not in keys:
                 keys.add(key)

@@ -70,11 +70,13 @@ class LegalMatterService(
         self.extraction_run_repository = repositories.extraction_runs
         self.matter_ai_summary_repository = repositories.matter_ai_summaries
         self.matter_source_ledger_repository = repositories.matter_source_ledger
+        self.legal_intelligence_repository = repositories.intelligence
         self.project_service = collaborators.projects
         self.document_service = collaborators.documents
         self.order_pdf_service = collaborators.order_pdfs
         self.context_engine_adapter = collaborators.context_engine
         self.matter_ai_summary_transport = collaborators.matter_ai_summary_transport
+        self.legal_intelligence = collaborators.legal_intelligence
         self.extraction_validator = collaborators.extraction_validator or LegalAIExtractionValidator()
         self.readiness_service = collaborators.readiness or LegalReadinessService(
             repositories.matter,

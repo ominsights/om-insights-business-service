@@ -48,7 +48,9 @@ def test_services_do_not_import_fastapi_or_transport_clients():
     forbidden = {"fastapi", "httpx", "boto3", "requests", "threading"}
     allowed = {
         # Dev-only process lock documented in the Legal order-PDF workflow.
-        Path("services/verticals/legal/order_pdfs/local_guard.py")
+        Path("services/verticals/legal/order_pdfs/local_guard.py"),
+        # Dev-only launcher used only when strict environments are disabled.
+        Path("services/verticals/legal/matters/summary/local_worker.py"),
     }
     offenders: list[str] = []
     for path in _python_files("services"):

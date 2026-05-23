@@ -7,7 +7,6 @@ summary transport. It does not decide summary content and it does not touch CE.
 
 from __future__ import annotations
 
-import threading
 from typing import Any
 
 from shared_layer.logging import StructuredLogger
@@ -18,6 +17,7 @@ from services.verticals.legal.matters.summary.constants import (
     MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION,
 )
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
+from services.verticals.legal.matters.summary.local_worker import start_local_summary_worker
 
 logger = StructuredLogger.get_logger("business-service")
 
@@ -256,13 +256,16 @@ class LegalMatterAISummaryQueueDispatchMixin(LegalMatterAISummaryHostContract):
     def _start_local_summary_worker(self, *, message: dict[str, Any], action: str, target) -> None:
         """Run the real summary worker off the request path for local QA/dev."""
 
-        thread = threading.Thread(
-            target=self._run_local_summary_worker,
-            kwargs={"message": message, "action": action, "target": target},
-            daemon=True,
-            name=f"legal-matter-ai-summary-{action}-{message.get('summary_id')}",
+        start_local_summary_worker(
+            message=message,
+            action=action,
+            target=target,
+            on_error=lambda exc: self._handle_local_summary_worker_error(
+                message=message,
+                action=action,
+                exc=exc,
+            ),
         )
-        thread.start()
         logger.info(
             "Started local Legal matter AI summary worker",
             component="LegalMatterService",
@@ -274,28 +277,25 @@ class LegalMatterAISummaryQueueDispatchMixin(LegalMatterAISummaryHostContract):
             idempotency_key_hash=self._log_fingerprint(message.get("idempotency_key")),
         )
 
-    def _run_local_summary_worker(self, *, message: dict[str, Any], action: str, target) -> None:
-        try:
-            target(message)
-        except Exception as exc:  # noqa: BLE001 - background worker must not crash the API process.
-            summary_id = message.get("summary_id")
-            business_id = message.get("business_id")
-            if business_id and summary_id and self.matter_ai_summary_repository:
-                self.matter_ai_summary_repository.mark_failed(
-                    business_id=business_id,
-                    summary_id=summary_id,
-                    failure_reason=f"Local matter AI summary worker failed: {_safe_error_message(exc)}",
-                )
-            logger.warning(
-                "Local Legal matter AI summary worker failed",
-                component="LegalMatterService",
-                operation="run_local_matter_ai_summary_worker",
+    def _handle_local_summary_worker_error(self, *, message: dict[str, Any], action: str, exc: Exception) -> None:
+        summary_id = message.get("summary_id")
+        business_id = message.get("business_id")
+        if business_id and summary_id and self.matter_ai_summary_repository:
+            self.matter_ai_summary_repository.mark_failed(
                 business_id=business_id,
-                matter_id=message.get("matter_id"),
                 summary_id=summary_id,
-                action=action,
-                error_type=exc.__class__.__name__,
+                failure_reason=f"Local matter AI summary worker failed: {_safe_error_message(exc)}",
             )
+        logger.warning(
+            "Local Legal matter AI summary worker failed",
+            component="LegalMatterService",
+            operation="run_local_matter_ai_summary_worker",
+            business_id=business_id,
+            matter_id=message.get("matter_id"),
+            summary_id=summary_id,
+            action=action,
+            error_type=exc.__class__.__name__,
+        )
 
 
 def _safe_error_message(exc: Exception) -> str:

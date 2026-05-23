@@ -16,6 +16,7 @@ from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
     LegalCourtImportRepository,
+    LegalIntelligenceRepository,
     LegalMatterAISummaryRepository,
     LegalMatterRepository,
     LegalReadinessPacketRepository,
@@ -24,6 +25,7 @@ from repositories.verticals.legal import (
 )
 from services.context_engine.ports import StructuredExtractionPort
 from services.verticals.legal.config import LegalVerticalSettings
+from services.verticals.legal.intelligence import LegalCourtIntelligenceService
 from services.verticals.legal.matters.ai_extraction.validator import LegalAIExtractionValidator
 from services.verticals.legal.order_pdf_service import LegalOrderPdfDownloadService
 from services.verticals.legal.ports import (
@@ -53,6 +55,7 @@ class LegalMatterRepositories:
     extraction_runs: Any | None = None
     matter_ai_summaries: LegalMatterAISummaryRepository | None = None
     matter_source_ledger: MatterSourceLedgerRepository | None = None
+    intelligence: LegalIntelligenceRepository | None = None
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,7 @@ class LegalMatterCollaborators:
     context_engine: StructuredExtractionPort | None = None
     matter_ai_summary_transport: LegalMatterAISummaryTransportPort | None = None
     extraction_validator: LegalAIExtractionValidator | None = None
+    legal_intelligence: LegalCourtIntelligenceService | None = None
 
 
 @dataclass(frozen=True)

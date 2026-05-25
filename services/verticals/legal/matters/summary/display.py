@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlparse
 
 from models.verticals.legal import (
     LegalMatterIntelligenceAuthority,
     LegalMatterIntelligenceBrief,
+    LegalMatterIntelligenceChange,
+    LegalMatterIntelligenceChangeSummary,
     LegalMatterIntelligenceItem,
     LegalMatterIntelligenceResponse,
     LegalMatterIntelligenceSource,
@@ -103,6 +106,8 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
             supporting_law=self._clean_text(sections.get("precedent_summary")),
             checked_material_summary=self._checked_material_summary(sources),
             sources_checked=sources,
+            change_log=self._matter_intelligence_change_log(summary.get("change_log")),
+            change_summary=self._matter_intelligence_change_summary(summary),
             warnings=self._matter_intelligence_warnings(summary),
             source_count=len(sources),
         )
@@ -156,6 +161,12 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
                         display_rank=self._display_rank(item.get("display_rank")),
                         below_display_cap=bool(item.get("below_display_cap")),
                         display_reason=self._clean_text(item.get("display_reason")),
+                        change_status=self._clean_text(item.get("change_status")),
+                        change_reason=self._clean_text(item.get("change_reason")),
+                        changed_at=self._parse_datetime(item.get("changed_at")),
+                        resolved_at=self._parse_datetime(item.get("resolved_at")),
+                        resolved_reason=self._clean_text(item.get("resolved_reason")),
+                        resolved_source_refs=self._source_ref_values(item.get("resolved_source_refs")),
                     )
                 )
                 continue
@@ -195,6 +206,58 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
             seen.add(key)
             items.append(item)
         return sorted(items, key=lambda item: self._rank_sort_key(item.display_rank))[:5]
+
+    def _matter_intelligence_change_log(self, value: Any) -> list[LegalMatterIntelligenceChange]:
+        changes: list[LegalMatterIntelligenceChange] = []
+        for item in value or []:
+            if not isinstance(item, dict):
+                continue
+            section = self._clean_text(item.get("section"))
+            if not section:
+                continue
+            changes.append(
+                LegalMatterIntelligenceChange(
+                    section=section,
+                    operation=self._clean_text(item.get("operation")),
+                    stable_key=self._clean_text(item.get("stable_key")),
+                    reason=self._clean_text(item.get("reason")),
+                    source_refs=self._source_ref_values(item.get("source_refs")),
+                )
+            )
+        return changes[:20]
+
+    def _matter_intelligence_change_summary(self, summary: dict[str, Any]) -> LegalMatterIntelligenceChangeSummary:
+        changes = self._matter_intelligence_change_log(summary.get("change_log"))
+        section_counts: dict[str, int] = {}
+        for change in changes:
+            section_counts[change.section] = section_counts.get(change.section, 0) + 1
+        raw_response_status = ""
+        model_metadata = summary.get("model_metadata")
+        if isinstance(model_metadata, dict):
+            raw_response_status = self._clean_text(model_metadata.get("raw_response_status")) or ""
+        no_safe_changes = (
+            (summary.get("generation_mode") == "enrichment")
+            and not changes
+            and raw_response_status == "no_source_backed_changes"
+        )
+        return LegalMatterIntelligenceChangeSummary(
+            total_changes=len(changes),
+            risk_changes=section_counts.get("risk_flags", 0),
+            attention_changes=section_counts.get("lawyer_attention_points", 0),
+            issue_changes=section_counts.get("key_issues", 0),
+            source_ref_changes=section_counts.get("source_refs", 0),
+            no_safe_changes=no_safe_changes,
+            no_safe_changes_message=(
+                "Reviewed the new source material. No safe source-backed summary changes were found."
+                if no_safe_changes
+                else None
+            ),
+            stable_sections_preserved=(
+                ["case_overview", "precedent_summary", "research_results"]
+                if summary.get("generation_mode") == "enrichment"
+                else []
+            ),
+        )
 
     def _matter_intelligence_authority_cards(
         self,
@@ -438,6 +501,19 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
         if isinstance(value, str) and value.strip().isdigit():
             return int(value.strip())
         return None
+
+    def _parse_datetime(self, value: Any) -> datetime | None:
+        if isinstance(value, datetime):
+            return value
+        if not isinstance(value, str) or not value.strip():
+            return None
+        normalized = value.strip()
+        if normalized.endswith("Z"):
+            normalized = f"{normalized[:-1]}+00:00"
+        try:
+            return datetime.fromisoformat(normalized)
+        except ValueError:
+            return None
 
     def _rank_sort_key(self, value: int | None) -> int:
         return value if value is not None else 9999

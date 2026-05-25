@@ -75,12 +75,21 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
             generated_at=summary.get("completed_at"),
             generation_mode=summary.get("generation_mode") or "initial",
             refresh_reason=summary.get("refresh_reason") or "initial_import",
+            one_line_takeaway=self._clean_text(sections.get("one_line_takeaway") or sections.get("takeaway")),
             current_position=self._clean_text(sections.get("current_status")),
             case_overview=self._clean_text(sections.get("case_overview")),
             key_issues=self._matter_intelligence_items(sections.get("key_issues")),
             risks_to_watch=self._matter_intelligence_items(sections.get("risk_flags")),
             lawyer_attention_points=self._matter_intelligence_items(sections.get("lawyer_attention_points")),
+            missing_materials=self._matter_intelligence_items(
+                sections.get("missing_materials") or sections.get("missing_documents")
+            ),
+            authorities_to_verify=self._matter_intelligence_authorities(
+                sections=sections,
+                research_results=summary.get("research_results"),
+            ),
             supporting_law=self._clean_text(sections.get("precedent_summary")),
+            checked_material_summary=self._checked_material_summary(sources),
             sources_checked=sources,
             warnings=self._matter_intelligence_warnings(summary),
             source_count=len(sources),
@@ -131,6 +140,86 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
             if text:
                 result.append(LegalMatterIntelligenceItem(text=text))
         return result
+
+    def _matter_intelligence_authorities(
+        self,
+        *,
+        sections: dict[str, Any],
+        research_results: Any,
+    ) -> list[LegalMatterIntelligenceItem]:
+        explicit = self._matter_intelligence_items(
+            sections.get("authorities_to_verify")
+            or sections.get("supporting_authorities")
+            or sections.get("authority_refs")
+        )
+        if explicit:
+            return explicit
+        research = research_results if isinstance(research_results, dict) else {}
+        authority_values = []
+        for key in ("key_precedents", "authorities", "authority_refs", "results"):
+            value = research.get(key)
+            if isinstance(value, list):
+                authority_values.extend(value)
+        items: list[LegalMatterIntelligenceItem] = []
+        seen: set[str] = set()
+        for value in authority_values:
+            item = self._matter_intelligence_authority(value)
+            if not item:
+                continue
+            key = "|".join([item.label or "", item.text, item.detail or ""])
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append(item)
+        return items[:5]
+
+    def _matter_intelligence_authority(self, value: Any) -> LegalMatterIntelligenceItem | None:
+        if isinstance(value, dict):
+            label = self._clean_text(
+                value.get("title")
+                or value.get("case_name")
+                or value.get("name")
+                or value.get("citation")
+                or value.get("document_id")
+            )
+            detail_parts = [
+                self._clean_text(value.get("citation")),
+                self._clean_text(value.get("court")),
+                self._clean_text(value.get("year")),
+            ]
+            detail = " · ".join(part for part in detail_parts if part and part != label)
+            text = label or self._clean_text(value.get("summary") or value.get("snippet") or value.get("text"))
+            if not text:
+                return None
+            return LegalMatterIntelligenceItem(
+                text=text,
+                label=label,
+                detail=detail or self._clean_text(value.get("summary") or value.get("snippet")),
+                source_refs=self._source_ref_values(value.get("source_refs") or value.get("document_id")),
+            )
+        text = self._clean_text(value)
+        return LegalMatterIntelligenceItem(text=text) if text else None
+
+    def _checked_material_summary(self, sources: list[LegalMatterIntelligenceSource]) -> list[str]:
+        if not sources:
+            return []
+        labels = {
+            "court_snapshot": "court record",
+            "court_order": "court order",
+            "uploaded_document": "uploaded file",
+            "document": "document",
+            "lawyer_note": "lawyer note",
+            "note": "note",
+        }
+        counts: dict[str, int] = {}
+        for source in sources:
+            source_type = (source.type or "source").strip().lower()
+            label = labels.get(source_type, source_type.replace("_", " "))
+            counts[label] = counts.get(label, 0) + 1
+        return [
+            f"{count} {label}{'' if count == 1 else 's'}"
+            for label, count in sorted(counts.items(), key=lambda item: item[0])
+        ]
 
     def _matter_intelligence_sources(
         self,

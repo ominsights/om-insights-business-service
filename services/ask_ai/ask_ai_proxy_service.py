@@ -25,10 +25,9 @@ from services.ask_ai.observability import (
 )
 from services.ask_ai.persistence import _persist_successful_query_turn
 from services.ask_ai.record_scope import (
-    _append_matter_scope_metadata,
-    _append_project_scope_metadata,
-    _apply_matter_record_scope,
-    _apply_project_record_scope,
+    _append_record_scope_metadata,
+    _apply_record_scope,
+    _derive_scope_mode,
     _ensure_supported_record_scope,
 )
 from services.ask_ai.types import (
@@ -179,24 +178,18 @@ class AskAiProxyService:
             )
             ce_body["tier"] = ce_tier_for_plan(plan_code)
         _resolve_single_document_scope(self.container, business_id, ce_body)
-        matter_scope_result = _apply_matter_record_scope(
+        scoped_record_result = _apply_record_scope(
             business_id=business_id,
             request=request,
             ce_body=ce_body,
             container=self.container,
             scope_context_builder=self.scope_context_builder,
         )
-        project_scope_result = (
-            _apply_project_record_scope(
-                business_id=business_id,
-                request=request,
-                ce_body=ce_body,
-                container=self.container,
-            )
-            if not matter_scope_result
-            else None
+        scope_mode = (
+            str(scoped_record_result.get("scope_mode"))
+            if scoped_record_result
+            else _derive_scope_mode(ce_body)
         )
-        scoped_record_result = matter_scope_result or project_scope_result
         ce_body["request_id"] = request.request_id or (
             f"proxy_{business_id}_{ce_body.get('session_id') or request.session_id or 'nosess'}"
         )
@@ -217,8 +210,8 @@ class AskAiProxyService:
                     **({"idempotency_key": request.idempotency_key} if request.idempotency_key else {}),
                     "request_id": ce_body.get("request_id"),
                     "session_id": ce_body.get("session_id") or request.session_id,
-                    "matter_scoped": bool(matter_scope_result),
-                    "project_scoped": bool(project_scope_result),
+                    "record_scoped": bool(scoped_record_result),
+                    "scope_mode": scope_mode,
                     "document_scoped": True,
                     "linked_document_count": 0,
                 },
@@ -255,13 +248,12 @@ class AskAiProxyService:
                         request_id=ce_body.get("request_id"),
                         duration_ms=duration_ms,
                         document_scoped=document_scoped,
+                        scope_mode=scope_mode,
                         **counts,
                     )
                 else:
-                    if matter_scope_result:
-                        _append_matter_scope_metadata(payload, matter_scope_result.get("matter_scope") or {})
-                    if project_scope_result:
-                        _append_project_scope_metadata(payload, project_scope_result.get("project_scope") or {})
+                    if scoped_record_result:
+                        _append_record_scope_metadata(payload, scoped_record_result.get("record_scope") or {})
                     logger.info(
                         "Context Engine query completed",
                         component="AskAiProxyService",
@@ -272,6 +264,7 @@ class AskAiProxyService:
                         request_id=ce_body.get("request_id"),
                         duration_ms=duration_ms,
                         document_scoped=document_scoped,
+                        scope_mode=scope_mode,
                         **counts,
                     )
                     if document_scoped and counts["tool_count"] > 0 and counts["source_count"] == 0:
@@ -284,6 +277,7 @@ class AskAiProxyService:
                             request_id=ce_body.get("request_id"),
                             duration_ms=duration_ms,
                             document_scoped=True,
+                            scope_mode=scope_mode,
                             **counts,
                         )
                     _persist_successful_query_turn(
@@ -301,8 +295,8 @@ class AskAiProxyService:
                             "request_id": ce_body.get("request_id"),
                             "session_id": ce_body.get("session_id") or request.session_id,
                             "document_scoped": document_scoped,
-                            "matter_scoped": bool(matter_scope_result),
-                            "project_scoped": bool(project_scope_result),
+                            "record_scoped": bool(scoped_record_result),
+                            "scope_mode": scope_mode,
                         },
                     )
                 return AskAiProxyResult(status_code=resp.status_code, content=payload, headers=headers)
@@ -318,6 +312,7 @@ class AskAiProxyService:
                 request_id=ce_body.get("request_id"),
                 duration_ms=duration_ms,
                 document_scoped=document_scoped,
+                scope_mode=scope_mode,
             )
             raise AskAiProxyServiceError(
                 resp.status_code,
@@ -335,6 +330,7 @@ class AskAiProxyService:
                 timeout_seconds=self.settings.effective_context_engine_query_timeout_seconds,
                 duration_ms=duration_ms,
                 document_scoped=document_scoped,
+                scope_mode=scope_mode,
             )
             raise AskAiProxyServiceError(
                 504,
@@ -357,6 +353,7 @@ class AskAiProxyService:
                 request_id=ce_body.get("request_id"),
                 duration_ms=duration_ms,
                 document_scoped=document_scoped,
+                scope_mode=scope_mode,
             )
             raise AskAiProxyServiceError(
                 502,

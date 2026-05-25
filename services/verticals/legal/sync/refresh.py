@@ -3,11 +3,14 @@
 # ruff: noqa: F401,F403,F405
 from __future__ import annotations
 
+from models.verticals.legal.fingerprints import (
+    stable_hash,
+    stable_normalized_payload_hash,
+)
 from services.verticals.legal.matters.source_context.court_signal_summary import (
     highest_signal_severity,
     summary_relevant_court_signals,
 )
-from services.verticals.legal.matters.source_context.fingerprints import stable_hash
 from services.verticals.legal.providers.ecourts_india.evidence_shared import (
     NORMALIZED_EVIDENCE_KEYS,
 )
@@ -215,13 +218,6 @@ class LegalMatterSyncRefreshMixin:
             snapshot_id=snapshot_id,
             changes=change_docs,
         )
-        summary_relevant_signals = self._record_refresh_source_ledger(
-            business_id=business_id,
-            matter_id=matter_id,
-            snapshot_id=snapshot_id,
-            normalized_payload=normalized_payload,
-            created_signals=created_signals,
-        )
 
         provider_state = self._provider_state_update(
             fresh_matter,
@@ -229,6 +225,19 @@ class LegalMatterSyncRefreshMixin:
         )
         matter_state_changed = self._matter_state_changed(matter, provider_state)
         changed = bool(created_timeline or created_obligations or created_signals or matter_state_changed)
+        summary_relevant_signals = summary_relevant_court_signals(created_signals)
+        summary_delta_eligible = bool(matter_state_changed or summary_relevant_signals)
+        self._record_refresh_source_ledger(
+            business_id=business_id,
+            matter_id=matter_id,
+            snapshot_id=snapshot_id,
+            normalized_payload=normalized_payload,
+            summary_relevant_signals=summary_relevant_signals,
+            refresh_changed=changed,
+            matter_state_changed=matter_state_changed,
+            summary_delta_eligible=summary_delta_eligible,
+        )
+
         updated_matter = self.matter_repository.mark_checked(
             business_id,
             matter_id,
@@ -289,11 +298,13 @@ class LegalMatterSyncRefreshMixin:
         matter_id: str,
         snapshot_id: str,
         normalized_payload: dict[str, Any],
-        created_signals: list[dict[str, Any]],
-    ) -> list[dict[str, Any]]:
-        summary_relevant_signals = summary_relevant_court_signals(created_signals)
+        summary_relevant_signals: list[dict[str, Any]],
+        refresh_changed: bool,
+        matter_state_changed: bool,
+        summary_delta_eligible: bool,
+    ) -> None:
         if not getattr(self, "matter_source_ledger_repository", None):
-            return summary_relevant_signals
+            return
         source_delta = {
             "court_snapshot_changes": [
                 {
@@ -308,22 +319,34 @@ class LegalMatterSyncRefreshMixin:
             "summary_relevant_signals": summary_relevant_signals,
             "summary_relevant_signal_count": len(summary_relevant_signals),
             "highest_signal_severity": highest_signal_severity(source_delta),
+            "refresh_changed": bool(refresh_changed),
+            "matter_state_changed": bool(matter_state_changed),
+            "summary_delta_eligible": bool(summary_delta_eligible),
         }
+        signal_keys = sorted(
+            {
+                str(signal.get("resolution_key") or signal.get("change_id"))
+                for signal in summary_relevant_signals
+                if signal.get("resolution_key") or signal.get("change_id")
+            }
+        )
+        normalized_payload_hash = stable_normalized_payload_hash(normalized_payload)
+        source_hash = (
+            normalized_payload_hash
+            if not signal_keys
+            else stable_hash(
+                {
+                    "normalized_payload_hash": normalized_payload_hash,
+                    "summary_relevant_signal_keys": signal_keys,
+                }
+            )
+        )
         self.matter_source_ledger_repository.upsert_entry(
             business_id=business_id,
             matter_id=matter_id,
             source_type="court_snapshot",
             source_id=snapshot_id,
-            source_hash=stable_hash(
-                {
-                    "snapshot_id": snapshot_id,
-                    "normalized_payload": normalized_payload,
-                    "summary_relevant_signal_keys": [
-                        signal.get("resolution_key") or signal.get("change_id")
-                        for signal in summary_relevant_signals
-                    ],
-                }
-            ),
+            source_hash=source_hash,
             title="Court refresh snapshot",
             metadata=metadata,
         )
@@ -334,7 +357,6 @@ class LegalMatterSyncRefreshMixin:
                 source_type="court_snapshot",
                 active_source_ids=[snapshot_id],
             )
-        return summary_relevant_signals
 
     def _previous_normalized_payload(
         self,

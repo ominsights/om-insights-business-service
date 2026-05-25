@@ -7,11 +7,11 @@ from datetime import datetime, timezone
 from typing import Any
 
 from models.verticals.legal import MatterSourcePacket
+from models.verticals.legal.fingerprints import stable_hash
 from services.verticals.legal.matters.source_context.court_signal_summary import (
     court_signal_count,
     highest_signal_severity,
 )
-from services.verticals.legal.matters.source_context.fingerprints import stable_hash
 
 
 class MatterSourcePacketBuilder:
@@ -104,7 +104,8 @@ class MatterSourcePacketBuilder:
             if source_type and source_id:
                 by_key[(source_type, source_id)] = dict(entry)
 
-        if matter.get("import_snapshot_id"):
+        has_court_snapshot_ledger = any(source_type == "court_snapshot" for source_type, _source_id in by_key)
+        if matter.get("import_snapshot_id") and not has_court_snapshot_ledger:
             source_id = str(matter["import_snapshot_id"])
             by_key.setdefault(
                 ("court_snapshot", source_id),
@@ -205,9 +206,10 @@ class MatterSourcePacketBuilder:
             for item in current_sources.get("lawyer_note") or []
             if self._is_delta(item, base_manifest, "notes", completed_at)
         ]
+        current_court_snapshots = (current_sources.get("court_snapshot") or [])[:1]
         court_changes = [
             self._delta_court_snapshot(item)
-            for item in current_sources.get("court_snapshot") or []
+            for item in current_court_snapshots
             if self._is_court_delta(item, base_manifest, completed_at)
         ]
         removed_sources = self._removed_sources(base_manifest=base_manifest, source_manifest=source_manifest)
@@ -266,7 +268,11 @@ class MatterSourcePacketBuilder:
             and base_court.get("source_id")
             and (
                 not isinstance(current_court, dict)
-                or current_court.get("source_id") != base_court.get("source_id")
+                or (
+                    not self._summary_delta_ineligible(current_court)
+                    and current_court.get("source_id") != base_court.get("source_id")
+                    and current_court.get("source_hash") != base_court.get("source_hash")
+                )
             )
         ):
             removed.append(self._removed_manifest_item(base_court, source_type="court_snapshot"))
@@ -326,11 +332,35 @@ class MatterSourcePacketBuilder:
         completed_at: datetime | None,
     ) -> bool:
         existing = base_manifest.get("court_snapshot") if isinstance(base_manifest, dict) else None
-        if not existing or existing.get("source_id") != entry.get("source_id"):
+        if not isinstance(existing, dict):
             return True
-        if existing.get("source_hash") != entry.get("source_hash"):
+        if self._summary_delta_ineligible(entry):
+            return False
+        existing_hash = existing.get("source_hash")
+        entry_hash = entry.get("source_hash")
+        if existing_hash and entry_hash and existing_hash == entry_hash:
+            return bool(self._court_signal_keys(entry) - set(existing.get("summary_relevant_signal_keys") or []))
+        if existing.get("source_id") != entry.get("source_id"):
+            return True
+        if existing_hash != entry_hash:
             return True
         return self._after(entry.get("updated_at"), completed_at)
+
+    def _court_signal_keys(self, entry: dict[str, Any]) -> set[str]:
+        metadata = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+        keys: set[str] = set()
+        for signal in metadata.get("summary_relevant_signals") or []:
+            if isinstance(signal, dict):
+                value = signal.get("resolution_key") or signal.get("change_id")
+                if value:
+                    keys.add(str(value))
+        return keys
+
+    def _summary_delta_ineligible(self, entry: dict[str, Any]) -> bool:
+        metadata = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+        value = metadata.get("summary_delta_eligible", entry.get("summary_delta_eligible"))
+        refresh_reason = metadata.get("refresh_reason", entry.get("refresh_reason"))
+        return refresh_reason == "court_refresh" and value is False
 
     def _cap_packet(self, packet: dict[str, Any]) -> dict[str, Any]:
         if self._serialized_len(packet) <= self.max_chars:
@@ -557,6 +587,10 @@ class MatterSourcePacketBuilder:
                 if isinstance(signal, dict) and (signal.get("resolution_key") or signal.get("change_id"))
             ]
             item["summary_relevant_signal_count"] = len(summary_signals)
+        if metadata.get("refresh_reason") == "court_refresh":
+            item["refresh_reason"] = "court_refresh"
+            if "summary_delta_eligible" in metadata:
+                item["summary_delta_eligible"] = bool(metadata.get("summary_delta_eligible"))
         return item
 
     def _delta_document(self, entry: dict[str, Any]) -> dict[str, Any]:

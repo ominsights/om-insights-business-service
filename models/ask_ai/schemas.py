@@ -7,7 +7,7 @@ thin and future agents can find Ask AI behavior in the service layer.
 
 from typing import Any, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class RecordScopeSelector(BaseModel):
@@ -21,14 +21,12 @@ class RecordScopeSelector(BaseModel):
 class AskAiRequest(BaseModel):
     """Proxy request forwarded to Context Engine after server-side scoping."""
 
+    model_config = ConfigDict(extra="forbid")
+
     request_id: Optional[str] = None
     query: str = Field(..., min_length=1, description="User query")
     session_id: Optional[str] = None
     record_scope: Optional[RecordScopeSelector] = None
-    matter_id: Optional[str] = None
-    project_id: Optional[str] = None
-    domain: Optional[str] = None
-    tier: Optional[str] = None
     active_tools: Optional[list] = None
     document_filenames: Optional[list] = None
     response_mode: Optional[str] = "auto"

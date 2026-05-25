@@ -33,9 +33,17 @@ def test_latest_matter_intelligence_returns_completed_brief_without_patch_intern
         business_id="business-1",
         summary_id=pending["summary_id"],
         summary_sections={
+            "one_line_takeaway": "Arguments are next. Objections and order file need checking first.",
             "current_status": "Listed for arguments on 10 May 2026.",
             "case_overview": "Recovery dispute between Alpha and Beta.",
             "key_issues": ["Limitation and proof of debt"],
+            "missing_materials": [
+                {
+                    "label": "Latest objections",
+                    "detail": "Confirm whether objections were filed after the last order.",
+                    "severity": "medium",
+                }
+            ],
             "precedent_summary": "Provider-backed authorities need lawyer verification before relying.",
             "risk_flags": [
                 {
@@ -57,8 +65,14 @@ def test_latest_matter_intelligence_returns_completed_brief_without_patch_intern
     response = service.get_matter_ai_summary_latest(business_id="business-1", matter_id=matter["matter_id"])
 
     assert response["status"]["run_status"] == "completed"
+    assert response["brief"]["one_line_takeaway"] == (
+        "Arguments are next. Objections and order file need checking first."
+    )
     assert response["brief"]["current_position"] == "Listed for arguments on 10 May 2026."
     assert response["brief"]["risks_to_watch"][0]["label"] == "Limitation check"
+    assert response["brief"]["missing_materials"][0]["label"] == "Latest objections"
+    assert response["brief"]["authorities_to_verify"][0]["label"] == "A v B"
+    assert response["brief"]["checked_material_summary"] == ["1 uploaded file"]
     assert response["brief"]["sources_checked"][0]["label"] == "Plaint"
     assert "patch_history" not in response["brief"]
     assert "model_metadata" not in response["brief"]

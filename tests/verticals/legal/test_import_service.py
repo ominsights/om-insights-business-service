@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import threading
@@ -43,7 +42,7 @@ from models.verticals.legal import (
     UpdateLegalMatterRequest,
     normalize_court_status,
 )
-from repositories.verticals.legal.matters.summary.matter_ai_summary_repository import _stable_normalized_payload
+from models.verticals.legal.fingerprints import stable_normalized_payload_hash
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.errors import LegalProviderError
 from services.verticals.legal.intelligence import LegalCourtIntelligenceService
@@ -1519,13 +1518,7 @@ class FakeMatterAISummaryRepository:
         self.rows: list[dict] = []
 
     def normalized_hash(self, normalized_payload: dict) -> str:
-        payload = json.dumps(
-            _stable_normalized_payload(normalized_payload or {}),
-            sort_keys=True,
-            separators=(",", ":"),
-            default=str,
-        )
-        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        return stable_normalized_payload_hash(normalized_payload)
 
     def idempotency_key(self, matter_id: str, summary_input_hash: str) -> str:
         return f"matter_ai_summary:{matter_id}:{summary_input_hash}"

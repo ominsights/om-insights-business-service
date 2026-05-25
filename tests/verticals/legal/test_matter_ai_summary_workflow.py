@@ -12,9 +12,9 @@ from models.verticals.legal import (
     LinkLegalMatterDocumentsRequest,
     UpdateLegalMatterRequest,
 )
+from models.verticals.legal.fingerprints import enrichment_summary_input_hash, stable_hash
 from services.context_engine.errors import ContextEngineTimeoutError
 from services.verticals.legal.config import LegalVerticalSettings
-from services.verticals.legal.matters.source_context.fingerprints import enrichment_summary_input_hash, stable_hash
 from services.verticals.legal.matters.source_context.packet_builder import MatterSourcePacketBuilder
 from services.verticals.legal.matters.source_context.source_ref_resolver import MatterSourceRefResolver
 from services.verticals.legal.matters.summary.enrichment.patch_applier import LegalMatterSummaryPatchApplier
@@ -857,6 +857,279 @@ def test_summary_refresh_without_delta_returns_no_new_sources():
     assert refresh["refresh_status"] == "no_new_sources"
     assert refresh["latest_summary_id"] == base_summary["summary_id"]
     assert service.repository.find_by_id("business-1", matter["matter_id"])["pending_summary_delta_count"] == 0
+
+
+def test_source_packet_ignores_historical_court_snapshots_for_delta():
+    builder = MatterSourcePacketBuilder()
+    completed_at = datetime(2026, 5, 25, 17, 16, 40, tzinfo=timezone.utc)
+    matter = {
+        "matter_id": "matter-1",
+        "title": "Alpha v Beta",
+        "created_at": datetime(2026, 5, 23, tzinfo=timezone.utc),
+    }
+    latest_snapshot = {
+        "source_type": "court_snapshot",
+        "source_id": "snap-current",
+        "source_hash": "hash-current",
+        "title": "Court import snapshot",
+        "linked_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
+        "updated_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
+    }
+    historical_snapshot = {
+        "source_type": "court_snapshot",
+        "source_id": "snap-old",
+        "source_hash": "hash-old",
+        "title": "Previous court import snapshot",
+        "linked_at": datetime(2026, 5, 23, tzinfo=timezone.utc),
+        "updated_at": datetime(2026, 5, 23, tzinfo=timezone.utc),
+    }
+    base_summary = {
+        "summary_id": "summary-1",
+        "completed_at": completed_at,
+        "summary_sections": {},
+        "research_results": {},
+        "source_manifest": {
+            "schema_version": "matter_source_manifest.v1",
+            "court_snapshot": {
+                "source_id": "snap-current",
+                "source_hash": "hash-current",
+                "linked_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
+                "updated_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
+                "title": "Court import snapshot",
+            },
+            "documents": [],
+            "notes": [],
+        },
+    }
+
+    _packet, _manifest, source_delta, _covered_manifest = builder.build_with_state(
+        matter=matter,
+        base_summary=base_summary,
+        ledger_entries=[historical_snapshot, latest_snapshot],
+        documents=[],
+    )
+
+    assert source_delta["court_snapshot_changes"] == []
+
+
+def test_source_packet_ignores_same_hash_court_snapshot_refresh():
+    builder = MatterSourcePacketBuilder()
+    completed_at = datetime(2026, 5, 25, 17, 16, 40, tzinfo=timezone.utc)
+    matter = {
+        "matter_id": "matter-1",
+        "title": "Alpha v Beta",
+        "created_at": datetime(2026, 5, 23, tzinfo=timezone.utc),
+    }
+    refreshed_snapshot = {
+        "source_type": "court_snapshot",
+        "source_id": "snap-refresh-no-change",
+        "source_hash": "same-court-hash",
+        "title": "Court refresh snapshot",
+        "linked_at": datetime(2026, 5, 25, 18, 40, tzinfo=timezone.utc),
+        "updated_at": datetime(2026, 5, 25, 18, 40, tzinfo=timezone.utc),
+    }
+    base_summary = {
+        "summary_id": "summary-1",
+        "completed_at": completed_at,
+        "summary_sections": {},
+        "research_results": {},
+        "source_manifest": {
+            "schema_version": "matter_source_manifest.v1",
+            "court_snapshot": {
+                "source_id": "snap-original",
+                "source_hash": "same-court-hash",
+                "linked_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
+                "updated_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
+                "title": "Court import snapshot",
+            },
+            "documents": [],
+            "notes": [],
+        },
+    }
+
+    _packet, _manifest, source_delta, _covered_manifest = builder.build_with_state(
+        matter=matter,
+        base_summary=base_summary,
+        ledger_entries=[refreshed_snapshot],
+        documents=[],
+    )
+
+    assert source_delta["court_snapshot_changes"] == []
+    assert source_delta["removed_sources"] == []
+
+
+def test_source_packet_ignores_summary_ineligible_court_refresh_even_with_new_snapshot_hash():
+    builder = MatterSourcePacketBuilder()
+    completed_at = datetime(2026, 5, 25, 17, 16, 40, tzinfo=timezone.utc)
+    matter = {
+        "matter_id": "matter-1",
+        "title": "Alpha v Beta",
+        "created_at": datetime(2026, 5, 23, tzinfo=timezone.utc),
+    }
+    refreshed_snapshot = {
+        "source_type": "court_snapshot",
+        "source_id": "snap-refresh-no-change",
+        "source_hash": "new-provider-shape-hash",
+        "title": "Court refresh snapshot",
+        "linked_at": datetime(2026, 5, 25, 18, 40, tzinfo=timezone.utc),
+        "updated_at": datetime(2026, 5, 25, 18, 40, tzinfo=timezone.utc),
+        "metadata": {
+            "refresh_reason": "court_refresh",
+            "refresh_changed": False,
+            "matter_state_changed": False,
+            "summary_delta_eligible": False,
+            "summary_relevant_signals": [],
+        },
+    }
+    base_summary = {
+        "summary_id": "summary-1",
+        "completed_at": completed_at,
+        "summary_sections": {},
+        "research_results": {},
+        "source_manifest": {
+            "schema_version": "matter_source_manifest.v1",
+            "court_snapshot": {
+                "source_id": "snap-original",
+                "source_hash": "old-summary-hash",
+                "linked_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
+                "updated_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
+                "title": "Court import snapshot",
+            },
+            "documents": [],
+            "notes": [],
+        },
+    }
+
+    _packet, source_manifest, source_delta, _covered_manifest = builder.build_with_state(
+        matter=matter,
+        base_summary=base_summary,
+        ledger_entries=[refreshed_snapshot],
+        documents=[],
+    )
+
+    assert source_manifest["court_snapshot"]["source_id"] == "snap-refresh-no-change"
+    assert source_manifest["court_snapshot"]["summary_delta_eligible"] is False
+    assert source_delta["court_snapshot_changes"] == []
+    assert source_delta["removed_sources"] == []
+
+
+def test_source_packet_uses_source_ledger_court_snapshot_over_import_fallback():
+    builder = MatterSourcePacketBuilder()
+    completed_at = datetime(2026, 5, 25, 17, 16, 40, tzinfo=timezone.utc)
+    matter = {
+        "matter_id": "matter-1",
+        "title": "Alpha v Beta",
+        "import_snapshot_id": "snap-import-old",
+        "source_normalized_hash": "old-import-hash",
+        "last_refresh_snapshot_id": "snap-refresh-current",
+        "last_synced_at": datetime(2026, 5, 25, 18, 55, tzinfo=timezone.utc),
+        "created_at": datetime(2026, 5, 23, tzinfo=timezone.utc),
+    }
+    refreshed_snapshot = {
+        "source_type": "court_snapshot",
+        "source_id": "snap-refresh-current",
+        "source_hash": "new-provider-shape-hash",
+        "title": "Court refresh snapshot",
+        "linked_at": datetime(2026, 5, 25, 18, 40, tzinfo=timezone.utc),
+        "updated_at": datetime(2026, 5, 25, 18, 40, tzinfo=timezone.utc),
+        "metadata": {
+            "refresh_reason": "court_refresh",
+            "refresh_changed": False,
+            "matter_state_changed": False,
+            "summary_delta_eligible": False,
+            "summary_relevant_signals": [],
+        },
+    }
+    base_summary = {
+        "summary_id": "summary-1",
+        "completed_at": completed_at,
+        "summary_sections": {},
+        "research_results": {},
+        "source_manifest": {
+            "schema_version": "matter_source_manifest.v1",
+            "court_snapshot": {
+                "source_id": "snap-import-old",
+                "source_hash": "old-import-hash",
+                "linked_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
+                "updated_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
+                "title": "Court import snapshot",
+            },
+            "documents": [],
+            "notes": [],
+        },
+    }
+
+    _packet, source_manifest, source_delta, _covered_manifest = builder.build_with_state(
+        matter=matter,
+        base_summary=base_summary,
+        ledger_entries=[refreshed_snapshot],
+        documents=[],
+    )
+
+    assert source_manifest["court_snapshot"]["source_id"] == "snap-refresh-current"
+    assert source_delta["court_snapshot_changes"] == []
+    assert source_delta["removed_sources"] == []
+
+
+def test_source_packet_treats_summary_eligible_court_refresh_as_delta():
+    builder = MatterSourcePacketBuilder()
+    completed_at = datetime(2026, 5, 25, 17, 16, 40, tzinfo=timezone.utc)
+    matter = {
+        "matter_id": "matter-1",
+        "title": "Alpha v Beta",
+        "created_at": datetime(2026, 5, 23, tzinfo=timezone.utc),
+    }
+    refreshed_snapshot = {
+        "source_type": "court_snapshot",
+        "source_id": "snap-refresh-changed",
+        "source_hash": "new-summary-hash",
+        "title": "Court refresh snapshot",
+        "linked_at": datetime(2026, 5, 25, 18, 40, tzinfo=timezone.utc),
+        "updated_at": datetime(2026, 5, 25, 18, 40, tzinfo=timezone.utc),
+        "metadata": {
+            "refresh_reason": "court_refresh",
+            "refresh_changed": True,
+            "matter_state_changed": True,
+            "summary_delta_eligible": True,
+            "summary_relevant_signals": [
+                {
+                    "change_id": "change-1",
+                    "change_kind": "status_changed",
+                    "severity": "critical",
+                    "resolution_key": "status_changed:disposed",
+                }
+            ],
+        },
+    }
+    base_summary = {
+        "summary_id": "summary-1",
+        "completed_at": completed_at,
+        "summary_sections": {},
+        "research_results": {},
+        "source_manifest": {
+            "schema_version": "matter_source_manifest.v1",
+            "court_snapshot": {
+                "source_id": "snap-original",
+                "source_hash": "old-summary-hash",
+                "linked_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
+                "updated_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
+                "title": "Court import snapshot",
+            },
+            "documents": [],
+            "notes": [],
+        },
+    }
+
+    _packet, source_manifest, source_delta, _covered_manifest = builder.build_with_state(
+        matter=matter,
+        base_summary=base_summary,
+        ledger_entries=[refreshed_snapshot],
+        documents=[],
+    )
+
+    assert source_manifest["court_snapshot"]["summary_delta_eligible"] is True
+    assert source_delta["court_snapshot_changes"][0]["snapshot_id"] == "snap-refresh-changed"
+    assert source_delta["removed_sources"][0]["source_id"] == "snap-original"
 
 
 @pytest.mark.asyncio

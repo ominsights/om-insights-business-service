@@ -10,15 +10,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict
 
-MATTER_CHAT_SESSION_PREFIX = "matter_chat_"
-PROJECT_CHAT_SESSION_PREFIX = "project_chat_"
+RECORD_CHAT_SESSION_PREFIX = "record_chat_"
 EXPLICIT_DOCUMENT_SCOPE_ORIGINS = {
     "selected_document",
     "document_chat",
     "explicit_user_selection",
     "explicit_document",
 }
-SUPPORTED_RECORD_SCOPE_KINDS = {"matter", "project"}
+SCOPE_MODE_GENERAL = "general"
+SCOPE_MODE_DOCUMENT = "document"
+SCOPE_MODE_RECORD = "record"
+SCOPE_MODE_WORKSPACE_SEARCH = "workspace_search"
+SCOPE_MODE_EMPTY_RECORD = "empty_record"
 
 
 @dataclass(frozen=True)

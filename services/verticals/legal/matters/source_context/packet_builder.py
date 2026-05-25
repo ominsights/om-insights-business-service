@@ -7,6 +7,10 @@ from datetime import datetime, timezone
 from typing import Any
 
 from models.verticals.legal import MatterSourcePacket
+from services.verticals.legal.matters.source_context.court_signal_summary import (
+    court_signal_count,
+    highest_signal_severity,
+)
 from services.verticals.legal.matters.source_context.fingerprints import stable_hash
 
 
@@ -69,6 +73,8 @@ class MatterSourcePacketBuilder:
                 "delta_document_count": len(source_delta["documents"]),
                 "delta_note_count": len(source_delta["lawyer_notes"]),
                 "delta_court_snapshot_count": len(source_delta["court_snapshot_changes"]),
+                "delta_court_signal_count": court_signal_count(source_delta),
+                "highest_signal_severity": highest_signal_severity(source_delta),
                 "removed_source_count": len(source_delta["removed_sources"]),
                 "total_document_count": len(source_manifest.get("documents") or []),
                 "has_notes": bool(source_manifest.get("notes")),
@@ -534,7 +540,9 @@ class MatterSourcePacketBuilder:
         return list(dict.fromkeys(ids))
 
     def _manifest_item(self, entry: dict[str, Any] | None) -> dict[str, Any]:
-        return {
+        metadata = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+        summary_signals = metadata.get("summary_relevant_signals")
+        item = {
             "source_id": entry.get("source_id"),
             "source_hash": entry.get("source_hash"),
             "linked_at": entry.get("linked_at"),
@@ -542,6 +550,14 @@ class MatterSourcePacketBuilder:
             "source_role": entry.get("source_role"),
             "title": entry.get("title"),
         }
+        if isinstance(summary_signals, list):
+            item["summary_relevant_signal_keys"] = [
+                str(signal.get("resolution_key") or signal.get("change_id") or "")
+                for signal in summary_signals
+                if isinstance(signal, dict) and (signal.get("resolution_key") or signal.get("change_id"))
+            ]
+            item["summary_relevant_signal_count"] = len(summary_signals)
+        return item
 
     def _delta_document(self, entry: dict[str, Any]) -> dict[str, Any]:
         source_id = entry.get("source_id")
@@ -570,14 +586,43 @@ class MatterSourcePacketBuilder:
 
     def _delta_court_snapshot(self, entry: dict[str, Any]) -> dict[str, Any]:
         source_id = entry.get("source_id")
+        metadata = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+        signals = [
+            self._court_signal_delta(source_id, signal)
+            for signal in metadata.get("summary_relevant_signals") or []
+        ]
+        signals = [signal for signal in signals if signal]
+        source_refs = [{"type": "court_snapshot", "source_id": source_id, "label": entry.get("title")}]
+        for signal in signals:
+            source_refs.extend(signal.get("source_refs") or [])
         return {
             "snapshot_id": source_id,
             "title": entry.get("title"),
             "source_hash": entry.get("source_hash"),
             "updated_at": entry.get("updated_at"),
-            "source_refs": [{"type": "court_snapshot", "source_id": source_id, "label": entry.get("title")}],
-            "metadata": entry.get("metadata") or {},
+            "change_signals": signals,
+            "source_refs": source_refs,
+            "refresh_recommendation": metadata.get("refresh_recommendation"),
+            "highest_signal_severity": metadata.get("highest_signal_severity"),
+            "metadata": {
+                key: value
+                for key, value in metadata.items()
+                if key not in {"summary_relevant_signals"}
+            },
         }
+
+    def _court_signal_delta(self, source_id: str, signal: Any) -> dict[str, Any] | None:
+        if not isinstance(signal, dict):
+            return None
+        signal_key = signal.get("change_id") or signal.get("resolution_key")
+        ref = {
+            "type": "court_snapshot",
+            "source_id": source_id,
+            "label": signal.get("title") or signal.get("change_kind"),
+        }
+        if signal_key:
+            ref["locator"] = f"change_signal:{signal_key}"
+        return {**signal, "source_refs": [ref]}
 
     def _core_matter_facts(self, matter: dict[str, Any]) -> dict[str, Any]:
         fields = (

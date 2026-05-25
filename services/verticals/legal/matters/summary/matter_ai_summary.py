@@ -17,6 +17,7 @@ from services.verticals.legal.matters.summary.constants import (
     MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION,
     MATTER_AI_SUMMARY_TOOL,
 )
+from services.verticals.legal.matters.summary.display import LegalMatterAISummaryDisplayMixin
 from services.verticals.legal.matters.summary.enrichment.request_workflow import (
     LegalMatterAISummaryEnrichmentRequestWorkflowMixin,
 )
@@ -30,6 +31,7 @@ from services.verticals.legal.matters.summary.worker_workflow import LegalMatter
 
 
 class LegalMatterAISummaryMixin(
+    LegalMatterAISummaryDisplayMixin,
     LegalMatterAISummaryEnrichmentRequestWorkflowMixin,
     LegalMatterAISummaryEnrichmentWorkerWorkflowMixin,
     LegalMatterAISummaryRequestWorkflowMixin,

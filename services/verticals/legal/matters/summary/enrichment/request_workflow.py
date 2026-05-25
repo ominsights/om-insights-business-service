@@ -6,6 +6,11 @@ from typing import Any
 
 from shared_layer.logging import StructuredLogger
 
+from services.verticals.legal.matters.source_context.court_signal_summary import (
+    court_refresh_mode_from_delta,
+    court_signal_count,
+    highest_signal_severity,
+)
 from services.verticals.legal.matters.source_context.fingerprints import enrichment_summary_input_hash
 from services.verticals.legal.matters.source_context.packet_builder import MatterSourcePacketBuilder
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
@@ -48,6 +53,39 @@ class LegalMatterAISummaryEnrichmentRequestWorkflowMixin(LegalMatterAISummaryHos
                 "new_source_count": 0,
                 "new_source_types": [],
                 "can_refresh": False,
+                "refresh_mode": "no_new_sources",
+                "summary_delta_status": "clean",
+                "court_signal_count": 0,
+                "highest_signal_severity": None,
+                "new_delta_count": 0,
+            }
+
+        refresh_mode = court_refresh_mode_from_delta(source_delta)
+        if refresh_mode == "court_refresh_required":
+            return self._request_court_refresh_summary_generation(
+                business_id=business_id,
+                matter=matter,
+                base_summary=base_summary,
+                source_delta=source_delta,
+                generated_by=generated_by,
+            )
+        if refresh_mode == "research_refresh_suggested":
+            count = self._source_delta_count(source_delta)
+            source_count = self._source_record_count(source_delta)
+            self.repository.mark_summary_delta(business_id, matter_id, pending_count=count, status="has_delta")
+            return {
+                "refresh_status": "research_refresh_suggested",
+                "latest_summary_id": base_summary.get("summary_id"),
+                "summary_id": None,
+                "base_summary_id": base_summary.get("summary_id"),
+                "new_source_count": source_count,
+                "new_source_types": self._source_delta_types(source_delta),
+                "can_refresh": False,
+                "refresh_mode": "research_refresh_suggested",
+                "summary_delta_status": "has_delta",
+                "court_signal_count": court_signal_count(source_delta),
+                "highest_signal_severity": highest_signal_severity(source_delta),
+                "new_delta_count": count,
             }
 
         delta_document_ids = [
@@ -129,6 +167,11 @@ class LegalMatterAISummaryEnrichmentRequestWorkflowMixin(LegalMatterAISummaryHos
                 "new_source_count": 0,
                 "new_source_types": [],
                 "can_refresh": False,
+                "refresh_mode": "no_new_sources",
+                "summary_delta_status": "clean",
+                "court_signal_count": 0,
+                "highest_signal_severity": None,
+                "new_delta_count": 0,
             }
         _packet, _full_manifest, source_delta, _covered_manifest = self._build_matter_source_context(
             business_id=business_id,
@@ -136,17 +179,17 @@ class LegalMatterAISummaryEnrichmentRequestWorkflowMixin(LegalMatterAISummaryHos
             base_summary=latest,
         )
         count = self._source_delta_count(source_delta)
-        self.repository.mark_summary_delta(
-            business_id,
-            matter_id,
-            pending_count=count,
-            status="has_delta" if count else "clean",
-        )
+        source_count = self._source_record_count(source_delta)
         return {
             "latest_summary_id": latest.get("summary_id"),
-            "new_source_count": count,
+            "new_source_count": source_count,
             "new_source_types": self._source_delta_types(source_delta),
             "can_refresh": count > 0,
+            "refresh_mode": court_refresh_mode_from_delta(source_delta),
+            "summary_delta_status": "has_delta" if count else "clean",
+            "court_signal_count": court_signal_count(source_delta),
+            "highest_signal_severity": highest_signal_severity(source_delta),
+            "new_delta_count": count,
         }
 
     def _build_matter_source_packet(
@@ -196,6 +239,9 @@ class LegalMatterAISummaryEnrichmentRequestWorkflowMixin(LegalMatterAISummaryHos
         return self._source_delta_count(source_delta) > 0
 
     def _source_delta_count(self, source_delta: dict[str, Any]) -> int:
+        return self._source_record_count(source_delta) + court_signal_count(source_delta)
+
+    def _source_record_count(self, source_delta: dict[str, Any]) -> int:
         return sum(
             len(source_delta.get(key) or [])
             for key in ("documents", "lawyer_notes", "court_snapshot_changes", "removed_sources")
@@ -213,6 +259,84 @@ class LegalMatterAISummaryEnrichmentRequestWorkflowMixin(LegalMatterAISummaryHos
             types.append("removed_source")
         return types
 
+    def _request_court_refresh_summary_generation(
+        self,
+        *,
+        business_id: str,
+        matter: dict[str, Any],
+        base_summary: dict[str, Any],
+        source_delta: dict[str, Any],
+        generated_by: str | None,
+    ) -> dict[str, Any]:
+        matter_id = matter["matter_id"]
+        snapshot_id = self._latest_court_snapshot_id(matter=matter, source_delta=source_delta)
+        snapshot = (
+            self.import_repository.find_by_id(business_id, snapshot_id, include_expired=True)
+            if snapshot_id
+            else None
+        )
+        normalized_payload = self._normalized_payload_from_snapshot(snapshot or {})
+        if not snapshot_id or not normalized_payload:
+            count = self._source_delta_count(source_delta)
+            source_count = self._source_record_count(source_delta)
+            self.repository.mark_summary_delta(business_id, matter_id, pending_count=count, status="has_delta")
+            return {
+                "refresh_status": "court_refresh_required",
+                "latest_summary_id": base_summary.get("summary_id"),
+                "summary_id": None,
+                "base_summary_id": base_summary.get("summary_id"),
+                "new_source_count": source_count,
+                "new_source_types": self._source_delta_types(source_delta),
+                "can_refresh": False,
+                "refresh_mode": "court_refresh_required",
+                "summary_delta_status": "has_delta",
+                "court_signal_count": court_signal_count(source_delta),
+                "highest_signal_severity": highest_signal_severity(source_delta),
+                "new_delta_count": count,
+            }
+        summary = self.request_matter_ai_summary_generation(
+            business_id=business_id,
+            matter_id=matter_id,
+            snapshot_id=snapshot_id,
+            normalized_payload=normalized_payload,
+            generated_by=generated_by,
+            generation_mode="court_refresh",
+            refresh_reason="court_snapshot_changed",
+        )
+        if summary:
+            summary = (
+                self.matter_ai_summary_repository.find_by_id(
+                    business_id=business_id,
+                    summary_id=summary["summary_id"],
+                )
+                or summary
+            )
+        refresh_status = "pending"
+        if summary and summary.get("queued_at"):
+            refresh_status = "queued"
+        elif summary:
+            refresh_status = str(summary.get("status") or "pending")
+        return {
+            "refresh_status": refresh_status,
+            "latest_summary_id": base_summary.get("summary_id"),
+            "summary_id": (summary or {}).get("summary_id"),
+            "base_summary_id": base_summary.get("summary_id"),
+            "new_source_count": self._source_record_count(source_delta),
+            "new_source_types": self._source_delta_types(source_delta),
+            "can_refresh": bool(summary),
+            "refresh_mode": "court_refresh_required",
+            "summary_delta_status": "has_delta",
+            "court_signal_count": court_signal_count(source_delta),
+            "highest_signal_severity": highest_signal_severity(source_delta),
+            "new_delta_count": self._source_delta_count(source_delta),
+        }
+
+    def _latest_court_snapshot_id(self, *, matter: dict[str, Any], source_delta: dict[str, Any]) -> str | None:
+        for item in source_delta.get("court_snapshot_changes") or []:
+            if isinstance(item, dict) and item.get("snapshot_id"):
+                return str(item["snapshot_id"])
+        return matter.get("last_refresh_snapshot_id") or matter.get("import_snapshot_id")
+
     def _enrichment_refresh_status(
         self,
         summary: dict[str, Any],
@@ -225,7 +349,12 @@ class LegalMatterAISummaryEnrichmentRequestWorkflowMixin(LegalMatterAISummaryHos
             "latest_summary_id": base_summary.get("summary_id"),
             "summary_id": summary.get("summary_id"),
             "base_summary_id": base_summary.get("summary_id"),
-            "new_source_count": self._source_delta_count(source_delta),
+            "new_source_count": self._source_record_count(source_delta),
             "new_source_types": self._source_delta_types(source_delta),
             "can_refresh": True,
+            "refresh_mode": court_refresh_mode_from_delta(source_delta),
+            "summary_delta_status": "has_delta" if self._source_delta_count(source_delta) else "clean",
+            "court_signal_count": court_signal_count(source_delta),
+            "highest_signal_severity": highest_signal_severity(source_delta),
+            "new_delta_count": self._source_delta_count(source_delta),
         }

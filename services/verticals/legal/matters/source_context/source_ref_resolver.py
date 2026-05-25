@@ -20,8 +20,10 @@ class MatterSourceRefResolver:
         *,
         documents_by_id: dict[str, dict[str, Any]] | None = None,
         allowed_refs: list[dict[str, Any] | str] | None = None,
+        require_allowed_refs: bool = False,
     ):
         self.documents_by_id = documents_by_id or {}
+        self.require_allowed_refs = require_allowed_refs
         structured_allowed_refs = [
             structured
             for ref in allowed_refs or []
@@ -58,6 +60,8 @@ class MatterSourceRefResolver:
         label = structured.get("label")
         if source_type not in self.SUPPORTED_TYPES:
             return {**structured, "available": False, "reason": "unsupported_source_type"}
+        if self.require_allowed_refs and ref_key not in self.allowed_ref_keys:
+            return {**structured, "available": False, "reason": "source_ref_not_in_source_packet"}
         if source_type == "uploaded_document":
             document = self.documents_by_id.get(source_id) or {}
             if self.documents_by_id and not document and ref_key not in self.allowed_ref_keys:

@@ -187,10 +187,6 @@ class LegalMatterLifecycleMixin:
         )
         return True
 
-    def archive_matter(self, business_id: str, matter_id: str) -> bool:
-        """Backward-compatible alias; legal beta delete semantics are hard-delete."""
-        return self.delete_matter(business_id, matter_id)
-
     def link_documents(
         self,
         business_id: str,

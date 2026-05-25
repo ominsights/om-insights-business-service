@@ -215,6 +215,25 @@ def refresh_matter_ai_summary(
     return {"success": True, "data": refresh}
 
 
+@router.get("/matters/{matter_id}/ai-summary/latest")
+@api_handler()
+def get_matter_ai_summary_latest(
+    matter_id: MatterId,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        summary = container.service.get_matter_ai_summary_latest(
+            business_id=scope.business_id,
+            matter_id=matter_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except LegalProviderError as exc:
+        raise provider_http_exception(exc) from exc
+    return {"success": True, "data": summary}
+
+
 @router.get("/matters/{matter_id}/ai-summary/status")
 @api_handler()
 def get_matter_ai_summary_status(

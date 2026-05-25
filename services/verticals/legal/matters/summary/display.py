@@ -1,0 +1,192 @@
+"""UI display contract for Legal matter intelligence briefs."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from models.verticals.legal import (
+    LegalMatterIntelligenceBrief,
+    LegalMatterIntelligenceItem,
+    LegalMatterIntelligenceResponse,
+    LegalMatterIntelligenceSource,
+    LegalMatterIntelligenceStatus,
+)
+from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
+
+
+class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
+    """Build the browser-facing matter intelligence read model."""
+
+    def get_matter_ai_summary_latest(self, *, business_id: str, matter_id: str) -> dict[str, Any]:
+        if not self.matter_ai_summary_repository:
+            raise ValueError("Legal matter AI summary repository is not configured")
+        self._get_matter_or_raise(business_id, matter_id)
+        latest_completed = self.matter_ai_summary_repository.find_latest_completed(
+            business_id=business_id,
+            matter_id=matter_id,
+        )
+        display_summary = latest_completed or self.matter_ai_summary_repository.find_latest_stale(
+            business_id=business_id,
+            matter_id=matter_id,
+        )
+        latest_run = self.matter_ai_summary_repository.find_latest(
+            business_id=business_id,
+            matter_id=matter_id,
+            include_stale=False,
+        )
+        refresh = self.get_matter_ai_summary_status(business_id=business_id, matter_id=matter_id)
+        response = LegalMatterIntelligenceResponse(
+            brief=self._matter_intelligence_brief(display_summary) if display_summary else None,
+            status=self._matter_intelligence_status(latest_run, display_summary),
+            refresh=refresh,
+        )
+        return response.model_dump(mode="json")
+
+    def _matter_intelligence_status(
+        self,
+        latest_run: dict[str, Any] | None,
+        display_summary: dict[str, Any] | None,
+    ) -> LegalMatterIntelligenceStatus:
+        if not latest_run:
+            return LegalMatterIntelligenceStatus(run_status="none")
+        status = str(latest_run.get("status") or "none")
+        run_status = "none"
+        if status == "pending":
+            run_status = "queued" if latest_run.get("queued_at") else "pending"
+        elif status in {"completed", "failed"}:
+            run_status = status
+        return LegalMatterIntelligenceStatus(
+            run_status=run_status,
+            latest_summary_id=(display_summary or {}).get("summary_id"),
+            active_summary_id=latest_run.get("summary_id"),
+            failure_reason=latest_run.get("failure_reason"),
+            queued_at=latest_run.get("queued_at"),
+            started_at=latest_run.get("started_at"),
+            completed_at=latest_run.get("completed_at"),
+            updated_at=latest_run.get("updated_at"),
+        )
+
+    def _matter_intelligence_brief(self, summary: dict[str, Any]) -> LegalMatterIntelligenceBrief:
+        sections = summary.get("summary_sections") if isinstance(summary.get("summary_sections"), dict) else {}
+        sources = self._matter_intelligence_sources(sections, summary.get("source_manifest"))
+        return LegalMatterIntelligenceBrief(
+            summary_id=str(summary["summary_id"]),
+            matter_id=str(summary["matter_id"]),
+            generated_at=summary.get("completed_at"),
+            generation_mode=summary.get("generation_mode") or "initial",
+            refresh_reason=summary.get("refresh_reason") or "initial_import",
+            current_position=self._clean_text(sections.get("current_status")),
+            case_overview=self._clean_text(sections.get("case_overview")),
+            key_issues=self._matter_intelligence_items(sections.get("key_issues")),
+            risks_to_watch=self._matter_intelligence_items(sections.get("risk_flags")),
+            lawyer_attention_points=self._matter_intelligence_items(sections.get("lawyer_attention_points")),
+            supporting_law=self._clean_text(sections.get("precedent_summary")),
+            sources_checked=sources,
+            warnings=self._matter_intelligence_warnings(summary),
+            source_count=len(sources),
+        )
+
+    def _matter_intelligence_warnings(self, summary: dict[str, Any]) -> list[dict[str, Any]]:
+        warnings = [warning for warning in summary.get("warnings") or [] if isinstance(warning, dict)]
+        if summary.get("status") == "stale":
+            warnings.append(
+                {
+                    "code": "LEGAL_MATTER_SUMMARY_STALE",
+                    "message": (
+                        "This summary is from an earlier court snapshot and remains visible while a refreshed "
+                        "summary is pending."
+                    ),
+                }
+            )
+        return warnings
+
+    def _matter_intelligence_items(self, value: Any) -> list[LegalMatterIntelligenceItem]:
+        values = value if isinstance(value, list) else ([value] if value not in (None, "", [], {}) else [])
+        result: list[LegalMatterIntelligenceItem] = []
+        for item in values:
+            if isinstance(item, dict):
+                text = self._clean_text(
+                    item.get("text") or item.get("detail") or item.get("label") or item.get("value")
+                )
+                label = self._clean_text(item.get("label"))
+                detail = self._clean_text(item.get("detail"))
+                if not text:
+                    continue
+                result.append(
+                    LegalMatterIntelligenceItem(
+                        text=text,
+                        label=label,
+                        detail=detail,
+                        severity=self._clean_text(item.get("severity")),
+                        source_refs=self._source_ref_values(item.get("source_refs")),
+                        stable_key=self._clean_text(item.get("stable_key")),
+                        resolution_status=self._clean_text(item.get("resolution_status")),
+                        display_rank=item.get("display_rank") if isinstance(item.get("display_rank"), int) else None,
+                        below_display_cap=bool(item.get("below_display_cap")),
+                        display_reason=self._clean_text(item.get("display_reason")),
+                    )
+                )
+                continue
+            text = self._clean_text(item)
+            if text:
+                result.append(LegalMatterIntelligenceItem(text=text))
+        return result
+
+    def _matter_intelligence_sources(
+        self,
+        sections: dict[str, Any],
+        source_manifest: Any,
+    ) -> list[LegalMatterIntelligenceSource]:
+        raw_refs = list(self._source_ref_values(sections.get("source_refs")))
+        if isinstance(source_manifest, dict):
+            court_snapshot = source_manifest.get("court_snapshot")
+            if isinstance(court_snapshot, dict):
+                raw_refs.append(court_snapshot)
+            raw_refs.extend(item for item in source_manifest.get("documents") or [] if isinstance(item, dict))
+            raw_refs.extend(item for item in source_manifest.get("notes") or [] if isinstance(item, dict))
+
+        sources: list[LegalMatterIntelligenceSource] = []
+        seen: set[str] = set()
+        for ref in raw_refs:
+            source = self._matter_intelligence_source(ref)
+            if not source:
+                continue
+            key = "|".join(
+                [
+                    source.type or "",
+                    source.source_id or "",
+                    source.locator or "",
+                    source.label,
+                ]
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            sources.append(source)
+        return sources[:20]
+
+    def _matter_intelligence_source(self, value: Any) -> LegalMatterIntelligenceSource | None:
+        if isinstance(value, dict):
+            label = self._clean_text(
+                value.get("label") or value.get("title") or value.get("source_id") or value.get("url")
+            )
+            if not label:
+                return None
+            return LegalMatterIntelligenceSource(
+                label=label,
+                type=self._clean_text(value.get("type") or value.get("source_type")),
+                source_id=self._clean_text(value.get("source_id") or value.get("document_id") or value.get("note_id")),
+                locator=self._clean_text(value.get("locator")),
+                url=self._clean_text(value.get("url")),
+            )
+        label = self._clean_text(value)
+        return LegalMatterIntelligenceSource(label=label) if label else None
+
+    def _source_ref_values(self, value: Any) -> list[dict[str, Any] | str]:
+        if not isinstance(value, list):
+            value = [value] if value not in (None, "", [], {}) else []
+        return [item for item in value if isinstance(item, dict) or self._clean_text(item)]
+
+    def _clean_text(self, value: Any) -> str | None:
+        text = " ".join(str(value or "").strip().split())
+        return text or None

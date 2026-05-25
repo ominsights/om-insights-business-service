@@ -66,6 +66,8 @@ class LegalMatterAISummaryHostContract:
         snapshot_id: str,
         normalized_payload: dict[str, Any],
         generated_by: str | None,
+        generation_mode: str = "initial",
+        refresh_reason: str = "initial_import",
     ) -> dict[str, Any] | None:
         """Create or replay a durable summary run, then enqueue if needed."""
         raise NotImplementedError
@@ -82,6 +84,10 @@ class LegalMatterAISummaryHostContract:
         generated_by: str | None,
     ) -> dict[str, Any]:
         """Create or replay a durable summary enrichment run."""
+        raise NotImplementedError
+
+    def get_matter_ai_summary_latest(self, *, business_id: str, matter_id: str) -> dict[str, Any]:
+        """Return the UI-facing matter intelligence brief and status."""
         raise NotImplementedError
 
     def process_matter_ai_summary_enrichment_message(self, message: dict[str, Any]) -> dict[str, Any] | None:

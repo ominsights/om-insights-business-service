@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlparse
 
 from models.verticals.legal import (
     LegalMatterIntelligenceAuthority,
@@ -82,6 +83,11 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
             refresh_reason=summary.get("refresh_reason") or "initial_import",
             one_line_takeaway=self._clean_text(sections.get("one_line_takeaway") or sections.get("takeaway")),
             current_position=self._clean_text(sections.get("current_status")),
+            client_position=self._clean_text(
+                sections.get("client_position")
+                or sections.get("position_for_client")
+                or sections.get("client_side_position")
+            ),
             case_overview=self._clean_text(sections.get("case_overview")),
             key_issues=self._matter_intelligence_items(sections.get("key_issues")),
             risks_to_watch=self._matter_intelligence_items(sections.get("risk_flags")),
@@ -120,6 +126,7 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
         result: list[LegalMatterIntelligenceItem] = []
         for item in values:
             if isinstance(item, dict):
+                source_refs = self._source_ref_values(item.get("source_refs"))
                 text = self._clean_text(
                     item.get("text") or item.get("detail") or item.get("label") or item.get("value")
                 )
@@ -133,16 +140,20 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
                         label=label,
                         detail=detail,
                         severity=self._clean_text(item.get("severity")),
-                        source_refs=self._source_ref_values(item.get("source_refs")),
+                        source_refs=source_refs,
                         stable_key=self._clean_text(item.get("stable_key")),
                         resolution_status=self._clean_text(item.get("resolution_status")),
                         why_it_matters=self._clean_text(
                             item.get("why_it_matters") or item.get("why_it_matters_to_lawyer")
                         ),
-                        source_label=self._clean_text(item.get("source_label") or item.get("source")),
-                        source_url=self._clean_text(item.get("source_url") or item.get("url")),
+                        source_label=self._clean_text(
+                            item.get("source_label") or item.get("source") or self._source_ref_label(source_refs)
+                        ),
+                        source_url=self._safe_source_url(
+                            item.get("source_url") or item.get("url") or self._source_ref_url(source_refs)
+                        ),
                         provider=self._clean_text(item.get("provider") or item.get("source_provider")),
-                        display_rank=item.get("display_rank") if isinstance(item.get("display_rank"), int) else None,
+                        display_rank=self._display_rank(item.get("display_rank")),
                         below_display_cap=bool(item.get("below_display_cap")),
                         display_reason=self._clean_text(item.get("display_reason")),
                     )
@@ -151,7 +162,7 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
             text = self._clean_text(item)
             if text:
                 result.append(LegalMatterIntelligenceItem(text=text))
-        return result
+        return sorted(result, key=lambda item: self._rank_sort_key(item.display_rank))
 
     def _matter_intelligence_authorities(
         self,
@@ -183,7 +194,7 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
                 continue
             seen.add(key)
             items.append(item)
-        return items[:5]
+        return sorted(items, key=lambda item: self._rank_sort_key(item.display_rank))[:5]
 
     def _matter_intelligence_authority_cards(
         self,
@@ -212,7 +223,7 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
                 continue
             seen.add(key)
             cards.append(card)
-        return cards[:5]
+        return sorted(cards, key=lambda card: self._rank_sort_key(card.display_rank))[:5]
 
     def _authority_candidate_values(self, *, sections: dict[str, Any], research_results: Any) -> list[Any]:
         explicit_values: list[Any] = []
@@ -244,6 +255,7 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
     def _matter_intelligence_authority_card(self, value: Any) -> LegalMatterIntelligenceAuthority | None:
         if isinstance(value, dict):
             source_text = value.get("source") if isinstance(value.get("source"), str) else None
+            source_refs = self._source_ref_values(value.get("source_refs"))
             title = self._clean_text(
                 value.get("title")
                 or value.get("case_name")
@@ -275,14 +287,23 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
                     or value.get("why_it_matters")
                 ),
                 provider=self._clean_text(value.get("provider") or value.get("source_provider") or source_text),
-                source_label=self._clean_text(value.get("source_label") or value.get("source_title") or source_text),
-                source_url=self._clean_text(value.get("source_url") or value.get("url")),
+                source_label=self._clean_text(
+                    value.get("source_label")
+                    or value.get("source_title")
+                    or source_text
+                    or self._source_ref_label(source_refs)
+                ),
+                source_url=self._safe_source_url(
+                    value.get("source_url") or value.get("url") or self._source_ref_url(source_refs)
+                ),
+                display_rank=self._display_rank(value.get("display_rank")),
             )
         title = self._clean_text(value)
         return LegalMatterIntelligenceAuthority(title=title) if title else None
 
     def _matter_intelligence_authority(self, value: Any) -> LegalMatterIntelligenceItem | None:
         if isinstance(value, dict):
+            source_refs = self._source_ref_values(value.get("source_refs") or value.get("document_id"))
             label = self._clean_text(
                 value.get("title")
                 or value.get("case_name")
@@ -303,10 +324,15 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
                 text=text,
                 label=label,
                 detail=detail or self._clean_text(value.get("summary") or value.get("snippet")),
-                source_refs=self._source_ref_values(value.get("source_refs") or value.get("document_id")),
-                source_label=self._clean_text(value.get("source_label") or value.get("source_title")),
-                source_url=self._clean_text(value.get("source_url") or value.get("url")),
+                source_refs=source_refs,
+                source_label=self._clean_text(
+                    value.get("source_label") or value.get("source_title") or self._source_ref_label(source_refs)
+                ),
+                source_url=self._safe_source_url(
+                    value.get("source_url") or value.get("url") or self._source_ref_url(source_refs)
+                ),
                 provider=self._clean_text(value.get("provider") or value.get("source_provider")),
+                display_rank=self._display_rank(value.get("display_rank")),
                 why_it_matters=self._clean_text(
                     value.get("applies_to_matter") or value.get("relevance") or value.get("why_it_matters")
                 ),
@@ -380,7 +406,7 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
                 type=self._clean_text(value.get("type") or value.get("source_type")),
                 source_id=self._clean_text(value.get("source_id") or value.get("document_id") or value.get("note_id")),
                 locator=self._clean_text(value.get("locator")),
-                url=self._clean_text(value.get("url")),
+                url=self._safe_source_url(value.get("url")),
             )
         label = self._clean_text(value)
         return LegalMatterIntelligenceSource(label=label) if label else None
@@ -389,6 +415,43 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
         if not isinstance(value, list):
             value = [value] if value not in (None, "", [], {}) else []
         return [item for item in value if isinstance(item, dict) or self._clean_text(item)]
+
+    def _source_ref_label(self, refs: list[dict[str, Any] | str]) -> str | None:
+        first = refs[0] if refs else None
+        if isinstance(first, dict):
+            return self._clean_text(
+                first.get("label") or first.get("title") or first.get("source_id") or first.get("locator")
+            )
+        return self._clean_text(first)
+
+    def _source_ref_url(self, refs: list[dict[str, Any] | str]) -> str | None:
+        first = refs[0] if refs else None
+        if isinstance(first, dict):
+            return self._safe_source_url(first.get("url") or first.get("source_url"))
+        return None
+
+    def _display_rank(self, value: Any) -> int | None:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, int):
+            return value
+        if isinstance(value, str) and value.strip().isdigit():
+            return int(value.strip())
+        return None
+
+    def _rank_sort_key(self, value: int | None) -> int:
+        return value if value is not None else 9999
+
+    def _safe_source_url(self, value: Any) -> str | None:
+        url = self._clean_text(value)
+        if not url:
+            return None
+        if url.startswith("/") and not url.startswith("//"):
+            return url
+        parsed = urlparse(url)
+        if parsed.scheme.lower() in {"http", "https"} and parsed.netloc:
+            return url
+        return None
 
     def _clean_text(self, value: Any) -> str | None:
         text = " ".join(str(value or "").strip().split())

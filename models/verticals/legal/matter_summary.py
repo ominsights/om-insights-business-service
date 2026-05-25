@@ -72,6 +72,10 @@ class LegalMatterIntelligenceItem(BaseModel):
     source_refs: list[dict[str, Any] | str] = Field(default_factory=list)
     stable_key: str | None = None
     resolution_status: str | None = None
+    why_it_matters: str | None = None
+    source_label: str | None = None
+    source_url: str | None = None
+    provider: str | None = None
     display_rank: int | None = None
     below_display_cap: bool = False
     display_reason: str | None = None
@@ -87,6 +91,21 @@ class LegalMatterIntelligenceSource(BaseModel):
     source_id: str | None = None
     locator: str | None = None
     url: str | None = None
+
+
+class LegalMatterIntelligenceAuthority(BaseModel):
+    """One authority card shaped for a lawyer-facing research memo."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    title: str
+    citation: str | None = None
+    court: str | None = None
+    ratio: str | None = None
+    applies_to_matter: str | None = None
+    provider: str | None = None
+    source_label: str | None = None
+    source_url: str | None = None
 
 
 class LegalMatterIntelligenceBrief(BaseModel):
@@ -107,6 +126,7 @@ class LegalMatterIntelligenceBrief(BaseModel):
     lawyer_attention_points: list[LegalMatterIntelligenceItem] = Field(default_factory=list)
     missing_materials: list[LegalMatterIntelligenceItem] = Field(default_factory=list)
     authorities_to_verify: list[LegalMatterIntelligenceItem] = Field(default_factory=list)
+    authority_cards: list[LegalMatterIntelligenceAuthority] = Field(default_factory=list)
     supporting_law: str | None = None
     checked_material_summary: list[str] = Field(default_factory=list)
     sources_checked: list[LegalMatterIntelligenceSource] = Field(default_factory=list)

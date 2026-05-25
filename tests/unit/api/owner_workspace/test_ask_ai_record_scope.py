@@ -188,6 +188,29 @@ def test_generic_record_scope_overrides_client_supplied_document_filters():
     assert ce_body["metadata"]["idempotency_key_present"] is True
 
 
+def test_record_scope_strips_browser_supplied_kb_metadata():
+    request = AskAiRequest(
+        query="Use this matter with a client-supplied KB entry.",
+        record_scope={"domain": "legal", "kind": "matter", "id": "matter-a"},
+        metadata={
+            "kb_entry_ids": ["kb-browser"],
+            "knowledge_base_entry_ids": ["kb-browser-alt"],
+        },
+    )
+    ce_body = request.model_dump(exclude_none=True)
+    ce_body.pop("record_scope", None)
+
+    _apply_record_scope(
+        business_id="biz-1",
+        request=request,
+        ce_body=ce_body,
+        scope_context_builder=_record_scope_builder(["doc-a"]),
+    )
+
+    assert "kb_entry_ids" not in ce_body["metadata"]
+    assert "knowledge_base_entry_ids" not in ce_body["metadata"]
+
+
 def test_browser_request_rejects_legacy_scope_selectors():
     with pytest.raises(ValidationError):
         AskAiRequest(query="What did the last order say?", matter_id="matter-a")

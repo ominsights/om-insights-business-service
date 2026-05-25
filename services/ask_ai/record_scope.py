@@ -121,6 +121,8 @@ def _apply_record_scope(
                 f"{prompt_context}\n"
                 "Additional explicitly selected documents are also allowed for this question."
             )
+        # CE currently consumes BS-owned record orientation through the query text.
+        # The response-safe `record_scope_context` metadata is for trace/UI only.
         ce_body["query"] = f"{prompt_context}\n\nUser question:\n{request.query.strip()}"
 
     return {
@@ -290,6 +292,8 @@ def _empty_record_payload(*, request_id: str, record_scope: Dict[str, Any]) -> D
 
 def _strip_client_scope_metadata(ce_body: Dict[str, Any]) -> None:
     metadata = dict(ce_body.get("metadata") or {})
+    # Browser-supplied KB ids are not a record-scope composer contract.
+    # KB application remains a BS/CE policy path, not user-authored scope metadata.
     for key in (
         "kb_entry_ids",
         "knowledge_base_entry_ids",

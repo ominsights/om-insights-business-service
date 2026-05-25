@@ -264,9 +264,14 @@ class LegalMatterSummaryPatchApplier:
                 continue
             normalized["stable_key"] = key
             index = self._find_item_index(result, section=section, stable_key=key)
+            now = datetime.now(timezone.utc).isoformat()
+            normalized["change_reason"] = operation.get("reason")
+            normalized["changed_at"] = now
             if index >= 0:
+                normalized["change_status"] = "updated"
                 result[index] = self._merge_live_item(existing=result[index], incoming=normalized)
             else:
+                normalized["change_status"] = "new"
                 result.append(normalized)
             changed = True
         return {
@@ -301,9 +306,12 @@ class LegalMatterSummaryPatchApplier:
             {
                 "stable_key": key,
                 "resolution_status": "resolved",
+                "change_status": "resolved",
                 "resolved_at": now,
                 "resolved_reason": operation.get("reason"),
                 "resolved_source_refs": source_refs,
+                "change_reason": operation.get("reason"),
+                "changed_at": now,
             }
         )
         result[index] = existing

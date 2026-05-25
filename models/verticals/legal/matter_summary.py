@@ -79,6 +79,12 @@ class LegalMatterIntelligenceItem(BaseModel):
     display_rank: int | None = None
     below_display_cap: bool = False
     display_reason: str | None = None
+    change_status: str | None = None
+    change_reason: str | None = None
+    changed_at: datetime | None = None
+    resolved_at: datetime | None = None
+    resolved_reason: str | None = None
+    resolved_source_refs: list[dict[str, Any] | str] = Field(default_factory=list)
 
 
 class LegalMatterIntelligenceSource(BaseModel):
@@ -109,6 +115,33 @@ class LegalMatterIntelligenceAuthority(BaseModel):
     display_rank: int | None = None
 
 
+class LegalMatterIntelligenceChange(BaseModel):
+    """Lawyer-facing explanation of one accepted summary change."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    section: str
+    operation: str | None = None
+    stable_key: str | None = None
+    reason: str | None = None
+    source_refs: list[dict[str, Any] | str] = Field(default_factory=list)
+
+
+class LegalMatterIntelligenceChangeSummary(BaseModel):
+    """Compact display summary for the latest generated brief version."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    total_changes: int = 0
+    risk_changes: int = 0
+    attention_changes: int = 0
+    issue_changes: int = 0
+    source_ref_changes: int = 0
+    no_safe_changes: bool = False
+    no_safe_changes_message: str | None = None
+    stable_sections_preserved: list[str] = Field(default_factory=list)
+
+
 class LegalMatterIntelligenceBrief(BaseModel):
     """UI-facing Legal matter intelligence summary, not a raw repository row."""
 
@@ -132,6 +165,8 @@ class LegalMatterIntelligenceBrief(BaseModel):
     supporting_law: str | None = None
     checked_material_summary: list[str] = Field(default_factory=list)
     sources_checked: list[LegalMatterIntelligenceSource] = Field(default_factory=list)
+    change_log: list[LegalMatterIntelligenceChange] = Field(default_factory=list)
+    change_summary: LegalMatterIntelligenceChangeSummary = Field(default_factory=LegalMatterIntelligenceChangeSummary)
     warnings: list[dict[str, Any]] = Field(default_factory=list)
     source_count: int = 0
 

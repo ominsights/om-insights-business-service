@@ -125,9 +125,142 @@ def test_latest_matter_intelligence_returns_completed_brief_without_patch_intern
     assert response["brief"]["authorities_to_verify"][0]["label"] == "A v B"
     assert response["brief"]["checked_material_summary"] == ["1 uploaded file"]
     assert response["brief"]["sources_checked"][0]["label"] == "Plaint"
+    assert response["brief"]["change_log"] == []
+    assert response["brief"]["change_summary"]["total_changes"] == 0
     assert "patch_history" not in response["brief"]
     assert "model_metadata" not in response["brief"]
     assert response["refresh"]["refresh_mode"] == "no_new_sources"
+
+
+def test_latest_matter_intelligence_exposes_lawyer_facing_change_record_without_patch_history():
+    service, *_ = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    base, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        source_snapshot_id="snapshot-1",
+        source_normalized_hash="source-hash",
+        generated_by="user-1",
+        generation_mode="enrichment",
+        summary_input_hash="enrichment-hash",
+        base_summary_id="summary-base",
+        source_delta_hash="delta-hash",
+        refresh_reason="summary_enrichment",
+        source_manifest={
+            "documents": [{"source_id": "doc-1", "source_type": "uploaded_document", "title": "Reply.pdf"}],
+            "notes": [],
+        },
+    )
+    service.matter_ai_summary_repository.mark_completed(
+        business_id="business-1",
+        summary_id=base["summary_id"],
+        summary_sections={
+            "case_overview": "Recovery dispute between Alpha and Beta.",
+            "precedent_summary": "Existing authorities were preserved.",
+            "current_status": "Pending for arguments.",
+            "risk_flags": [
+                {
+                    "stable_key": "risk-costs",
+                    "label": "Costs risk",
+                    "detail": "Reply delay may attract costs.",
+                    "severity": "medium",
+                    "source_refs": [{"type": "uploaded_document", "source_id": "doc-1", "label": "Reply.pdf"}],
+                    "change_status": "new",
+                    "change_reason": "New uploaded reply mentions delay.",
+                    "changed_at": "2026-05-25T12:00:00+00:00",
+                    "display_rank": 1,
+                },
+                {
+                    "stable_key": "risk-limitation",
+                    "label": "Limitation risk",
+                    "detail": "Older limitation risk remains visible for audit.",
+                    "severity": "low",
+                    "resolution_status": "resolved",
+                    "resolved_reason": "Latest court order records delay condonation.",
+                    "resolved_at": "2026-05-25T12:05:00+00:00",
+                    "resolved_source_refs": [
+                        {"type": "court_snapshot", "source_id": "snapshot-1", "label": "Court snapshot"}
+                    ],
+                    "change_status": "resolved",
+                    "display_rank": 2,
+                },
+            ],
+        },
+        research_results={"key_precedents": [{"title": "A v B"}]},
+        warnings=[],
+        model_metadata={"raw_response_status": "completed"},
+        change_log=[
+            {
+                "section": "risk_flags",
+                "operation": "upsert",
+                "stable_key": "risk-costs",
+                "reason": "New uploaded reply mentions delay.",
+                "source_refs": [{"type": "uploaded_document", "source_id": "doc-1", "label": "Reply.pdf"}],
+            }
+        ],
+        patch_history=[{"status": "accepted", "operation": {"operation": "upsert"}}],
+    )
+
+    response = service.get_matter_ai_summary_latest(business_id="business-1", matter_id=matter["matter_id"])
+
+    assert response["brief"]["generation_mode"] == "enrichment"
+    assert response["brief"]["change_summary"]["total_changes"] == 1
+    assert response["brief"]["change_summary"]["risk_changes"] == 1
+    assert response["brief"]["change_summary"]["stable_sections_preserved"] == [
+        "case_overview",
+        "precedent_summary",
+        "research_results",
+    ]
+    assert response["brief"]["change_log"][0]["reason"] == "New uploaded reply mentions delay."
+    assert response["brief"]["risks_to_watch"][0]["change_status"] == "new"
+    assert response["brief"]["risks_to_watch"][0]["change_reason"] == "New uploaded reply mentions delay."
+    assert response["brief"]["risks_to_watch"][1]["resolution_status"] == "resolved"
+    assert response["brief"]["risks_to_watch"][1]["resolved_reason"] == "Latest court order records delay condonation."
+    assert "patch_history" not in response["brief"]
+    assert "model_metadata" not in response["brief"]
+
+
+def test_latest_matter_intelligence_explains_no_safe_enrichment_changes():
+    service, *_ = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    pending, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        source_snapshot_id="snapshot-1",
+        source_normalized_hash="source-hash",
+        generated_by="user-1",
+        generation_mode="enrichment",
+        summary_input_hash="enrichment-hash",
+        base_summary_id="summary-base",
+        source_delta_hash="delta-hash",
+        refresh_reason="summary_enrichment",
+        source_manifest={},
+    )
+    service.matter_ai_summary_repository.mark_completed(
+        business_id="business-1",
+        summary_id=pending["summary_id"],
+        summary_sections={"case_overview": "Existing brief kept unchanged."},
+        research_results={},
+        warnings=[],
+        model_metadata={"raw_response_status": "no_source_backed_changes"},
+        change_log=[],
+        patch_history=[{"status": "rejected", "reason": "No direct source-backed change"}],
+    )
+
+    response = service.get_matter_ai_summary_latest(business_id="business-1", matter_id=matter["matter_id"])
+
+    assert response["brief"]["change_summary"]["no_safe_changes"] is True
+    assert response["brief"]["change_summary"]["no_safe_changes_message"] == (
+        "Reviewed the new source material. No safe source-backed summary changes were found."
+    )
+    assert response["brief"]["change_summary"]["total_changes"] == 0
+    assert "patch_history" not in response["brief"]
 
 
 def test_latest_matter_intelligence_keeps_completed_brief_while_refresh_is_queued():

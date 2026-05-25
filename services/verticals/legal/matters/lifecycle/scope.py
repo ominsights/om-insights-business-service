@@ -45,45 +45,59 @@ class LegalMatterScopeMixin:
             "timeline_event_count": len(timeline),
             "verified_obligation_count": len(verified_obligations),
         }
-
-        prompt_lines = [
-            "Matter record context for this question. Use only this matter context "
-            "and linked matter document search results.",
-            f"Matter: {matter.get('title') or 'Untitled matter'}",
-            f"Court: {matter.get('court_name') or 'Not set'}",
-            f"Your client: {matter.get('client_name') or 'Not set'} ({matter.get('client_role') or 'role not set'})",
-            f"Opponent: {matter.get('opponent_name') or 'Not set'}",
-            f"Status: {lifecycle.state}; next action: {lifecycle.next_action}",
-            f"Next date: {matter.get('next_date') or 'No next date found'}",
-        ]
+        source_blocks: list[dict[str, Any]] = []
+        detail_block = self._matter_ask_detail_block(matter, lifecycle)
+        if detail_block:
+            source_blocks.append(detail_block)
         if recent_events:
-            prompt_lines.append("Recent court timeline:")
-            prompt_lines.extend(
-                f"- {event['event_date'] or 'Date not set'}: {event['summary']}" for event in recent_events
+            source_blocks.append(
+                self._matter_ask_source_block(
+                    source_type="record_events",
+                    label="Court timeline",
+                    lines=[
+                        f"- {event['event_date'] or 'Date not set'}: {event['summary']}"
+                        for event in recent_events
+                    ],
+                    count=len(recent_events),
+                )
             )
         if verified_obligations:
-            prompt_lines.append("Verified directions:")
-            prompt_lines.extend(f"- {obligation['summary']}" for obligation in verified_obligations)
-        prompt_lines.extend(
-            [
-                "If the answer is not found in these matter sources, say: Not found in the linked matter sources.",
-                "Do not use legal research, strategy advice, drafting, or other business documents "
-                "for this matter-scoped answer.",
-            ]
-        )
+            source_blocks.append(
+                self._matter_ask_source_block(
+                    source_type="record_actions",
+                    label="Verified directions",
+                    lines=[f"- {obligation['summary']}" for obligation in verified_obligations],
+                    count=len(verified_obligations),
+                )
+            )
+        if document_ids or skipped_document_ids:
+            source_blocks.append(
+                self._matter_ask_source_block(
+                    source_type="record_documents",
+                    label="Linked matter documents",
+                    lines=self._matter_ask_document_lines(document_ids, skipped_document_ids),
+                    count=len(document_ids) or len(skipped_document_ids),
+                )
+            )
 
         return {
             "matter_id": matter_id,
             "document_ids": document_ids,
-            "prompt_context": "\n".join(prompt_lines),
+            "source_blocks": source_blocks,
             "source_coverage": source_coverage,
             "matter": {
                 "title": matter.get("title"),
                 "court_name": matter.get("court_name"),
+                "case_type": matter.get("case_type"),
+                "case_number": matter.get("case_number"),
+                "cnr_number": matter.get("cnr_number"),
                 "client_role": matter.get("client_role"),
                 "client_name": matter.get("client_name"),
                 "opponent_name": matter.get("opponent_name"),
+                "petitioners": matter.get("petitioners") or [],
+                "respondents": matter.get("respondents") or [],
                 "next_date": matter.get("next_date"),
+                "limitation_date": matter.get("limitation_date"),
                 "case_lifecycle": lifecycle.model_dump(mode="json"),
             },
         }
@@ -234,3 +248,76 @@ class LegalMatterScopeMixin:
                 }
             )
         return results
+
+    def _matter_ask_detail_block(self, matter: dict[str, Any], lifecycle: Any) -> dict[str, Any] | None:
+        """Build factual matter details for record-scoped Ask AI answers."""
+
+        lines: list[str] = []
+        self._append_matter_fact(lines, "Matter", matter.get("title"))
+        self._append_matter_fact(lines, "CNR", matter.get("cnr_number"))
+        self._append_matter_fact(lines, "Case number", matter.get("case_number"))
+        self._append_matter_fact(lines, "Case type", matter.get("case_type"))
+        self._append_matter_fact(lines, "Court", matter.get("court_name"))
+        self._append_matter_fact(lines, "Client", matter.get("client_name"))
+        self._append_matter_fact(lines, "Client role", matter.get("client_role"))
+        self._append_matter_fact(lines, "Opponent display name", matter.get("opponent_name"))
+        self._append_matter_fact(lines, "Next date", matter.get("next_date"))
+        self._append_matter_fact(lines, "Limitation date", matter.get("limitation_date"))
+        self._append_matter_fact(lines, "Lifecycle status", getattr(lifecycle, "state", None))
+        self._append_matter_fact(lines, "Next action", getattr(lifecycle, "next_action", None))
+        lines.extend(self._numbered_party_lines("Petitioners", matter.get("petitioners") or []))
+        lines.extend(self._numbered_party_lines("Respondents", matter.get("respondents") or []))
+        if not lines:
+            return None
+        return self._matter_ask_source_block(
+            source_type="record_details",
+            label="Matter details",
+            lines=lines,
+            count=1,
+        )
+
+    @staticmethod
+    def _matter_ask_source_block(
+        *,
+        source_type: str,
+        label: str,
+        lines: list[str],
+        count: int,
+    ) -> dict[str, Any]:
+        """Return one generic record-context source block."""
+
+        return {
+            "source_type": source_type,
+            "label": label,
+            "content": "\n".join(line for line in lines if str(line or "").strip()),
+            "count": max(1, count),
+        }
+
+    @staticmethod
+    def _append_matter_fact(lines: list[str], label: str, value: Any) -> None:
+        text = str(value or "").strip()
+        if text:
+            lines.append(f"{label}: {text}")
+
+    @staticmethod
+    def _numbered_party_lines(label: str, values: list[Any], *, limit: int = 12) -> list[str]:
+        names = [str(value or "").strip() for value in values if str(value or "").strip()]
+        if not names:
+            return []
+        lines = [f"{label}:"]
+        lines.extend(f"{index}. {name[:240]}" for index, name in enumerate(names[:limit], start=1))
+        if len(names) > limit:
+            lines.append(f"... {len(names) - limit} more")
+        return lines
+
+    @staticmethod
+    def _matter_ask_document_lines(document_ids: list[str], skipped_document_ids: list[str]) -> list[str]:
+        if document_ids:
+            label = "document" if len(document_ids) == 1 else "documents"
+            lines = [f"{len(document_ids)} retrieval-ready linked {label} available."]
+        else:
+            lines = []
+        if skipped_document_ids:
+            label = "document is" if len(skipped_document_ids) == 1 else "documents are"
+            lines.append(f"{len(skipped_document_ids)} linked {label} still processing or unavailable.")
+        return lines

@@ -1,9 +1,10 @@
 """Trusted generic record-scope resolution for Ask AI.
 
 Ask AI treats matters, projects, engagements, audits, and future record types
-as the same product primitive: a record with linked retrieval-ready documents.
-Business Service resolves that primitive here before Context Engine sees the
-request. CE receives only generic scope metadata and document filters.
+as the same product primitive: a selected business record. Business Service
+resolves that primitive here before Context Engine sees the request. CE receives
+generic record context plus concrete document filters when linked documents are
+retrieval-ready.
 """
 
 from __future__ import annotations
@@ -16,6 +17,11 @@ from services.ask_ai.document_scope import (
     _normalize_string_values,
     _retrieval_ready_documents,
     _trusted_explicit_document_ids,
+)
+from services.ask_ai.record_context import (
+    build_record_context_payload,
+    record_context_has_sources,
+    record_scope_metadata_from_context,
 )
 from services.ask_ai.types import (
     RECORD_CHAT_SESSION_PREFIX,
@@ -73,7 +79,12 @@ def _apply_record_scope(
             *explicit_document_ids,
         ]
     )
-    record_scope = _record_scope_metadata(selector, scope_context)
+    record_context = build_record_context_payload(
+        selector=selector,
+        scope_context=scope_context,
+    )
+    has_record_context = record_context_has_sources(record_context)
+    record_scope = _record_scope_metadata(selector, scope_context, record_context)
     scope_mode = SCOPE_MODE_RECORD if document_ids else SCOPE_MODE_EMPTY_RECORD
 
     filters = dict(ce_body.get("filters") or {})
@@ -84,6 +95,10 @@ def _apply_record_scope(
     ce_body.pop("document_filenames", None)
     ce_body["active_tools"] = _record_scope_active_tools(request.active_tools or ce_body.get("active_tools"))
     ce_body["session_id"] = _record_chat_session_id(selector)
+    if has_record_context:
+        ce_body["record_context"] = record_context
+    else:
+        ce_body.pop("record_context", None)
 
     _strip_client_scope_metadata(ce_body)
     metadata = ce_body["metadata"]
@@ -103,7 +118,7 @@ def _apply_record_scope(
         metadata["explicit_document_ids"] = explicit_document_ids
     ce_body["metadata"] = metadata
 
-    if not document_ids:
+    if not document_ids and not has_record_context:
         return {
             "document_ids": document_ids,
             "record_scope": record_scope,
@@ -114,16 +129,8 @@ def _apply_record_scope(
             ),
         }
 
-    prompt_context = str(scope_context.get("prompt_context") or "").strip()
-    if prompt_context:
-        if explicit_document_ids:
-            prompt_context = (
-                f"{prompt_context}\n"
-                "Additional explicitly selected documents are also allowed for this question."
-            )
-        # CE currently consumes BS-owned record orientation through the query text.
-        # The response-safe `record_scope_context` metadata is for trace/UI only.
-        ce_body["query"] = f"{prompt_context}\n\nUser question:\n{request.query.strip()}"
+    if explicit_document_ids:
+        metadata["additional_document_context"] = True
 
     return {
         "document_ids": document_ids,
@@ -216,29 +223,47 @@ def _build_project_record_ask_context(container: Any | None, business_id: str, p
     ]
     project_name = project.get("name") or "Untitled project"
     description = str(project.get("description") or "").strip()
-    prompt_lines = [
-        "Record context for this question. Use only linked record document search results.",
-        f"Record: {project_name}",
-    ]
+    source_blocks: list[dict[str, Any]] = []
     if description:
-        prompt_lines.append(f"Description: {description[:300]}")
+        source_blocks.append(
+            {
+                "source_type": "record_details",
+                "label": "Project details",
+                "content": f"Project: {project_name}\nDescription: {description[:900]}",
+                "count": 1,
+            }
+        )
     if filenames:
-        prompt_lines.append("Linked documents:")
-        prompt_lines.extend(f"- {filename[:120]}" for filename in filenames)
-    prompt_lines.extend(
-        [
-            "If the answer is not found in these linked record documents, say: Not found in the linked record sources.",
-            "Do not use other business documents unless the user explicitly selected workspace search.",
-        ]
-    )
+        source_blocks.append(
+            {
+                "source_type": "record_documents",
+                "label": "Linked project documents",
+                "content": "Retrieval-ready linked documents:\n"
+                + "\n".join(f"- {filename[:120]}" for filename in filenames),
+                "count": len(document_ids),
+            }
+        )
+    skipped_count = max(len(all_documents) - len(documents), 0)
+    if skipped_count and not document_ids:
+        source_blocks.append(
+            {
+                "source_type": "record_documents",
+                "label": "Linked project documents",
+                "content": (
+                    f"{skipped_count} linked project document"
+                    f"{'' if skipped_count == 1 else 's'} are still processing or unavailable for retrieval."
+                ),
+                "count": skipped_count,
+            }
+        )
 
     return {
         "record_id": project_id,
         "document_ids": document_ids,
-        "prompt_context": "\n".join(prompt_lines),
+        "source_blocks": source_blocks,
         "source_coverage": {
             "linked_document_count": len(document_ids),
-            "skipped_unready_document_count": max(len(all_documents) - len(documents), 0),
+            "skipped_unready_document_count": skipped_count,
         },
         "record": {
             "label": project_name,
@@ -247,7 +272,11 @@ def _build_project_record_ask_context(container: Any | None, business_id: str, p
     }
 
 
-def _record_scope_metadata(selector: dict[str, str], scope_context: Dict[str, Any]) -> Dict[str, Any]:
+def _record_scope_metadata(
+    selector: dict[str, str],
+    scope_context: Dict[str, Any],
+    record_context: Dict[str, Any] | None = None,
+) -> Dict[str, Any]:
     coverage = scope_context.get("source_coverage") if isinstance(scope_context.get("source_coverage"), dict) else {}
     record = _record_details(scope_context)
     resolved_document_ids = _normalize_document_ids(scope_context.get("document_ids"))
@@ -255,7 +284,7 @@ def _record_scope_metadata(selector: dict[str, str], scope_context: Dict[str, An
         len(resolved_document_ids) if resolved_document_ids else int(coverage.get("linked_document_count") or 0)
     )
     skipped_count = int(coverage.get("skipped_unready_document_count") or 0)
-    return {
+    metadata = {
         "domain": selector.get("domain") or None,
         "kind": selector["kind"],
         "id": selector["id"],
@@ -264,6 +293,8 @@ def _record_scope_metadata(selector: dict[str, str], scope_context: Dict[str, An
         "skipped_unready_document_count": skipped_count,
         "coverage_label": _coverage_label(linked_count, skipped_count),
     }
+    metadata.update(record_scope_metadata_from_context(record_context))
+    return metadata
 
 
 def _empty_record_payload(*, request_id: str, record_scope: Dict[str, Any]) -> Dict[str, Any]:
@@ -273,8 +304,8 @@ def _empty_record_payload(*, request_id: str, record_scope: Dict[str, Any]) -> D
         "data": {
             "request_id": request_id,
             "response": (
-                f"No linked documents are available for this {kind_label}. "
-                "Add documents to the record, then ask again from this scoped chat."
+                f"No usable context is available for this {kind_label}. "
+                "Add record details or linked documents, then ask again from this scoped chat."
             ),
             "response_mode": "auto",
             "tools_used": [],
@@ -282,10 +313,19 @@ def _empty_record_payload(*, request_id: str, record_scope: Dict[str, Any]) -> D
             "execution_warnings": [
                 {
                     "code": "RECORD_SCOPE_EMPTY",
-                    "message": "No linked record documents were available for this scoped question.",
+                    "message": "No usable record details, events, actions, or linked documents were available.",
                 }
             ],
             "structured_data": {"record_scope": record_scope},
+            "context_strategy": {
+                "actual": {
+                    "scope_mode": SCOPE_MODE_EMPTY_RECORD,
+                    "answer_basis": "no_record_context",
+                    "record_scope_domain": record_scope.get("domain"),
+                    "record_scope_kind": record_scope.get("kind"),
+                    "record_scope_id": record_scope.get("id"),
+                }
+            },
         },
     }
 
@@ -313,11 +353,7 @@ def _strip_client_scope_metadata(ce_body: Dict[str, Any]) -> None:
 
 
 def _record_scope_active_tools(values: Any) -> list[str]:
-    selected_tools = _normalize_string_values(values)
-    return [
-        DOCUMENT_SEARCH_TOOL,
-        *[tool for tool in selected_tools if tool != DOCUMENT_SEARCH_TOOL],
-    ]
+    return _normalize_string_values(values)
 
 
 def _generic_record_scope_selector(request: "AskAiRequest") -> dict[str, str] | None:

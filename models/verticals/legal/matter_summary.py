@@ -99,12 +99,16 @@ class LegalMatterIntelligenceBrief(BaseModel):
     generated_at: datetime | None = None
     generation_mode: LegalMatterAISummaryGenerationMode
     refresh_reason: LegalMatterAISummaryRefreshReason
+    one_line_takeaway: str | None = None
     current_position: str | None = None
     case_overview: str | None = None
     key_issues: list[LegalMatterIntelligenceItem] = Field(default_factory=list)
     risks_to_watch: list[LegalMatterIntelligenceItem] = Field(default_factory=list)
     lawyer_attention_points: list[LegalMatterIntelligenceItem] = Field(default_factory=list)
+    missing_materials: list[LegalMatterIntelligenceItem] = Field(default_factory=list)
+    authorities_to_verify: list[LegalMatterIntelligenceItem] = Field(default_factory=list)
     supporting_law: str | None = None
+    checked_material_summary: list[str] = Field(default_factory=list)
     sources_checked: list[LegalMatterIntelligenceSource] = Field(default_factory=list)
     warnings: list[dict[str, Any]] = Field(default_factory=list)
     source_count: int = 0

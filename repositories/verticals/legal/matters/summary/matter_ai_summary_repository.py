@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
@@ -14,21 +12,9 @@ from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.logging import StructuredLogger
 
 from models.verticals.legal import LegalMatterAISummaryRecord
+from models.verticals.legal.fingerprints import stable_normalized_payload_hash
 
 logger = StructuredLogger.get_logger("business-service.legal.summary")
-
-_VOLATILE_NORMALIZED_HASH_KEYS = {
-    "checked_at",
-    "created_at",
-    "expires_at",
-    "provider_request_id",
-    "request_id",
-    "raw_snapshot_id",
-    "retained_until",
-    "snapshot_expires_at",
-    "snapshot_id",
-    "stored_at",
-}
 
 
 class LegalMatterAISummaryRepository:
@@ -188,13 +174,7 @@ class LegalMatterAISummaryRepository:
         makes the async worker reject its own freshly confirmed snapshot.
         """
 
-        payload = json.dumps(
-            _stable_normalized_payload(normalized_payload or {}),
-            sort_keys=True,
-            separators=(",", ":"),
-            default=str,
-        )
-        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        return stable_normalized_payload_hash(normalized_payload)
 
     def create_or_get_pending(
         self,
@@ -582,15 +562,3 @@ class LegalMatterAISummaryRepository:
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def _stable_normalized_payload(value: Any) -> Any:
-    if isinstance(value, dict):
-        return {
-            key: _stable_normalized_payload(item)
-            for key, item in value.items()
-            if key not in _VOLATILE_NORMALIZED_HASH_KEYS
-        }
-    if isinstance(value, list):
-        return [_stable_normalized_payload(item) for item in value]
-    return value

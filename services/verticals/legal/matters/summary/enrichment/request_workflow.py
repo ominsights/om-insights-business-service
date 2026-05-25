@@ -6,12 +6,12 @@ from typing import Any
 
 from shared_layer.logging import StructuredLogger
 
+from models.verticals.legal.fingerprints import enrichment_summary_input_hash
 from services.verticals.legal.matters.source_context.court_signal_summary import (
     court_refresh_mode_from_delta,
     court_signal_count,
     highest_signal_severity,
 )
-from services.verticals.legal.matters.source_context.fingerprints import enrichment_summary_input_hash
 from services.verticals.legal.matters.source_context.packet_builder import MatterSourcePacketBuilder
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
 

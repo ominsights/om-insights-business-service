@@ -3,7 +3,7 @@
 # ruff: noqa: F401,F403,F405
 from __future__ import annotations
 
-from services.verticals.legal.matters.source_context.fingerprints import stable_hash
+from models.verticals.legal.fingerprints import stable_hash
 from services.verticals.legal.matters.support.dependencies import *
 
 

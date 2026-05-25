@@ -173,9 +173,9 @@ def link_matter_documents(
     return {"success": True, "data": {"matter": matter}}
 
 
-@router.post("/matters/{matter_id}/ai-summary/refresh")
+@router.post("/matters/{matter_id}/intelligence-brief/refresh")
 @api_handler()
-def refresh_matter_ai_summary(
+def refresh_matter_intelligence_brief(
     matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
@@ -215,9 +215,9 @@ def refresh_matter_ai_summary(
     return {"success": True, "data": refresh}
 
 
-@router.get("/matters/{matter_id}/ai-summary/latest")
+@router.get("/matters/{matter_id}/intelligence-brief/latest")
 @api_handler()
-def get_matter_ai_summary_latest(
+def get_matter_intelligence_brief_latest(
     matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
@@ -234,9 +234,9 @@ def get_matter_ai_summary_latest(
     return {"success": True, "data": summary}
 
 
-@router.get("/matters/{matter_id}/ai-summary/status")
+@router.get("/matters/{matter_id}/intelligence-brief/status")
 @api_handler()
-def get_matter_ai_summary_status(
+def get_matter_intelligence_brief_status(
     matter_id: MatterId,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),

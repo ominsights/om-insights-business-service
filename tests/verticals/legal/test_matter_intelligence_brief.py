@@ -185,10 +185,77 @@ def test_latest_matter_intelligence_route_uses_service_layer():
     app.dependency_overrides[get_legal_container] = lambda: SimpleNamespace(service=fake_service)
 
     try:
-        response = TestClient(app).get("/v1/businesses/me/verticals/legal/matters/matter-1/ai-summary/latest")
+        response = TestClient(app).get("/v1/businesses/me/verticals/legal/matters/matter-1/intelligence-brief/latest")
     finally:
         app.dependency_overrides.clear()
 
     assert response.status_code == 200
     assert response.json()["data"]["status"]["run_status"] == "none"
     assert fake_service.calls == [{"business_id": "business-1", "matter_id": "matter-1"}]
+
+
+def test_matter_intelligence_refresh_and_status_routes_use_product_route_names():
+    class FakeLegalMatterService:
+        def __init__(self):
+            self.calls: list[dict] = []
+
+        def get_matter_ai_summary_status(self, *, business_id: str, matter_id: str):
+            self.calls.append({"method": "status", "business_id": business_id, "matter_id": matter_id})
+            return {
+                "refresh_status": "no_new_sources",
+                "refresh_mode": "no_new_sources",
+                "can_refresh": False,
+                "new_source_count": 0,
+                "new_source_types": [],
+                "summary_delta_status": "clean",
+                "court_signal_count": 0,
+                "new_delta_count": 0,
+            }
+
+        def request_matter_ai_summary_enrichment(self, *, business_id: str, matter_id: str, generated_by: str):
+            self.calls.append(
+                {
+                    "method": "refresh",
+                    "business_id": business_id,
+                    "matter_id": matter_id,
+                    "generated_by": generated_by,
+                }
+            )
+            return {
+                "refresh_status": "no_new_sources",
+                "refresh_mode": "no_new_sources",
+                "can_refresh": False,
+                "new_source_count": 0,
+                "new_source_types": [],
+            }
+
+    app = FastAPI()
+    app.include_router(router, prefix="/v1/businesses/me/verticals/legal")
+    fake_service = FakeLegalMatterService()
+    app.dependency_overrides[get_legal_scope] = lambda: LegalScope(
+        user_id="user-1",
+        business_id="business-1",
+        user={"sub": "user-1", "business_id": "business-1"},
+    )
+    app.dependency_overrides[get_legal_container] = lambda: SimpleNamespace(service=fake_service)
+
+    try:
+        client = TestClient(app)
+        status_response = client.get(
+            "/v1/businesses/me/verticals/legal/matters/matter-1/intelligence-brief/status"
+        )
+        refresh_response = client.post(
+            "/v1/businesses/me/verticals/legal/matters/matter-1/intelligence-brief/refresh"
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert status_response.status_code == 200
+    assert refresh_response.status_code == 200
+    assert status_response.json()["data"]["refresh_mode"] == "no_new_sources"
+    assert refresh_response.json()["data"]["refresh_status"] == "no_new_sources"
+    assert fake_service.calls == [
+        {"method": "status", "business_id": "business-1", "matter_id": "matter-1"},
+        {"method": "status", "business_id": "business-1", "matter_id": "matter-1"},
+        {"method": "refresh", "business_id": "business-1", "matter_id": "matter-1", "generated_by": "user-1"},
+    ]

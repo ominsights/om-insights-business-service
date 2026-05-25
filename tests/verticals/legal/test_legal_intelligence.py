@@ -133,15 +133,17 @@ def test_specificity_guard_filters_only_offending_enrichment_patch():
         "base_summary_id": "summary-1",
         "patch_operations": [
             {
-                "operation": "append",
+                "operation": "upsert",
                 "section": "risk_flags",
+                "stable_key": "test-risk",
                 "value": {"detail": "Order XXXIX temporary injunction risk exists."},
                 "reason": "The new source mentions an IA.",
                 "source_refs": [{"type": "court_snapshot", "source_id": "snap-1", "locator": "order-1"}],
             },
             {
-                "operation": "append",
+                "operation": "upsert",
                 "section": "lawyer_attention_points",
+                "stable_key": "test-attention",
                 "value": "Verify the latest IA papers before the next date.",
                 "reason": "The new source shows IA listing but not relief details.",
                 "source_refs": [{"type": "court_snapshot", "source_id": "snap-1", "locator": "order-1"}],
@@ -177,8 +179,9 @@ def test_specificity_guard_allows_enrichment_marker_when_evidence_supports_it():
         "base_summary_id": "summary-1",
         "patch_operations": [
             {
-                "operation": "append",
+                "operation": "upsert",
                 "section": "risk_flags",
+                "stable_key": "test-risk",
                 "value": {"detail": "Order XXXIX temporary injunction risk exists."},
                 "reason": "The uploaded document says the IA is under Order XXXIX.",
                 "source_refs": [{"type": "uploaded_document", "source_id": "doc-1", "locator": "chunk-1"}],
@@ -255,15 +258,17 @@ def test_specificity_guard_filters_patch_with_no_verification_assurance():
         "base_summary_id": "summary-1",
         "patch_operations": [
             {
-                "operation": "append",
+                "operation": "upsert",
                 "section": "lawyer_attention_points",
+                "stable_key": "test-attention",
                 "value": "This uploaded authority requires no verification before use.",
                 "reason": "The source appears complete.",
                 "source_refs": [{"type": "uploaded_document", "source_id": "doc-1"}],
             },
             {
-                "operation": "append",
+                "operation": "upsert",
                 "section": "lawyer_attention_points",
+                "stable_key": "test-attention",
                 "value": "Verify the uploaded authority against the original source before relying on it.",
                 "reason": "Provider-backed legal output stays lawyer-reviewable.",
                 "source_refs": [{"type": "uploaded_document", "source_id": "doc-1"}],

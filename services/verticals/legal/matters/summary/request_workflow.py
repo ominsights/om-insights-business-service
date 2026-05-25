@@ -38,6 +38,8 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
         snapshot_id: str,
         normalized_payload: dict[str, Any],
         generated_by: str | None,
+        generation_mode: str = "initial",
+        refresh_reason: str = "initial_import",
     ) -> dict[str, Any] | None:
         """Create or reuse a pending summary run and enqueue async generation.
 
@@ -65,20 +67,37 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
             failure_reason="superseded_by_court_refresh",
         )
         matter = self.repository.find_by_id(business_id, matter_id)
+        existing_court_source = self._existing_court_snapshot_source(
+            business_id=business_id,
+            matter_id=matter_id,
+            snapshot_id=snapshot_id,
+        )
+        manifest_source_hash = (
+            str(existing_court_source.get("source_hash"))
+            if generation_mode == "court_refresh" and existing_court_source and existing_court_source.get("source_hash")
+            else source_hash
+        )
         source_manifest = self._initial_source_manifest(
             snapshot_id=snapshot_id,
-            source_hash=source_hash,
+            source_hash=manifest_source_hash,
             matter=matter,
+            title=(
+                str(existing_court_source.get("title"))
+                if generation_mode == "court_refresh" and existing_court_source and existing_court_source.get("title")
+                else ("Court refresh snapshot" if generation_mode == "court_refresh" else "Court import snapshot")
+            ),
         )
-        if self.matter_source_ledger_repository:
+        if self.matter_source_ledger_repository and not (
+            generation_mode == "court_refresh" and existing_court_source
+        ):
             self.matter_source_ledger_repository.upsert_entry(
                 business_id=business_id,
                 matter_id=matter_id,
                 source_type="court_snapshot",
                 source_id=snapshot_id,
-                source_hash=source_hash,
-                title="Court import snapshot",
-                metadata={"refresh_reason": "initial_import"},
+                source_hash=manifest_source_hash,
+                title="Court refresh snapshot" if generation_mode == "court_refresh" else "Court import snapshot",
+                metadata={"refresh_reason": refresh_reason},
             )
         self.matter_ai_summary_repository.mark_stale_for_matter(
             business_id=business_id,
@@ -91,10 +110,10 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
             source_snapshot_id=snapshot_id,
             source_normalized_hash=source_hash,
             generated_by=generated_by,
-            generation_mode="initial",
+            generation_mode=generation_mode,
             summary_input_hash=source_hash,
             source_manifest=source_manifest,
-            refresh_reason="initial_import",
+            refresh_reason=refresh_reason,
         )
         if not created and summary.get("status") in {"completed", "stale"}:
             return summary
@@ -102,6 +121,27 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
             return summary
         self._queue_matter_ai_summary_generation(summary)
         return summary
+
+    def _existing_court_snapshot_source(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        snapshot_id: str,
+    ) -> dict[str, Any] | None:
+        if not self.matter_source_ledger_repository:
+            return None
+        for entry in self.matter_source_ledger_repository.list_for_matter(
+            business_id=business_id,
+            matter_id=matter_id,
+        ):
+            if (
+                isinstance(entry, dict)
+                and entry.get("source_type") == "court_snapshot"
+                and entry.get("source_id") == snapshot_id
+            ):
+                return entry
+        return None
 
     def generate_matter_ai_summary_now(
         self,
@@ -148,6 +188,7 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
         snapshot_id: str,
         source_hash: str,
         matter: dict[str, Any] | None = None,
+        title: str = "Court import snapshot",
     ) -> dict[str, Any]:
         notes = str((matter or {}).get("notes") or "").strip()
         note_items = []
@@ -170,7 +211,7 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
                 "linked_at": None,
                 "updated_at": None,
                 "source_role": None,
-                "title": "Court import snapshot",
+                "title": title,
             },
             "documents": [],
             "notes": note_items,

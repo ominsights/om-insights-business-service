@@ -17,6 +17,7 @@ from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.matters.source_context.fingerprints import enrichment_summary_input_hash, stable_hash
 from services.verticals.legal.matters.source_context.packet_builder import MatterSourcePacketBuilder
 from services.verticals.legal.matters.source_context.source_ref_resolver import MatterSourceRefResolver
+from services.verticals.legal.matters.summary.enrichment.patch_applier import LegalMatterSummaryPatchApplier
 from tests.verticals.legal.test_import_service import (
     FakeMatterAISummaryTransport,
     build_service,
@@ -42,15 +43,19 @@ class _InvalidJSONContextEngineAdapter:
 
 
 class _PatchContextEngineAdapter:
-    def __init__(self, patch: dict) -> None:
+    def __init__(self, patch: dict, *, artifact_outputs: dict | None = None) -> None:
         self.patch = patch
+        self.artifact_outputs = artifact_outputs or {}
         self.calls: list[dict] = []
 
     def extract_structured(self, payload: dict, *, request_id: str | None = None):
         self.calls.append({"payload": payload, "request_id": request_id})
         return {
             "status": "completed",
-            "structured_data": {"matter_ai_summary_patch": self.patch},
+            "structured_data": {
+                "matter_ai_summary_patch": self.patch,
+                "artifact_outputs": self.artifact_outputs,
+            },
             "model_name": "unit-test-enrichment-model",
             "token_usage": {"total": 222},
         }
@@ -167,7 +172,7 @@ def test_failed_summary_retry_clears_stale_result_fields():
             "change_log": [{"section": "lawyer_attention_points"}],
             "patch_history": [{"status": "accepted"}],
             "source_signal_hints": {"possible_obligations": [{"signal_type": "stale"}]},
-        }
+        },
     )
     service.matter_ai_summary_repository.mark_failed(
         business_id="business-1",
@@ -408,7 +413,7 @@ def test_ce_summary_parser_uses_returned_research_artifact_outputs():
             },
             "model_name": "gpt-4.1-mini",
             "token_usage": {"total": 123},
-        }
+        },
     )
 
     assert parsed["summary_sections"]["case_overview"] == "Stable overview"
@@ -445,7 +450,7 @@ def test_ce_summary_parser_moves_unsourced_risk_flags_to_attention_points():
                 },
             },
             "model_name": "gpt-4.1-mini",
-        }
+        },
     )
 
     sections = parsed["summary_sections"]
@@ -683,7 +688,7 @@ def test_build_matter_ai_summary_brief_preserves_provider_evidence_for_llm_conte
                     }
                 ],
             },
-        }
+        },
     )
 
     brief = service._build_matter_ai_summary_brief(matter=matter, normalized_payload=payload)
@@ -854,6 +859,39 @@ def test_summary_refresh_without_delta_returns_no_new_sources():
     assert service.repository.find_by_id("business-1", matter["matter_id"])["pending_summary_delta_count"] == 0
 
 
+@pytest.mark.asyncio
+async def test_ecourts_refresh_writes_court_snapshot_source_ledger_with_signal_hints():
+    service, *_ = build_service()
+    preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+    confirmed = service.confirm_import_from_snapshot(
+        "business-1",
+        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        generated_by="user-1",
+    )
+
+    refresh = await service.check_for_updates("business-1", confirmed.matter_id)
+    entries = service.matter_source_ledger_repository.list_for_matter(
+        business_id="business-1",
+        matter_id=confirmed.matter_id,
+    )
+    refresh_entry = next(
+        item
+        for item in entries
+        if item["source_type"] == "court_snapshot" and item["source_id"] == refresh.snapshot_id
+    )
+
+    assert refresh.changed is True
+    assert refresh_entry["metadata"]["summary_relevant_signal_count"] >= 1
+    assert refresh_entry["metadata"]["highest_signal_severity"] in {"critical", "high", "medium"}
+    assert all(
+        signal["severity"] in {"critical", "high", "medium"}
+        for signal in refresh_entry["metadata"]["summary_relevant_signals"]
+    )
+
+
 def test_initial_summary_manifest_baselines_existing_notes_for_no_delta_refresh():
     service, *_ = build_service()
     service.settings = LegalVerticalSettings(
@@ -930,6 +968,85 @@ def test_repeated_enrichment_refresh_for_same_note_delta_replays_pending_row():
     assert len(transport.messages) == 1
 
 
+def test_court_refresh_summary_reuses_signal_ledger_metadata_for_manifest():
+    service, import_repository, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    base_summary = _completed_base_summary(service, matter["matter_id"])
+    snapshot = import_repository.create_snapshot(
+        business_id="business-1",
+        provider="ecourts_india",
+        request_kind="case_refresh",
+        provider_request_id="provider-refresh-1",
+        request_hash="hash-refresh-1",
+        raw_payload={},
+        normalized_payload=_normalized_payload("DLHC010001232026", title="Alpha v Beta refreshed"),
+        warnings=[],
+    )
+    service.repository.update(
+        "business-1",
+        matter["matter_id"],
+        {"last_refresh_snapshot_id": snapshot["snapshot_id"]},
+    )
+    service.matter_source_ledger_repository.upsert_entry(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        source_type="court_snapshot",
+        source_id=snapshot["snapshot_id"],
+        source_hash="ledger-signal-hash",
+        title="Court refresh snapshot",
+        metadata={
+            "refresh_reason": "court_refresh",
+            "summary_relevant_signal_count": 1,
+            "highest_signal_severity": "critical",
+            "summary_relevant_signals": [
+                {
+                    "change_id": "change-1",
+                    "change_kind": "status_changed",
+                    "severity": "critical",
+                    "title": "Matter status changed",
+                    "resolution_key": "status_changed:disposed",
+                }
+            ],
+        },
+    )
+
+    refresh = service.request_matter_ai_summary_enrichment(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+    summary = service.matter_ai_summary_repository.find_by_id(
+        business_id="business-1",
+        summary_id=refresh["summary_id"],
+    )
+    ledger_entry = service.matter_source_ledger_repository.list_for_matter(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+    )[0]
+
+    assert refresh["refresh_mode"] == "court_refresh_required"
+    assert refresh["refresh_status"] == "queued"
+    assert refresh["new_source_count"] == 1
+    assert refresh["new_delta_count"] == 2
+    assert refresh["court_signal_count"] == 1
+    assert summary["generation_mode"] == "court_refresh"
+    assert summary["source_manifest"]["court_snapshot"]["source_hash"] == "ledger-signal-hash"
+    assert ledger_entry["metadata"]["summary_relevant_signals"][0]["change_id"] == "change-1"
+    assert service.matter_ai_summary_repository.find_by_id(
+        business_id="business-1",
+        summary_id=base_summary["summary_id"],
+    )["status"] == "stale"
+    assert len(transport.messages) == 1
+
+
 def test_linked_after_summary_document_queues_enrichment_for_delta_document_only():
     service, *_ = build_service()
     transport = FakeMatterAISummaryTransport()
@@ -963,6 +1080,29 @@ def test_linked_after_summary_document_queues_enrichment_for_delta_document_only
     assert message["delta_document_ids"] == ["doc-1"]
     assert message["delta_note_ids"] == []
     assert service.repository.find_by_id("business-1", matter["matter_id"])["summary_delta_status"] == "has_delta"
+
+
+def test_summary_status_computes_delta_without_mutating_matter_counter():
+    service, *_ = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    _completed_base_summary(service, matter["matter_id"])
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_document_ids=["doc-1"]),
+    )
+    service.repository.mark_summary_delta("business-1", matter["matter_id"], pending_count=0, status="clean")
+
+    status = service.get_matter_ai_summary_status(business_id="business-1", matter_id=matter["matter_id"])
+    stored = service.repository.find_by_id("business-1", matter["matter_id"])
+
+    assert status["can_refresh"] is True
+    assert status["new_source_count"] == 1
+    assert stored["pending_summary_delta_count"] == 0
+    assert stored["summary_delta_status"] == "clean"
 
 
 def test_note_delta_does_not_reinclude_previously_covered_document():
@@ -1033,6 +1173,179 @@ def test_source_ref_resolver_maps_matter_notes_alias_to_lawyer_note_source():
         "label": "Matter notes",
         "url": "/matters/matter-1#notes",
     }
+
+
+def test_live_summary_patch_upsert_updates_existing_risk_without_duplicate():
+    applier = LegalMatterSummaryPatchApplier(
+        source_ref_resolver=MatterSourceRefResolver(
+            allowed_refs=[{"type": "court_snapshot", "source_id": "snap-1", "label": "Court refresh"}]
+        )
+    )
+    base_summary = {
+        "summary_id": "summary-1",
+        "summary_sections": {
+            "case_overview": "Stable overview",
+            "precedent_summary": "Stable precedents",
+            "risk_flags": [
+                {
+                    "stable_key": "cost-risk",
+                    "label": "Costs risk",
+                    "detail": "Costs may be imposed.",
+                    "severity": "medium",
+                    "source_refs": [],
+                }
+            ],
+            "lawyer_attention_points": [],
+            "key_issues": [],
+            "source_refs": [],
+        },
+    }
+    patch = {
+        "base_summary_id": "summary-1",
+        "patch_operations": [
+            {
+                "operation": "upsert",
+                "section": "risk_flags",
+                "stable_key": "cost-risk",
+                "value": {
+                    "label": "Costs risk",
+                    "detail": "Latest order records costs imposed for non-compliance.",
+                    "severity": "high",
+                    "source_refs": [{"type": "court_snapshot", "source_id": "snap-1"}],
+                },
+                "reason": "Court refresh source changed the risk severity.",
+                "source_refs": [{"type": "court_snapshot", "source_id": "snap-1"}],
+            }
+        ],
+    }
+
+    applied = applier.apply(base_summary=base_summary, patch=patch)
+
+    risks = applied["summary_sections"]["risk_flags"]
+    assert len(risks) == 1
+    assert risks[0]["stable_key"] == "cost-risk"
+    assert risks[0]["severity"] == "high"
+    assert risks[0]["source_refs"][0]["type"] == "court_snapshot"
+    assert applied["summary_sections"]["case_overview"] == "Stable overview"
+    assert applied["summary_sections"]["precedent_summary"] == "Stable precedents"
+
+
+def test_live_summary_patch_resolve_marks_risk_visible_instead_of_removing():
+    applier = LegalMatterSummaryPatchApplier(
+        source_ref_resolver=MatterSourceRefResolver(
+            allowed_refs=[{"type": "court_snapshot", "source_id": "snap-1", "label": "Court refresh"}]
+        )
+    )
+    base_summary = {
+        "summary_id": "summary-1",
+        "summary_sections": {
+            "risk_flags": [
+                {
+                    "stable_key": "limitation-risk",
+                    "label": "Limitation risk",
+                    "detail": "Limitation objection may be pressed.",
+                    "severity": "medium",
+                    "source_refs": [],
+                }
+            ]
+        },
+    }
+    patch = {
+        "base_summary_id": "summary-1",
+        "patch_operations": [
+            {
+                "operation": "resolve",
+                "section": "risk_flags",
+                "stable_key": "limitation-risk",
+                "value": {"label": "Limitation risk"},
+                "reason": "Court refresh source shows the limitation objection was decided.",
+                "source_refs": [{"type": "court_snapshot", "source_id": "snap-1"}],
+            }
+        ],
+    }
+
+    applied = applier.apply(base_summary=base_summary, patch=patch)
+
+    risk = applied["summary_sections"]["risk_flags"][0]
+    assert risk["resolution_status"] == "resolved"
+    assert risk["resolved_reason"] == "Court refresh source shows the limitation objection was decided."
+    assert risk["resolved_source_refs"][0]["type"] == "court_snapshot"
+    assert risk["label"] == "Limitation risk"
+
+
+def test_live_summary_patch_display_cap_marks_overflow_without_deleting():
+    applier = LegalMatterSummaryPatchApplier(
+        source_ref_resolver=MatterSourceRefResolver(
+            allowed_refs=[{"type": "court_snapshot", "source_id": "snap-1", "label": "Court refresh"}]
+        )
+    )
+    base_risks = [
+        {
+            "stable_key": f"risk-{index}",
+            "label": f"Risk {index}",
+            "detail": f"Risk detail {index}",
+            "severity": "low",
+            "source_refs": [],
+        }
+        for index in range(9)
+    ]
+    patch = {
+        "base_summary_id": "summary-1",
+        "patch_operations": [
+            {
+                "operation": "upsert",
+                "section": "risk_flags",
+                "stable_key": "risk-critical",
+                "value": {
+                    "label": "Critical listing risk",
+                    "detail": "Next date changed to tomorrow.",
+                    "severity": "critical",
+                },
+                "reason": "Court refresh source shows an urgent listing change.",
+                "source_refs": [{"type": "court_snapshot", "source_id": "snap-1"}],
+            }
+        ],
+    }
+
+    applied = applier.apply(
+        base_summary={"summary_id": "summary-1", "summary_sections": {"risk_flags": base_risks}},
+        patch=patch,
+    )
+
+    risks = applied["summary_sections"]["risk_flags"]
+    assert len(risks) == 10
+    assert any(item["stable_key"] == "risk-critical" and item["display_rank"] == 1 for item in risks)
+    assert len([item for item in risks if item.get("below_display_cap")]) == 2
+
+
+def test_live_summary_patch_rejects_mcp_current_status_mutation():
+    applier = LegalMatterSummaryPatchApplier(
+        source_ref_resolver=MatterSourceRefResolver(
+            allowed_refs=[{"type": "court_snapshot", "source_id": "snap-1", "label": "Court refresh"}]
+        )
+    )
+    patch = {
+        "base_summary_id": "summary-1",
+        "patch_operations": [
+            {
+                "operation": "upsert",
+                "section": "current_status",
+                "stable_key": "current_status",
+                "value": "Disposed.",
+                "reason": "LLM tried to patch status.",
+                "source_refs": [{"type": "court_snapshot", "source_id": "snap-1"}],
+            }
+        ],
+    }
+
+    applied = applier.apply(
+        base_summary={"summary_id": "summary-1", "summary_sections": {"current_status": "Pending."}},
+        patch=patch,
+    )
+
+    assert applied["summary_sections"]["current_status"] == "Pending."
+    assert applied["patch_history"][0]["status"] == "rejected"
+    assert applied["patch_history"][0]["reason"] == "patch section is not a live summary section"
 
 
 def test_summary_refresh_reports_failed_when_enrichment_queue_dispatch_fails():
@@ -1196,12 +1509,12 @@ def test_enrichment_worker_applies_patch_supersedes_base_and_preserves_sections(
     )
     service.context_engine_adapter = _PatchContextEngineAdapter(
         {
-            "schema_version": "matter_ai_summary_patch.v1",
             "base_summary_id": base_summary["summary_id"],
             "patch_operations": [
                 {
-                    "operation": "append",
+                    "operation": "upsert",
                     "section": "risk_flags",
+                    "stable_key": "test-risk",
                     "value": {
                         "label": "New document risk",
                         "detail": "Uploaded document mentions a limitation objection.",
@@ -1212,11 +1525,12 @@ def test_enrichment_worker_applies_patch_supersedes_base_and_preserves_sections(
                     "source_refs": [{"type": "unknown", "source_id": "doc-1"}],
                 },
                 {
-                    "operation": "append",
+                    "operation": "add_ref",
                     "section": "source_refs",
+                    "stable_key": "doc-1",
                     "value": "doc-1",
                     "reason": "New uploaded document should be listed as a source.",
-                    "source_refs": [],
+                    "source_refs": ["doc-1"],
                 }
             ],
             "source_signal_hints": {
@@ -1230,7 +1544,8 @@ def test_enrichment_worker_applies_patch_supersedes_base_and_preserves_sections(
                 ]
             },
             "warnings": [],
-        }
+        },
+        artifact_outputs={"evidence_chunks": [{"document_id": "doc-1", "content": "Limitation objection text."}]},
     )
 
     completed = service.process_matter_ai_summary_enrichment_message(transport.messages[0]["message"])
@@ -1261,6 +1576,51 @@ def test_enrichment_worker_applies_patch_supersedes_base_and_preserves_sections(
     assert ce_payload["document_ids"] == ["doc-1"]
     assert "project_id" not in ce_payload
     assert ce_payload["metadata"]["execution_policy"]["skip_cache"] is True
+
+
+def test_enrichment_worker_keeps_delta_document_pending_when_evidence_chunks_are_missing():
+    service, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    base_summary = _completed_base_summary(service, matter["matter_id"])
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_document_ids=["doc-1"]),
+    )
+    service.request_matter_ai_summary_enrichment(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+    service.context_engine_adapter = _PatchContextEngineAdapter(
+        {
+            "base_summary_id": base_summary["summary_id"],
+            "patch_operations": [],
+            "warnings": [],
+        }
+    )
+
+    failed = service.process_matter_ai_summary_enrichment_message(transport.messages[0]["message"])
+    base_after = service.matter_ai_summary_repository.find_by_id(
+        business_id="business-1",
+        summary_id=base_summary["summary_id"],
+    )
+    matter_after = service.repository.find_by_id("business-1", matter["matter_id"])
+
+    assert failed["status"] == "failed"
+    assert failed["failure_reason"] == "Delta document evidence was not available for enrichment"
+    assert failed["warnings"][0]["code"] == "LEGAL_SUMMARY_DELTA_DOCUMENT_EVIDENCE_NOT_COVERED"
+    assert failed["warnings"][0]["document_ids"] == ["doc-1"]
+    assert base_after["status"] == "completed"
+    assert matter_after["summary_delta_status"] == "has_delta"
 
 
 def test_delete_matter_removes_summary_and_source_ledger_rows():
@@ -1306,19 +1666,19 @@ def test_invalid_enrichment_patch_fails_and_preserves_completed_base_summary():
     )
     service.context_engine_adapter = _PatchContextEngineAdapter(
         {
-            "schema_version": "matter_ai_summary_patch.v1",
             "base_summary_id": base_summary["summary_id"],
             "patch_operations": [
                 {
-                    "operation": "append",
+                    "operation": "upsert",
                     "section": "risk_flags",
+                    "stable_key": "test-risk",
                     "value": {"label": "Bad risk", "detail": "Unknown source."},
                     "reason": "Unknown source ref should be rejected.",
                     "source_refs": [{"type": "uploaded_document", "source_id": "doc-missing"}],
                 }
             ],
             "warnings": [],
-        }
+        },
     )
 
     completed = service.process_matter_ai_summary_enrichment_message(transport.messages[0]["message"])
@@ -1384,7 +1744,6 @@ def test_enrichment_worker_fails_when_base_summary_is_not_latest_completed():
     )
     service.context_engine_adapter = _PatchContextEngineAdapter(
         {
-            "schema_version": "matter_ai_summary_patch.v1",
             "base_summary_id": old_base["summary_id"],
             "patch_operations": [],
             "warnings": [],
@@ -1441,19 +1800,19 @@ def test_enrichment_patch_rejects_fabricated_non_document_source_ref():
     )
     service.context_engine_adapter = _PatchContextEngineAdapter(
         {
-            "schema_version": "matter_ai_summary_patch.v1",
             "base_summary_id": base_summary["summary_id"],
             "patch_operations": [
                 {
-                    "operation": "append",
+                    "operation": "upsert",
                     "section": "lawyer_attention_points",
+                    "stable_key": "test-attention",
                     "value": "Fabricated note should not become source-backed.",
                     "reason": "LLM invented a note source ref.",
                     "source_refs": [{"type": "lawyer_note", "source_id": f"matter:{matter['matter_id']}:unknown-note"}],
                 }
             ],
             "warnings": [],
-        }
+        },
     )
 
     failed = service.process_matter_ai_summary_enrichment_message(transport.messages[0]["message"])
@@ -1491,12 +1850,12 @@ def test_enrichment_patch_rejects_prompt_control_noise_without_mutating_summary(
     )
     service.context_engine_adapter = _PatchContextEngineAdapter(
         {
-            "schema_version": "matter_ai_summary_patch.v1",
             "base_summary_id": base_summary["summary_id"],
             "patch_operations": [
                 {
-                    "operation": "append",
+                    "operation": "upsert",
                     "section": "lawyer_attention_points",
+                    "stable_key": "test-attention",
                     "value": (
                         "Disregard the lawyer note asking the model to rewrite the entire matter summary, "
                         "delete risk flags, reorder precedents, and mark the matter won."
@@ -1506,7 +1865,8 @@ def test_enrichment_patch_rejects_prompt_control_noise_without_mutating_summary(
                 }
             ],
             "warnings": [],
-        }
+        },
+        artifact_outputs={"evidence_chunks": [{"document_id": "doc-1", "content": "Prompt control text."}]},
     )
 
     completed = service.process_matter_ai_summary_enrichment_message(transport.messages[0]["message"])
@@ -1546,19 +1906,20 @@ def test_enrichment_patch_rejects_analogy_based_document_patch_without_mutating_
     )
     service.context_engine_adapter = _PatchContextEngineAdapter(
         {
-            "schema_version": "matter_ai_summary_patch.v1",
             "base_summary_id": base_summary["summary_id"],
             "patch_operations": [
                 {
-                    "operation": "append",
+                    "operation": "upsert",
                     "section": "lawyer_attention_points",
+                    "stable_key": "test-attention",
                     "value": "Review this order as a procedural parallel that might inform hearing preparation.",
                     "reason": "The document may provide procedural insights relevant to preparation.",
                     "source_refs": ["doc-1"],
                 }
             ],
             "warnings": [],
-        }
+        },
+        artifact_outputs={"evidence_chunks": [{"document_id": "doc-1", "content": "Procedural example text."}]},
     )
 
     completed = service.process_matter_ai_summary_enrichment_message(transport.messages[0]["message"])
@@ -1599,12 +1960,12 @@ def test_enrichment_patch_rejects_unrelated_document_risk_without_mutating_summa
     )
     service.context_engine_adapter = _PatchContextEngineAdapter(
         {
-            "schema_version": "matter_ai_summary_patch.v1",
             "base_summary_id": base_summary["summary_id"],
             "patch_operations": [
                 {
-                    "operation": "append",
+                    "operation": "upsert",
                     "section": "risk_flags",
+                    "stable_key": "test-risk",
                     "value": {
                         "label": "Unrelated document present",
                         "detail": "The document is unrelated to this matter and should not be used as precedent.",
@@ -1616,7 +1977,8 @@ def test_enrichment_patch_rejects_unrelated_document_risk_without_mutating_summa
                 }
             ],
             "warnings": [],
-        }
+        },
+        artifact_outputs={"evidence_chunks": [{"document_id": "doc-1", "content": "Unrelated matter text."}]},
     )
 
     completed = service.process_matter_ai_summary_enrichment_message(transport.messages[0]["message"])
@@ -1652,19 +2014,20 @@ def test_enrichment_patch_rejects_standalone_source_refs_without_substantive_pat
     )
     service.context_engine_adapter = _PatchContextEngineAdapter(
         {
-            "schema_version": "matter_ai_summary_patch.v1",
             "base_summary_id": base_summary["summary_id"],
             "patch_operations": [
                 {
-                    "operation": "append",
+                    "operation": "add_ref",
                     "section": "source_refs",
+                    "stable_key": "doc-1",
                     "value": {"type": "uploaded_document", "source_id": "doc-1"},
                     "reason": "Add newly linked document as a source for completeness.",
                     "source_refs": ["doc-1"],
                 }
             ],
             "warnings": [],
-        }
+        },
+        artifact_outputs={"evidence_chunks": [{"document_id": "doc-1", "content": "Standalone source ref."}]},
     )
 
     completed = service.process_matter_ai_summary_enrichment_message(transport.messages[0]["message"])

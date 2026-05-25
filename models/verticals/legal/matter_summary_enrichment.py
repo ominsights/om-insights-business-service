@@ -6,8 +6,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SummaryPatchOperation = Literal["append"]
+SummaryPatchOperation = Literal["upsert", "resolve", "add_ref", "remove_ref"]
 SummaryPatchSection = Literal["risk_flags", "lawyer_attention_points", "source_refs", "key_issues"]
+MatterAISummaryRefreshMode = Literal[
+    "no_new_sources",
+    "enrichment",
+    "court_refresh_required",
+    "research_refresh_suggested",
+]
 
 
 class MatterAISummaryPatchOperation(BaseModel):
@@ -17,6 +23,7 @@ class MatterAISummaryPatchOperation(BaseModel):
 
     operation: SummaryPatchOperation
     section: SummaryPatchSection
+    stable_key: str | None = Field(default=None, max_length=240)
     value: Any
     reason: str = Field(min_length=1, max_length=800)
     source_refs: list[dict[str, Any] | str] = Field(default_factory=list)
@@ -27,7 +34,6 @@ class MatterAISummaryPatch(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    schema_version: str = "matter_ai_summary_patch.v1"
     base_summary_id: str
     patch_operations: list[MatterAISummaryPatchOperation] = Field(default_factory=list)
     preserved_sections: list[str] = Field(default_factory=list)
@@ -41,10 +47,23 @@ class MatterAISummaryRefreshStatus(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    refresh_status: Literal["queued", "pending", "completed", "failed", "no_new_sources"]
+    refresh_status: Literal[
+        "queued",
+        "pending",
+        "completed",
+        "failed",
+        "no_new_sources",
+        "court_refresh_required",
+        "research_refresh_suggested",
+    ]
     latest_summary_id: str | None = None
     summary_id: str | None = None
     base_summary_id: str | None = None
     new_source_count: int = 0
     new_source_types: list[str] = Field(default_factory=list)
     can_refresh: bool = False
+    refresh_mode: MatterAISummaryRefreshMode = "no_new_sources"
+    summary_delta_status: Literal["clean", "has_delta"] = "clean"
+    court_signal_count: int = 0
+    highest_signal_severity: str | None = None
+    new_delta_count: int = 0

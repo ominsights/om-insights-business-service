@@ -8,6 +8,7 @@ from repositories.verticals.legal import (
     LegalCourtImportRepository,
     LegalMatterRepository,
     LegalTimelineRepository,
+    MatterSourceLedgerRepository,
 )
 from services.verticals.legal.ports.outbound import LegalCourtDataProvider
 from services.verticals.legal.sync.diffing import LegalMatterSyncDiffingMixin
@@ -30,6 +31,7 @@ class LegalMatterSyncService(
         action_repository: LegalActionLedgerRepository,
         change_signal_repository: LegalChangeSignalRepository,
         court_data_provider: LegalCourtDataProvider | None,
+        matter_source_ledger_repository: MatterSourceLedgerRepository | None = None,
     ):
         self.matter_repository = matter_repository
         self.import_repository = import_repository
@@ -37,3 +39,4 @@ class LegalMatterSyncService(
         self.action_repository = action_repository
         self.change_signal_repository = change_signal_repository
         self.court_data_provider = court_data_provider
+        self.matter_source_ledger_repository = matter_source_ledger_repository

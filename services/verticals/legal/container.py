@@ -141,6 +141,7 @@ class LegalVerticalContainer:
             self.action_repository,
             self.change_signal_repository,
             self.court_data_provider,
+            self.matter_source_ledger_repository,
         )
 
     @cached_property

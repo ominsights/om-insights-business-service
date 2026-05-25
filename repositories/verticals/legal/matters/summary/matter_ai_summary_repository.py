@@ -526,6 +526,19 @@ class LegalMatterAISummaryRepository:
         )
         return self._to_response_doc(doc) if doc else None
 
+    def find_latest_stale(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+    ) -> dict[str, Any] | None:
+        self._ensure_indexes()
+        doc = self.collection.find_one(
+            {"business_id": business_id, "matter_id": matter_id, "status": "stale"},
+            sort=[("stale_at", -1), ("updated_at", -1)],
+        )
+        return self._to_response_doc(doc) if doc else None
+
     def find_latest(
         self,
         *,

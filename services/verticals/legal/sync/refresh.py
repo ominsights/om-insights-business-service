@@ -3,6 +3,11 @@
 # ruff: noqa: F401,F403,F405
 from __future__ import annotations
 
+from services.verticals.legal.matters.source_context.court_signal_summary import (
+    highest_signal_severity,
+    summary_relevant_court_signals,
+)
+from services.verticals.legal.matters.source_context.fingerprints import stable_hash
 from services.verticals.legal.providers.ecourts_india.evidence_shared import (
     NORMALIZED_EVIDENCE_KEYS,
 )
@@ -210,6 +215,13 @@ class LegalMatterSyncRefreshMixin:
             snapshot_id=snapshot_id,
             changes=change_docs,
         )
+        summary_relevant_signals = self._record_refresh_source_ledger(
+            business_id=business_id,
+            matter_id=matter_id,
+            snapshot_id=snapshot_id,
+            normalized_payload=normalized_payload,
+            created_signals=created_signals,
+        )
 
         provider_state = self._provider_state_update(
             fresh_matter,
@@ -226,6 +238,16 @@ class LegalMatterSyncRefreshMixin:
         )
         if updated_matter:
             updated_matter["case_lifecycle"] = lifecycle.model_dump(mode="json")
+        if changed and summary_relevant_signals:
+            self.matter_repository.mark_summary_delta(
+                business_id,
+                matter_id,
+                pending_count=max(
+                    int((updated_matter or matter).get("pending_summary_delta_count") or 0),
+                    len(summary_relevant_signals),
+                ),
+                status="has_delta",
+            )
         checked_at = datetime.now(timezone.utc)
         log_provider_snapshot(
             operation="legal_refresh_snapshot_stored",
@@ -259,6 +281,60 @@ class LegalMatterSyncRefreshMixin:
             changed=changed,
             warnings=warnings,
         )
+
+    def _record_refresh_source_ledger(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        snapshot_id: str,
+        normalized_payload: dict[str, Any],
+        created_signals: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        summary_relevant_signals = summary_relevant_court_signals(created_signals)
+        if not getattr(self, "matter_source_ledger_repository", None):
+            return summary_relevant_signals
+        source_delta = {
+            "court_snapshot_changes": [
+                {
+                    "snapshot_id": snapshot_id,
+                    "change_signals": summary_relevant_signals,
+                }
+            ]
+        }
+        metadata = {
+            "refresh_reason": "court_refresh",
+            "provider": LegalProviderSource.ecourts_india.value,
+            "summary_relevant_signals": summary_relevant_signals,
+            "summary_relevant_signal_count": len(summary_relevant_signals),
+            "highest_signal_severity": highest_signal_severity(source_delta),
+        }
+        self.matter_source_ledger_repository.upsert_entry(
+            business_id=business_id,
+            matter_id=matter_id,
+            source_type="court_snapshot",
+            source_id=snapshot_id,
+            source_hash=stable_hash(
+                {
+                    "snapshot_id": snapshot_id,
+                    "normalized_payload": normalized_payload,
+                    "summary_relevant_signal_keys": [
+                        signal.get("resolution_key") or signal.get("change_id")
+                        for signal in summary_relevant_signals
+                    ],
+                }
+            ),
+            title="Court refresh snapshot",
+            metadata=metadata,
+        )
+        if hasattr(self.matter_source_ledger_repository, "mark_missing_sources_deleted"):
+            self.matter_source_ledger_repository.mark_missing_sources_deleted(
+                business_id=business_id,
+                matter_id=matter_id,
+                source_type="court_snapshot",
+                active_source_ids=[snapshot_id],
+            )
+        return summary_relevant_signals
 
     def _previous_normalized_payload(
         self,

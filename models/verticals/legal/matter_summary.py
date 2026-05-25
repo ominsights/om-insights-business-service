@@ -20,6 +20,7 @@ LegalMatterAISummaryRefreshReason = Literal[
     "court_snapshot_changed",
     "manual_research_refresh",
 ]
+LegalMatterIntelligenceRunStatus = Literal["none", "queued", "pending", "completed", "failed"]
 
 
 class LegalMatterAISummaryRecord(BaseModel):
@@ -57,3 +58,78 @@ class LegalMatterAISummaryRecord(BaseModel):
     superseded_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class LegalMatterIntelligenceItem(BaseModel):
+    """One lawyer-facing item inside the matter intelligence brief."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    text: str
+    label: str | None = None
+    detail: str | None = None
+    severity: str | None = None
+    source_refs: list[dict[str, Any] | str] = Field(default_factory=list)
+    stable_key: str | None = None
+    resolution_status: str | None = None
+    display_rank: int | None = None
+    below_display_cap: bool = False
+    display_reason: str | None = None
+
+
+class LegalMatterIntelligenceSource(BaseModel):
+    """Display-safe source reference for the matter intelligence brief."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    label: str
+    type: str | None = None
+    source_id: str | None = None
+    locator: str | None = None
+    url: str | None = None
+
+
+class LegalMatterIntelligenceBrief(BaseModel):
+    """UI-facing Legal matter intelligence summary, not a raw repository row."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    summary_id: str
+    matter_id: str
+    generated_at: datetime | None = None
+    generation_mode: LegalMatterAISummaryGenerationMode
+    refresh_reason: LegalMatterAISummaryRefreshReason
+    current_position: str | None = None
+    case_overview: str | None = None
+    key_issues: list[LegalMatterIntelligenceItem] = Field(default_factory=list)
+    risks_to_watch: list[LegalMatterIntelligenceItem] = Field(default_factory=list)
+    lawyer_attention_points: list[LegalMatterIntelligenceItem] = Field(default_factory=list)
+    supporting_law: str | None = None
+    sources_checked: list[LegalMatterIntelligenceSource] = Field(default_factory=list)
+    warnings: list[dict[str, Any]] = Field(default_factory=list)
+    source_count: int = 0
+
+
+class LegalMatterIntelligenceStatus(BaseModel):
+    """Current run state for the matter intelligence brief surface."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    run_status: LegalMatterIntelligenceRunStatus = "none"
+    latest_summary_id: str | None = None
+    active_summary_id: str | None = None
+    failure_reason: str | None = None
+    queued_at: datetime | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class LegalMatterIntelligenceResponse(BaseModel):
+    """Complete UI read model for the Legal matter intelligence brief."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    brief: LegalMatterIntelligenceBrief | None = None
+    status: LegalMatterIntelligenceStatus
+    refresh: dict[str, Any] = Field(default_factory=dict)

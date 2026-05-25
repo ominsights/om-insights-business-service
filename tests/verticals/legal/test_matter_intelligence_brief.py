@@ -1,0 +1,194 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from api.verticals.legal.dependencies import LegalScope, get_legal_container, get_legal_scope
+from api.verticals.legal.router import router
+from models.verticals.legal import CreateLegalMatterRequest
+from tests.verticals.legal.test_import_service import build_service
+
+
+def test_latest_matter_intelligence_returns_completed_brief_without_patch_internals():
+    service, *_ = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    pending, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        source_snapshot_id="snapshot-1",
+        source_normalized_hash="source-hash",
+        generated_by="user-1",
+        source_manifest={
+            "court_snapshot": None,
+            "documents": [],
+            "notes": [],
+        },
+    )
+    service.matter_ai_summary_repository.mark_completed(
+        business_id="business-1",
+        summary_id=pending["summary_id"],
+        summary_sections={
+            "current_status": "Listed for arguments on 10 May 2026.",
+            "case_overview": "Recovery dispute between Alpha and Beta.",
+            "key_issues": ["Limitation and proof of debt"],
+            "precedent_summary": "Provider-backed authorities need lawyer verification before relying.",
+            "risk_flags": [
+                {
+                    "label": "Limitation check",
+                    "detail": "Verify filing date against limitation material.",
+                    "severity": "high",
+                    "source_refs": ["Plaint"],
+                }
+            ],
+            "lawyer_attention_points": ["Check latest order before next date."],
+            "source_refs": [{"type": "uploaded_document", "source_id": "doc-1", "label": "Plaint"}],
+        },
+        research_results={"key_precedents": [{"title": "A v B"}]},
+        warnings=[{"message": "Verify authorities before relying."}],
+        model_metadata={"model_name": "unit-test"},
+        patch_history=[{"operation": "upsert"}],
+    )
+
+    response = service.get_matter_ai_summary_latest(business_id="business-1", matter_id=matter["matter_id"])
+
+    assert response["status"]["run_status"] == "completed"
+    assert response["brief"]["current_position"] == "Listed for arguments on 10 May 2026."
+    assert response["brief"]["risks_to_watch"][0]["label"] == "Limitation check"
+    assert response["brief"]["sources_checked"][0]["label"] == "Plaint"
+    assert "patch_history" not in response["brief"]
+    assert "model_metadata" not in response["brief"]
+    assert response["refresh"]["refresh_mode"] == "no_new_sources"
+
+
+def test_latest_matter_intelligence_keeps_completed_brief_while_refresh_is_queued():
+    service, *_ = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    base, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        source_snapshot_id="snapshot-1",
+        source_normalized_hash="base-hash",
+        generated_by="user-1",
+        source_manifest={},
+    )
+    completed = service.matter_ai_summary_repository.mark_completed(
+        business_id="business-1",
+        summary_id=base["summary_id"],
+        summary_sections={"case_overview": "Stored brief."},
+        research_results={},
+        warnings=[],
+        model_metadata={},
+    )
+    queued, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        source_snapshot_id="snapshot-2",
+        source_normalized_hash="new-hash",
+        generated_by="user-1",
+        generation_mode="enrichment",
+        summary_input_hash="enrichment-hash",
+        base_summary_id=completed["summary_id"],
+        source_delta_hash="delta-hash",
+        source_manifest={},
+        refresh_reason="summary_enrichment",
+    )
+    service.matter_ai_summary_repository.mark_queued(business_id="business-1", summary_id=queued["summary_id"])
+
+    response = service.get_matter_ai_summary_latest(business_id="business-1", matter_id=matter["matter_id"])
+
+    assert response["brief"]["summary_id"] == completed["summary_id"]
+    assert response["status"]["run_status"] == "queued"
+    assert response["status"]["active_summary_id"] == queued["summary_id"]
+
+
+def test_latest_matter_intelligence_keeps_stale_brief_visible_while_court_refresh_is_queued():
+    service, *_ = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    base, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        source_snapshot_id="snapshot-1",
+        source_normalized_hash="old-source-hash",
+        generated_by="user-1",
+        source_manifest={},
+    )
+    completed = service.matter_ai_summary_repository.mark_completed(
+        business_id="business-1",
+        summary_id=base["summary_id"],
+        summary_sections={
+            "case_overview": "Stored brief from the earlier court snapshot.",
+            "current_status": "Pending for arguments.",
+        },
+        research_results={},
+        warnings=[],
+        model_metadata={},
+    )
+    service.matter_ai_summary_repository.mark_stale_for_matter(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        except_source_hash="new-source-hash",
+    )
+    queued, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        source_snapshot_id="snapshot-2",
+        source_normalized_hash="new-source-hash",
+        generated_by="user-1",
+        generation_mode="court_refresh",
+        summary_input_hash="new-source-hash",
+        source_manifest={},
+        refresh_reason="court_snapshot_changed",
+    )
+    service.matter_ai_summary_repository.mark_queued(business_id="business-1", summary_id=queued["summary_id"])
+
+    response = service.get_matter_ai_summary_latest(business_id="business-1", matter_id=matter["matter_id"])
+
+    assert response["brief"]["summary_id"] == completed["summary_id"]
+    assert response["brief"]["case_overview"] == "Stored brief from the earlier court snapshot."
+    assert response["status"]["run_status"] == "queued"
+    assert response["status"]["active_summary_id"] == queued["summary_id"]
+    assert response["brief"]["warnings"][-1]["code"] == "LEGAL_MATTER_SUMMARY_STALE"
+
+
+def test_latest_matter_intelligence_route_uses_service_layer():
+    class FakeLegalMatterService:
+        def __init__(self):
+            self.calls: list[dict] = []
+
+        def get_matter_ai_summary_latest(self, *, business_id: str, matter_id: str):
+            self.calls.append({"business_id": business_id, "matter_id": matter_id})
+            return {
+                "brief": None,
+                "status": {"run_status": "none"},
+                "refresh": {"refresh_mode": "no_new_sources", "can_refresh": False},
+            }
+
+    app = FastAPI()
+    app.include_router(router, prefix="/v1/businesses/me/verticals/legal")
+    fake_service = FakeLegalMatterService()
+    app.dependency_overrides[get_legal_scope] = lambda: LegalScope(
+        user_id="user-1",
+        business_id="business-1",
+        user={"sub": "user-1", "business_id": "business-1"},
+    )
+    app.dependency_overrides[get_legal_container] = lambda: SimpleNamespace(service=fake_service)
+
+    try:
+        response = TestClient(app).get("/v1/businesses/me/verticals/legal/matters/matter-1/ai-summary/latest")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json()["data"]["status"]["run_status"] == "none"
+    assert fake_service.calls == [{"business_id": "business-1", "matter_id": "matter-1"}]

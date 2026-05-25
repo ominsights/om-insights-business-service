@@ -94,4 +94,5 @@ class LegalMatterService(
             repositories.actions,
             repositories.change_signals,
             dependencies.court_data_provider,
+            repositories.matter_source_ledger,
         )

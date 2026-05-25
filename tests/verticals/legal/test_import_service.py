@@ -1797,6 +1797,16 @@ class FakeMatterAISummaryRepository:
         ]
         return dict(candidates[-1]) if candidates else None
 
+    def find_latest_stale(self, *, business_id: str, matter_id: str):
+        candidates = [
+            item
+            for item in self.rows
+            if item["business_id"] == business_id
+            and item["matter_id"] == matter_id
+            and item.get("status") == "stale"
+        ]
+        return dict(candidates[-1]) if candidates else None
+
     def find_latest(self, *, business_id: str, matter_id: str, include_stale: bool = True):
         candidates = [
             item

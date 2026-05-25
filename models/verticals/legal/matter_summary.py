@@ -106,6 +106,7 @@ class LegalMatterIntelligenceAuthority(BaseModel):
     provider: str | None = None
     source_label: str | None = None
     source_url: str | None = None
+    display_rank: int | None = None
 
 
 class LegalMatterIntelligenceBrief(BaseModel):
@@ -120,6 +121,7 @@ class LegalMatterIntelligenceBrief(BaseModel):
     refresh_reason: LegalMatterAISummaryRefreshReason
     one_line_takeaway: str | None = None
     current_position: str | None = None
+    client_position: str | None = None
     case_overview: str | None = None
     key_issues: list[LegalMatterIntelligenceItem] = Field(default_factory=list)
     risks_to_watch: list[LegalMatterIntelligenceItem] = Field(default_factory=list)

@@ -35,8 +35,22 @@ def test_latest_matter_intelligence_returns_completed_brief_without_patch_intern
         summary_sections={
             "one_line_takeaway": "Arguments are next. Objections and order file need checking first.",
             "current_status": "Listed for arguments on 10 May 2026.",
+            "client_position": "For Alpha, limitation proof should be checked before final arguments.",
             "case_overview": "Recovery dispute between Alpha and Beta.",
-            "key_issues": ["Limitation and proof of debt"],
+            "key_issues": [
+                {
+                    "label": "Proof of debt",
+                    "text": "Debt documents should tie back to the plaint.",
+                    "display_rank": 2,
+                    "source_refs": [{"label": "Plaint", "url": "https://example.test/plaint"}],
+                },
+                {
+                    "label": "Limitation",
+                    "text": "Limitation material should be verified first.",
+                    "display_rank": 1,
+                    "source_refs": [{"label": "Limitation note", "url": "https://example.test/limitation"}],
+                },
+            ],
             "missing_materials": [
                 {
                     "label": "Latest objections",
@@ -51,8 +65,7 @@ def test_latest_matter_intelligence_returns_completed_brief_without_patch_intern
                     "detail": "Verify filing date against limitation material.",
                     "severity": "high",
                     "why_it_matters": "Limitation can defeat the claim even when debt documents exist.",
-                    "source_label": "Plaint",
-                    "source_refs": ["Plaint"],
+                    "source_refs": [{"label": "Plaint", "url": "https://example.test/plaint"}],
                 }
             ],
             "lawyer_attention_points": ["Check latest order before next date."],
@@ -64,7 +77,18 @@ def test_latest_matter_intelligence_returns_completed_brief_without_patch_intern
                     "ratio": "Territorial jurisdiction depends on where the cheque is dishonoured.",
                     "applies_to_matter": "Use this to verify whether the chosen court matches the dishonour branch.",
                     "provider": "Indian Kanoon",
+                    "display_rank": 2,
                     "source_url": "https://indiankanoon.org/doc/example/",
+                },
+                {
+                    "title": "C.C. Alavi Haji v Palapetty Muhammed",
+                    "citation": "(2007) 6 SCC 555",
+                    "court": "Supreme Court",
+                    "ratio": "Notice service proof depends on available postal material.",
+                    "applies_to_matter": "Use this while checking whether service proof is enough.",
+                    "provider": "Indian Kanoon",
+                    "display_rank": 1,
+                    "source_url": "javascript:alert(1)",
                 }
             ],
             "source_refs": [{"type": "uploaded_document", "source_id": "doc-1", "label": "Plaint"}],
@@ -82,14 +106,22 @@ def test_latest_matter_intelligence_returns_completed_brief_without_patch_intern
         "Arguments are next. Objections and order file need checking first."
     )
     assert response["brief"]["current_position"] == "Listed for arguments on 10 May 2026."
+    assert response["brief"]["client_position"] == (
+        "For Alpha, limitation proof should be checked before final arguments."
+    )
+    assert response["brief"]["key_issues"][0]["label"] == "Limitation"
+    assert response["brief"]["key_issues"][0]["source_url"] == "https://example.test/limitation"
     assert response["brief"]["risks_to_watch"][0]["label"] == "Limitation check"
     assert response["brief"]["risks_to_watch"][0]["why_it_matters"] == (
         "Limitation can defeat the claim even when debt documents exist."
     )
+    assert response["brief"]["risks_to_watch"][0]["source_label"] == "Plaint"
+    assert response["brief"]["risks_to_watch"][0]["source_url"] == "https://example.test/plaint"
     assert response["brief"]["missing_materials"][0]["label"] == "Latest objections"
-    assert response["brief"]["authority_cards"][0]["title"] == "Dashrath Rupsingh Rathod v State of Maharashtra"
-    assert response["brief"]["authority_cards"][0]["citation"] == "(2014) 9 SCC 129"
-    assert response["brief"]["authority_cards"][0]["source_url"] == "https://indiankanoon.org/doc/example/"
+    assert response["brief"]["authority_cards"][0]["title"] == "C.C. Alavi Haji v Palapetty Muhammed"
+    assert response["brief"]["authority_cards"][0]["citation"] == "(2007) 6 SCC 555"
+    assert response["brief"]["authority_cards"][0]["source_url"] is None
+    assert response["brief"]["authority_cards"][1]["source_url"] == "https://indiankanoon.org/doc/example/"
     assert response["brief"]["authorities_to_verify"][0]["label"] == "A v B"
     assert response["brief"]["checked_material_summary"] == ["1 uploaded file"]
     assert response["brief"]["sources_checked"][0]["label"] == "Plaint"

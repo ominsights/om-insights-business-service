@@ -50,10 +50,23 @@ def test_latest_matter_intelligence_returns_completed_brief_without_patch_intern
                     "label": "Limitation check",
                     "detail": "Verify filing date against limitation material.",
                     "severity": "high",
+                    "why_it_matters": "Limitation can defeat the claim even when debt documents exist.",
+                    "source_label": "Plaint",
                     "source_refs": ["Plaint"],
                 }
             ],
             "lawyer_attention_points": ["Check latest order before next date."],
+            "authority_cards": [
+                {
+                    "title": "Dashrath Rupsingh Rathod v State of Maharashtra",
+                    "citation": "(2014) 9 SCC 129",
+                    "court": "Supreme Court",
+                    "ratio": "Territorial jurisdiction depends on where the cheque is dishonoured.",
+                    "applies_to_matter": "Use this to verify whether the chosen court matches the dishonour branch.",
+                    "provider": "Indian Kanoon",
+                    "source_url": "https://indiankanoon.org/doc/example/",
+                }
+            ],
             "source_refs": [{"type": "uploaded_document", "source_id": "doc-1", "label": "Plaint"}],
         },
         research_results={"key_precedents": [{"title": "A v B"}]},
@@ -70,7 +83,13 @@ def test_latest_matter_intelligence_returns_completed_brief_without_patch_intern
     )
     assert response["brief"]["current_position"] == "Listed for arguments on 10 May 2026."
     assert response["brief"]["risks_to_watch"][0]["label"] == "Limitation check"
+    assert response["brief"]["risks_to_watch"][0]["why_it_matters"] == (
+        "Limitation can defeat the claim even when debt documents exist."
+    )
     assert response["brief"]["missing_materials"][0]["label"] == "Latest objections"
+    assert response["brief"]["authority_cards"][0]["title"] == "Dashrath Rupsingh Rathod v State of Maharashtra"
+    assert response["brief"]["authority_cards"][0]["citation"] == "(2014) 9 SCC 129"
+    assert response["brief"]["authority_cards"][0]["source_url"] == "https://indiankanoon.org/doc/example/"
     assert response["brief"]["authorities_to_verify"][0]["label"] == "A v B"
     assert response["brief"]["checked_material_summary"] == ["1 uploaded file"]
     assert response["brief"]["sources_checked"][0]["label"] == "Plaint"

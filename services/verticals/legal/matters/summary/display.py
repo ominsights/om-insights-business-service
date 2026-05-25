@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from models.verticals.legal import (
+    LegalMatterIntelligenceAuthority,
     LegalMatterIntelligenceBrief,
     LegalMatterIntelligenceItem,
     LegalMatterIntelligenceResponse,
@@ -69,6 +70,10 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
     def _matter_intelligence_brief(self, summary: dict[str, Any]) -> LegalMatterIntelligenceBrief:
         sections = summary.get("summary_sections") if isinstance(summary.get("summary_sections"), dict) else {}
         sources = self._matter_intelligence_sources(sections, summary.get("source_manifest"))
+        authority_cards = self._matter_intelligence_authority_cards(
+            sections=sections,
+            research_results=summary.get("research_results"),
+        )
         return LegalMatterIntelligenceBrief(
             summary_id=str(summary["summary_id"]),
             matter_id=str(summary["matter_id"]),
@@ -88,6 +93,7 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
                 sections=sections,
                 research_results=summary.get("research_results"),
             ),
+            authority_cards=authority_cards,
             supporting_law=self._clean_text(sections.get("precedent_summary")),
             checked_material_summary=self._checked_material_summary(sources),
             sources_checked=sources,
@@ -130,6 +136,12 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
                         source_refs=self._source_ref_values(item.get("source_refs")),
                         stable_key=self._clean_text(item.get("stable_key")),
                         resolution_status=self._clean_text(item.get("resolution_status")),
+                        why_it_matters=self._clean_text(
+                            item.get("why_it_matters") or item.get("why_it_matters_to_lawyer")
+                        ),
+                        source_label=self._clean_text(item.get("source_label") or item.get("source")),
+                        source_url=self._clean_text(item.get("source_url") or item.get("url")),
+                        provider=self._clean_text(item.get("provider") or item.get("source_provider")),
                         display_rank=item.get("display_rank") if isinstance(item.get("display_rank"), int) else None,
                         below_display_cap=bool(item.get("below_display_cap")),
                         display_reason=self._clean_text(item.get("display_reason")),
@@ -173,6 +185,102 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
             items.append(item)
         return items[:5]
 
+    def _matter_intelligence_authority_cards(
+        self,
+        *,
+        sections: dict[str, Any],
+        research_results: Any,
+    ) -> list[LegalMatterIntelligenceAuthority]:
+        raw_values = self._authority_candidate_values(
+            sections=sections,
+            research_results=research_results,
+        )
+        cards: list[LegalMatterIntelligenceAuthority] = []
+        seen: set[str] = set()
+        for value in raw_values:
+            card = self._matter_intelligence_authority_card(value)
+            if not card:
+                continue
+            key = "|".join(
+                [
+                    card.title.lower(),
+                    (card.citation or "").lower(),
+                    (card.court or "").lower(),
+                ]
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            cards.append(card)
+        return cards[:5]
+
+    def _authority_candidate_values(self, *, sections: dict[str, Any], research_results: Any) -> list[Any]:
+        explicit_values: list[Any] = []
+        for key in (
+            "authority_cards",
+            "precedent_analysis",
+            "authorities_to_verify",
+            "supporting_authorities",
+            "authority_refs",
+        ):
+            value = sections.get(key)
+            if isinstance(value, list):
+                explicit_values.extend(value)
+            elif value not in (None, "", [], {}):
+                explicit_values.append(value)
+        if explicit_values:
+            return explicit_values
+
+        research = research_results if isinstance(research_results, dict) else {}
+        research_values: list[Any] = []
+        for key in ("key_precedents", "authorities", "authority_refs", "results"):
+            value = research.get(key)
+            if isinstance(value, list):
+                research_values.extend(value)
+            elif value not in (None, "", [], {}):
+                research_values.append(value)
+        return research_values
+
+    def _matter_intelligence_authority_card(self, value: Any) -> LegalMatterIntelligenceAuthority | None:
+        if isinstance(value, dict):
+            source_text = value.get("source") if isinstance(value.get("source"), str) else None
+            title = self._clean_text(
+                value.get("title")
+                or value.get("case_name")
+                or value.get("name")
+                or value.get("citation")
+                or value.get("label")
+                or value.get("text")
+                or value.get("document_id")
+            )
+            if not title:
+                return None
+            return LegalMatterIntelligenceAuthority(
+                title=title,
+                citation=self._clean_text(value.get("citation")),
+                court=self._clean_text(value.get("court")),
+                ratio=self._clean_text(
+                    value.get("ratio")
+                    or value.get("holding")
+                    or value.get("summary")
+                    or value.get("snippet")
+                    or value.get("detail")
+                    or value.get("text")
+                ),
+                applies_to_matter=self._clean_text(
+                    value.get("applies_to_matter")
+                    or value.get("application")
+                    or value.get("relevance")
+                    or value.get("why_relevant")
+                    or value.get("why_it_matters")
+                ),
+                provider=self._clean_text(value.get("provider") or value.get("source_provider") or source_text),
+                source_label=self._clean_text(value.get("source_label") or value.get("source_title") or source_text),
+                source_url=self._clean_text(value.get("source_url") or value.get("url")),
+            )
+        title = self._clean_text(value)
+        return LegalMatterIntelligenceAuthority(title=title) if title else None
+
     def _matter_intelligence_authority(self, value: Any) -> LegalMatterIntelligenceItem | None:
         if isinstance(value, dict):
             label = self._clean_text(
@@ -196,6 +304,12 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
                 label=label,
                 detail=detail or self._clean_text(value.get("summary") or value.get("snippet")),
                 source_refs=self._source_ref_values(value.get("source_refs") or value.get("document_id")),
+                source_label=self._clean_text(value.get("source_label") or value.get("source_title")),
+                source_url=self._clean_text(value.get("source_url") or value.get("url")),
+                provider=self._clean_text(value.get("provider") or value.get("source_provider")),
+                why_it_matters=self._clean_text(
+                    value.get("applies_to_matter") or value.get("relevance") or value.get("why_it_matters")
+                ),
             )
         text = self._clean_text(value)
         return LegalMatterIntelligenceItem(text=text) if text else None

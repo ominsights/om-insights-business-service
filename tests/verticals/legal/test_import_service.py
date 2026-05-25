@@ -2107,6 +2107,8 @@ def test_build_matter_record_ask_context_is_capped_prompt_visible_and_source_sco
             client_name="Alpha",
             opponent_name="Beta",
             client_role="petitioner",
+            petitioners=["Alpha Petitioner"],
+            respondents=["Beta Respondent", "Gamma Respondent"],
             next_date="2026-06-15",
             linked_document_ids=["doc-1", "doc-2"],
         ),
@@ -2163,12 +2165,13 @@ def test_build_matter_record_ask_context_is_capped_prompt_visible_and_source_sco
         "timeline_event_count": 2,
         "verified_obligation_count": 1,
     }
-    prompt = context["prompt_context"]
-    assert "Matter: Alpha vs Beta" in prompt
-    assert "Your client: Alpha (petitioner)" in prompt
-    assert "Use only this matter context and linked matter document search results." in prompt
-    assert "File reply before next date (due 2026-06-10)" in prompt
-    assert "AI suggestion should not enter verified context" not in prompt
+    blocks = {block["source_type"]: block for block in context["source_blocks"]}
+    assert "Matter: Alpha vs Beta" in blocks["record_details"]["content"]
+    assert "Client: Alpha" in blocks["record_details"]["content"]
+    assert "Client role: petitioner" in blocks["record_details"]["content"]
+    assert "Respondents:\n1. Beta Respondent\n2. Gamma Respondent" in blocks["record_details"]["content"]
+    assert "File reply before next date (due 2026-06-10)" in blocks["record_actions"]["content"]
+    assert "AI suggestion should not enter verified context" not in blocks["record_actions"]["content"]
 
 
 def test_build_matter_record_ask_context_allows_read_only_plan_locked_matter():
@@ -2195,7 +2198,7 @@ def test_build_matter_record_ask_context_allows_read_only_plan_locked_matter():
 
     assert context["matter_id"] == matter["matter_id"]
     assert context["document_ids"] == ["doc-1"]
-    assert "Matter: Retained closed matter" in context["prompt_context"]
+    assert "Matter: Retained closed matter" in context["source_blocks"][0]["content"]
 
 
 def test_inactive_and_disposed_matter_create_do_not_consume_active_counter():

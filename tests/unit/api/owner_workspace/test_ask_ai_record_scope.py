@@ -24,7 +24,14 @@ class _FakeLegalService:
         return {
             "record_id": record_id,
             "document_ids": self.document_ids,
-            "prompt_context": "Record: A v B\nCourt: District Court\nUse only linked record sources.",
+            "source_blocks": [
+                {
+                    "source_type": "record_details",
+                    "label": "Matter details",
+                    "content": "Matter: A v B\nRespondents:\n1. Alpha\n2. Beta",
+                    "count": 1,
+                }
+            ],
             "source_coverage": {
                 "linked_document_count": len(self.document_ids),
                 "timeline_event_count": 3,
@@ -82,6 +89,8 @@ class _FakeProjectRepo:
         del business_id
         if project_id == "project-a":
             return {"project_id": project_id, "name": "Project A", "description": "Scoped project"}
+        if project_id == "project-details":
+            return {"project_id": project_id, "name": "Project Details", "description": "Only metadata"}
         if project_id == "project-empty":
             return {"project_id": project_id, "name": "Empty Project"}
         return None
@@ -175,9 +184,11 @@ def test_generic_record_scope_overrides_client_supplied_document_filters():
     assert result["document_ids"] == ["doc-a", "doc-b"]
     assert ce_body["filters"] == {"document_ids": ["doc-a", "doc-b"]}
     assert ce_body["session_id"] == "record_chat_legal_matter_matter-a"
-    assert ce_body["active_tools"] == ["document_search"]
+    assert ce_body["active_tools"] == []
     assert "document_filenames" not in ce_body
-    assert "User question:\nWhat did the last order say?" in ce_body["query"]
+    assert ce_body["query"] == "What did the last order say?"
+    assert ce_body["record_context"]["source_blocks"][0]["source_type"] == "record_details"
+    assert "2. Beta" in ce_body["record_context"]["source_blocks"][0]["content"]
     assert ce_body["metadata"]["scope_mode"] == "record"
     assert ce_body["metadata"]["record_scope"] == {"domain": "legal", "kind": "matter", "id": "matter-a"}
     assert ce_body["metadata"]["record_scope_context"]["linked_document_count"] == 2
@@ -223,6 +234,15 @@ def test_browser_request_rejects_client_owned_identity_and_plan_fields():
     for field in ("business_id", "user_id", "domain", "tier"):
         with pytest.raises(ValidationError):
             AskAiRequest(query="hello", **{field: "client-supplied"})
+
+
+def test_browser_request_rejects_client_supplied_record_context():
+    with pytest.raises(ValidationError):
+        AskAiRequest(
+            query="Who is respondent 2?",
+            record_scope={"domain": "legal", "kind": "matter", "id": "matter-a"},
+            record_context={"source_blocks": []},
+        )
 
 
 def test_unsupported_generic_record_scope_is_rejected_before_ce_call():
@@ -278,10 +298,11 @@ def test_record_scope_preserves_selected_tools_and_explicit_document_context():
 
     assert result["document_ids"] == ["doc-a", "doc-extra"]
     assert ce_body["filters"] == {"document_ids": ["doc-a", "doc-extra"]}
-    assert ce_body["active_tools"] == ["document_search", "risk_review"]
+    assert ce_body["active_tools"] == ["risk_review", "document_search"]
     assert "document_filenames" not in ce_body
     assert ce_body["metadata"]["explicit_document_ids"] == ["doc-extra"]
-    assert "Additional explicitly selected documents" in ce_body["query"]
+    assert ce_body["query"] == "Review this with a risk tool"
+    assert ce_body["metadata"]["additional_document_context"] is True
 
 
 def test_record_scope_rejects_unowned_explicit_document_context():
@@ -304,11 +325,11 @@ def test_record_scope_rejects_unowned_explicit_document_context():
 
     assert result["document_ids"] == ["doc-a"]
     assert ce_body["filters"] == {"document_ids": ["doc-a"]}
-    assert ce_body["active_tools"] == ["document_search", "risk_review"]
+    assert ce_body["active_tools"] == ["risk_review"]
     assert "explicit_document_ids" not in ce_body["metadata"]
 
 
-def test_record_scope_with_no_linked_documents_returns_safe_payload():
+def test_record_scope_with_empty_document_scope_calls_ce_when_record_context_exists():
     request = AskAiRequest(
         query="What happened?",
         record_scope={"domain": "legal", "kind": "matter", "id": "matter-empty"},
@@ -323,6 +344,32 @@ def test_record_scope_with_no_linked_documents_returns_safe_payload():
         scope_context_builder=_record_scope_builder([]),
     )
 
+    assert result["scope_mode"] == "empty_record"
+    assert ce_body["filters"] == {"document_ids": []}
+    assert ce_body["metadata"]["scope_mode"] == "empty_record"
+    assert "empty_payload" not in result
+    assert ce_body["record_context"]["source_blocks"][0]["source_type"] == "record_details"
+
+
+def test_record_scope_with_no_usable_context_returns_safe_payload():
+    request = AskAiRequest(
+        query="What happened?",
+        record_scope={"domain": "legal", "kind": "matter", "id": "matter-empty"},
+    )
+    ce_body = request.model_dump(exclude_none=True)
+    ce_body["request_id"] = "req-1"
+
+    def _empty_builder(**kwargs):
+        del kwargs
+        return {"document_ids": [], "source_blocks": [], "source_coverage": {}, "record": {"label": "Empty"}}
+
+    result = _apply_record_scope(
+        business_id="biz-1",
+        request=request,
+        ce_body=ce_body,
+        scope_context_builder=_empty_builder,
+    )
+
     payload = result["empty_payload"]
     assert result["scope_mode"] == "empty_record"
     assert ce_body["filters"] == {"document_ids": []}
@@ -331,6 +378,7 @@ def test_record_scope_with_no_linked_documents_returns_safe_payload():
     assert payload["data"]["tools_used"] == []
     assert payload["data"]["sources"] == []
     assert payload["data"]["structured_data"]["record_scope"]["linked_document_count"] == 0
+    assert payload["data"]["context_strategy"]["actual"]["answer_basis"] == "no_record_context"
     assert payload["data"]["execution_warnings"][0]["code"] == "RECORD_SCOPE_EMPTY"
 
 
@@ -355,7 +403,28 @@ def test_project_record_scope_uses_generic_record_contract():
     assert ce_body["metadata"]["scope_mode"] == "record"
     assert ce_body["metadata"]["record_scope"] == {"domain": "workspace", "kind": "project", "id": "project-a"}
     assert ce_body["metadata"]["record_scope_context"]["label"] == "Project A"
-    assert "User question:\nSummarize this project" in ce_body["query"]
+    assert ce_body["query"] == "Summarize this project"
+    assert ce_body["record_context"]["source_blocks"][0]["source_type"] == "record_details"
+
+
+def test_project_record_scope_with_details_and_no_documents_calls_ce():
+    request = AskAiRequest(
+        query="What is this project about?",
+        record_scope={"domain": "workspace", "kind": "project", "id": "project-details"},
+    )
+    ce_body = request.model_dump(exclude_none=True)
+
+    result = _apply_record_scope(
+        business_id="biz-1",
+        request=request,
+        ce_body=ce_body,
+        container=_FakeContainer(),
+    )
+
+    assert result["scope_mode"] == "empty_record"
+    assert "empty_payload" not in result
+    assert ce_body["filters"] == {"document_ids": []}
+    assert ce_body["record_context"]["source_blocks"][0]["label"] == "Project details"
 
 
 def test_project_record_scope_with_no_documents_returns_safe_payload():
@@ -378,6 +447,7 @@ def test_project_record_scope_with_no_documents_returns_safe_payload():
     assert payload["success"] is True
     assert payload["data"]["tools_used"] == []
     assert payload["data"]["structured_data"]["record_scope"]["kind"] == "project"
+    assert payload["data"]["context_strategy"]["actual"]["answer_basis"] == "no_record_context"
     assert payload["data"]["execution_warnings"][0]["code"] == "RECORD_SCOPE_EMPTY"
 
 

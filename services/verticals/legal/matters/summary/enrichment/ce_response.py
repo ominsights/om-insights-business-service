@@ -26,6 +26,9 @@ def matter_ai_summary_patch_from_ce_response(ce_response: dict[str, Any]) -> dic
 
     patch = payload.get("matter_ai_summary_patch")
     if not isinstance(patch, dict):
+        degraded_reason = str(payload.get("degraded_reason") or "").strip()
+        if str(payload.get("status") or "").strip().lower() == "failed" and degraded_reason:
+            raise ValueError(f"CE matter summary enrichment failed: {degraded_reason}")
         raise ValueError("CE response did not include matter_ai_summary_patch")
     if "patch_operations" not in patch or not isinstance(patch.get("patch_operations"), list):
         raise ValueError("matter_ai_summary_patch.patch_operations is required")

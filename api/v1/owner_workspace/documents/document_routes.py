@@ -139,7 +139,13 @@ async def upload_document(
             detail={"code": "UPLOAD_FAILED", "message": "Failed to upload document"},
         )
 
-    if result.get("idempotent_replay"):
+    replay_status = str(result.get("status") or "").lower()
+    should_trigger_processing = (
+        not result.get("idempotent_replay")
+        or replay_status in {"", "uploaded", "failed"}
+    )
+
+    if result.get("idempotent_replay") and not should_trigger_processing:
         return {
             "success": True,
             "message": "Document upload already received. Processing is in progress.",
@@ -147,6 +153,8 @@ async def upload_document(
         }
 
     try:
+        if not service.mark_processing_started(result["document_id"], business_id):
+            raise RuntimeError("document processing state could not be marked")
         processing_trigger.trigger_document_processing(
             {
                 "document_id": result["document_id"],
@@ -159,6 +167,7 @@ async def upload_document(
                 "vertical": current_user.get("vertical", "all"),
             }
         )
+        result["status"] = "processing"
     except Exception as exc:
         logger.error(
             "Document processing trigger failed",
@@ -169,7 +178,8 @@ async def upload_document(
             error=str(exc),
         )
         try:
-            service.delete_document(result["document_id"], business_id)
+            if not result.get("idempotent_replay"):
+                service.delete_document(result["document_id"], business_id)
         except Exception as cleanup_error:
             logger.error(
                 "Document cleanup after trigger failure failed",
@@ -186,27 +196,32 @@ async def upload_document(
             },
         )
 
-    try:
-        record_entitled_usage(
-            action_key=ActionKey.UPLOAD_DOCUMENT.value,
-            scope=billing_scope,
-            metadata={
-                "upload_size_bytes": len(content),
-                "document_id": result["document_id"],
-            },
-        )
-    except Exception as exc:
-        logger.error(
-            "Document upload usage recording failed",
-            user_id=current_user.get("sub"),
-            business_id=business_id,
-            document_id=result["document_id"],
-            error=str(exc),
-        )
+    if not result.get("idempotent_replay"):
+        try:
+            record_entitled_usage(
+                action_key=ActionKey.UPLOAD_DOCUMENT.value,
+                scope=billing_scope,
+                metadata={
+                    "upload_size_bytes": len(content),
+                    "document_id": result["document_id"],
+                },
+            )
+        except Exception as exc:
+            logger.error(
+                "Document upload usage recording failed",
+                user_id=current_user.get("sub"),
+                business_id=business_id,
+                document_id=result["document_id"],
+                error=str(exc),
+            )
 
     return {
         "success": True,
-        "message": "Document uploaded successfully. Processing started.",
+        "message": (
+            "Document upload already received. Processing restarted."
+            if result.get("idempotent_replay")
+            else "Document uploaded successfully. Processing started."
+        ),
         "data": result,
     }
 

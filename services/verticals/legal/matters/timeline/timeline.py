@@ -236,7 +236,11 @@ class LegalMatterTimelineMixin:
                 )
                 or matter
             )
-        matter = self._enrich_matter_for_detail(business_id, matter_id) or matter
+        matter = self._enrich_matter_for_detail(
+            business_id,
+            matter_id,
+            include_matter_graph=True,
+        ) or matter
         return LegalHearingOutcomeResponse(
             matter=matter,
             timeline_event=event,

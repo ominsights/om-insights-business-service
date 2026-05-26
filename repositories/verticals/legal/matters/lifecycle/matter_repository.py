@@ -160,13 +160,9 @@ class LegalMatterRepository(
         self._ensure_indexes()
 
         query: dict[str, Any] = {"business_id": business_id}
-        if status == "archived":
-            query["is_active"] = False
+        query["is_active"] = True
+        if status:
             query["status"] = status
-        else:
-            query["is_active"] = True
-            if status:
-                query["status"] = status
         if query_text:
             query["$or"] = self._search_clauses(query_text)
         if next_date_from and next_date_to:

@@ -92,10 +92,14 @@ class LegalMatterLifecycleMixin:
         matter = self.repository.find_by_id(business_id, matter_id)
         if not matter:
             return None
-        self._refresh_summary_delta_counter(business_id=business_id, matter=matter)
-        matter = self.repository.find_by_id(business_id, matter_id) or matter
+        if matter.get("linked_document_ids") and self._matter_document_sources_need_reconcile(
+            business_id=business_id,
+            matter=matter,
+        ):
+            self._record_matter_document_sources(business_id=business_id, matter=matter)
+            matter = self.repository.find_by_id(business_id, matter_id) or matter
         matter = self._with_change_signal_counts(business_id, [matter])[0]
-        return self._with_case_lifecycle_signals(business_id, [matter], include_matter_graph=True)[0]
+        return self._with_case_lifecycle_signals(business_id, [matter], include_matter_graph=False)[0]
 
     def update_matter(
         self,
@@ -234,14 +238,12 @@ class LegalMatterLifecycleMixin:
                 ),
                 {},
             )
-            source_hash = stable_hash(
-                {
-                    "document_id": document_id,
-                    "status": document.get("status"),
-                    "updated_at": document.get("updated_at"),
-                    "title": document.get("title") or document.get("filename") or document.get("original_filename"),
-                    "role": link.get("role"),
-                }
+            title = self._matter_document_source_title(document, document_id)
+            source_hash = self._matter_document_source_hash(
+                document_id=document_id,
+                document=document,
+                link=link,
+                title=title,
             )
             self.matter_source_ledger_repository.upsert_entry(
                 business_id=business_id,
@@ -249,12 +251,7 @@ class LegalMatterLifecycleMixin:
                 source_type="uploaded_document",
                 source_id=document_id,
                 source_role=link.get("role") or "other",
-                title=(
-                    document.get("title")
-                    or document.get("filename")
-                    or document.get("original_filename")
-                    or document_id
-                ),
+                title=title,
                 source_hash=source_hash,
                 metadata={"status": document.get("status"), "project_id": matter.get("linked_project_id")},
             )
@@ -266,6 +263,82 @@ class LegalMatterLifecycleMixin:
                 active_source_ids=active_document_ids,
             )
         self._refresh_summary_delta_counter(business_id=business_id, matter=matter)
+
+    def _matter_document_sources_need_reconcile(self, *, business_id: str, matter: dict[str, Any]) -> bool:
+        if not self.matter_source_ledger_repository:
+            return False
+        active_document_ids = [str(item) for item in matter.get("linked_document_ids") or [] if item]
+        if not active_document_ids:
+            return False
+        documents = self.document_repository.find_by_ids(business_id, active_document_ids)
+        documents_by_id = {str(document.get("document_id") or ""): document for document in documents}
+        ledger_entries = self.matter_source_ledger_repository.list_for_matter(
+            business_id=business_id,
+            matter_id=matter["matter_id"],
+        )
+        uploaded_entries = {
+            str(entry.get("source_id") or ""): entry
+            for entry in ledger_entries
+            if entry.get("source_type") == "uploaded_document"
+        }
+        active_ids = set(active_document_ids)
+        if any(source_id and source_id not in active_ids for source_id in uploaded_entries):
+            return True
+        for document_id in active_document_ids:
+            document = documents_by_id.get(document_id)
+            if not document:
+                continue
+            link = next(
+                (
+                    item
+                    for item in matter.get("linked_document_links") or []
+                    if str(item.get("document_id") or "") == document_id
+                ),
+                {},
+            )
+            title = self._matter_document_source_title(document, document_id)
+            expected_hash = self._matter_document_source_hash(
+                document_id=document_id,
+                document=document,
+                link=link,
+                title=title,
+            )
+            existing = uploaded_entries.get(document_id)
+            if not existing:
+                return True
+            if existing.get("source_hash") != expected_hash:
+                return True
+            if str(existing.get("source_role") or "other") != str(link.get("role") or "other"):
+                return True
+            if str(existing.get("title") or "") != title:
+                return True
+        return False
+
+    @staticmethod
+    def _matter_document_source_title(document: dict[str, Any], document_id: str) -> str:
+        return str(
+            document.get("title")
+            or document.get("filename")
+            or document.get("original_filename")
+            or document_id
+        )
+
+    @staticmethod
+    def _matter_document_source_hash(
+        *,
+        document_id: str,
+        document: dict[str, Any],
+        link: dict[str, Any],
+        title: str,
+    ) -> str:
+        return stable_hash(
+            {
+                "document_id": document_id,
+                "status": document.get("status"),
+                "title": title,
+                "role": link.get("role"),
+            }
+        )
 
     def _record_matter_note_source(self, *, business_id: str, matter: dict[str, Any]) -> None:
         if not self.matter_source_ledger_repository:
@@ -368,12 +441,22 @@ class LegalMatterLifecycleMixin:
             status_code=404,
         )
 
-    def _enrich_matter_for_detail(self, business_id: str, matter_id: str) -> dict[str, Any] | None:
+    def _enrich_matter_for_detail(
+        self,
+        business_id: str,
+        matter_id: str,
+        *,
+        include_matter_graph: bool = False,
+    ) -> dict[str, Any] | None:
         matter = self.repository.find_by_id(business_id, matter_id)
         if not matter:
             return None
         matter = self._with_change_signal_counts(business_id, [matter])[0]
-        return self._with_case_lifecycle_signals(business_id, [matter], include_matter_graph=True)[0]
+        return self._with_case_lifecycle_signals(
+            business_id,
+            [matter],
+            include_matter_graph=include_matter_graph,
+        )[0]
 
     def _matter_alert(
         self,

@@ -43,6 +43,46 @@ class _InvalidJSONContextEngineAdapter:
         return {"response": "not json at all"}
 
 
+class _InvalidThenSummaryContextEngineAdapter:
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def extract_structured(self, payload: dict, *, request_id: str | None = None):
+        self.calls.append({"payload": payload, "request_id": request_id})
+        if len(self.calls) == 1:
+            return {
+                "structured_data": {
+                    "status": "failed",
+                    "degradation_level": "full",
+                    "degraded_reason": "Template output validation failed before producing matter_ai_summary",
+                    "candidates": [],
+                },
+                "model_name": "unit-test-summary-model",
+                "token_usage": {"total": 0},
+                "tools_used": ["legal_case_summary_generation"],
+            }
+        return {
+            "structured_data": {
+                "status": "completed",
+                "matter_ai_summary": {
+                    "summary_sections": {
+                        "case_overview": "Recovered summary after schema retry.",
+                        "current_status": "Pending before the court.",
+                        "key_issues": [],
+                        "risk_flags": [],
+                        "lawyer_attention_points": [],
+                        "source_refs": [],
+                    },
+                    "research_results": {},
+                    "warnings": [],
+                },
+            },
+            "model_name": "unit-test-summary-model",
+            "token_usage": {"total": 111},
+            "tools_used": ["legal_case_summary_generation"],
+        }
+
+
 class _PatchContextEngineAdapter:
     def __init__(self, patch: dict, *, artifact_outputs: dict | None = None) -> None:
         self.patch = patch
@@ -59,6 +99,33 @@ class _PatchContextEngineAdapter:
             },
             "model_name": "unit-test-enrichment-model",
             "token_usage": {"total": 222},
+        }
+
+
+class _InvalidThenPatchContextEngineAdapter(_PatchContextEngineAdapter):
+    def extract_structured(self, payload: dict, *, request_id: str | None = None):
+        self.calls.append({"payload": payload, "request_id": request_id})
+        if len(self.calls) == 1:
+            return {
+                "structured_data": {
+                    "status": "failed",
+                    "degradation_level": "full",
+                    "degraded_reason": "Template output validation failed before producing matter_ai_summary_patch",
+                    "candidates": [],
+                },
+                "model_name": "unit-test-enrichment-model",
+                "token_usage": {"total": 0},
+                "tools_used": ["legal_case_summary_enrichment"],
+            }
+        return {
+            "status": "completed",
+            "structured_data": {
+                "matter_ai_summary_patch": self.patch,
+                "artifact_outputs": self.artifact_outputs,
+            },
+            "model_name": "unit-test-enrichment-model",
+            "token_usage": {"total": 222},
+            "tools_used": ["legal_case_summary_enrichment"],
         }
 
 
@@ -391,6 +458,39 @@ async def test_invalid_ce_summary_response_marks_failed_with_schema_reason():
     assert failed["status"] == "failed"
     assert "invalid json" in failed["failure_reason"].lower()
     assert failed["model_metadata"]["raw_response_status"] == "invalid_schema"
+
+
+@pytest.mark.asyncio
+async def test_initial_summary_generation_retries_schema_failure_before_marking_failed():
+    service, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.context_engine_adapter = _InvalidThenSummaryContextEngineAdapter()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo",
+        matter_ai_summary_ce_schema_retry_attempts=1,
+    )
+    service.matter_ai_summary_transport = transport
+
+    preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+    confirmed = service.confirm_import_from_snapshot(
+        "business-1",
+        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        generated_by="user-1",
+    )
+
+    assert confirmed.matter_id
+    assert transport.messages
+    completed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
+
+    assert completed["status"] == "completed"
+    assert completed["summary_sections"]["case_overview"] == "Recovered summary after schema retry."
+    assert completed["model_metadata"]["schema_retry_count"] == 1
+    assert completed["model_metadata"]["schema_attempts"][0]["structured_status"] == "failed"
+    assert len(service.context_engine_adapter.calls) == 2
+    assert service.context_engine_adapter.calls[1]["request_id"].endswith(":schema-retry-1")
 
 
 def test_ce_summary_parser_uses_returned_research_artifact_outputs():
@@ -1824,6 +1924,30 @@ def test_get_matter_reconciles_document_status_delta_after_file_processing_updat
     assert matter_detail["summary_delta_status"] == "has_delta"
 
 
+def test_get_matter_ignores_document_updated_at_only_delta():
+    service, *_ = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_document_ids=["doc-1"]),
+    )
+    _completed_base_summary(
+        service,
+        matter["matter_id"],
+        source_manifest=_source_manifest(documents=[_document_manifest_item("doc-1", status="processed")]),
+    )
+
+    service.document_repository.documents["doc-1"]["updated_at"] = datetime.now(timezone.utc).isoformat()
+    matter_detail = service.get_matter("business-1", matter["matter_id"])
+
+    assert matter_detail["pending_summary_delta_count"] == 0
+    assert matter_detail["summary_delta_status"] == "clean"
+
+
 def test_enrichment_worker_applies_patch_supersedes_base_and_preserves_sections():
     service, *_ = build_service()
     transport = FakeMatterAISummaryTransport()
@@ -1917,6 +2041,50 @@ def test_enrichment_worker_applies_patch_supersedes_base_and_preserves_sections(
     assert ce_payload["metadata"]["execution_policy"]["skip_cache"] is True
 
 
+def test_enrichment_worker_retries_schema_failure_before_marking_delta_failed():
+    service, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo",
+        matter_ai_summary_ce_schema_retry_attempts=1,
+    )
+    service.matter_ai_summary_transport = transport
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    base_summary = _completed_base_summary(service, matter["matter_id"])
+    service.update_matter(
+        "business-1",
+        matter["matter_id"],
+        UpdateLegalMatterRequest(notes="Fresh summons fees checked by clerk."),
+    )
+    refresh = service.request_matter_ai_summary_enrichment(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+    service.context_engine_adapter = _InvalidThenPatchContextEngineAdapter(
+        {
+            "base_summary_id": base_summary["summary_id"],
+            "patch_operations": [],
+            "warnings": [],
+        }
+    )
+
+    completed = service.process_matter_ai_summary_enrichment_message(transport.messages[0]["message"])
+    matter_after = service.repository.find_by_id("business-1", matter["matter_id"])
+
+    assert completed["summary_id"] == refresh["summary_id"]
+    assert completed["status"] == "completed"
+    assert completed["model_metadata"]["schema_retry_count"] == 1
+    assert completed["model_metadata"]["schema_attempts"][0]["structured_status"] == "failed"
+    assert len(service.context_engine_adapter.calls) == 2
+    assert service.context_engine_adapter.calls[1]["request_id"].endswith(":schema-retry-1")
+    assert matter_after["summary_delta_status"] == "clean"
+    assert matter_after["pending_summary_delta_count"] == 0
+
+
 def test_enrichment_worker_keeps_delta_document_pending_when_evidence_chunks_are_missing():
     service, *_ = build_service()
     transport = FakeMatterAISummaryTransport()
@@ -1981,7 +2149,7 @@ def test_delete_matter_removes_summary_and_source_ledger_rows():
     assert service.matter_source_ledger_repository.rows == []
 
 
-def test_invalid_enrichment_patch_fails_and_preserves_completed_base_summary():
+def test_invalid_enrichment_patch_completes_without_mutating_completed_base_summary():
     service, *_ = build_service()
     transport = FakeMatterAISummaryTransport()
     service.settings = LegalVerticalSettings(
@@ -2018,6 +2186,7 @@ def test_invalid_enrichment_patch_fails_and_preserves_completed_base_summary():
             ],
             "warnings": [],
         },
+        artifact_outputs={"evidence_chunks": [{"document_id": "doc-1", "content": "Delta document evidence."}]},
     )
 
     completed = service.process_matter_ai_summary_enrichment_message(transport.messages[0]["message"])
@@ -2026,11 +2195,10 @@ def test_invalid_enrichment_patch_fails_and_preserves_completed_base_summary():
         summary_id=base_summary["summary_id"],
     )
 
-    assert completed["status"] == "failed"
-    assert completed["failure_reason"] == "Legal matter summary enrichment patch was rejected"
+    assert completed["status"] == "completed"
     assert completed["patch_history"][0]["reason"] == "patch operation missing resolvable source_refs"
-    assert completed["model_metadata"]["raw_response_status"] == "invalid_patch"
-    assert base_after["status"] == "completed"
+    assert completed["model_metadata"]["raw_response_status"] == "no_source_backed_changes"
+    assert base_after["status"] == "superseded"
     assert base_after["summary_sections"] == base_summary["summary_sections"]
 
 
@@ -2464,7 +2632,6 @@ def _document_manifest_item(document_id: str, *, status: str = "processed") -> d
             {
                 "document_id": document_id,
                 "status": status,
-                "updated_at": None,
                 "title": document_id,
                 "role": "other",
             }

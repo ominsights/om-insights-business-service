@@ -8,12 +8,14 @@ from services.documents.document_service import DocumentDeletionCleanupError
 
 
 class FakeDocumentService:
-    def __init__(self, *, upload_error=None, cleanup_error=None, idempotent_replay=False):
+    def __init__(self, *, upload_error=None, cleanup_error=None, idempotent_replay=False, replay_status="uploaded"):
         self.upload_error = upload_error
         self.cleanup_error = cleanup_error
         self.idempotent_replay = idempotent_replay
+        self.replay_status = replay_status
         self.upload_calls = []
         self.delete_calls = []
+        self.mark_processing_calls = []
 
     def upload_document(self, **kwargs):
         self.upload_calls.append(kwargs)
@@ -22,10 +24,14 @@ class FakeDocumentService:
         return {
             "document_id": "doc_1",
             "filename": kwargs["filename"],
-            "status": "uploaded",
+            "status": self.replay_status if self.idempotent_replay else "uploaded",
             "storage_key": "documents/biz_1/doc_1.txt",
             "idempotent_replay": self.idempotent_replay,
         }
+
+    def mark_processing_started(self, document_id, business_id):
+        self.mark_processing_calls.append((document_id, business_id))
+        return True
 
     def delete_document(self, document_id, business_id):
         self.delete_calls.append((document_id, business_id))
@@ -130,12 +136,14 @@ def test_upload_usage_recording_failure_does_not_fail_successful_upload(monkeypa
     assert response.status_code == 201
     assert response.json()["success"] is True
     assert response.json()["data"]["document_id"] == "doc_1"
+    assert response.json()["data"]["status"] == "processing"
+    assert document_service.mark_processing_calls == [("doc_1", "biz_1")]
     assert processing_trigger.calls[0]["document_id"] == "doc_1"
     assert document_service.delete_calls == []
 
 
 def test_upload_idempotent_replay_skips_processing_and_usage(monkeypatch):
-    document_service = FakeDocumentService(idempotent_replay=True)
+    document_service = FakeDocumentService(idempotent_replay=True, replay_status="processing")
     processing_trigger = FakeProcessingTriggerService()
     usage_calls = []
 
@@ -155,6 +163,33 @@ def test_upload_idempotent_replay_skips_processing_and_usage(monkeypatch):
     assert response.json()["success"] is True
     assert response.json()["data"]["idempotent_replay"] is True
     assert processing_trigger.calls == []
+    assert document_service.mark_processing_calls == []
+    assert usage_calls == []
+
+
+def test_upload_idempotent_replay_retries_stale_upload_without_usage(monkeypatch):
+    document_service = FakeDocumentService(idempotent_replay=True, replay_status="uploaded")
+    processing_trigger = FakeProcessingTriggerService()
+    usage_calls = []
+
+    monkeypatch.setattr(
+        user_routes,
+        "record_entitled_usage",
+        lambda **kwargs: usage_calls.append(kwargs),
+    )
+    client = build_client(monkeypatch, document_service, processing_trigger)
+
+    response = client.post(
+        "/businesses/me/documents",
+        files={"file": ("contract.txt", b"contract text", "text/plain")},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["success"] is True
+    assert response.json()["data"]["idempotent_replay"] is True
+    assert response.json()["data"]["status"] == "processing"
+    assert document_service.mark_processing_calls == [("doc_1", "biz_1")]
+    assert processing_trigger.calls[0]["document_id"] == "doc_1"
     assert usage_calls == []
 
 

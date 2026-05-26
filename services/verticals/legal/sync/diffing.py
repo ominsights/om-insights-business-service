@@ -223,7 +223,7 @@ class LegalMatterSyncDiffingMixin:
         # Don't compare court lifecycle facts against local workspace lifecycle
         # states; that creates trust-breaking "status changed" signals.
         stored_status = matter.get("status")
-        should_compare_status = stored_status not in {"archived", "inactive_over_limit"}
+        should_compare_status = stored_status != "inactive_over_limit"
         comparable_stored_status = (
             self._canonical_stored_status(stored_status) if should_compare_status else stored_status
         )
@@ -452,7 +452,7 @@ class LegalMatterSyncDiffingMixin:
     def _matter_state_changed(self, matter: dict[str, Any], provider_state: dict[str, Any]) -> bool:
         if "status" in provider_state:
             stored_status = matter.get("status")
-            if stored_status not in {"archived", "inactive_over_limit"}:
+            if stored_status != "inactive_over_limit":
                 if self._canonical_stored_status(stored_status) != str(provider_state.get("status") or ""):
                     return True
         if "next_date" in provider_state and str(matter.get("next_date") or "") != str(

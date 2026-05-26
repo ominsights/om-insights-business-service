@@ -176,6 +176,20 @@ class DocumentService(DocumentLibraryPort, DocumentCleanupPort):
             "processing_error": doc.get("processing_error"),
         }
 
+    def mark_processing_started(self, document_id: str, business_id: str) -> bool:
+        """Record that parsing handoff has started for one owned document."""
+        marked = bool(self._repo.mark_processing_started(document_id, business_id))
+        if marked:
+            logger.info(
+                "Document processing marked started",
+                component="DocumentService",
+                operation="mark_processing_started",
+                business_id=business_id,
+                document_id=document_id,
+            )
+            self._invalidate_context_cache(business_id)
+        return marked
+
     def get_parsed_content(self, document_id: str, business_id: str) -> Optional[str]:
         """Return parsed markdown content or chunk fallback for one owned document."""
         doc = self._repo.find_by_id(document_id, business_id)
@@ -397,6 +411,7 @@ class DocumentService(DocumentLibraryPort, DocumentCleanupPort):
             "size_bytes": document.get("size_bytes", 0),
             "storage_key": document.get("storage_key"),
             "content_sha256": document.get("content_sha256"),
+            "status": document.get("status"),
             "idempotent_replay": idempotent_replay,
         }
 

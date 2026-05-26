@@ -100,7 +100,6 @@ class LegalMatterAISummaryRepository:
                 source_hash = str(doc.get("source_normalized_hash") or doc.get("summary_id") or uuid4())
                 source_snapshot_id = doc.get("source_snapshot_id")
                 source_manifest = {
-                    "schema_version": "matter_source_manifest.v1",
                     "court_snapshot": (
                         {
                             "source_id": source_snapshot_id,

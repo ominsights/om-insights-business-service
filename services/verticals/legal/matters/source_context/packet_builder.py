@@ -194,7 +194,6 @@ class MatterSourcePacketBuilder:
     def _source_manifest(self, sources: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
         court_snapshot = (sources.get("court_snapshot") or [None])[0]
         return {
-            "schema_version": "matter_source_manifest.v1",
             "court_snapshot": self._manifest_item(court_snapshot) if court_snapshot else None,
             "documents": [self._manifest_item(item) for item in sources.get("uploaded_document") or []],
             "notes": [self._manifest_item(item) for item in sources.get("lawyer_note") or []],
@@ -503,7 +502,6 @@ class MatterSourcePacketBuilder:
         documents = manifest.get("documents") if isinstance(manifest.get("documents"), list) else []
         notes = manifest.get("notes") if isinstance(manifest.get("notes"), list) else []
         return {
-            "schema_version": manifest.get("schema_version") or "matter_source_manifest.v1",
             "court_snapshot": manifest.get("court_snapshot"),
             "document_count": len(documents),
             "note_count": len(notes),
@@ -566,7 +564,6 @@ class MatterSourcePacketBuilder:
                 court_snapshot = None
 
         return {
-            "schema_version": "matter_source_manifest.v1",
             "court_snapshot": court_snapshot,
             "documents": sorted(base_documents.values(), key=lambda item: str(item.get("source_id") or "")),
             "notes": sorted(base_notes.values(), key=lambda item: str(item.get("source_id") or "")),

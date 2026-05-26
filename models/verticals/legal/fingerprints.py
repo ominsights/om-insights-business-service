@@ -67,6 +67,5 @@ def enrichment_summary_input_hash(
             "delta_note_ids": sorted(set(delta_note_ids or [])),
             "delta_court_snapshot_ids": sorted(set(delta_court_snapshot_ids or [])),
             "delta_removed_source_ids": sorted(set(delta_removed_source_ids or [])),
-            "schema_version": "matter_source_packet.v1",
         }
     )

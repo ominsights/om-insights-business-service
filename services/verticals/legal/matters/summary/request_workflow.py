@@ -204,7 +204,6 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
                 }
             )
         return {
-            "schema_version": "matter_source_manifest.v1",
             "court_snapshot": {
                 "source_id": snapshot_id,
                 "source_hash": source_hash,

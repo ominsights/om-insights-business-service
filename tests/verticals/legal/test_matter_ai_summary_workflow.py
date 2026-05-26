@@ -692,7 +692,7 @@ def test_build_matter_ai_summary_brief_preserves_provider_evidence_for_llm_conte
 
     brief = service._build_matter_ai_summary_brief(matter=matter, normalized_payload=payload)
 
-    assert brief["schema_version"] == "legal_matter_ai_summary_brief.v1"
+    assert "schema_version" not in brief
     assert brief["truncated"] is False
     assert brief["matter"]["case_number"] == "CS 12/2026"
     assert brief["matter"]["respondent_advocates"] == ["Counsel B"]
@@ -794,7 +794,6 @@ def test_matter_source_packet_cap_does_not_trim_storage_manifest_state():
         "summary_sections": {"key_issues": ["Maintainability"]},
         "research_results": {},
         "source_manifest": {
-            "schema_version": "matter_source_manifest.v1",
             "court_snapshot": None,
             "documents": [],
             "notes": [],
@@ -960,7 +959,6 @@ def test_source_packet_ignores_historical_court_snapshots_for_delta():
         "summary_sections": {},
         "research_results": {},
         "source_manifest": {
-            "schema_version": "matter_source_manifest.v1",
             "court_snapshot": {
                 "source_id": "snap-current",
                 "source_hash": "hash-current",
@@ -1005,7 +1003,6 @@ def test_source_packet_ignores_same_hash_court_snapshot_refresh():
         "summary_sections": {},
         "research_results": {},
         "source_manifest": {
-            "schema_version": "matter_source_manifest.v1",
             "court_snapshot": {
                 "source_id": "snap-original",
                 "source_hash": "same-court-hash",
@@ -1058,7 +1055,6 @@ def test_source_packet_ignores_summary_ineligible_court_refresh_even_with_new_sn
         "summary_sections": {},
         "research_results": {},
         "source_manifest": {
-            "schema_version": "matter_source_manifest.v1",
             "court_snapshot": {
                 "source_id": "snap-original",
                 "source_hash": "old-summary-hash",
@@ -1117,7 +1113,6 @@ def test_source_packet_uses_source_ledger_court_snapshot_over_import_fallback():
         "summary_sections": {},
         "research_results": {},
         "source_manifest": {
-            "schema_version": "matter_source_manifest.v1",
             "court_snapshot": {
                 "source_id": "snap-import-old",
                 "source_hash": "old-import-hash",
@@ -1178,7 +1173,6 @@ def test_source_packet_treats_summary_eligible_court_refresh_as_delta():
         "summary_sections": {},
         "research_results": {},
         "source_manifest": {
-            "schema_version": "matter_source_manifest.v1",
             "court_snapshot": {
                 "source_id": "snap-original",
                 "source_hash": "old-summary-hash",
@@ -2457,7 +2451,6 @@ def _completed_base_summary(service, matter_id: str, *, source_manifest: dict | 
 
 def _source_manifest(*, documents: list[dict] | None = None, notes: list[dict] | None = None) -> dict:
     return {
-        "schema_version": "matter_source_manifest.v1",
         "court_snapshot": None,
         "documents": documents or [],
         "notes": notes or [],

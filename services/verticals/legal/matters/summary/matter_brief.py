@@ -34,7 +34,6 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
         timeline_events = self._list_or_empty(normalized_payload.get("timeline_events"))
         orders = self._list_or_empty(normalized_payload.get("orders"))
         brief = {
-            "schema_version": "legal_matter_ai_summary_brief.v1",
             "matter": self._compact_dict(
                 {
                     "matter_id": matter.get("matter_id"),
@@ -189,7 +188,6 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
         compact = {
             key: classification.get(key)
             for key in (
-                "schema_version",
                 "classification_id",
                 "data_quality",
                 "matter_category",
@@ -208,7 +206,6 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
         coverage = {
             key: raw_coverage.get(key)
             for key in (
-                "schema_version",
                 "coverage_level",
                 "source_states",
                 "absence_proof_available",

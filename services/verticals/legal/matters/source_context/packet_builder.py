@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from models.verticals.legal import MatterSourcePacket
 from models.verticals.legal.fingerprints import stable_hash
@@ -17,8 +17,14 @@ from services.verticals.legal.matters.source_context.court_signal_summary import
 class MatterSourcePacketBuilder:
     """Build `MatterSourcePacket` from BS-owned matter, summary, and source state."""
 
-    def __init__(self, *, max_chars: int = 14000):
+    def __init__(
+        self,
+        *,
+        max_chars: int = 14000,
+        reference_context_builder: Callable[..., dict[str, Any] | None] | None = None,
+    ):
         self.max_chars = max(int(max_chars or 14000), 4000)
+        self.reference_context_builder = reference_context_builder
 
     def build(
         self,
@@ -58,6 +64,7 @@ class MatterSourcePacketBuilder:
             current_sources=current_sources,
             source_manifest=source_manifest,
         )
+        reference_context = self._reference_context(matter=matter, source_delta=source_delta)
         packet = MatterSourcePacket(
             matter_id=str(matter.get("matter_id") or ""),
             core_matter_facts=self._core_matter_facts(matter),
@@ -80,6 +87,7 @@ class MatterSourcePacketBuilder:
                 "has_notes": bool(source_manifest.get("notes")),
             },
             trust_states=self._trust_states(current_sources),
+            reference_context=reference_context or {},
         ).model_dump(mode="json")
         capped_packet = self._cap_packet(packet)
         base_manifest = base_summary.get("source_manifest")
@@ -89,6 +97,12 @@ class MatterSourcePacketBuilder:
             packet=capped_packet,
         )
         return capped_packet, source_manifest, source_delta, covered_manifest
+
+    def _reference_context(self, *, matter: dict[str, Any], source_delta: dict[str, Any]) -> dict[str, Any]:
+        if not self.reference_context_builder:
+            return {}
+        value = self.reference_context_builder(matter=matter, source_delta=source_delta)
+        return value if isinstance(value, dict) else {}
 
     def _current_sources(
         self,
@@ -387,6 +401,9 @@ class MatterSourcePacketBuilder:
                     compact["truncated_fields"].append("source_delta.documents.metadata.raw")
         if self._serialized_len(compact) <= self.max_chars:
             return compact
+        self._compact_reference_context(compact, max_resolutions=24, max_ambiguities=16)
+        if self._serialized_len(compact) <= self.max_chars:
+            return compact
         self._truncate_long_strings(compact)
         if self._serialized_len(compact) > self.max_chars:
             self._truncate_long_strings(compact, max_string_chars=600)
@@ -395,12 +412,55 @@ class MatterSourcePacketBuilder:
         if self._serialized_len(compact) > self.max_chars:
             self._compact_prompt_manifests(compact)
         if self._serialized_len(compact) > self.max_chars:
+            self._compact_reference_context(compact, max_resolutions=12, max_ambiguities=8)
+        if self._serialized_len(compact) > self.max_chars:
             self._limit_delta_lists(compact, max_documents=24, max_notes=12, max_court=4, max_removed=24)
         if self._serialized_len(compact) > self.max_chars:
             self._limit_delta_lists(compact, max_documents=12, max_notes=6, max_court=2, max_removed=12)
         if self._serialized_len(compact) > self.max_chars:
             self._limit_delta_lists(compact, max_documents=6, max_notes=3, max_court=1, max_removed=6)
         return compact
+
+    def _compact_reference_context(
+        self,
+        packet: dict[str, Any],
+        *,
+        max_resolutions: int,
+        max_ambiguities: int,
+    ) -> None:
+        context = packet.get("reference_context")
+        if not isinstance(context, dict) or not context:
+            return
+        context["resolutions"] = [
+            self._reference_context_prompt_item(item)
+            for item in (context.get("resolutions") or [])[:max_resolutions]
+            if isinstance(item, dict)
+        ]
+        context["ambiguities"] = [
+            self._reference_context_prompt_item(item)
+            for item in (context.get("ambiguities") or [])[:max_ambiguities]
+            if isinstance(item, dict)
+        ]
+        context["guidance"] = [str(item)[:180] for item in (context.get("guidance") or [])[:2] if item]
+        context.pop("source_coverage", None)
+        context["truncated_for_prompt"] = True
+        packet.setdefault("truncated_fields", []).append("reference_context")
+
+    def _reference_context_prompt_item(self, item: dict[str, Any]) -> dict[str, Any]:
+        return {
+            key: item.get(key)
+            for key in (
+                "raw_text",
+                "normalized_label",
+                "reference_type",
+                "resolution_status",
+                "confidence",
+                "reason",
+                "safe_handling",
+                "lawyer_safe_explanation",
+            )
+            if item.get(key) not in (None, "", [], {})
+        }
 
     def _serialized_len(self, value: dict[str, Any]) -> int:
         return len(json.dumps(value, sort_keys=True, separators=(",", ":"), default=str))

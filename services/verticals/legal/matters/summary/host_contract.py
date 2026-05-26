@@ -86,6 +86,15 @@ class LegalMatterAISummaryHostContract:
         """Create or replay a durable summary enrichment run."""
         raise NotImplementedError
 
+    def _build_source_packet_reference_context(
+        self,
+        *,
+        matter: dict[str, Any],
+        source_delta: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Build compact reference clarity for enrichment source packets."""
+        raise NotImplementedError
+
     def get_matter_ai_summary_latest(self, *, business_id: str, matter_id: str) -> dict[str, Any]:
         """Return the UI-facing matter intelligence brief and status."""
         raise NotImplementedError

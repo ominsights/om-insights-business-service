@@ -224,7 +224,8 @@ class LegalMatterAISummaryEnrichmentRequestWorkflowMixin(LegalMatterAISummaryHos
         document_ids = [str(item) for item in matter.get("linked_document_ids") or [] if item]
         documents = self.document_repository.find_by_ids(business_id, document_ids) if document_ids else []
         builder = MatterSourcePacketBuilder(
-            max_chars=getattr(self.settings, "matter_ai_summary_source_packet_max_chars", 14000)
+            max_chars=getattr(self.settings, "matter_ai_summary_source_packet_max_chars", 14000),
+            reference_context_builder=self._build_source_packet_reference_context,
         )
         return builder.build_with_state(
             matter=matter,
@@ -232,6 +233,24 @@ class LegalMatterAISummaryEnrichmentRequestWorkflowMixin(LegalMatterAISummaryHos
             ledger_entries=ledger_entries,
             documents=documents,
         )
+
+    def _build_source_packet_reference_context(
+        self,
+        *,
+        matter: dict[str, Any],
+        source_delta: dict[str, Any],
+    ) -> dict[str, Any]:
+        legal_intelligence = getattr(self, "legal_intelligence", None)
+        if not legal_intelligence:
+            return {}
+        context = legal_intelligence.build_reference_context(
+            matter=matter,
+            normalized_payload={
+                "matter": matter,
+                "source_delta": source_delta,
+            },
+        )
+        return context.model_dump(mode="json") if context else {}
 
     def _has_source_delta(self, source_delta: Any) -> bool:
         if not isinstance(source_delta, dict):

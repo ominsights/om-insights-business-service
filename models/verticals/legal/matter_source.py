@@ -59,3 +59,4 @@ class MatterSourcePacket(BaseModel):
     source_manifest: dict[str, Any] = Field(default_factory=dict)
     source_coverage: dict[str, Any] = Field(default_factory=dict)
     trust_states: dict[str, Any] = Field(default_factory=dict)
+    reference_context: dict[str, Any] = Field(default_factory=dict)

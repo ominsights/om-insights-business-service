@@ -57,6 +57,23 @@ _FORBIDDEN_VERIFICATION_ASSURANCE_PHRASES = (
     "does not require manual verification",
     "without manual verification",
 )
+_IA_RELIEF_EXPANSIONS = {
+    "temporary injunction": ("temporary injunction", "interim injunction", "order xxxix", "order 39"),
+    "stay application": ("stay application", "stay petition", "interim stay", "stay relief"),
+    "receiver application": ("receiver application", "appoint receiver", "appointment of receiver"),
+    "amendment application": ("amendment application", "amend plaint", "amendment of plaint", "order vi rule 17"),
+    "impleadment application": ("impleadment application", "implead party", "order i rule 10"),
+    "delay condonation": ("delay condonation", "condonation of delay", "condone delay"),
+}
+_MERITS_DISPOSAL_PHRASES = (
+    "disposed on merits",
+    "decided on merits",
+    "dismissed on merits",
+    "allowed on merits",
+    "decreed on merits",
+    "final decree",
+    "suit decreed",
+)
 
 
 class LegalSpecificityGuard:
@@ -75,6 +92,7 @@ class LegalSpecificityGuard:
         workflow: str = "initial",
     ) -> LegalSpecificityValidationResult:
         classification_model = self._classification(classification)
+        reference_context = self._reference_context(classification_model, None)
         violations: list[LegalSpecificityViolation] = []
         support_text = self._flatten_text(research_results or {})
         for section, value in (summary_sections or {}).items():
@@ -90,6 +108,7 @@ class LegalSpecificityGuard:
                     text=self._flatten_text(value),
                     section=str(section),
                     classification=classification_model,
+                    reference_context=reference_context,
                     support_text=support_text,
                     patch_index=None,
                 )
@@ -111,6 +130,7 @@ class LegalSpecificityGuard:
             else {}
         )
         support_text = self._flatten_text({"source_delta": source_delta, "support": support_payload or {}})
+        reference_context = self._reference_context(classification_model, matter_source_packet)
         filtered = dict(patch)
         accepted: list[dict[str, Any]] = []
         rejected_indices: list[int] = []
@@ -127,6 +147,7 @@ class LegalSpecificityGuard:
                 text=text,
                 section=section,
                 classification=classification_model,
+                reference_context=reference_context,
                 support_text=support_text,
                 patch_index=index,
             )
@@ -150,6 +171,7 @@ class LegalSpecificityGuard:
         text: str,
         section: str,
         classification: LegalCourtPayloadClassification | None,
+        reference_context: dict[str, Any],
         support_text: str,
         patch_index: int | None,
     ) -> list[LegalSpecificityViolation]:
@@ -164,6 +186,15 @@ class LegalSpecificityGuard:
             self._verification_assurance_violations(
                 text=text,
                 section=section,
+                patch_index=patch_index,
+            )
+        )
+        violations.extend(
+            self._reference_clarity_violations(
+                text=text,
+                section=section,
+                reference_context=reference_context,
+                support_text=support_text,
                 patch_index=patch_index,
             )
         )
@@ -183,8 +214,82 @@ class LegalSpecificityGuard:
                         rule_id=rule_id,
                         marker=marker,
                         section=section,
+                        reason=(f"{marker} was asserted, but examined CNR-native source fields did not support it."),
+                        source_backed=False,
+                        patch_index=patch_index,
+                    )
+                )
+        return violations
+
+    def _reference_clarity_violations(
+        self,
+        *,
+        text: str,
+        section: str,
+        reference_context: dict[str, Any],
+        support_text: str,
+        patch_index: int | None,
+    ) -> list[LegalSpecificityViolation]:
+        if not isinstance(reference_context, dict) or not reference_context:
+            return []
+        violations: list[LegalSpecificityViolation] = []
+        ambiguities = [item for item in reference_context.get("ambiguities") or [] if isinstance(item, dict)]
+        if self._has_ambiguity(ambiguities, reference_type="application") or self._has_ambiguity(
+            ambiguities,
+            raw_text="call with IAs",
+        ):
+            for marker, aliases in _IA_RELIEF_EXPANSIONS.items():
+                if self._contains_any(text, aliases) and not self._contains_any(support_text, aliases):
+                    violations.append(
+                        LegalSpecificityViolation(
+                            rule_id="legal_intel.reference_clarity_guard",
+                            marker=marker,
+                            section=section,
+                            reason=(
+                                f"{marker} was asserted, but the reference context marks IA relief/purpose as "
+                                "unresolved or ambiguous."
+                            ),
+                            source_backed=False,
+                            patch_index=patch_index,
+                        )
+                    )
+        if self._has_ambiguity(ambiguities, raw_text="disposed") and self._contains_any(
+            text,
+            _MERITS_DISPOSAL_PHRASES,
+        ):
+            if not self._contains_any(support_text, _MERITS_DISPOSAL_PHRASES):
+                violations.append(
+                    LegalSpecificityViolation(
+                        rule_id="legal_intel.reference_clarity_guard",
+                        marker="disposal on merits",
+                        section=section,
                         reason=(
-                            f"{marker} was asserted, but examined CNR-native source fields did not support it."
+                            "The output stated a merits disposal, but the reference context only supports "
+                            "disposed/disposal language without final-order basis."
+                        ),
+                        source_backed=False,
+                        patch_index=patch_index,
+                    )
+                )
+        for ambiguity in ambiguities:
+            if ambiguity.get("reference_type") != "party":
+                continue
+            role = str((ambiguity.get("metadata") or {}).get("role") or "").lower()
+            names = [str(item).lower() for item in (ambiguity.get("metadata") or {}).get("names") or [] if item]
+            if not role or not names:
+                continue
+            ordinal_match = self._contains_role_ordinal(text, role=role)
+            if not ordinal_match:
+                continue
+            if any(self._contains_name_mapping(text, role=role, name=name) for name in names):
+                violations.append(
+                    LegalSpecificityViolation(
+                        rule_id="legal_intel.reference_clarity_guard",
+                        marker=f"{role} ordinal mapping",
+                        section=section,
+                        reason=(
+                            f"The output mapped a {role} ordinal to a name, but provider data did not supply "
+                            "party serials."
                         ),
                         source_backed=False,
                         patch_index=patch_index,
@@ -328,6 +433,20 @@ class LegalSpecificityGuard:
                 return None
         return None
 
+    def _reference_context(
+        self,
+        classification: LegalCourtPayloadClassification | None,
+        matter_source_packet: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        packet_context = (
+            matter_source_packet.get("reference_context") if isinstance(matter_source_packet, dict) else None
+        )
+        if isinstance(packet_context, dict) and packet_context:
+            return packet_context
+        if classification and isinstance(classification.reference_context, dict):
+            return classification.reference_context
+        return {}
+
     def _rule_id_for_marker(self, marker: str) -> str:
         if marker in {"Order XXXIX", "Order 39", "temporary injunction", "interim injunction"}:
             return "legal_intel.vague_ia_no_order_39"
@@ -336,6 +455,56 @@ class LegalSpecificityGuard:
     def _contains_any(self, text: str, aliases: tuple[str, ...]) -> bool:
         normalized = text.lower()
         return any(re.search(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])", normalized) for alias in aliases)
+
+    def _has_ambiguity(
+        self,
+        ambiguities: list[dict[str, Any]],
+        *,
+        reference_type: str | None = None,
+        raw_text: str | None = None,
+    ) -> bool:
+        for ambiguity in ambiguities:
+            if reference_type and ambiguity.get("reference_type") != reference_type:
+                continue
+            if raw_text and str(ambiguity.get("raw_text") or "").lower() != raw_text.lower():
+                continue
+            return True
+        return False
+
+    def _contains_name_mapping(self, text: str, *, role: str, name: str) -> bool:
+        escaped_name = re.escape(name)
+        role_patterns = self._role_ordinal_patterns(role)
+        mapping_patterns = []
+        for role_pattern in role_patterns:
+            mapping_patterns.extend(
+                (
+                    rf"\b{role_pattern}\s*[:,(-]\s*{escaped_name}\b",
+                    rf"\b{escaped_name}\s*\(\s*{role_pattern}\s*\)",
+                    rf"\b{escaped_name}\s+(?:as|is|was|shown as|listed as)\s+{role_pattern}\b",
+                    rf"\b{role_pattern}\s+(?:is|was|means|refers to)\s+{escaped_name}\b",
+                )
+            )
+        return any(re.search(pattern, text) for pattern in mapping_patterns)
+
+    def _contains_role_ordinal(self, text: str, *, role: str) -> bool:
+        return any(re.search(rf"\b{pattern}\b", text) for pattern in self._role_ordinal_patterns(role))
+
+    def _role_ordinal_patterns(self, role: str) -> tuple[str, ...]:
+        normalized = re.escape(role)
+        aliases: tuple[str, ...] = {
+            "petitioner": ("p",),
+            "plaintiff": ("p",),
+            "respondent": ("r",),
+            "defendant": ("d",),
+            "accused": ("a",),
+            "appellant": ("a",),
+            "decree holder": ("dh",),
+            "judgment debtor": ("jd",),
+        }.get(role, ())
+        return (
+            rf"{normalized}\s+[0-9]+",
+            *[rf"{re.escape(alias)}\s*[0-9]+" for alias in aliases],
+        )
 
     def _flatten_text(self, value: Any) -> str:
         if isinstance(value, dict):

@@ -273,11 +273,28 @@ class EcourtsIndiaEvidenceMixin(
                     "side": side,
                     "name": name,
                     "role": role,
+                    "display_role": self._party_display_role(source_key=source_key, role=role, side=side),
+                    "source_party_key": source_key,
                     "serial": serial,
                     "advocates": advocates,
                 }
             )
         return records
+
+    def _party_display_role(self, *, source_key: str | None, role: str | None, side: str) -> str:
+        if role:
+            return role
+        return {
+            "petitioners": "petitioner",
+            "petitioner": "petitioner",
+            "appellants": "appellant",
+            "complainants": "complainant",
+            "plaintiffs": "plaintiff",
+            "respondents": "respondent",
+            "respondent": "respondent",
+            "accused": "accused",
+            "defendants": "defendant",
+        }.get(str(source_key or ""), side)
 
     def _provision_reference(self, text: str | None) -> str | None:
         if not text:

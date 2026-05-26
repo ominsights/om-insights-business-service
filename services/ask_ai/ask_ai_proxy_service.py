@@ -28,6 +28,7 @@ from services.ask_ai.record_scope import (
     _append_record_scope_metadata,
     _apply_record_scope,
     _derive_scope_mode,
+    _ensure_scoped_session_has_record_scope,
     _ensure_supported_record_scope,
 )
 from services.ask_ai.types import (
@@ -159,6 +160,7 @@ class AskAiProxyService:
         ce_body = request.model_dump(exclude_none=True)
         _strip_client_tool_stage_deadline_policy(ce_body)
         _ensure_supported_record_scope(request)
+        _ensure_scoped_session_has_record_scope(request)
         ce_body.pop("record_scope", None)
         if request.idempotency_key:
             metadata = dict(ce_body.get("metadata") or {})
@@ -185,6 +187,15 @@ class AskAiProxyService:
             container=self.container,
             scope_context_builder=self.scope_context_builder,
         )
+        if scoped_record_result and scoped_record_result.get("session_id_corrected"):
+            logger.info(
+                "Ask AI record scope session id normalized",
+                component="AskAiProxyService",
+                operation="execute_query",
+                business_id=business_id,
+                requested_session_id=scoped_record_result.get("requested_session_id"),
+                effective_session_id=scoped_record_result.get("effective_session_id"),
+            )
         scope_mode = (
             str(scoped_record_result.get("scope_mode"))
             if scoped_record_result
@@ -253,7 +264,11 @@ class AskAiProxyService:
                     )
                 else:
                     if scoped_record_result:
-                        _append_record_scope_metadata(payload, scoped_record_result.get("record_scope") or {})
+                        _append_record_scope_metadata(
+                            payload,
+                            scoped_record_result.get("record_scope") or {},
+                            effective_session_id=scoped_record_result.get("effective_session_id"),
+                        )
                     logger.info(
                         "Context Engine query completed",
                         component="AskAiProxyService",

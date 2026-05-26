@@ -22,17 +22,17 @@ class UpdateBusinessRequest(BaseModel):
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
-                "business_name": "Sharma Advisory Services",
+                "business_name": "Sharma Legal Associates",
                 "address": "Plot 123, Road No. 36",
                 "landmark": "Near Metro Station",
                 "pincode": "500033",
-                "website": "https://sharmaadvisory.in",
+                "website": "https://sharmalegal.in",
             }
         }
     )
 
     business_name: Optional[str] = Field(None, min_length=2, max_length=100, description="Updated business name")
-    category: Optional[str] = Field(None, description="Updated category (changes available tools)")
+    category: Optional[str] = Field(None, description="Updated Legal Services specialization")
 
     # Location updates
     city: Optional[str] = Field(None, description="City name")
@@ -57,11 +57,11 @@ class BusinessResponse(BaseModel):
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
-                "business_id": "sharma_advisory_hyd_001",
-                "business_name": "Sharma Advisory Services",
-                "category": "management",
-                "domain": "consulting",
-                "subdomain": "management",
+                "business_id": "sharma_legal_hyd_001",
+                "business_name": "Sharma Legal Associates",
+                "category": "litigation",
+                "domain": "legal",
+                "subdomain": "litigation",
                 "location": {
                     "city": "Hyderabad",
                     "area": "Jubilee Hills",
@@ -70,11 +70,11 @@ class BusinessResponse(BaseModel):
                 },
                 "contact": {
                     "phone": "+919876543210",
-                    "email": "contact@sharmaadvisory.in",
-                    "website": "https://sharmaadvisory.in",
+                    "email": "contact@sharmalegal.in",
+                    "website": "https://sharmalegal.in",
                 },
                 "owner_name": "Rahul Sharma",
-                "owner_email": "rahul@sharmaadvisory.in",
+                "owner_email": "rahul@sharmalegal.in",
                 "status": "active",
                 "tool_config": {"custom_tools": [], "disabled_tools": []},
                 "plan": "free",

@@ -13,7 +13,7 @@ from shared_layer.logging import StructuredLogger
 from models.business_profile import Business, BusinessStatus, Contact, Location, ToolConfig
 from models.business_profile.registration import RegisterBusinessRequest, RegisterBusinessResponse
 from repositories.business_profile import BusinessRepository
-from services.business_profile.domain_catalog_service import map_category, normalize_subdomain
+from services.business_profile.domain_catalog_service import normalize_registration_selection
 
 logger = StructuredLogger.get_logger("business-service")
 
@@ -124,19 +124,8 @@ class RegistrationService:
             business_id = f"{base_id}_{counter:03d}"
             counter += 1
 
-        # Use domain/subdomain from request. Legacy category is accepted only
-        # as a fallback for older clients.
-        legacy_domain, legacy_subdomain = map_category(request.category)
-        if getattr(request, "domain", None):
-            domain = request.domain
-        else:
-            domain = legacy_domain
-
-        if getattr(request, "subdomain", None):
-            subdomain = normalize_subdomain(domain, request.subdomain)
-        else:
-            subdomain = normalize_subdomain(domain, legacy_subdomain)
-        category = getattr(request, "category", None) or subdomain
+        domain, subdomain = normalize_registration_selection(request.domain, request.subdomain)
+        category = subdomain
 
         # Create business entity
         # Get website and google URLs from request
@@ -213,7 +202,3 @@ class RegistrationService:
         text = text.strip("_")
 
         return text
-
-    def _map_category(self, category: str):
-        """Legacy wrapper for tests/older callers. Domain catalog service owns mapping."""
-        return map_category(category)

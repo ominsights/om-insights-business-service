@@ -13,7 +13,10 @@ from api.v1.auth.dependencies import get_current_user
 from api.v1.owner_workspace.dependencies import get_registration_service
 from exceptions import BusinessAlreadyExistsException
 from models.business_profile.registration import RegisterBusinessRequest
-from services.business_profile.domain_catalog_service import get_domain_catalog
+from services.business_profile.domain_catalog_service import (
+    UnsupportedRegistrationDomainError,
+    get_domain_catalog,
+)
 from services.identity.registration_service import (
     RegistrationService,
     UserAlreadyHasBusinessError,
@@ -73,6 +76,22 @@ async def register_business(
             detail={
                 "code": "BUSINESS_EXISTS",
                 "message": "You already have a registered business",
+            },
+        )
+    except UnsupportedRegistrationDomainError as exc:
+        logger.warning(
+            "Registration rejected for unsupported domain",
+            component="RegistrationRoutes",
+            operation="register_business_unsupported_domain",
+            user_id=current_user.get("sub"),
+            domain=request.domain,
+            subdomain=request.subdomain,
+        )
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "UNSUPPORTED_BUSINESS_DOMAIN",
+                "message": str(exc),
             },
         )
     except ValueError as exc:

@@ -104,9 +104,9 @@ class Business(MongoModel):
     business_name: str = Field(..., description="Display name of the business")
 
     # Classification (for MCP tool filtering)
-    domain: str = Field(..., description="Business domain (e.g., legal, ca, consulting)")
-    subdomain: str = Field(..., description="Business subdomain (e.g., litigation, audit, management)")
-    category: str = Field(..., description="User-friendly category (e.g., Litigation)")
+    domain: str = Field(..., description="Business domain (e.g., legal)")
+    subdomain: str = Field(..., description="Legal Services specialization (e.g., litigation)")
+    category: str = Field(..., description="User-friendly specialization (e.g., Litigation)")
 
     # Location & Contact
     location: Location = Field(..., description="Business location")

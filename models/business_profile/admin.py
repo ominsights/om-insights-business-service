@@ -35,11 +35,11 @@ class ListBusinessesResponse(BaseModel):
             "example": {
                 "items": [
                     {
-                        "business_id": "sharma_advisory_hyd_001",
-                        "business_name": "Sharma Advisory Services",
-                        "category": "management",
-                        "domain": "consulting",
-                        "subdomain": "management",
+                        "business_id": "sharma_legal_hyd_001",
+                        "business_name": "Sharma Legal Associates",
+                        "category": "litigation",
+                        "domain": "legal",
+                        "subdomain": "litigation",
                         "city": "Hyderabad",
                         "area": "Jubilee Hills",
                         "phone": "+919876543210",
@@ -75,7 +75,7 @@ class BusinessStatsResponse(BaseModel):
             "example": {
                 "total_businesses": 24,
                 "by_status": {"draft": 2, "pending": 3, "verified": 5, "live": 18, "suspended": 1},
-                "by_domain": {"consulting": 12, "ca": 7, "legal": 5},
+                "by_domain": {"legal": 24},
                 "recent_registrations": {"today": 2, "this_week": 8, "this_month": 15},
             }
         }

@@ -26,10 +26,9 @@ class RegisterBusinessRequest(BaseModel):
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
-                "business_name": "Sharma Advisory Services",
-                "domain": "consulting",
-                "subdomain": "management",
-                "category": "management",
+                "business_name": "Sharma Legal Associates",
+                "domain": "legal",
+                "subdomain": "litigation",
                 "city": "Hyderabad",
                 "area": "Jubilee Hills",
                 "address": "Plot 123, Road No. 36",
@@ -46,25 +45,19 @@ class RegisterBusinessRequest(BaseModel):
         min_length=2,
         max_length=100,
         description="Name of the business as it should appear to customers",
-        examples=["Sharma Advisory Services", "Patel Tax Advisors", "TechConsult"],
+        examples=["Sharma Legal Associates", "Rao Law Chambers", "Patel Advocates"],
     )
     domain: str = Field(
         ...,
-        description="Business domain for tool loading (e.g., legal, ca, consulting)",
-        examples=["legal", "ca", "consulting"],
+        description="Business domain for tool loading. Registration is legal-only for launch.",
+        examples=["legal"],
     )
     subdomain: str = Field(
         ...,
         description=(
-            "Business specialization. Legal: general, litigation, corporate, tax_advisory. "
-            "CA: general, audit, tax, advisory. Consulting: general, management, technology."
+            "Legal specialization. Supported values: general, litigation, corporate, tax_advisory."
         ),
-        examples=["general", "litigation", "corporate", "audit", "tax", "advisory"],
-    )
-    category: Optional[str] = Field(
-        None,
-        description="Deprecated legacy category alias. New clients should send domain/subdomain only.",
-        examples=["general", "litigation", "corporate", "audit"],
+        examples=["general", "litigation", "corporate", "tax_advisory"],
     )
     city: str = Field(
         ...,
@@ -102,7 +95,7 @@ class RegisterBusinessRequest(BaseModel):
     website_url: Optional[str] = Field(
         None,
         description="Business website URL (optional)",
-        examples=["https://mybusiness.com", "https://drunkenmonkey.in"],
+        examples=["https://sharmalegal.in", "https://raolawchambers.in"],
     )
     google_business_url: Optional[str] = Field(
         None,

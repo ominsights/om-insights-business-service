@@ -64,8 +64,7 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                     "filing_date": matter.get("filing_date") or source_matter.get("filing_date"),
                     "registration_date": matter.get("registration_date") or source_matter.get("registration_date"),
                     "decision_date": matter.get("decision_date") or source_matter.get("decision_date"),
-                    "first_hearing_date": matter.get("first_hearing_date")
-                    or source_matter.get("first_hearing_date"),
+                    "first_hearing_date": matter.get("first_hearing_date") or source_matter.get("first_hearing_date"),
                     "last_hearing_date": matter.get("last_hearing_date") or source_matter.get("last_hearing_date"),
                     "last_business_text": matter.get("last_business_text") or source_matter.get("last_business_text"),
                     "provider_data_modified_at": matter.get("provider_data_modified_at")
@@ -222,7 +221,38 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
         if isinstance(examined_fields, list):
             coverage["examined_field_count"] = len(examined_fields)
         compact["source_coverage"] = coverage
+        reference_context = classification.get("reference_context")
+        if isinstance(reference_context, dict) and reference_context:
+            compact["reference_context"] = self._compact_reference_context(reference_context)
         return compact
+
+    def _compact_reference_context(self, reference_context: dict[str, Any]) -> dict[str, Any]:
+        """Keep source-backed court shorthand clarity available under tight prompt caps."""
+
+        return {
+            "context_id": reference_context.get("context_id"),
+            "resolutions": self._compact_items(
+                reference_context.get("resolutions"),
+                limit=24,
+                fields=(
+                    "raw_text",
+                    "normalized_label",
+                    "reference_type",
+                    "resolution_status",
+                    "confidence",
+                    "lawyer_safe_explanation",
+                    "source_refs",
+                    "metadata",
+                ),
+            ),
+            "ambiguities": self._compact_items(
+                reference_context.get("ambiguities"),
+                limit=16,
+                fields=("raw_text", "reference_type", "reason", "safe_handling", "source_refs", "metadata"),
+            ),
+            "guidance": [str(item)[:220] for item in (reference_context.get("guidance") or [])[:3] if item],
+            "source_coverage": self._compact_value(reference_context.get("source_coverage") or {}, 120),
+        }
 
     def _cap_matter_brief(self, brief: dict[str, Any]) -> dict[str, Any]:
         """Trim lower-priority evidence lists until the brief fits the size cap.
@@ -259,6 +289,8 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
             ("provider_evidence", "lower_court_context", False, True),
             ("provider_evidence", "procedural_signals", False, True),
             ("provider_evidence", "monetary_direction_hints", False, True),
+            ("provider_evidence", "parties", False, True),
+            ("provider_evidence", "legal_provisions", False, True),
             ("recent_orders", None, False, True),
             ("timeline_highlights", None, True, True),
         )
@@ -349,7 +381,16 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
             "parties": self._compact_items(
                 normalized_payload.get("parties"),
                 limit=12,
-                fields=("side", "name", "role", "serial", "advocates", "source_ref"),
+                fields=(
+                    "side",
+                    "name",
+                    "role",
+                    "display_role",
+                    "source_party_key",
+                    "serial",
+                    "advocates",
+                    "source_ref",
+                ),
             ),
             "procedural_signals": self._compact_items(
                 normalized_payload.get("procedural_signals"),
@@ -511,8 +552,7 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                 break
         guide = {
             "citation_rule": (
-                "Use exact ref strings from this guide in source_refs; "
-                "do not write fuzzy labels like matter brief."
+                "Use exact ref strings from this guide in source_refs; " "do not write fuzzy labels like matter brief."
             ),
             "core_refs": [entry for entry in core_refs if entry],
             "timeline_refs": timeline_refs,
@@ -585,6 +625,9 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
         """Drop lower-priority optional objects if list trimming is not enough."""
         if self._brief_length(brief) <= max_chars:
             return brief
+        self._compact_legal_intelligence_for_cap(brief, truncated_sections=truncated_sections)
+        if self._brief_length(brief) <= max_chars:
+            return brief
         drop_paths = (
             ("provider_evidence", "provider_analysis"),
             ("source_quality", "provider_transport"),
@@ -623,6 +666,62 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
             if self._brief_length(brief) <= max_chars:
                 return brief
         return brief
+
+    def _compact_legal_intelligence_for_cap(
+        self,
+        brief: dict[str, Any],
+        *,
+        truncated_sections: list[str],
+    ) -> None:
+        provider_evidence = brief.get("provider_evidence")
+        if not isinstance(provider_evidence, dict):
+            return
+        legal_intelligence = provider_evidence.get("legal_intelligence")
+        if not isinstance(legal_intelligence, dict):
+            return
+        reference_context = legal_intelligence.get("reference_context")
+        if isinstance(reference_context, dict):
+            reference_context["resolutions"] = [
+                self._compact_reference_context_item(item)
+                for item in (reference_context.get("resolutions") or [])[:8]
+                if isinstance(item, dict)
+            ]
+            reference_context["ambiguities"] = [
+                self._compact_reference_context_item(item)
+                for item in (reference_context.get("ambiguities") or [])[:6]
+                if isinstance(item, dict)
+            ]
+            reference_context["guidance"] = [
+                str(item)[:180] for item in (reference_context.get("guidance") or [])[:2] if item
+            ]
+            reference_context.pop("source_coverage", None)
+            reference_context["truncated_for_prompt"] = True
+            section_name = "provider_evidence.legal_intelligence.reference_context"
+            if section_name not in truncated_sections:
+                truncated_sections.append(section_name)
+        rule_hits = legal_intelligence.get("rule_hits")
+        if isinstance(rule_hits, list):
+            legal_intelligence["rule_hit_count"] = len(rule_hits)
+            legal_intelligence.pop("rule_hits", None)
+            section_name = "provider_evidence.legal_intelligence.rule_hits"
+            if section_name not in truncated_sections:
+                truncated_sections.append(section_name)
+
+    def _compact_reference_context_item(self, item: dict[str, Any]) -> dict[str, Any]:
+        return {
+            key: item.get(key)
+            for key in (
+                "raw_text",
+                "normalized_label",
+                "reference_type",
+                "resolution_status",
+                "confidence",
+                "reason",
+                "safe_handling",
+                "lawyer_safe_explanation",
+            )
+            if item.get(key) not in (None, "", [], {})
+        }
 
     def _brief_length(self, brief: dict[str, Any]) -> int:
         """Return the serialized size that CE will pay for in metadata."""

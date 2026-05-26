@@ -4,10 +4,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from models.verticals.legal import LegalCourtPayloadClassification, LegalSpecificityValidationResult
+from models.verticals.legal import (
+    LegalCourtPayloadClassification,
+    LegalReferenceContext,
+    LegalSpecificityValidationResult,
+)
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.intelligence.classifier import LegalCourtPayloadClassifier
 from services.verticals.legal.intelligence.observation_writer import LegalIntelligenceObservationWriter
+from services.verticals.legal.intelligence.reference_clarity import LegalCourtReferenceClarityBuilder
 from services.verticals.legal.intelligence.rule_candidate_generator import (
     LegalIntelligenceRuleCandidateGenerator,
 )
@@ -25,12 +30,14 @@ class LegalCourtIntelligenceService:
         rule_registry: LegalIntelligenceRuleRegistry,
         observation_writer: LegalIntelligenceObservationWriter,
         classifier: LegalCourtPayloadClassifier | None = None,
+        reference_clarity_builder: LegalCourtReferenceClarityBuilder | None = None,
         candidate_generator: LegalIntelligenceRuleCandidateGenerator | None = None,
     ):
         self.settings = settings
         self.rule_registry = rule_registry
         self.observation_writer = observation_writer
         self.classifier = classifier or LegalCourtPayloadClassifier()
+        self.reference_clarity_builder = reference_clarity_builder or LegalCourtReferenceClarityBuilder()
         self.candidate_generator = candidate_generator or LegalIntelligenceRuleCandidateGenerator()
 
     @property
@@ -58,7 +65,24 @@ class LegalCourtIntelligenceService:
     ) -> LegalCourtPayloadClassification | None:
         if not self.pre_enabled:
             return None
-        return self.classifier.classify(matter=matter, normalized_payload=normalized_payload)
+        classification = self.classifier.classify(matter=matter, normalized_payload=normalized_payload)
+        reference_context = self.build_reference_context(
+            matter=matter,
+            normalized_payload=normalized_payload,
+        )
+        if reference_context:
+            classification.reference_context = reference_context.model_dump(mode="json")
+        return classification
+
+    def build_reference_context(
+        self,
+        *,
+        matter: dict[str, Any],
+        normalized_payload: dict[str, Any],
+    ) -> LegalReferenceContext | None:
+        if not self.pre_enabled:
+            return None
+        return self.reference_clarity_builder.build(matter=matter, normalized_payload=normalized_payload)
 
     def validate_summary_sections(
         self,

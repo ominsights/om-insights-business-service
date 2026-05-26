@@ -16,6 +16,9 @@ LegalIntelligenceRuleType = Literal["hard_guard", "classifier", "advisory_hint"]
 LegalIntelligenceRuleStatus = Literal["candidate", "observe", "warn", "enforce", "disabled"]
 LegalIntelligenceValidationMode = Literal["observe", "warn", "enforce"]
 LegalIntelligenceWorkflow = Literal["initial", "enrichment", "court_refresh"]
+LegalReferenceType = Literal["party", "application", "procedural_term", "statute", "case_type"]
+LegalReferenceResolutionStatus = Literal["resolved", "ambiguous", "unresolved"]
+LegalReferenceConfidence = Literal["high", "medium", "low"]
 
 
 class LegalSourceCoverageSnapshot(BaseModel):
@@ -48,7 +51,50 @@ class LegalCourtPayloadClassification(BaseModel):
     forbidden_inferences: list[str] = Field(default_factory=list)
     summary_mode: Literal["standard", "cautious", "minimal"] = "cautious"
     source_coverage: LegalSourceCoverageSnapshot = Field(default_factory=LegalSourceCoverageSnapshot)
+    reference_context: dict[str, Any] = Field(default_factory=dict)
     rule_hits: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class LegalReferenceResolution(BaseModel):
+    """Source-backed explanation for one court shorthand or reference."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    raw_text: str
+    normalized_label: str
+    reference_type: LegalReferenceType
+    resolution_status: LegalReferenceResolutionStatus
+    confidence: LegalReferenceConfidence = "low"
+    source_refs: list[dict[str, Any] | str] = Field(default_factory=list)
+    examined_fields: list[str] = Field(default_factory=list)
+    lawyer_safe_explanation: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class LegalReferenceAmbiguity(BaseModel):
+    """A reference that must remain raw or cautious because source support is incomplete."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    raw_text: str
+    reference_type: LegalReferenceType
+    reason: str
+    source_refs: list[dict[str, Any] | str] = Field(default_factory=list)
+    examined_fields: list[str] = Field(default_factory=list)
+    safe_handling: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class LegalReferenceContext(BaseModel):
+    """Prompt-safe map of Indian court shorthand to source-backed meaning."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    context_id: str
+    resolutions: list[LegalReferenceResolution] = Field(default_factory=list)
+    ambiguities: list[LegalReferenceAmbiguity] = Field(default_factory=list)
+    guidance: list[str] = Field(default_factory=list)
+    source_coverage: dict[str, Any] = Field(default_factory=dict)
 
 
 class LegalSpecificityViolation(BaseModel):

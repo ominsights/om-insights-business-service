@@ -6,6 +6,7 @@ from models.verticals.legal import LegalSpecificityValidationResult
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.intelligence.classifier import LegalCourtPayloadClassifier
 from services.verticals.legal.intelligence.observation_writer import LegalIntelligenceObservationWriter
+from services.verticals.legal.intelligence.reference_clarity import LegalCourtReferenceClarityBuilder
 from services.verticals.legal.intelligence.rule_registry import LegalIntelligenceRuleRegistry
 from services.verticals.legal.intelligence.service import LegalCourtIntelligenceService
 from services.verticals.legal.intelligence.specificity_guard import LegalSpecificityGuard
@@ -90,6 +91,153 @@ def test_specificity_guard_rejects_unsupported_order_39_claim():
     assert result.valid is False
     assert result.action == "reject"
     assert {violation.rule_id for violation in result.violations} == {"legal_intel.vague_ia_no_order_39"}
+
+
+def test_reference_clarity_resolves_serial_party_without_guessing_missing_ordinals():
+    context = LegalCourtReferenceClarityBuilder().build(
+        matter={},
+        normalized_payload={
+            "parties": [
+                {
+                    "side": "respondent",
+                    "display_role": "respondent",
+                    "name": "NANNAPANENI RAMESH BABU",
+                    "serial": "2",
+                    "source_ref": "party-r2",
+                },
+                {
+                    "side": "respondent",
+                    "display_role": "respondent",
+                    "name": "SECOND RESPONDENT WITHOUT SERIAL",
+                    "source_ref": "party-rx",
+                },
+                {
+                    "side": "respondent",
+                    "display_role": "respondent",
+                    "name": "THIRD RESPONDENT WITHOUT SERIAL",
+                    "source_ref": "party-ry",
+                },
+            ]
+        },
+    )
+
+    resolved_labels = {item.normalized_label for item in context.resolutions}
+    assert "Respondent 2: NANNAPANENI RAMESH BABU" in resolved_labels
+    assert any(item.raw_text == "respondent ordinal references" for item in context.ambiguities)
+
+
+def test_reference_clarity_preserves_criminal_accused_role_from_source_key():
+    context = LegalCourtReferenceClarityBuilder().build(
+        matter={},
+        normalized_payload={
+            "parties": [
+                {
+                    "side": "respondent",
+                    "source_party_key": "accused",
+                    "name": "A. KUMAR",
+                    "serial": "1",
+                    "source_ref": "party-a1",
+                }
+            ]
+        },
+    )
+
+    resolution = context.resolutions[0]
+    assert resolution.metadata["role"] == "accused"
+    assert resolution.normalized_label == "Accused 1: A. KUMAR"
+
+
+def test_reference_clarity_marks_ia_purpose_ambiguous_and_call_with_ias_safe():
+    context = LegalCourtReferenceClarityBuilder().build(
+        matter={"current_purpose": "CALL WITH IAS"},
+        normalized_payload={
+            "matter": {"current_purpose": "CALL WITH IAS"},
+            "applications": [{"ia_number": "IA 12/25", "status": "pending", "source_ref": "ia-12"}],
+        },
+    )
+
+    assert any(item.raw_text == "IA 12/25" and item.resolution_status == "ambiguous" for item in context.resolutions)
+    assert any(item.raw_text == "IA 12/25" for item in context.ambiguities)
+    assert any(item.raw_text == "call with IAs" for item in context.ambiguities)
+
+
+def test_specificity_guard_rejects_ia_relief_expansion_from_reference_context():
+    classification = LegalCourtPayloadClassifier().classify(
+        matter={"current_purpose": "CALL WITH IAS"},
+        normalized_payload={
+            "matter": {"current_purpose": "CALL WITH IAS"},
+            "applications": [{"ia_number": "IA 12/25", "status": "pending"}],
+        },
+    )
+    context = LegalCourtReferenceClarityBuilder().build(
+        matter={"current_purpose": "CALL WITH IAS"},
+        normalized_payload={
+            "matter": {"current_purpose": "CALL WITH IAS"},
+            "applications": [{"ia_number": "IA 12/25", "status": "pending"}],
+        },
+    )
+    classification.reference_context = context.model_dump(mode="json")
+
+    result = LegalSpecificityGuard(mode="enforce").validate_summary_sections(
+        summary_sections={"key_issues": ["IA 12/25 is a stay application requiring urgent stay relief."]},
+        classification=classification,
+        research_results={},
+    )
+
+    assert result.valid is False
+    assert any(violation.rule_id == "legal_intel.reference_clarity_guard" for violation in result.violations)
+
+
+def test_specificity_guard_rejects_party_ordinal_name_mapping_when_serials_missing():
+    classification = LegalCourtPayloadClassifier().classify(
+        matter={},
+        normalized_payload={"matter": {"case_type": "OS"}},
+    )
+    context = LegalCourtReferenceClarityBuilder().build(
+        matter={},
+        normalized_payload={
+            "parties": [
+                {"side": "respondent", "name": "BETA ONE", "source_ref": "party-1"},
+                {"side": "respondent", "name": "BETA TWO", "source_ref": "party-2"},
+            ]
+        },
+    )
+    classification.reference_context = context.model_dump(mode="json")
+
+    result = LegalSpecificityGuard(mode="enforce").validate_summary_sections(
+        summary_sections={"current_status": "Respondent 2: BETA TWO was directed to file counter."},
+        classification=classification,
+        research_results={},
+    )
+
+    assert result.valid is False
+    assert any(violation.marker == "respondent ordinal mapping" for violation in result.violations)
+
+
+def test_specificity_guard_rejects_party_shorthand_name_mapping_when_serials_missing():
+    classification = LegalCourtPayloadClassifier().classify(
+        matter={},
+        normalized_payload={"matter": {"case_type": "OS"}},
+    )
+    context = LegalCourtReferenceClarityBuilder().build(
+        matter={},
+        normalized_payload={
+            "parties": [
+                {"side": "respondent", "name": "BETA ONE", "source_ref": "party-1"},
+                {"side": "respondent", "name": "BETA TWO", "source_ref": "party-2"},
+            ]
+        },
+    )
+    classification.reference_context = context.model_dump(mode="json")
+
+    result = LegalSpecificityGuard(mode="enforce").validate_summary_sections(
+        summary_sections={"current_status": "R2: BETA TWO was directed to file counter."},
+        classification=classification,
+        research_results={},
+    )
+
+    assert result.valid is False
+    assert any(violation.marker == "respondent ordinal mapping" for violation in result.violations)
 
 
 def test_serial_order_number_does_not_support_cpc_order_39():
@@ -248,9 +396,7 @@ def test_specificity_guard_rejects_no_manual_verification_assurance():
 
     assert result.valid is False
     assert result.action == "reject"
-    assert {violation.rule_id for violation in result.violations} == {
-        "legal_intel.no_final_verification_assurance"
-    }
+    assert {violation.rule_id for violation in result.violations} == {"legal_intel.no_final_verification_assurance"}
 
 
 def test_specificity_guard_filters_patch_with_no_verification_assurance():

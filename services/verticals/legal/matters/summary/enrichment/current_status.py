@@ -25,7 +25,11 @@ class LegalMatterCurrentStatusProjector:
         source_refs = court_delta.get("source_refs") or []
         if not source_refs:
             return None
-        status_text = self._status_text(matter=matter, court_delta=court_delta)
+        status_text = self._status_text(
+            matter=matter,
+            court_delta=court_delta,
+            matter_source_packet=matter_source_packet,
+        )
         if not status_text:
             return None
         return {
@@ -44,7 +48,13 @@ class LegalMatterCurrentStatusProjector:
             return None
         return next((item for item in changes if isinstance(item, dict)), None)
 
-    def _status_text(self, *, matter: dict[str, Any], court_delta: dict[str, Any]) -> str:
+    def _status_text(
+        self,
+        *,
+        matter: dict[str, Any],
+        court_delta: dict[str, Any],
+        matter_source_packet: dict[str, Any],
+    ) -> str:
         facts = matter if isinstance(matter, dict) else {}
         parts: list[str] = []
         status = self._text(facts.get("status") or facts.get("court_status"))
@@ -64,7 +74,28 @@ class LegalMatterCurrentStatusProjector:
         signal_summary = self._signal_summary(court_delta)
         if signal_summary:
             parts.append(signal_summary)
+        clarity_note = self._reference_clarity_note(matter_source_packet)
+        if clarity_note:
+            parts.append(clarity_note)
         return " ".join(parts).strip()
+
+    def _reference_clarity_note(self, packet: dict[str, Any]) -> str:
+        context = packet.get("reference_context") if isinstance(packet, dict) else None
+        if not isinstance(context, dict):
+            return ""
+        ambiguities = [item for item in context.get("ambiguities") or [] if isinstance(item, dict)]
+        raw_terms = {str(item.get("raw_text") or "").lower() for item in ambiguities}
+        if "call with ias" in raw_terms or any(item.get("reference_type") == "application" for item in ambiguities):
+            return (
+                "IA/application purpose is not identified by the checked source; verify IA papers before naming "
+                "relief."
+            )
+        if "disposed" in raw_terms:
+            return (
+                "Disposal basis is not identified by the checked source; verify final order text before treating "
+                "it as merits disposal."
+            )
+        return ""
 
     def _signal_summary(self, court_delta: dict[str, Any]) -> str:
         signals = [

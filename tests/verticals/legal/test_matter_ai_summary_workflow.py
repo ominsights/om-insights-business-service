@@ -17,6 +17,7 @@ from services.context_engine.errors import ContextEngineTimeoutError
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.matters.source_context.packet_builder import MatterSourcePacketBuilder
 from services.verticals.legal.matters.source_context.source_ref_resolver import MatterSourceRefResolver
+from services.verticals.legal.matters.summary.enrichment.current_status import LegalMatterCurrentStatusProjector
 from services.verticals.legal.matters.summary.enrichment.patch_applier import LegalMatterSummaryPatchApplier
 from tests.verticals.legal.test_import_service import (
     FakeMatterAISummaryTransport,
@@ -650,9 +651,7 @@ def test_build_matter_ai_summary_brief_preserves_provider_evidence_for_llm_conte
                 }
             ],
             "criminal_context": {"record": {"firNumber": "123/2024"}, "source_ref": "fir-1"},
-            "connected_matters": [
-                {"relationship": "linked", "case_number": "CS 13/2026", "source_ref": "linked-1"}
-            ],
+            "connected_matters": [{"relationship": "linked", "case_number": "CS 13/2026", "source_ref": "linked-1"}],
             "lower_court_context": [
                 {
                     "court_name": "Trial Court",
@@ -705,6 +704,9 @@ def test_build_matter_ai_summary_brief_preserves_provider_evidence_for_llm_conte
     assert provider_evidence["registry_defects"][0]["record"]["defect"] == "Court fee deficit"
     assert provider_evidence["lower_court_context"][0]["case_number"] == "TC 1/2025"
     assert provider_evidence["provider_analysis"][0]["trust_state"] == "provider_ai_needs_review"
+    reference_context = provider_evidence["legal_intelligence"]["reference_context"]
+    assert any(item["raw_text"] == "IA 1/2026" for item in reference_context["resolutions"])
+    assert any(item["reference_type"] == "statute" for item in reference_context["resolutions"])
     assert brief["source_quality"]["archetype"]["primary"] == "civil"
     assert brief["source_quality"]["warnings"][0]["check_id"] == "ia_count_consistent"
 
@@ -726,9 +728,7 @@ def test_build_matter_ai_summary_brief_enforces_cap_for_large_provider_objects()
     payload.update(
         {
             "court_context": {f"court_key_{index}": "Court context value " * 20 for index in range(30)},
-            "criminal_context": {
-                "record": {f"fir_key_{index}": "Criminal context value " * 20 for index in range(30)}
-            },
+            "criminal_context": {"record": {f"fir_key_{index}": "Criminal context value " * 20 for index in range(30)}},
             "provider_analysis": {
                 "items": [
                     {
@@ -776,10 +776,7 @@ def test_matter_source_packet_cap_does_not_trim_storage_manifest_state():
         "matter_id": "matter-1",
         "title": "Alpha v Beta",
         "linked_document_ids": [f"doc-{index}" for index in range(300)],
-        "linked_document_links": [
-            {"document_id": f"doc-{index}", "role": "evidence"}
-            for index in range(300)
-        ],
+        "linked_document_links": [{"document_id": f"doc-{index}", "role": "evidence"} for index in range(300)],
         "updated_at": now,
     }
     documents = [
@@ -819,6 +816,80 @@ def test_matter_source_packet_cap_does_not_trim_storage_manifest_state():
     assert len(source_delta["documents"]) == 300
     assert len(covered_manifest["documents"]) == len(packet["source_delta"]["documents"])
     assert covered_manifest["truncated_for_prompt"] is True
+
+
+def test_matter_source_packet_includes_reference_context_when_supplied():
+    now = datetime.now(timezone.utc).isoformat()
+    matter = {
+        "matter_id": "matter-1",
+        "title": "Alpha v Beta",
+        "current_purpose": "CALL WITH IAS",
+        "updated_at": now,
+    }
+    base_summary = {
+        "summary_id": "summary-1",
+        "completed_at": now,
+        "summary_sections": {"key_issues": ["Maintainability"]},
+        "research_results": {},
+        "source_manifest": _source_manifest(),
+    }
+
+    def reference_context_builder(*, matter, source_delta):
+        return {
+            "resolutions": [
+                {
+                    "raw_text": "call with IAs",
+                    "normalized_label": "call with IAs",
+                    "reference_type": "procedural_term",
+                    "resolution_status": "resolved",
+                    "confidence": "high",
+                    "source_refs": [],
+                    "examined_fields": ["matter.current_purpose"],
+                    "lawyer_safe_explanation": "Listed with IAs; IA relief is not identified by this phrase alone.",
+                }
+            ],
+            "ambiguities": [],
+        }
+
+    packet, _manifest, _source_delta, _covered_manifest = MatterSourcePacketBuilder(
+        reference_context_builder=reference_context_builder,
+    ).build_with_state(
+        matter=matter,
+        base_summary=base_summary,
+        ledger_entries=[],
+        documents=[],
+    )
+
+    assert packet["reference_context"]["resolutions"][0]["raw_text"] == "call with IAs"
+
+
+def test_current_status_projector_uses_reference_context_without_over_expanding_ia():
+    operation = LegalMatterCurrentStatusProjector().project(
+        matter={"status": "pending", "next_date": "2026-06-18", "current_purpose": "CALL WITH IAS"},
+        matter_source_packet={
+            "source_delta": {
+                "court_snapshot_changes": [
+                    {
+                        "source_refs": [{"type": "court_snapshot", "source_id": "snap-1"}],
+                        "change_signals": [],
+                    }
+                ]
+            },
+            "reference_context": {
+                "ambiguities": [
+                    {
+                        "raw_text": "call with IAs",
+                        "reference_type": "procedural_term",
+                        "safe_handling": "Do not infer IA relief.",
+                    }
+                ]
+            },
+        },
+    )
+
+    assert operation is not None
+    assert "CALL WITH IAS" in operation["value"]
+    assert "verify IA papers before naming relief" in operation["value"]
 
 
 def test_enrichment_summary_input_hash_is_stable_across_delta_id_ordering():
@@ -1151,9 +1222,7 @@ async def test_ecourts_refresh_writes_court_snapshot_source_ledger_with_signal_h
         matter_id=confirmed.matter_id,
     )
     refresh_entry = next(
-        item
-        for item in entries
-        if item["source_type"] == "court_snapshot" and item["source_id"] == refresh.snapshot_id
+        item for item in entries if item["source_type"] == "court_snapshot" and item["source_id"] == refresh.snapshot_id
     )
 
     assert refresh.changed is True
@@ -1313,10 +1382,13 @@ def test_court_refresh_summary_reuses_signal_ledger_metadata_for_manifest():
     assert summary["generation_mode"] == "court_refresh"
     assert summary["source_manifest"]["court_snapshot"]["source_hash"] == "ledger-signal-hash"
     assert ledger_entry["metadata"]["summary_relevant_signals"][0]["change_id"] == "change-1"
-    assert service.matter_ai_summary_repository.find_by_id(
-        business_id="business-1",
-        summary_id=base_summary["summary_id"],
-    )["status"] == "stale"
+    assert (
+        service.matter_ai_summary_repository.find_by_id(
+            business_id="business-1",
+            summary_id=base_summary["summary_id"],
+        )["status"]
+        == "stale"
+    )
     assert len(transport.messages) == 1
 
 
@@ -1804,7 +1876,7 @@ def test_enrichment_worker_applies_patch_supersedes_base_and_preserves_sections(
                     "value": "doc-1",
                     "reason": "New uploaded document should be listed as a source.",
                     "source_refs": ["doc-1"],
-                }
+                },
             ],
             "source_signal_hints": {
                 "possible_obligations": [
@@ -2043,10 +2115,13 @@ def test_enrichment_worker_fails_when_base_summary_is_not_latest_completed():
     assert failed["failure_reason"] == "Base summary is no longer the latest completed summary"
     assert failed["started_at"] is None
     assert service.context_engine_adapter.calls == []
-    assert service.matter_ai_summary_repository.find_by_id(
-        business_id="business-1",
-        summary_id=latest_base["summary_id"],
-    )["status"] == "completed"
+    assert (
+        service.matter_ai_summary_repository.find_by_id(
+            business_id="business-1",
+            summary_id=latest_base["summary_id"],
+        )["status"]
+        == "completed"
+    )
 
 
 def test_enrichment_patch_rejects_fabricated_non_document_source_ref():

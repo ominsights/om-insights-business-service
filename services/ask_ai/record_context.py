@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-
 MAX_RECORD_CONTEXT_BLOCK_CHARS = 6000
 RECORD_CONTEXT_SOURCE_TYPES = {
     "record_details",

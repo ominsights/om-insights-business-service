@@ -84,6 +84,19 @@ class FakeChatSessionService:
             }
         return None
 
+    def empty_scoped_session(self, session_id):
+        self.calls.append(("empty_scoped_session", session_id))
+        if session_id == "record_chat_legal_matter_matter123":
+            return {
+                "id": session_id,
+                "title": "Scoped chat",
+                "messages": [],
+                "created_at": datetime(2026, 5, 10, tzinfo=timezone.utc),
+                "updated_at": datetime(2026, 5, 10, tzinfo=timezone.utc),
+                "document_id": None,
+            }
+        return None
+
     def save_session(
         self,
         session_id,
@@ -172,6 +185,22 @@ def test_get_session_falls_back_to_empty_document_session_for_doc_chat_prefix():
     assert response.status_code == 200
     assert body["session"]["id"] == "doc_chat_abc123"
     assert body["session"]["document_id"] == "doc_1"
+
+
+def test_get_session_can_return_empty_scoped_session_when_allowed():
+    service = FakeChatSessionService()
+    client = _build_client(service)
+
+    response = client.get(
+        "/sessions/record_chat_legal_matter_matter123",
+        params={"allow_missing_scoped": True},
+    )
+    body = response.json()
+
+    assert response.status_code == 200
+    assert body["session"]["id"] == "record_chat_legal_matter_matter123"
+    assert body["session"]["messages"] == []
+    assert ("empty_scoped_session", "record_chat_legal_matter_matter123") in service.calls
 
 
 def test_create_session_passes_title_to_service_and_returns_session():

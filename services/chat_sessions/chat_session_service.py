@@ -200,6 +200,20 @@ class ChatSessionService(QueryTurnRecorderPort):
             "document_id": document_id,
         }
 
+    def empty_scoped_session(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """Return a non-persisted empty selected-record session shell."""
+        if not session_id.startswith("record_chat_"):
+            return None
+        now = datetime.now(timezone.utc)
+        return {
+            "id": session_id,
+            "title": "Scoped chat",
+            "messages": [],
+            "created_at": now,
+            "updated_at": now,
+            "document_id": None,
+        }
+
     # ── Create ────────────────────────────────────────────────────────
 
     def create_session(self, business_id: str, user_id: str, title: str = "New Chat") -> Dict[str, Any]:

@@ -67,6 +67,81 @@ def _normalized_action_text(value) -> str:
     return re.sub(r"\s+", " ", str(value or "").strip().lower())
 
 
+def test_court_snapshot_hash_ignores_sync_freshness_metadata_but_not_court_facts():
+    base_payload = {
+        "matter": {
+            "matter_id": "matter-1",
+            "title": "Alpha v Beta",
+            "status": "active",
+            "next_date": "2026-06-22",
+            "provider_data_modified_at": datetime(2026, 5, 14, 0, 9, tzinfo=timezone.utc),
+            "last_synced_at": datetime(2026, 5, 14, 0, 15, tzinfo=timezone.utc),
+            "last_refresh_snapshot_id": "snap-a",
+            "raw_snapshot_id": "raw-a",
+            "sync_status": "no_changes",
+            "updated_at": datetime(2026, 5, 14, 0, 15, tzinfo=timezone.utc),
+        },
+        "timeline_events": [
+            {
+                "event_date": "2026-05-11",
+                "title": "CALL WITH IAS",
+                "business_text": "IA pending call on 22-06-2026.",
+                "raw_snapshot_id": "raw-a",
+                "source_snapshot_id": "snap-a",
+                "source_raw_path": "data.history[0].businessOnDate",
+                "source_value_excerpt": "IA pending call on 22-06-2026.",
+                "updated_at": datetime(2026, 5, 14, 0, 15, tzinfo=timezone.utc),
+            }
+        ],
+        "provider_transport": {"request_id": "provider-request-a", "status": "success"},
+        "source_index": {
+            "business_on_date:2026-05-11": {
+                "snapshot_id": "snap-a",
+                "retained_until": "2026-08-12T00:00:00+00:00",
+                "raw_payload_retained": True,
+            }
+        },
+    }
+    refreshed_payload = {
+        **base_payload,
+        "matter": {
+            **base_payload["matter"],
+            "provider_data_modified_at": datetime(2026, 5, 26, 14, 21, tzinfo=timezone.utc),
+            "last_synced_at": datetime(2026, 5, 26, 14, 22, tzinfo=timezone.utc),
+            "last_refresh_snapshot_id": "snap-b",
+            "raw_snapshot_id": "raw-b",
+            "updated_at": datetime(2026, 5, 26, 14, 22, tzinfo=timezone.utc),
+        },
+        "timeline_events": [
+            {
+                **base_payload["timeline_events"][0],
+                "raw_snapshot_id": "raw-b",
+                "source_snapshot_id": "snap-b",
+                "source_raw_path": "data.courtCaseData.historyOfCaseHearings[0].businessOnDate",
+                "updated_at": datetime(2026, 5, 26, 14, 22, tzinfo=timezone.utc),
+            }
+        ],
+        "provider_transport": {"request_id": "provider-request-b", "status": "success"},
+        "source_index": {
+            "business_on_date:2026-05-11": {
+                "snapshot_id": "snap-b",
+                "retained_until": "2026-08-24T00:00:00+00:00",
+                "raw_payload_retained": True,
+            }
+        },
+    }
+    changed_fact_payload = {
+        **refreshed_payload,
+        "matter": {
+            **refreshed_payload["matter"],
+            "next_date": "2026-07-01",
+        },
+    }
+
+    assert stable_normalized_payload_hash(base_payload) == stable_normalized_payload_hash(refreshed_payload)
+    assert stable_normalized_payload_hash(base_payload) != stable_normalized_payload_hash(changed_fact_payload)
+
+
 class FakeCourtProvider:
     def __init__(self):
         self.refreshed = False

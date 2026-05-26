@@ -278,13 +278,13 @@ def test_action_ledger_list_by_matter_hides_dismissed_unless_requested():
     }
 
 
-def test_list_status_filters_keep_legacy_inactive_records_out_of_active_views():
+def test_list_status_filters_keep_inactive_records_out_of_active_views():
     now = datetime.now(timezone.utc)
     collection = FakeLegalMatterCollection(
         [
             _matter_doc("active-matter", now, status="active", is_active=True),
             _matter_doc("disposed-matter", now, status="disposed", is_active=True),
-            _matter_doc("archived-matter", now, status="archived", is_active=False),
+            _matter_doc("inactive-disposed-matter", now, status="disposed", is_active=False),
             _matter_doc("legacy-inactive", now, status="active", is_active=False),
         ]
     )
@@ -304,9 +304,9 @@ def test_list_status_filters_keep_legacy_inactive_records_out_of_active_views():
         page=1,
         page_size=25,
     )
-    legacy_archived, total_legacy_archived = repository.list(
+    inactive_disposed, total_inactive_disposed = repository.list(
         "business-1",
-        status="archived",
+        status="disposed",
         query_text=None,
         page=1,
         page_size=25,
@@ -319,10 +319,9 @@ def test_list_status_filters_keep_legacy_inactive_records_out_of_active_views():
     }
     assert total_disposed == 1
     assert disposed[0]["matter_id"] == "disposed-matter"
-    assert total_legacy_archived == 1
-    assert legacy_archived[0]["matter_id"] == "archived-matter"
-    assert legacy_archived[0]["status"] == "archived"
-    assert legacy_archived[0]["is_active"] is False
+    assert total_inactive_disposed == 1
+    assert inactive_disposed[0]["matter_id"] == "disposed-matter"
+    assert inactive_disposed[0]["is_active"] is True
 
 
 def test_list_search_matches_all_court_number_fields_and_parties():

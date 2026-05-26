@@ -99,6 +99,13 @@ class LegalVerticalSettings(BaseSettings):
             "LEGAL_MATTER_AI_SUMMARY_CE_TIMEOUT_SECONDS",
         ),
     )
+    matter_ai_summary_ce_schema_retry_attempts: int = Field(
+        default=1,
+        validation_alias=AliasChoices(
+            "matter_ai_summary_ce_schema_retry_attempts",
+            "LEGAL_MATTER_AI_SUMMARY_CE_SCHEMA_RETRY_ATTEMPTS",
+        ),
+    )
     matter_ai_summary_matter_brief_max_chars: int = Field(
         default=8000,
         validation_alias=AliasChoices(

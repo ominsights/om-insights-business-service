@@ -8,6 +8,7 @@ SQS in deployed environments or HTTP in local development.
 from __future__ import annotations
 
 import json
+import threading
 from time import perf_counter
 
 import boto3
@@ -38,7 +39,10 @@ class FileProcessingAdapter(FileProcessingHandoffPort):
     def trigger_processing(self, message: DocumentProcessingMessage) -> None:
         """Start processing or fail explicitly so callers can roll back metadata."""
         queue_url = self._settings.document_processing_input_queue_url
-        if getattr(self._settings, "is_local_development", False) and not queue_url:
+        if self._settings.is_local_development and not queue_url:
+            if self._settings.file_processing_local_async_handoff:
+                self._post_local_processing_async(message)
+                return
             self._post_local_processing(message)
             return
         self._send_sqs_message(message)
@@ -82,21 +86,13 @@ class FileProcessingAdapter(FileProcessingHandoffPort):
         )
 
     def _post_local_processing(self, message: DocumentProcessingMessage) -> None:
-        local_url = getattr(
-            self._settings,
-            "file_processing_local_process_url",
-            "http://localhost:8002/process",
-        )
+        local_url = self._settings.file_processing_local_process_url
         started_at = perf_counter()
         try:
             response = httpx.post(
                 local_url,
                 json=message.as_worker_payload(),
-                timeout=getattr(
-                    self._settings,
-                    "file_processing_local_timeout_seconds",
-                    300,
-                ),
+                timeout=self._settings.file_processing_local_timeout_seconds,
             )
             if response.status_code != 200:
                 raise FileProcessingAdapterError(f"File Processing returned status {response.status_code}")
@@ -133,6 +129,39 @@ class FileProcessingAdapter(FileProcessingHandoffPort):
                 error_type=exc.__class__.__name__,
             )
             raise FileProcessingAdapterError("File Processing handoff failed") from exc
+
+    def _post_local_processing_async(self, message: DocumentProcessingMessage) -> None:
+        """Submit local File Processing without blocking the browser upload response."""
+
+        thread = threading.Thread(
+            target=self._post_local_processing_in_background,
+            args=(message,),
+            daemon=True,
+            name=f"fp-local-{message.document_id}",
+        )
+        thread.start()
+        logger.info(
+            "Local File Processing handoff started asynchronously",
+            component="FileProcessingAdapter",
+            operation="trigger_processing",
+            document_id=message.document_id,
+            business_id=message.business_id,
+            vertical=message.vertical,
+        )
+
+    def _post_local_processing_in_background(self, message: DocumentProcessingMessage) -> None:
+        try:
+            self._post_local_processing(message)
+        except Exception as exc:  # noqa: BLE001 - local background boundary logs sanitized failure.
+            logger.warning(
+                "Local File Processing background handoff failed",
+                component="FileProcessingAdapter",
+                operation="trigger_processing_background",
+                document_id=message.document_id,
+                business_id=message.business_id,
+                vertical=message.vertical,
+                error_type=exc.__class__.__name__,
+            )
 
     @staticmethod
     def _queue_name(queue_url: str) -> str:

@@ -58,6 +58,21 @@ class DocumentRepository:
             {"document_id": document_id, "business_id": business_id},
         )
 
+    def mark_processing_started(self, document_id: str, business_id: str) -> bool:
+        """Mark an owned upload as handed off for parsing."""
+        now = datetime.now(timezone.utc)
+        result = self._mongodb.db[self._collection].update_one(
+            {"document_id": document_id, "business_id": business_id},
+            {
+                "$set": {
+                    "status": "processing",
+                    "updated_at": now,
+                    "processing_error": None,
+                }
+            },
+        )
+        return result.matched_count > 0
+
     def find_by_ids(self, business_id: str, document_ids: List[str]) -> List[Dict[str, Any]]:
         """Find documents by ID with one business-scoped query."""
         normalized_ids = [document_id for document_id in dict.fromkeys(document_ids) if document_id]

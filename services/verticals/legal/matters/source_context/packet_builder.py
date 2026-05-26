@@ -333,10 +333,11 @@ class MatterSourcePacketBuilder:
         manifest_key: str,
         completed_at: datetime | None,
     ) -> bool:
+        _ = completed_at
         existing = self._manifest_lookup(base_manifest.get(manifest_key), entry.get("source_id"))
         if not existing or existing.get("source_hash") != entry.get("source_hash"):
             return True
-        return self._after(entry.get("linked_at"), completed_at) or self._after(entry.get("updated_at"), completed_at)
+        return False
 
     def _is_court_delta(
         self,
@@ -344,6 +345,7 @@ class MatterSourcePacketBuilder:
         base_manifest: dict[str, Any],
         completed_at: datetime | None,
     ) -> bool:
+        _ = completed_at
         existing = base_manifest.get("court_snapshot") if isinstance(base_manifest, dict) else None
         if not isinstance(existing, dict):
             return True
@@ -357,7 +359,7 @@ class MatterSourcePacketBuilder:
             return True
         if existing_hash != entry_hash:
             return True
-        return self._after(entry.get("updated_at"), completed_at)
+        return False
 
     def _court_signal_keys(self, entry: dict[str, Any]) -> set[str]:
         metadata = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
@@ -796,7 +798,6 @@ class MatterSourcePacketBuilder:
             {
                 "document_id": document.get("document_id"),
                 "status": document.get("status"),
-                "updated_at": document.get("updated_at"),
                 "title": self._document_title(document),
                 "role": link.get("role"),
             }

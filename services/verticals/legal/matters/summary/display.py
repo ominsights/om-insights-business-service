@@ -55,16 +55,31 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
         if not latest_run:
             return LegalMatterIntelligenceStatus(run_status="none")
         status = str(latest_run.get("status") or "none")
+        display_status = str((display_summary or {}).get("status") or "").strip()
         run_status = "none"
         if status == "pending":
             run_status = "queued" if latest_run.get("queued_at") else "pending"
         elif status in {"completed", "failed"}:
             run_status = status
+        refresh_failure_reason = None
+        refresh_failed_at = None
+        failure_reason = latest_run.get("failure_reason")
+        if status == "failed" and display_summary:
+            refresh_failure_reason = failure_reason
+            refresh_failed_at = latest_run.get("completed_at") or latest_run.get("updated_at")
+            failure_reason = None
+            if display_status in {"completed", "stale", "superseded"}:
+                run_status = "completed"
         return LegalMatterIntelligenceStatus(
             run_status=run_status,
             latest_summary_id=(display_summary or {}).get("summary_id"),
             active_summary_id=latest_run.get("summary_id"),
-            failure_reason=latest_run.get("failure_reason"),
+            active_run_status=("queued" if status == "pending" and latest_run.get("queued_at") else status)
+            if status in {"pending", "completed", "failed"}
+            else None,
+            failure_reason=failure_reason,
+            refresh_failure_reason=refresh_failure_reason,
+            refresh_failed_at=refresh_failed_at,
             queued_at=latest_run.get("queued_at"),
             started_at=latest_run.get("started_at"),
             completed_at=latest_run.get("completed_at"),

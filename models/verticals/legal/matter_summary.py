@@ -179,7 +179,10 @@ class LegalMatterIntelligenceStatus(BaseModel):
     run_status: LegalMatterIntelligenceRunStatus = "none"
     latest_summary_id: str | None = None
     active_summary_id: str | None = None
+    active_run_status: LegalMatterIntelligenceRunStatus | None = None
     failure_reason: str | None = None
+    refresh_failure_reason: str | None = None
+    refresh_failed_at: datetime | None = None
     queued_at: datetime | None = None
     started_at: datetime | None = None
     completed_at: datetime | None = None

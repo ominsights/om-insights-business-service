@@ -34,6 +34,7 @@ def test_prod_trigger_uses_document_action_idempotency_key(monkeypatch):
     fake_sqs = FakeSqsClient()
     settings = SimpleNamespace(
         is_production=True,
+        is_local_development=False,
         document_processing_input_queue_url="https://sqs.example/input",
         aws_region="ap-south-1",
         s3_bucket_name="ominsights-documents-prod",
@@ -78,6 +79,7 @@ def test_staging_trigger_uses_sqs_instead_of_local_http(monkeypatch):
 def test_prod_trigger_requires_queue_url(monkeypatch):
     settings = SimpleNamespace(
         is_production=True,
+        is_local_development=False,
         document_processing_input_queue_url=None,
         aws_region="ap-south-1",
         s3_bucket_name="ominsights-documents-prod",

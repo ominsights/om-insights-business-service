@@ -93,7 +93,7 @@ class ChatSessionRepository:
         if document_id:
             query_filter["document_id"] = document_id
         else:
-            query_filter["session_id"] = {"$not": {"$regex": "^(doc_chat_|matter_chat_|project_chat_)"}}
+            query_filter["session_id"] = {"$not": {"$regex": "^(doc_chat_|matter_chat_|project_chat_|record_chat_)"}}
 
         total = col.count_documents(query_filter)
 

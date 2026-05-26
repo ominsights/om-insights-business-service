@@ -307,6 +307,60 @@ def test_latest_matter_intelligence_keeps_completed_brief_while_refresh_is_queue
     assert response["status"]["active_summary_id"] == queued["summary_id"]
 
 
+def test_latest_matter_intelligence_keeps_completed_brief_when_refresh_fails():
+    service, *_ = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    base, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        source_snapshot_id="snapshot-1",
+        source_normalized_hash="base-hash",
+        generated_by="user-1",
+        source_manifest={},
+    )
+    completed = service.matter_ai_summary_repository.mark_completed(
+        business_id="business-1",
+        summary_id=base["summary_id"],
+        summary_sections={"case_overview": "Stored brief remains usable."},
+        research_results={},
+        warnings=[],
+        model_metadata={},
+    )
+    failed, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        source_snapshot_id="snapshot-2",
+        source_normalized_hash="new-hash",
+        generated_by="user-1",
+        generation_mode="enrichment",
+        summary_input_hash="enrichment-hash",
+        base_summary_id=completed["summary_id"],
+        source_delta_hash="delta-hash",
+        source_manifest={},
+        refresh_reason="summary_enrichment",
+    )
+    service.matter_ai_summary_repository.mark_failed(
+        business_id="business-1",
+        summary_id=failed["summary_id"],
+        failure_reason="CE response did not include matter_ai_summary_patch",
+        model_metadata={"raw_response_status": "invalid_schema"},
+    )
+
+    response = service.get_matter_ai_summary_latest(business_id="business-1", matter_id=matter["matter_id"])
+
+    assert response["brief"]["summary_id"] == completed["summary_id"]
+    assert response["brief"]["case_overview"] == "Stored brief remains usable."
+    assert response["status"]["run_status"] == "completed"
+    assert response["status"]["active_run_status"] == "failed"
+    assert response["status"]["active_summary_id"] == failed["summary_id"]
+    assert response["status"]["failure_reason"] is None
+    assert response["status"]["refresh_failure_reason"] == "CE response did not include matter_ai_summary_patch"
+    assert response["refresh"]["latest_summary_id"] == completed["summary_id"]
+
+
 def test_latest_matter_intelligence_keeps_stale_brief_visible_while_court_refresh_is_queued():
     service, *_ = build_service()
     matter = service.create_matter(

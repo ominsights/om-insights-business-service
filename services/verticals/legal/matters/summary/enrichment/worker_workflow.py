@@ -109,9 +109,13 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
             run_id=run_id,
             matter_source_packet=packet,
         )
+        schema_attempts: list[dict[str, Any]] = []
         try:
-            ce_response = self.context_engine_adapter.extract_structured(payload, request_id=run_id)
-            parsed = matter_ai_summary_patch_from_ce_response(ce_response)
+            parsed = self._extract_enrichment_patch_with_schema_retries(
+                payload=payload,
+                run_id=run_id,
+                schema_attempts=schema_attempts,
+            )
             parsed["patch"], validation_result = self._filter_legal_summary_enrichment_patch(
                 business_id=business_id,
                 matter_id=matter_id,
@@ -144,35 +148,28 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
                 failure_reason=str(exc),
             )
         except ValueError as exc:
+            model_metadata: dict[str, Any] = {"raw_response_status": "invalid_schema"}
+            if schema_attempts:
+                model_metadata["schema_attempts"] = schema_attempts
             return self.matter_ai_summary_repository.mark_failed(
                 business_id=business_id,
                 summary_id=summary["summary_id"],
                 failure_reason=str(exc),
-                model_metadata={"raw_response_status": "invalid_schema"},
+                model_metadata=model_metadata,
             )
 
         if applied["rejected_count"] and not applied["accepted_count"] and parsed["patch"].get("patch_operations"):
-            if self._all_rejections_are_non_mutating_noops(applied["patch_history"]):
-                return self._complete_enrichment_summary(
-                    business_id=business_id,
-                    matter_id=matter_id,
-                    summary=summary,
-                    base_summary=base_summary,
-                    parsed=parsed,
-                    applied=applied,
-                    covered_manifest=covered_manifest,
-                    source_delta=source_delta,
-                    run_id=run_id,
-                    raw_response_status="no_source_backed_changes",
-                )
-            return self.matter_ai_summary_repository.mark_failed(
+            return self._complete_enrichment_summary(
                 business_id=business_id,
-                summary_id=summary["summary_id"],
-                failure_reason="Legal matter summary enrichment patch was rejected",
-                warnings=applied["warnings"],
-                model_metadata={"raw_response_status": "invalid_patch"},
-                patch_history=applied["patch_history"],
-                source_signal_hints=applied["source_signal_hints"],
+                matter_id=matter_id,
+                summary=summary,
+                base_summary=base_summary,
+                parsed=parsed,
+                applied=applied,
+                covered_manifest=covered_manifest,
+                source_delta=source_delta,
+                run_id=run_id,
+                raw_response_status="no_source_backed_changes",
             )
 
         return self._complete_enrichment_summary(
@@ -186,6 +183,75 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
             source_delta=source_delta,
             run_id=run_id,
         )
+
+    def _extract_enrichment_patch_with_schema_retries(
+        self,
+        *,
+        payload: dict[str, Any],
+        run_id: str,
+        schema_attempts: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        retry_attempts = max(
+            0,
+            min(2, int(getattr(self.settings, "matter_ai_summary_ce_schema_retry_attempts", 1) or 0)),
+        )
+        last_error: ValueError | None = None
+        for attempt in range(retry_attempts + 1):
+            request_id = run_id if attempt == 0 else f"{run_id}:schema-retry-{attempt}"
+            ce_response = self.context_engine_adapter.extract_structured(payload, request_id=request_id)
+            try:
+                parsed = matter_ai_summary_patch_from_ce_response(ce_response)
+            except ValueError as exc:
+                last_error = exc
+                schema_attempts.append(self._schema_attempt_metadata(ce_response, attempt=attempt, error=exc))
+                if attempt < retry_attempts and self._is_retryable_enrichment_schema_error(exc, ce_response):
+                    continue
+                raise
+            if schema_attempts:
+                metadata = parsed.setdefault("model_metadata", {})
+                metadata["schema_retry_count"] = len(schema_attempts)
+                metadata["schema_attempts"] = schema_attempts
+            return parsed
+        raise last_error or ValueError("CE response did not include matter_ai_summary_patch")
+
+    def _is_retryable_enrichment_schema_error(self, exc: ValueError, ce_response: dict[str, Any]) -> bool:
+        reason = str(exc).lower()
+        if "base_summary_id does not match" in reason:
+            return False
+        structured = ce_response.get("structured_data")
+        status = str((structured or {}).get("status") if isinstance(structured, dict) else "").strip().lower()
+        return (
+            "matter_ai_summary_patch" in reason
+            or "invalid json" in reason
+            or "empty ce matter summary enrichment response" in reason
+            or "non-object json" in reason
+            or status == "failed"
+        )
+
+    def _schema_attempt_metadata(
+        self,
+        ce_response: dict[str, Any],
+        *,
+        attempt: int,
+        error: ValueError,
+    ) -> dict[str, Any]:
+        structured = ce_response.get("structured_data")
+        response_text = str(ce_response.get("response") or "").strip()
+        metadata: dict[str, Any] = {
+            "attempt": attempt + 1,
+            "error": str(error)[:600],
+            "model_name": ce_response.get("model_name"),
+            "has_structured_data": isinstance(structured, dict),
+            "tools_used": ce_response.get("tools_used") if isinstance(ce_response.get("tools_used"), list) else [],
+        }
+        if isinstance(structured, dict):
+            metadata["structured_status"] = structured.get("status")
+            metadata["degradation_level"] = structured.get("degradation_level")
+            metadata["degraded_reason"] = str(structured.get("degraded_reason") or "")[:600] or None
+            metadata["structured_keys"] = sorted(str(key) for key in structured.keys())[:20]
+        else:
+            metadata["response_prefix"] = response_text[:160]
+        return metadata
 
     def _complete_enrichment_summary(
         self,
@@ -258,16 +324,6 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
             else:
                 self.repository.mark_summary_enriched(business_id, matter_id, pending_count=0)
         return completed
-
-    def _all_rejections_are_non_mutating_noops(self, patch_history: list[dict[str, Any]]) -> bool:
-        allowed_reasons = {
-            "patch operation is not a source-backed legal change",
-            "patch operation is not a direct matter source-backed change",
-            "source_refs patch requires a substantive accepted patch",
-            "legal specificity guard rejected unsupported legal marker",
-        }
-        rejected = [item for item in patch_history if item.get("status") == "rejected"]
-        return bool(rejected) and all(str(item.get("reason") or "") in allowed_reasons for item in rejected)
 
     def _apply_matter_summary_patch(
         self,

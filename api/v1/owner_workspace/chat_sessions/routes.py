@@ -103,6 +103,7 @@ async def list_sessions(
 @api_handler()
 async def get_session(
     session_id: str,
+    allow_missing_scoped: bool = Query(False),
     current_user: dict = Depends(get_current_user),
     service: ChatSessionService = Depends(get_chat_session_service),
 ):
@@ -111,6 +112,10 @@ async def get_session(
     if not session:
         if session_id.startswith("doc_chat_"):
             empty_session = service.empty_document_session(session_id, business_id)
+            if empty_session:
+                return SessionResponse(success=True, session=ChatSessionModel(**empty_session))
+        if allow_missing_scoped:
+            empty_session = service.empty_scoped_session(session_id)
             if empty_session:
                 return SessionResponse(success=True, session=ChatSessionModel(**empty_session))
         raise HTTPException(

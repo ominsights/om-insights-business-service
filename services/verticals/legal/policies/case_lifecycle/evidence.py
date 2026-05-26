@@ -15,6 +15,7 @@ from services.verticals.legal.policies.case_lifecycle.text_utils import (
     normalized_text,
     safe_date_string,
 )
+from services.verticals.legal.policies.court_practitioner_signals import court_signal_text
 from services.verticals.legal.policies.case_lifecycle.types import LifecycleEvidence
 
 
@@ -82,11 +83,17 @@ def provider_evidence(matter: dict[str, Any]) -> list[LifecycleEvidence]:
     normalized = normalize_court_status(status_text)
     if normalized != "disposed":
         return []
-    kind = disposition_kind(status_text) or "other"
+    text = court_signal_text(
+        status_text,
+        matter.get("court_stage"),
+        matter.get("current_purpose"),
+        matter.get("last_business_text"),
+    )
+    kind = disposition_kind(text) or disposition_kind(status_text) or "other"
     return [
         LifecycleEvidence(
             kind=kind,
-            text=status_text,
+            text=text or status_text,
             source_ref=provider_status_ref(matter),
             event_date=None,
             priority=2,

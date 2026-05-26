@@ -83,6 +83,7 @@ class Settings(BaseSettings):
     document_processing_input_queue_url: Optional[str] = None
     file_processing_local_process_url: str = "http://localhost:8002/process"
     file_processing_local_timeout_seconds: float = 300.0
+    file_processing_local_async_handoff: bool = True
 
     # Frontend / public ingress configuration
     frontend_url: Optional[str] = None

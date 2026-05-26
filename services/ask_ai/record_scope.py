@@ -53,6 +53,20 @@ def _ensure_supported_record_scope(request: "AskAiRequest") -> None:
         )
 
 
+def _ensure_scoped_session_has_record_scope(request: "AskAiRequest") -> None:
+    """Reject record-chat session ids that lost their trusted record selector."""
+    session_id = str(getattr(request, "session_id", "") or "").strip()
+    if not session_id.startswith(RECORD_CHAT_SESSION_PREFIX) or _record_scope_selector(request):
+        return
+    raise AskAiProxyServiceError(
+        400,
+        {
+            "code": "RECORD_SCOPE_REQUIRED_FOR_SCOPED_SESSION",
+            "message": "This scoped chat requires its selected record context. Reopen the record or choose Ask generally.",
+        },
+    )
+
+
 def _apply_record_scope(
     *,
     business_id: str,
@@ -86,6 +100,8 @@ def _apply_record_scope(
     has_record_context = record_context_has_sources(record_context)
     record_scope = _record_scope_metadata(selector, scope_context, record_context)
     scope_mode = SCOPE_MODE_RECORD if document_ids else SCOPE_MODE_EMPTY_RECORD
+    requested_session_id = str(getattr(request, "session_id", "") or ce_body.get("session_id") or "").strip()
+    canonical_session_id = _record_chat_session_id(selector)
 
     filters = dict(ce_body.get("filters") or {})
     for key in ("document_id", "document_ids", "matter_id", "project_id"):
@@ -94,7 +110,7 @@ def _apply_record_scope(
     ce_body["filters"] = filters
     ce_body.pop("document_filenames", None)
     ce_body["active_tools"] = _record_scope_active_tools(request.active_tools or ce_body.get("active_tools"))
-    ce_body["session_id"] = _record_chat_session_id(selector)
+    ce_body["session_id"] = canonical_session_id
     if has_record_context:
         ce_body["record_context"] = record_context
     else:
@@ -112,8 +128,12 @@ def _apply_record_scope(
             },
             "record_scope_context": record_scope,
             "retrieval_query": request.query.strip(),
+            "effective_session_id": canonical_session_id,
         }
     )
+    session_id_corrected = bool(requested_session_id and requested_session_id != canonical_session_id)
+    if session_id_corrected:
+        metadata["session_id_corrected"] = True
     if explicit_document_ids:
         metadata["explicit_document_ids"] = explicit_document_ids
     ce_body["metadata"] = metadata
@@ -123,9 +143,13 @@ def _apply_record_scope(
             "document_ids": document_ids,
             "record_scope": record_scope,
             "scope_mode": scope_mode,
+            "effective_session_id": canonical_session_id,
+            "requested_session_id": requested_session_id or None,
+            "session_id_corrected": session_id_corrected,
             "empty_payload": _empty_record_payload(
                 request_id=str(ce_body.get("request_id") or ""),
                 record_scope=record_scope,
+                effective_session_id=canonical_session_id,
             ),
         }
 
@@ -136,6 +160,9 @@ def _apply_record_scope(
         "document_ids": document_ids,
         "record_scope": record_scope,
         "scope_mode": scope_mode,
+        "effective_session_id": canonical_session_id,
+        "requested_session_id": requested_session_id or None,
+        "session_id_corrected": session_id_corrected,
     }
 
 
@@ -159,7 +186,12 @@ def _derive_scope_mode(ce_body: Dict[str, Any]) -> str:
     return scope_mode
 
 
-def _append_record_scope_metadata(payload: Dict[str, Any], record_scope: Dict[str, Any]) -> None:
+def _append_record_scope_metadata(
+    payload: Dict[str, Any],
+    record_scope: Dict[str, Any],
+    *,
+    effective_session_id: str | None = None,
+) -> None:
     """Attach generic record-scope response metadata without vertical nouns."""
     data = payload.get("data")
     if not isinstance(data, dict):
@@ -168,7 +200,16 @@ def _append_record_scope_metadata(payload: Dict[str, Any], record_scope: Dict[st
     if not isinstance(structured_data, dict):
         structured_data = {}
     structured_data["record_scope"] = record_scope
+    if effective_session_id:
+        structured_data["effective_session_id"] = effective_session_id
     data["structured_data"] = structured_data
+    context_strategy = data.get("context_strategy")
+    if isinstance(context_strategy, dict) and effective_session_id:
+        actual = context_strategy.get("actual")
+        if not isinstance(actual, dict):
+            actual = {}
+        actual["effective_session_id"] = effective_session_id
+        context_strategy["actual"] = actual
 
 
 def _record_scope_selector(request: "AskAiRequest") -> dict[str, str] | None:
@@ -297,7 +338,12 @@ def _record_scope_metadata(
     return metadata
 
 
-def _empty_record_payload(*, request_id: str, record_scope: Dict[str, Any]) -> Dict[str, Any]:
+def _empty_record_payload(
+    *,
+    request_id: str,
+    record_scope: Dict[str, Any],
+    effective_session_id: str | None = None,
+) -> Dict[str, Any]:
     kind_label = str(record_scope.get("kind") or "record").replace("_", " ")
     return {
         "success": True,
@@ -316,7 +362,10 @@ def _empty_record_payload(*, request_id: str, record_scope: Dict[str, Any]) -> D
                     "message": "No usable record details, events, actions, or linked documents were available.",
                 }
             ],
-            "structured_data": {"record_scope": record_scope},
+            "structured_data": {
+                "record_scope": record_scope,
+                **({"effective_session_id": effective_session_id} if effective_session_id else {}),
+            },
             "context_strategy": {
                 "actual": {
                     "scope_mode": SCOPE_MODE_EMPTY_RECORD,
@@ -324,6 +373,7 @@ def _empty_record_payload(*, request_id: str, record_scope: Dict[str, Any]) -> D
                     "record_scope_domain": record_scope.get("domain"),
                     "record_scope_kind": record_scope.get("kind"),
                     "record_scope_id": record_scope.get("id"),
+                    **({"effective_session_id": effective_session_id} if effective_session_id else {}),
                 }
             },
         },

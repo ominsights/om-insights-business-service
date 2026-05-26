@@ -10,6 +10,7 @@ from services.ask_ai.record_scope import (
     _append_record_scope_metadata,
     _apply_record_scope,
     _derive_scope_mode,
+    _ensure_scoped_session_has_record_scope,
     _ensure_supported_record_scope,
 )
 from services.verticals.dispatch.record_scope import RecordScopeResolutionError
@@ -184,6 +185,7 @@ def test_generic_record_scope_overrides_client_supplied_document_filters():
     assert result["document_ids"] == ["doc-a", "doc-b"]
     assert ce_body["filters"] == {"document_ids": ["doc-a", "doc-b"]}
     assert ce_body["session_id"] == "record_chat_legal_matter_matter-a"
+    assert ce_body["metadata"]["effective_session_id"] == "record_chat_legal_matter_matter-a"
     assert ce_body["active_tools"] == []
     assert "document_filenames" not in ce_body
     assert ce_body["query"] == "What did the last order say?"
@@ -197,6 +199,43 @@ def test_generic_record_scope_overrides_client_supplied_document_filters():
     assert "matter_scope" not in ce_body["metadata"]
     assert "project_scope" not in ce_body["metadata"]
     assert ce_body["metadata"]["idempotency_key_present"] is True
+
+
+def test_record_chat_session_without_record_scope_is_rejected():
+    request = AskAiRequest(
+        query="Who is respondent 2?",
+        session_id="record_chat_legal_matter_matter-a",
+    )
+
+    with pytest.raises(Exception) as exc_info:
+        _ensure_scoped_session_has_record_scope(request)
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail["code"] == "RECORD_SCOPE_REQUIRED_FOR_SCOPED_SESSION"
+
+
+def test_record_scope_marks_mismatched_session_id_as_corrected():
+    request = AskAiRequest(
+        query="Who is respondent 2?",
+        session_id="session_wrong",
+        record_scope={"domain": "legal", "kind": "matter", "id": "matter-a"},
+    )
+    ce_body = request.model_dump(exclude_none=True)
+    ce_body.pop("record_scope", None)
+
+    result = _apply_record_scope(
+        business_id="biz-1",
+        request=request,
+        ce_body=ce_body,
+        scope_context_builder=_record_scope_builder([]),
+    )
+
+    assert ce_body["session_id"] == "record_chat_legal_matter_matter-a"
+    assert ce_body["metadata"]["effective_session_id"] == "record_chat_legal_matter_matter-a"
+    assert ce_body["metadata"]["session_id_corrected"] is True
+    assert result["effective_session_id"] == "record_chat_legal_matter_matter-a"
+    assert result["requested_session_id"] == "session_wrong"
+    assert result["session_id_corrected"] is True
 
 
 def test_record_scope_strips_browser_supplied_kb_metadata():
@@ -494,10 +533,17 @@ def test_record_scope_metadata_is_preserved_in_structured_data():
         "data": {
             "response": "Answer",
             "structured_data": {"existing": True},
+            "context_strategy": {"actual": {"scope_mode": "record"}},
         },
     }
 
-    _append_record_scope_metadata(payload, {"kind": "matter", "linked_document_count": 2})
+    _append_record_scope_metadata(
+        payload,
+        {"kind": "matter", "linked_document_count": 2},
+        effective_session_id="record_chat_legal_matter_matter-a",
+    )
 
     assert payload["data"]["structured_data"]["existing"] is True
     assert payload["data"]["structured_data"]["record_scope"] == {"kind": "matter", "linked_document_count": 2}
+    assert payload["data"]["structured_data"]["effective_session_id"] == "record_chat_legal_matter_matter-a"
+    assert payload["data"]["context_strategy"]["actual"]["effective_session_id"] == "record_chat_legal_matter_matter-a"

@@ -5649,7 +5649,7 @@ async def test_pre_ce_provenance_defaults_and_review_lifecycle():
                     "extraction_run_id": "run-ai-1",
                     "tool_slug": "obligation_extraction",
                     "source_model": "test-model",
-                    "prompt_version": "v1",
+                    "prompt_version": "legal_order_obligation_extraction",
                     "extracted_at": datetime.now(timezone.utc).isoformat(),
                     "metadata": {},
                 },

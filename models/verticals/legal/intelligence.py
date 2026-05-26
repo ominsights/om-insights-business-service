@@ -26,7 +26,6 @@ class LegalSourceCoverageSnapshot(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    schema_version: str = "legal_source_coverage.v1"
     coverage_level: Literal["thin", "standard", "rich"] = "thin"
     examined_fields: list[str] = Field(default_factory=list)
     unexamined_sources: list[str] = Field(default_factory=list)
@@ -40,7 +39,6 @@ class LegalCourtPayloadClassification(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    schema_version: str = "legal_court_payload_classification.v1"
     classification_id: str
     data_quality: Literal["thin", "standard", "rich"] = "thin"
     matter_category: Literal["civil_os", "ni_138", "criminal", "execution", "family", "unknown"] = "unknown"
@@ -115,7 +113,6 @@ class LegalSpecificityValidationResult(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    schema_version: str = "legal_specificity_validation.v1"
     mode: LegalIntelligenceValidationMode = "observe"
     valid: bool = True
     action: Literal["pass", "warn", "reject"] = "pass"

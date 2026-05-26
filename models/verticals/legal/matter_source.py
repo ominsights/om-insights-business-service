@@ -51,7 +51,6 @@ class MatterSourcePacket(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    schema_version: str = "matter_source_packet.v1"
     matter_id: str
     core_matter_facts: dict[str, Any] = Field(default_factory=dict)
     base_summary: dict[str, Any] = Field(default_factory=dict)

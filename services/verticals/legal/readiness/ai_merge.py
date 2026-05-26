@@ -115,7 +115,7 @@ class LegalReadinessAiMergeMixin:
                 extraction_run_id=run_id,
                 tool_slug="legal_readiness_augmentation",
                 source_model=model_name,
-                prompt_version="legal_readiness_augmentation.v1",
+                prompt_version="legal_readiness_augmentation",
                 extracted_at=now,
                 metadata={
                     "section_key": candidate.section_key,

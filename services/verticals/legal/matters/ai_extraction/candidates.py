@@ -162,7 +162,7 @@ class LegalMatterExtractionCandidatesMixin:
                 "extraction_run_id": run_id,
                 "tool_slug": "legal_order_obligation_extraction",
                 "source_model": model_name,
-                "prompt_version": "legal_order_obligation_extraction.v1",
+                "prompt_version": "legal_order_obligation_extraction",
                 "extracted_at": datetime.now(timezone.utc),
                 "metadata": {
                     "condition": candidate.get("condition"),

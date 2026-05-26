@@ -521,7 +521,6 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
 
     def _copy_source_manifest(self, value: dict[str, Any]) -> dict[str, Any]:
         manifest = {
-            "schema_version": value.get("schema_version") or "matter_source_manifest.v1",
             "court_snapshot": dict(value["court_snapshot"])
             if isinstance(value.get("court_snapshot"), dict)
             else None,

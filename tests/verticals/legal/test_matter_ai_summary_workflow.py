@@ -223,6 +223,15 @@ def test_enrichment_without_queue_or_local_worker_fails_visibly_not_pending_fore
 
 def test_failed_summary_retry_clears_stale_result_fields():
     service, *_ = build_service()
+    retry_manifest = {
+        "court_snapshot": {
+            "source_id": "snapshot-2",
+            "source_hash": "source-hash-retry",
+            "summary_relevant_signal_keys": ["status_changed:disposed"],
+        },
+        "documents": [],
+        "notes": [],
+    }
     summary, _ = service.matter_ai_summary_repository.create_or_get_pending(
         business_id="business-1",
         matter_id="matter-1",
@@ -252,15 +261,26 @@ def test_failed_summary_retry_clears_stale_result_fields():
     retry, created = service.matter_ai_summary_repository.create_or_get_pending(
         business_id="business-1",
         matter_id="matter-1",
-        source_snapshot_id="snapshot-1",
-        source_normalized_hash="source-hash",
+        source_snapshot_id="snapshot-2",
+        source_normalized_hash="source-hash-retry",
         generated_by="user-2",
+        generation_mode="court_refresh",
         summary_input_hash="summary-input-hash",
-        source_manifest={},
+        base_summary_id="summary-base-1",
+        source_delta_hash="delta-hash-1",
+        source_manifest=retry_manifest,
+        refresh_reason="court_refresh",
     )
 
     assert created is False
     assert retry["status"] == "pending"
+    assert retry["source_snapshot_id"] == "snapshot-2"
+    assert retry["source_normalized_hash"] == "source-hash-retry"
+    assert retry["generation_mode"] == "court_refresh"
+    assert retry["base_summary_id"] == "summary-base-1"
+    assert retry["source_delta_hash"] == "delta-hash-1"
+    assert retry["source_manifest"] == retry_manifest
+    assert retry["refresh_reason"] == "court_refresh"
     assert retry["summary_sections"] == {}
     assert retry["research_results"] == {}
     assert retry["warnings"] == []
@@ -779,6 +799,157 @@ def test_temporal_guard_replaces_future_listing_described_as_hearing_held():
     ]
 
 
+def test_temporal_guard_replaces_overdue_listing_described_as_upcoming():
+    sections = {
+        "case_overview": (
+            "The case is currently at the arguments stage with the last hearing held on "
+            "March 25, 2026, and the next scheduled for May 7, 2026."
+        ),
+        "current_status": "Next listing is 2026-05-07 for Arguments.",
+        "lawyer_attention_points": [
+            "Review the latest hearing transcripts and orders from March 25, 2026, and prepare for the upcoming arguments on May 7, 2026.",
+            {"detail": "Check whether pleadings are complete."},
+        ],
+    }
+    matter_facts = {
+        "title": "Huzefa Fakhri Sitabkhan vs ICICI Bank Limited",
+        "court_name": "NCLT - National Company Law Tribunal, New Delhi Bench",
+        "status": "active",
+        "current_purpose": "Arguments",
+        "last_hearing_date": "2026-03-25",
+        "next_date": "2026-05-07",
+    }
+
+    guarded, warnings = LegalMatterSummaryTemporalGuard().apply(
+        summary_sections=sections,
+        matter_facts=matter_facts,
+    )
+
+    for text in (
+        guarded["case_overview"],
+        guarded["current_status"],
+        guarded["lawyer_attention_points"][0],
+    ):
+        assert "upcoming arguments on May 7, 2026" not in text
+        assert "next scheduled for May 7, 2026" not in text
+        assert "already past" in text
+        assert "verify the latest cause list or registry update" in text.lower()
+    assert guarded["lawyer_attention_points"][1] == sections["lawyer_attention_points"][1]
+    assert {warning["field"] for warning in warnings} == {
+        "case_overview",
+        "current_status",
+        "lawyer_attention_points[0]",
+    }
+    assert all(warning["code"] == "LEGAL_SUMMARY_OVERDUE_LISTING_GUARD_APPLIED" for warning in warnings)
+
+
+def test_temporal_guard_replaces_overdue_court_date_label():
+    sections = {
+        "current_status": "The next court date is July 4, 2000 for Fresh Matters and IAs.",
+        "case_overview": "Matter is active.",
+    }
+    matter_facts = {
+        "title": "Fmc Corporation vs Natco Pharma Limited",
+        "court_name": "High Court of Delhi, Delhi",
+        "status": "active",
+        "current_purpose": "Fresh Matters and IAs",
+        "last_hearing_date": "2000-04-15",
+        "next_date": "2000-07-04",
+    }
+
+    guarded, warnings = LegalMatterSummaryTemporalGuard().apply(
+        summary_sections=sections,
+        matter_facts=matter_facts,
+    )
+
+    assert "next court date" not in guarded["current_status"].lower()
+    assert "Provider-reported listed date: 2000-07-04 for Fresh Matters and IAs." in guarded["current_status"]
+    assert "already past" in guarded["current_status"]
+    assert warnings[0]["field"] == "current_status"
+    assert warnings[0]["code"] == "LEGAL_SUMMARY_OVERDUE_LISTING_GUARD_APPLIED"
+
+
+def test_temporal_guard_replaces_past_source_listing_described_as_upcoming():
+    sections = {
+        "key_issues": [
+            {
+                "label": (
+                    "Pending document submissions and upcoming listing for admission-denial and marking "
+                    "of exhibits"
+                ),
+                "text": (
+                    "Pending document submissions and upcoming listing for admission-denial and marking "
+                    "of exhibits. Next listing is scheduled for 07.08.2024. Orders dated 23.04.2024 "
+                    "and 03.05.2024 confirm the listing."
+                ),
+                "change_reason": (
+                    "Orders dated 23.04.2024 and 03.05.2024 confirm pending document submissions "
+                    "and next listing date for admission-denial and marking of exhibits."
+                ),
+                "source_refs": ["orders:2024-04-23:abc"],
+            }
+        ],
+    }
+    matter_facts = {
+        "title": "Fmc Corporation vs Natco Pharma Limited",
+        "court_name": "High Court of Delhi, Delhi",
+        "status": "active",
+        "current_purpose": "Fresh Matters and IAs",
+        "last_hearing_date": "2025-07-04",
+        "next_date": "2025-07-04",
+    }
+
+    guarded, warnings = LegalMatterSummaryTemporalGuard().apply(
+        summary_sections=sections,
+        matter_facts=matter_facts,
+    )
+
+    guarded_item = guarded["key_issues"][0]
+    guarded_label = guarded_item["label"]
+    assert "upcoming listing" not in guarded_label.lower()
+    assert guarded_label == "Past listing found in older source"
+    guarded_text = guarded["key_issues"][0]["text"]
+    assert "upcoming listing" not in guarded_text.lower()
+    assert "Checked court material mentions listed date 2024-08-07." in guarded_text
+    assert "do not treat it as the current listing" in guarded_text
+    assert guarded_item["change_reason"] == ""
+    assert len(warnings) == 1
+    assert warnings[0]["field"] == "key_issues[0]"
+    assert warnings[0]["code"] == "LEGAL_SUMMARY_PAST_SOURCE_LISTING_GUARD_APPLIED"
+
+
+def test_temporal_guard_replaces_past_source_listing_even_without_current_next_date():
+    sections = {
+        "lawyer_attention_points": [
+            {
+                "label": "Monitor upcoming listing",
+                "detail": "Next listing is scheduled for 07.08.2024 for admission-denial.",
+                "source_refs": ["orders:2024-05-03:def"],
+            }
+        ],
+    }
+    matter_facts = {
+        "title": "Fmc Corporation vs Natco Pharma Limited",
+        "court_name": "High Court of Delhi, Delhi",
+        "status": "active",
+        "current_purpose": "Fresh Matters and IAs",
+        "last_hearing_date": "2025-07-04",
+        "next_date": None,
+    }
+
+    guarded, warnings = LegalMatterSummaryTemporalGuard().apply(
+        summary_sections=sections,
+        matter_facts=matter_facts,
+    )
+
+    guarded_item = guarded["lawyer_attention_points"][0]
+    assert guarded_item["label"] == "Past listing found in older source"
+    assert "Checked court material mentions listed date 2024-08-07." in guarded_item["text"]
+    assert guarded_item["detail"] == guarded_item["text"]
+    assert len(warnings) == 1
+    assert warnings[0]["field"] == "lawyer_attention_points[0]"
+
+
 def test_matter_intelligence_display_applies_temporal_guard_to_existing_summary():
     service, *_ = build_service()
     summary = {
@@ -947,8 +1118,25 @@ def test_build_matter_ai_summary_brief_preserves_provider_evidence_for_llm_conte
                     "source_ref": "defect-1",
                 }
             ],
+            "registry_status": [
+                {
+                    "registry_status_type": "refiled_reported",
+                    "value": "YES",
+                    "status_date": "2026-01-20",
+                    "source_text": "YES",
+                    "source_ref": "registry-status-1",
+                }
+            ],
             "criminal_context": {"record": {"firNumber": "123/2024"}, "source_ref": "fir-1"},
-            "connected_matters": [{"relationship": "linked", "case_number": "CS 13/2026", "source_ref": "linked-1"}],
+            "connected_matters": [
+                {
+                    "relationship": "parent",
+                    "case_number": "CS 13/2026",
+                    "filing_number": "F 13/2026",
+                    "case_type": "Company Petition",
+                    "source_ref": "linked-1",
+                }
+            ],
             "lower_court_context": [
                 {
                     "court_name": "Trial Court",
@@ -999,6 +1187,9 @@ def test_build_matter_ai_summary_brief_preserves_provider_evidence_for_llm_conte
     assert provider_evidence["applications"][0]["classification"] == "interim_relief"
     assert provider_evidence["process_events"][0]["service_outcome"] == "served"
     assert provider_evidence["registry_defects"][0]["record"]["defect"] == "Court fee deficit"
+    assert provider_evidence["registry_status"][0]["registry_status_type"] == "refiled_reported"
+    assert provider_evidence["registry_status"][0]["status_date"] == "2026-01-20"
+    assert provider_evidence["connected_matters"][0]["filing_number"] == "F 13/2026"
     assert provider_evidence["lower_court_context"][0]["case_number"] == "TC 1/2025"
     assert provider_evidence["provider_analysis"][0]["trust_state"] == "provider_ai_needs_review"
     reference_context = provider_evidence["legal_intelligence"]["reference_context"]
@@ -1006,6 +1197,104 @@ def test_build_matter_ai_summary_brief_preserves_provider_evidence_for_llm_conte
     assert any(item["reference_type"] == "statute" for item in reference_context["resolutions"])
     assert brief["source_quality"]["archetype"]["primary"] == "civil"
     assert brief["source_quality"]["warnings"][0]["check_id"] == "ia_count_consistent"
+
+
+def test_build_matter_ai_summary_brief_promotes_application_posture_for_ia_heavy_matters():
+    service, *_ = build_service()
+    service.settings = LegalVerticalSettings(matter_ai_summary_matter_brief_max_chars=12000)
+    matter = {
+        "matter_id": "matter-nclt-1",
+        "title": "Applicant v Bank",
+        "status": "active",
+        "court_stage": "Further Consideration",
+        "current_purpose": "Further Consideration",
+        "next_date": "2026-05-07",
+        "last_hearing_date": "2026-03-25",
+    }
+    payload = _normalized_payload("NCLTDL0089582019", title="Applicant v Bank")
+    payload["applications"] = [
+        {
+            "ia_number": "IA (Liq.) Progress Report/337/ND/2026",
+            "particular": "IA (Liq.) Progress Report",
+            "filed_by": "Applicant",
+            "filing_date": "2026-04-29",
+            "registration_date": "2026-04-30",
+            "status": "Disposed",
+            "action_type": "Disposed of",
+            "source_ref": "courtCaseData.interlocutoryApplications[0]",
+        },
+        {
+            "ia_number": "IA(I.B.C)/2082/ND/2026",
+            "particular": "Interlocutory Application (I.B.C)",
+            "filed_by": "Orissa Alloy Steel Private Limited",
+            "filing_date": "2026-05-07",
+            "registration_date": "2026-05-11",
+            "status": "Pending",
+            "respondent": "Century Infra Limited",
+            "source_ref": "courtCaseData.interlocutoryApplications[1]",
+        },
+    ]
+
+    brief = service._build_matter_ai_summary_brief(matter=matter, normalized_payload=payload)
+
+    posture = brief["procedural_posture"]["application_posture"]
+    assert posture["applications_total"] == 2
+    assert posture["pending_applications_total"] == 1
+    assert posture["latest_pending_or_recent_application"]["ia_number"] == "IA(I.B.C)/2082/ND/2026"
+    assert posture["latest_pending_or_recent_application"]["source_ref"] == (
+        "courtCaseData.interlocutoryApplications[1]"
+    )
+    assert brief["provider_evidence"]["applications"][0]["source_ref"] == (
+        "courtCaseData.interlocutoryApplications[0]"
+    )
+
+
+def test_current_status_projector_includes_latest_pending_application_after_last_hearing():
+    projector = LegalMatterCurrentStatusProjector()
+    payload = {
+        "matter": {
+            "status": "active",
+            "current_purpose": "Further Consideration",
+            "next_date": "2026-05-07",
+            "last_hearing_date": "2026-03-25",
+        },
+        "source_index": {
+            "matter:status": {},
+            "matter:last_hearing_date": {},
+            "matter:next_date": {},
+            "matter:current_purpose": {},
+        },
+        "applications": [
+            {
+                "ia_number": "IA (Liq.) Progress Report/337/ND/2026",
+                "filing_date": "2026-04-29",
+                "registration_date": "2026-04-30",
+                "status": "Disposed",
+                "action_type": "Disposed of",
+                "source_ref": "courtCaseData.interlocutoryApplications[0]",
+            },
+            {
+                "ia_number": "IA(I.B.C)/2082/ND/2026",
+                "particular": "Interlocutory Application (I.B.C)",
+                "filed_by": "Orissa Alloy Steel Private Limited",
+                "filing_date": "2026-05-07",
+                "registration_date": "2026-05-11",
+                "status": "Pending",
+                "respondent": "Century Infra Limited",
+                "source_ref": "courtCaseData.interlocutoryApplications[1]",
+            },
+        ],
+    }
+
+    operation = projector.project_from_normalized_snapshot(matter={}, normalized_payload=payload)
+
+    assert operation is not None
+    value = operation["value"]
+    assert "Provider-reported listed date: 2026-05-07 for Further Consideration" in value
+    assert "Applications on record: 2; 1 pending" in value
+    assert "IA(I.B.C)/2082/ND/2026" in value
+    assert "after the last completed hearing" in value
+    assert "courtCaseData.interlocutoryApplications[1]" in operation["source_refs"]
 
 
 def test_build_matter_ai_summary_brief_enforces_cap_for_large_provider_objects():
@@ -1186,6 +1475,28 @@ def test_current_status_projector_uses_reference_context_without_over_expanding_
     assert operation is not None
     assert "CALL WITH IAS" in operation["value"]
     assert "verify IA papers before naming relief" in operation["value"]
+
+
+def test_current_status_projector_marks_past_listed_date_without_calling_it_next():
+    operation = LegalMatterCurrentStatusProjector().project(
+        matter={"status": "active", "next_date": "2000-07-04", "current_purpose": "Fresh Matters and IAs"},
+        matter_source_packet={
+            "source_delta": {
+                "court_snapshot_changes": [
+                    {
+                        "source_refs": [{"type": "court_snapshot", "source_id": "snap-1"}],
+                        "change_signals": [],
+                    }
+                ]
+            }
+        },
+    )
+
+    assert operation is not None
+    value = operation["value"]
+    assert "Provider-reported listed date: 2000-07-04 for Fresh Matters and IAs." in value
+    assert "already past" in value
+    assert "Next listing" not in value
 
 
 def test_enrichment_summary_input_hash_is_stable_across_delta_id_ordering():
@@ -1613,14 +1924,16 @@ def test_court_refresh_summary_reuses_signal_ledger_metadata_for_manifest():
         CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
     )
     base_summary = _completed_base_summary(service, matter["matter_id"])
+    normalized_payload = _normalized_payload("DLHC010001232026", title="Alpha v Beta refreshed")
+    expected_source_hash = service.matter_ai_summary_repository.normalized_hash(normalized_payload)
     snapshot = import_repository.create_snapshot(
         business_id="business-1",
         provider="ecourts_india",
         request_kind="case_refresh",
         provider_request_id="provider-refresh-1",
         request_hash="hash-refresh-1",
-        raw_payload={},
-        normalized_payload=_normalized_payload("DLHC010001232026", title="Alpha v Beta refreshed"),
+        raw_payload=None,
+        normalized_payload=normalized_payload,
         warnings=[],
     )
     service.repository.update(
@@ -1671,7 +1984,11 @@ def test_court_refresh_summary_reuses_signal_ledger_metadata_for_manifest():
     assert refresh["new_delta_count"] == 2
     assert refresh["court_signal_count"] == 1
     assert summary["generation_mode"] == "court_refresh"
-    assert summary["source_manifest"]["court_snapshot"]["source_hash"] == "ledger-signal-hash"
+    assert summary["source_manifest"]["court_snapshot"]["source_hash"] == expected_source_hash
+    assert summary["source_manifest"]["court_snapshot"]["summary_relevant_signal_keys"] == [
+        "status_changed:disposed"
+    ]
+    assert ledger_entry["source_hash"] == expected_source_hash
     assert ledger_entry["metadata"]["summary_relevant_signals"][0]["change_id"] == "change-1"
     assert (
         service.matter_ai_summary_repository.find_by_id(
@@ -1681,6 +1998,80 @@ def test_court_refresh_summary_reuses_signal_ledger_metadata_for_manifest():
         == "stale"
     )
     assert len(transport.messages) == 1
+
+
+def test_court_refresh_summary_completion_clears_matter_delta_state():
+    service, import_repository, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.context_engine_adapter = _InvalidThenSummaryContextEngineAdapter()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo",
+        matter_ai_summary_ce_schema_retry_attempts=1,
+    )
+    service.matter_ai_summary_transport = transport
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    _completed_base_summary(service, matter["matter_id"])
+    normalized_payload = _normalized_payload("DLHC010001232026", title="Alpha v Beta refreshed")
+    snapshot = import_repository.create_snapshot(
+        business_id="business-1",
+        provider="ecourts_india",
+        request_kind="case_refresh",
+        provider_request_id="provider-refresh-1",
+        request_hash="hash-refresh-1",
+        raw_payload=None,
+        normalized_payload=normalized_payload,
+        warnings=[],
+    )
+    service.repository.update(
+        "business-1",
+        matter["matter_id"],
+        {"last_refresh_snapshot_id": snapshot["snapshot_id"]},
+    )
+    service.repository.mark_summary_delta(
+        "business-1",
+        matter["matter_id"],
+        pending_count=3,
+        status="has_delta",
+    )
+    service.matter_source_ledger_repository.upsert_entry(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        source_type="court_snapshot",
+        source_id=snapshot["snapshot_id"],
+        source_hash="old-court-hash",
+        title="Court refresh snapshot",
+        metadata={
+            "refresh_reason": "court_refresh",
+            "summary_relevant_signal_count": 1,
+            "summary_relevant_signals": [
+                {
+                    "change_id": "change-1",
+                    "change_kind": "status_changed",
+                    "resolution_key": "status_changed:disposed",
+                }
+            ],
+        },
+    )
+
+    refresh = service.request_matter_ai_summary_enrichment(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+    completed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
+    matter_after = service.repository.find_by_id("business-1", matter["matter_id"])
+    status = service.get_matter_ai_summary_status(business_id="business-1", matter_id=matter["matter_id"])
+
+    assert refresh["refresh_mode"] == "court_refresh_required"
+    assert completed["status"] == "completed"
+    assert completed["generation_mode"] == "court_refresh"
+    assert matter_after["summary_delta_status"] == "clean"
+    assert matter_after["pending_summary_delta_count"] == 0
+    assert status["can_refresh"] is False
+    assert status["new_source_count"] == 0
 
 
 def test_linked_after_summary_document_queues_enrichment_for_delta_document_only():

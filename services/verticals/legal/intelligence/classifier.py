@@ -143,7 +143,20 @@ class LegalCourtPayloadClassifier:
         for index, application in enumerate(self._list(normalized_payload.get("applications"))):
             if not isinstance(application, dict):
                 continue
-            for field in ("ia_number", "particular", "classification", "status", "remark"):
+            for field in (
+                "ia_number",
+                "particular",
+                "classification",
+                "filed_by",
+                "filing_date",
+                "filing_number",
+                "registration_date",
+                "status",
+                "respondent",
+                "action_type",
+                "bench_location",
+                "remark",
+            ):
                 self._append_text(result, f"applications[{index}].{field}", application.get(field))
         for index, provision in enumerate(self._list(normalized_payload.get("legal_provisions"))):
             if not isinstance(provision, dict):

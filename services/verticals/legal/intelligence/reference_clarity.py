@@ -486,7 +486,20 @@ class LegalCourtReferenceClarityBuilder:
             if not isinstance(application, dict):
                 continue
             source_refs = [application.get("source_ref")] if application.get("source_ref") else []
-            for field in ("ia_number", "particular", "classification", "status", "remark"):
+            for field in (
+                "ia_number",
+                "particular",
+                "classification",
+                "filed_by",
+                "filing_date",
+                "filing_number",
+                "registration_date",
+                "status",
+                "respondent",
+                "action_type",
+                "bench_location",
+                "remark",
+            ):
                 self._append_entry(entries, f"applications[{index}].{field}", application.get(field), source_refs)
         source_delta = normalized_payload.get("source_delta")
         if isinstance(source_delta, dict):

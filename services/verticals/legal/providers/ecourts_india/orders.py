@@ -61,7 +61,9 @@ class EcourtsIndiaOrderMixin:
         for index, (source_key, source_index, item) in enumerate(raw_orders):
             source_raw_paths = [
                 self._source_raw_path(
-                    f"{'files.files' if source_key == 'files.files' else 'courtCaseData.' + source_key}[{source_index}]"
+                    f"files.files[{source_index}]"
+                    if source_key == "files.files"
+                    else self._case_data_source_ref(data, source_key, index=source_index)
                 )
             ]
             order_url_source = self._first_present(

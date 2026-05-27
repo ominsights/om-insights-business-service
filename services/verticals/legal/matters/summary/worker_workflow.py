@@ -15,6 +15,9 @@ from services.context_engine.errors import (
     ContextEngineUnavailableError,
 )
 from services.verticals.legal.matters.summary.constants import MATTER_AI_SUMMARY_ACTION
+from services.verticals.legal.matters.summary.enrichment.current_status import (
+    LegalMatterCurrentStatusProjector,
+)
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
 from services.verticals.legal.policies.matter_summary_temporal_truth import apply_matter_summary_temporal_guard
 
@@ -146,6 +149,12 @@ class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
             )
             if temporal_warnings:
                 parsed["warnings"] = [*parsed["warnings"], *temporal_warnings]
+            projected_status = LegalMatterCurrentStatusProjector().project_from_normalized_snapshot(
+                matter=matter,
+                normalized_payload=normalized_payload,
+            )
+            if projected_status:
+                parsed["summary_sections"]["current_status"] = projected_status["value"]
             validation_result = self._validate_legal_summary_specificity(
                 business_id=business_id,
                 matter_id=matter["matter_id"],
@@ -193,7 +202,7 @@ class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
                 },
             )
 
-        return self.matter_ai_summary_repository.mark_completed(
+        completed = self.matter_ai_summary_repository.mark_completed(
             business_id=business_id,
             summary_id=summary["summary_id"],
             summary_sections=parsed["summary_sections"],
@@ -210,6 +219,9 @@ class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
             },
             source_manifest=summary.get("source_manifest") or {},
         )
+        if completed and summary.get("generation_mode") == "court_refresh":
+            self.repository.mark_summary_enriched(business_id, matter["matter_id"], pending_count=0)
+        return completed
 
     def _extract_initial_summary_with_schema_retries(
         self,

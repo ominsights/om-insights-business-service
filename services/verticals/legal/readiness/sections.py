@@ -19,7 +19,7 @@ class LegalReadinessSectionsMixin:
             {"label": "Court", "value": matter.get("court_name")},
             {"label": "Parties", "value": self._matter_parties(matter)},
             {"label": "Status", "value": matter.get("status")},
-            {"label": "Next date", "value": matter.get("next_date")},
+            {"label": "Listed date", "value": matter.get("next_date")},
             {"label": "CNR", "value": matter.get("cnr_number")},
         ]
         return LegalReadinessSection(
@@ -54,10 +54,10 @@ class LegalReadinessSectionsMixin:
                 "days_until": days_until,
             }
         else:
-            warnings.append("No next hearing date is available.")
+            warnings.append("No next listed date is available.")
         return LegalReadinessSection(
             section_key="next_hearing_status",
-            title="Next hearing status",
+            title="Listed date status",
             content=item["status"],
             items=[item],
             source_refs=["matter:next_date"] if matter.get("next_date") else [],

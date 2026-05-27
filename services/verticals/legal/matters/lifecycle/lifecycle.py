@@ -686,6 +686,19 @@ class LegalMatterLifecycleMixin:
             idempotency_key=f"{source}:{matter_id}:{transition_key}",
         )
 
+    def _repair_active_matter_count(self, *, business_id: str, source: str) -> None:
+        if not self.resource_counter_service or not hasattr(self.resource_counter_service, "repair_count"):
+            return
+        if not hasattr(self.repository, "count_active_matters_by_statuses"):
+            return
+        statuses = tuple(status for status in ("active", "stayed") if self._counts_against_active_matter_limit(status))
+        self.resource_counter_service.repair_count(
+            business_id=business_id,
+            resource="active_matters",
+            count=self.repository.count_active_matters_by_statuses(business_id, statuses),
+            source=source,
+        )
+
     @staticmethod
     def _counts_against_active_matter_limit(status: str | None) -> bool:
         return counts_against_active_matter_limit(status)

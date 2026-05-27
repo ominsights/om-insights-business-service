@@ -12,6 +12,8 @@ from datetime import datetime
 from typing import Any
 
 SOURCE_INDEX_KEY = "source_index"
+CASE_DATA_SOURCE_MAP_KEY = "__case_data_source_map__"
+CASE_DATA_RAW_BLOCKS = ("courtCaseData", "tribunalCaseData")
 
 
 class EcourtsIndiaSourceIndexMixin:
@@ -35,7 +37,7 @@ class EcourtsIndiaSourceIndexMixin:
         "registration_date": ("registrationDate", "registration_date"),
         "decision_date": ("decisionDate", "decision_date", "disposalDate"),
         "first_hearing_date": ("firstHearingDate", "first_hearing_date"),
-        "last_hearing_date": ("lastHearingDate", "last_hearing_date"),
+        "last_hearing_date": ("lastHearingDate", "last_hearing_date", "lastBusinessDate", "last_business_date"),
         "last_business_text": ("businessOnDateEntries", "businessDetails"),
         "disposal_type": ("disposalTypeRaw", "disposalType", "natureOfDisposal"),
         "contested_status": ("contestedStatus",),
@@ -115,7 +117,14 @@ class EcourtsIndiaSourceIndexMixin:
             value = getattr(matter, field, None)
             if value in (None, "", [], {}):
                 continue
-            source_key, raw_value = self._matter_raw_value(data, aliases)
+            if field in {"stage", "current_purpose", "next_date", "last_hearing_date"}:
+                source_key, raw_value = self._derived_matter_raw_value(data, field)
+                if source_key is None:
+                    source_key, raw_value = self._matter_raw_value(data, aliases)
+            else:
+                source_key, raw_value = self._matter_raw_value(data, aliases)
+                if source_key is None:
+                    source_key, raw_value = self._derived_matter_raw_value(data, field)
             if source_key is None:
                 continue
             raw_path = self._matter_raw_path(source_key)
@@ -132,6 +141,9 @@ class EcourtsIndiaSourceIndexMixin:
                 )
             )
         return entries
+
+    def _derived_matter_raw_value(self, data: dict[str, Any], field: str) -> tuple[str | None, Any]:
+        return None, None
 
     def _model_source_entry(
         self,
@@ -246,13 +258,34 @@ class EcourtsIndiaSourceIndexMixin:
                     return alias, value
                 continue
             if alias in data and self._meaningful(data[alias]):
-                return alias, data[alias]
+                return self._case_data_source_ref(data, alias), data[alias]
         return None, None
 
     def _matter_raw_path(self, source_key: str) -> str:
         if source_key.startswith("entityInfo."):
             return "$.data." + source_key
+        if source_key == "courtCaseData" or source_key.startswith("courtCaseData."):
+            return "$.data." + source_key
+        if source_key == "tribunalCaseData" or source_key.startswith("tribunalCaseData."):
+            return "$.data." + source_key
         return self._source_raw_path(f"courtCaseData.{source_key}")
+
+    def _case_data_source_ref(
+        self,
+        data: dict[str, Any],
+        source_key: str,
+        *,
+        index: int | None = None,
+    ) -> str:
+        if source_key.startswith(CASE_DATA_RAW_BLOCKS):
+            ref = source_key
+        else:
+            source_map = data.get(CASE_DATA_SOURCE_MAP_KEY)
+            block = source_map.get(source_key) if isinstance(source_map, dict) else None
+            ref = f"{block or 'courtCaseData'}.{source_key}"
+        if index is not None and not ref.endswith(f"[{index}]"):
+            ref = f"{ref}[{index}]"
+        return ref
 
     def _source_paths_from_item(self, item: Any, source_ref: str) -> list[str]:
         raw_paths = list(getattr(item, "source_raw_paths", []) or [])

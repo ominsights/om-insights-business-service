@@ -76,7 +76,7 @@ class LegalReadinessSourcesMixin:
             (
                 "matter:next_date",
                 matter_source_type,
-                "Next hearing date",
+                "Listed date",
                 matter.get("next_date"),
             ),
             (

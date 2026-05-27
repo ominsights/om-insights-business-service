@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime, timezone
 from typing import Any
 
 from models.verticals.legal import LegalCaseLifecycleSignal
@@ -30,8 +31,11 @@ from services.verticals.legal.policies.court_practitioner_signals import (
 def active_practitioner_signal(
     matter: dict[str, Any],
     timeline: list[dict[str, Any]],
+    *,
+    today: date | None = None,
 ) -> LegalCaseLifecycleSignal | None:
     """Return source-backed active warnings before normal hearing preparation."""
+    today = today or datetime.now(timezone.utc).date()
     text = court_signal_text(
         matter.get("status"),
         matter.get("court_stage"),
@@ -43,10 +47,16 @@ def active_practitioner_signal(
 
     if has_compliance_signal(text):
         if next_date:
-            next_action = (
-                f"Compliance listing on {next_date}. Verify the court direction, proof of compliance, "
-                "and filed documents before the date."
-            )
+            if _listed_date_is_past(next_date, today=today):
+                next_action = (
+                    f"Court provider still reports an old compliance listed date ({next_date}). Verify the latest "
+                    "cause list or registry update, the court direction, and proof before preparation."
+                )
+            else:
+                next_action = (
+                    f"Compliance listing on {next_date}. Verify the court direction, proof of compliance, "
+                    "and filed documents before the date."
+                )
         else:
             next_action = (
                 "Court record shows compliance stage. Verify the direction " "and proof before relying on readiness."
@@ -61,10 +71,16 @@ def active_practitioner_signal(
 
     if has_part_heard_signal(text):
         if next_date:
-            next_action = (
-                f"Part-heard matter is listed on {next_date}. Prepare continuation from the last "
-                "argument or hearing point."
-            )
+            if _listed_date_is_past(next_date, today=today):
+                next_action = (
+                    f"Court provider still reports an old part-heard listed date ({next_date}). Verify the latest "
+                    "cause list or registry update before preparation; keep continuation notes ready."
+                )
+            else:
+                next_action = (
+                    f"Part-heard matter is listed on {next_date}. Prepare continuation from the last "
+                    "argument or hearing point."
+                )
         else:
             next_action = (
                 "Part-heard matter has no next listing. Monitor the cause list and prepare continuation immediately; "
@@ -101,12 +117,20 @@ def active_practitioner_signal(
         )
 
     if has_reserved_signal(text):
-        next_action = (
-            "Judgment/order is reserved. No preparation hearing is listed; monitor pronouncement "
-            "and cause-list updates."
-            if not next_date
-            else f"Judgment/order is reserved, but the court record also lists {next_date}. Verify the listing purpose."
-        )
+        if not next_date:
+            next_action = (
+                "Judgment/order is reserved. No preparation hearing is listed; monitor pronouncement "
+                "and cause-list updates."
+            )
+        elif _listed_date_is_past(next_date, today=today):
+            next_action = (
+                f"Judgment/order is reserved, but the provider still reports an old listed date ({next_date}). "
+                "Verify pronouncement and the latest cause-list update before relying."
+            )
+        else:
+            next_action = (
+                f"Judgment/order is reserved, but the court record also lists {next_date}. Verify the listing purpose."
+            )
         return LegalCaseLifecycleSignal(
             state="active",
             next_action=next_action,
@@ -116,15 +140,21 @@ def active_practitioner_signal(
         )
 
     if has_sine_die_signal(text):
-        next_action = (
-            f"Matter is marked adjourned sine die, but the court record also lists {next_date}. "
-            "Verify the revival or listing basis."
-            if next_date
-            else (
+        if not next_date:
+            next_action = (
                 "Matter is adjourned sine die. No active hearing date is listed; "
                 "verify what application or filing is needed to revive it."
             )
-        )
+        elif _listed_date_is_past(next_date, today=today):
+            next_action = (
+                f"Matter is marked adjourned sine die, but the provider still reports an old listed date "
+                f"({next_date}). Verify the revival or listing basis before relying."
+            )
+        else:
+            next_action = (
+                f"Matter is marked adjourned sine die, but the court record also lists {next_date}. "
+                "Verify the revival or listing basis."
+            )
         return LegalCaseLifecycleSignal(
             state="active",
             next_action=next_action,
@@ -147,3 +177,10 @@ def _latest_event_with_signal(
         matches,
         key=lambda event: date_sort_value(safe_date_string(event.get("event_date"))),
     )
+
+
+def _listed_date_is_past(value: str, *, today: date) -> bool:
+    try:
+        return date.fromisoformat(value[:10]) < today
+    except ValueError:
+        return False

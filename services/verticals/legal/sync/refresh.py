@@ -231,6 +231,11 @@ class LegalMatterSyncRefreshMixin:
             provider_state,
             previous_normalized_payload,
         )
+        provider_state = self._clear_stale_provider_placeholders(
+            matter,
+            provider_state,
+            fresh_matter,
+        )
         matter_state_changed = self._matter_state_changed(matter, provider_state)
         material_matter_state_changed = self._material_matter_state_changed(matter, provider_state)
         changed = bool(created_timeline or created_obligations or created_signals or material_matter_state_changed)

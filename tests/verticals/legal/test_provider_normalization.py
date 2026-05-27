@@ -164,7 +164,12 @@ def test_ecourts_normalizes_source_linked_evidence_families():
                         "particular": "Application for exemption from personal appearance",
                         "filedBy": "Respondent",
                         "filingDate": "2025-01-02",
+                        "filingNo": "IAF/10/2025",
+                        "registrationDate": "2025-01-03",
                         "status": "Pending",
+                        "respondent": "Accused A",
+                        "actionType": "For counter",
+                        "benchLocation": "New Delhi",
                     }
                 ],
                 "processes": [
@@ -236,6 +241,11 @@ def test_ecourts_normalizes_source_linked_evidence_families():
         "respondent",
     }
     assert result["applications"][0]["classification"] == "exemption"
+    assert result["applications"][0]["filing_number"] == "IAF/10/2025"
+    assert result["applications"][0]["registration_date"] == "2025-01-03"
+    assert result["applications"][0]["respondent"] == "Accused A"
+    assert result["applications"][0]["action_type"] == "For counter"
+    assert result["applications"][0]["bench_location"] == "New Delhi"
     assert result["process_events"][0]["service_outcome"] == "issued"
     assert result["criminal_context"]["record"]["firNumber"] == "123/2024"
     assert len(result["connected_matters"]) == 2
@@ -652,6 +662,644 @@ def test_ecourts_preserves_proceeding_status_as_stage_when_stage_missing():
     assert result["matter"].current_purpose == "HEARD AND RESERVED"
 
 
+def test_ecourts_derives_current_purpose_from_latest_hearing_history_when_top_level_missing():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+
+    result = adapter._normalize_case_detail(
+        {
+            "data": {
+                "courtCaseData": {
+                    "cnr": "NCLTDL0089582019",
+                    "caseStatus": "PENDING",
+                    "courtName": "NCLT New Delhi",
+                    "caseType": "Company Petition",
+                    "petitioners": ["A"],
+                    "respondents": ["B"],
+                    "nextHearingDate": "2026-05-07",
+                    "historyOfCaseHearings": [
+                        {
+                            "businessOnDate": "2026-01-20",
+                            "hearingDate": "2026-03-25",
+                            "purposeOfListing": "For Directions",
+                        },
+                        {
+                            "businessOnDate": "2026-03-25",
+                            "hearingDate": "2026-05-07",
+                            "purposeOfListing": "Arguments",
+                        },
+                    ],
+                }
+            }
+        },
+        request_kind="case_by_cnr",
+        include_raw=True,
+    )
+
+    assert result["matter"].status == "PENDING"
+    assert result["matter"].stage == "Arguments"
+    assert result["matter"].current_purpose == "Arguments"
+    assert result["matter"].last_hearing_date == "2026-03-25"
+    source_index = result["source_index"]
+    assert source_index["matter:stage"]["raw_path"] == (
+        "$.data.courtCaseData.historyOfCaseHearings[1].purposeOfListing"
+    )
+    assert source_index["matter:current_purpose"]["raw_path"] == (
+        "$.data.courtCaseData.historyOfCaseHearings[1].purposeOfListing"
+    )
+    assert source_index["matter:last_hearing_date"]["raw_path"] == (
+        "$.data.courtCaseData.historyOfCaseHearings[1].businessOnDate"
+    )
+
+
+def test_ecourts_does_not_promote_future_listing_to_last_completed_hearing():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+
+    result = adapter._normalize_case_detail(
+        {
+            "data": {
+                "courtCaseData": {
+                    "cnr": "DLHC010147692025",
+                    "caseStatus": "PENDING",
+                    "courtName": "High Court of Delhi",
+                    "caseType": "CS",
+                    "petitioners": ["A"],
+                    "respondents": ["B"],
+                    "stageOfCaseRaw": "FRESH MATTERS and IAS",
+                    "purpose": "FRESH MATTERS and IAS",
+                    "nextHearingDate": "2099-09-15",
+                    "lastHearingDate": "2099-09-15",
+                    "interimOrders": [
+                        {
+                            "orderDate": "2099-05-11",
+                            "description": "View ORDER",
+                            "orderUrl": "order-1.pdf",
+                        }
+                    ],
+                },
+                "entityInfo": {"lastDateOfHearing": "2025-03-21T00:00:00Z"},
+            }
+        },
+        request_kind="import_cnr_preview",
+        include_raw=True,
+    )
+
+    assert result["matter"].next_date == "2099-09-15"
+    assert result["matter"].last_hearing_date is None
+    assert "matter:last_hearing_date" not in result["source_index"]
+    assert any(
+        warning["check_id"] == "future_last_hearing_date"
+        for warning in result["snapshot"].normalized_payload["quality"]["warnings"]
+    )
+
+
+def test_ecourts_falls_back_to_hearing_history_when_raw_last_hearing_is_future_listing():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+
+    result = adapter._normalize_case_detail(
+        {
+            "data": {
+                "courtCaseData": {
+                    "cnr": "APGU1E0015662025",
+                    "caseStatus": "PENDING",
+                    "courtName": "Prl. Junior Civil Judge Court",
+                    "caseType": "OS",
+                    "petitioners": ["A"],
+                    "respondents": ["B"],
+                    "stageOfCaseRaw": "CALL WITH IAS",
+                    "purpose": "CALL WITH IAS",
+                    "nextHearingDate": "2099-06-22",
+                    "lastHearingDate": "2099-06-22",
+                    "historyOfCaseHearings": [
+                        {
+                            "businessOnDate": "2026-05-11",
+                            "hearingDate": "2099-06-22",
+                            "purposeOfListing": "CALL WITH IAS",
+                        }
+                    ],
+                }
+            }
+        },
+        request_kind="case_by_cnr",
+        include_raw=True,
+    )
+
+    assert result["matter"].last_hearing_date == "2026-05-11"
+    assert result["source_index"]["matter:last_hearing_date"]["raw_path"] == (
+        "$.data.courtCaseData.historyOfCaseHearings[0].businessOnDate"
+    )
+
+
+def test_ecourts_treats_last_hearing_equal_to_listing_as_ambiguous_without_hearing_history():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+
+    result = adapter._normalize_case_detail(
+        {
+            "data": {
+                "courtCaseData": {
+                    "cnr": "DLHC010133842019",
+                    "caseStatus": "PENDING",
+                    "courtName": "High Court of Delhi",
+                    "caseType": "CS",
+                    "petitioners": ["A"],
+                    "respondents": ["B"],
+                    "nextHearingDate": "2025-05-02",
+                    "lastHearingDate": "2025-05-02",
+                    "interimOrders": [{"orderDate": "2025-05-02", "description": "View ORDER"}],
+                }
+            }
+        },
+        request_kind="import_cnr_preview",
+        include_raw=True,
+    )
+
+    assert result["matter"].last_hearing_date is None
+    assert "matter:last_hearing_date" not in result["source_index"]
+    assert any(
+        warning["check_id"] == "ambiguous_last_hearing_equals_listing"
+        for warning in result["snapshot"].normalized_payload["quality"]["warnings"]
+    )
+
+
+def test_ecourts_suppresses_next_date_that_predates_latest_completed_hearing():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+
+    result = adapter._normalize_case_detail(
+        {
+            "data": {
+                "courtCaseData": {
+                    "cnr": "MPHC010000022024",
+                    "caseStatus": "PENDING",
+                    "courtName": "High Court of Madhya Pradesh",
+                    "caseType": "WP",
+                    "petitioners": ["A"],
+                    "respondents": ["B"],
+                    "nextHearingDate": "2020-01-08",
+                    "lastHearingDate": "2020-11-27",
+                    "historyOfCaseHearings": [
+                        {
+                            "businessOnDate": "2020-07-23",
+                            "hearingDate": "2020-10-24",
+                            "purposeOfListing": "[SERVICE/COMPLIANCE]-BEFORE REGISTRAR(J)",
+                        }
+                    ],
+                }
+            }
+        },
+        request_kind="case_by_cnr",
+        include_raw=True,
+    )
+
+    assert result["matter"].last_hearing_date == "2020-11-27"
+    assert result["matter"].next_date is None
+    assert "matter:next_date" not in result["source_index"]
+    assert any(
+        warning["check_id"] == "stale_next_date_before_latest_hearing"
+        for warning in result["snapshot"].normalized_payload["quality"]["warnings"]
+    )
+
+
+def test_ecourts_falls_back_to_latest_hearing_row_next_date_when_top_level_next_is_stale():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+
+    result = adapter._normalize_case_detail(
+        {
+            "data": {
+                "courtCaseData": {
+                    "cnr": "APGU1E0015662025",
+                    "caseStatus": "PENDING",
+                    "courtName": "Prl. Junior Civil Judge Court",
+                    "caseType": "OS",
+                    "petitioners": ["A"],
+                    "respondents": ["B"],
+                    "nextHearingDate": "2020-01-08",
+                    "historyOfCaseHearings": [
+                        {
+                            "businessOnDate": "2020-05-11",
+                            "hearingDate": "2099-06-22",
+                            "purposeOfListing": "CALL WITH IAS",
+                        }
+                    ],
+                }
+            }
+        },
+        request_kind="case_by_cnr",
+        include_raw=True,
+    )
+
+    assert result["matter"].last_hearing_date == "2020-05-11"
+    assert result["matter"].next_date == "2099-06-22"
+    assert result["source_index"]["matter:next_date"]["raw_path"] == (
+        "$.data.courtCaseData.historyOfCaseHearings[0].hearingDate"
+    )
+    assert any(
+        warning["check_id"] == "stale_next_date_before_latest_hearing"
+        for warning in result["snapshot"].normalized_payload["quality"]["warnings"]
+    )
+
+
+def test_ecourts_keeps_past_provider_listing_when_it_is_after_last_completed_hearing():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+
+    result = adapter._normalize_case_detail(
+        {
+            "data": {
+                "courtCaseData": {
+                    "cnr": "NCLTDL0089582019",
+                    "caseStatus": "PENDING",
+                    "courtName": "NCLT Delhi",
+                    "caseType": "CP IB",
+                    "petitioners": ["A"],
+                    "respondents": ["B"],
+                    "lastHearingDate": "2020-03-25",
+                    "nextHearingDate": "2020-05-07",
+                    "historyOfCaseHearings": [
+                        {
+                            "businessOnDate": "2020-03-25",
+                            "hearingDate": "2020-05-07",
+                            "purposeOfListing": "Arguments",
+                        }
+                    ],
+                }
+            }
+        },
+        request_kind="case_by_cnr",
+        include_raw=True,
+    )
+
+    assert result["matter"].last_hearing_date == "2020-03-25"
+    assert result["matter"].next_date == "2020-05-07"
+    assert not any(
+        warning["check_id"] == "stale_next_date_before_latest_hearing"
+        for warning in result["snapshot"].normalized_payload["quality"]["warnings"]
+    )
+
+
+def test_ecourts_does_not_treat_disposal_date_as_next_listing():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+
+    result = adapter._normalize_case_detail(
+        {
+            "data": {
+                "courtCaseData": {
+                    "cnr": "DLND020047882015",
+                    "caseStatus": "DISPOSED",
+                    "courtName": "Chief Metropolitan Magistrate",
+                    "caseType": "CC",
+                    "petitioners": ["A"],
+                    "respondents": ["B"],
+                    "decisionDate": "2018-07-07",
+                    "lastHearingDate": "2018-07-07",
+                    "nextHearingDate": "2018-07-07",
+                    "historyOfCaseHearings": [
+                        {
+                            "businessOnDate": "2018-07-07",
+                            "purposeOfListing": "Disposed",
+                        }
+                    ],
+                }
+            }
+        },
+        request_kind="case_by_cnr",
+        include_raw=True,
+    )
+
+    assert result["matter"].status == "DISPOSED"
+    assert result["matter"].decision_date == "2018-07-07"
+    assert result["matter"].last_hearing_date == "2018-07-07"
+    assert result["matter"].next_date is None
+    assert "matter:next_date" not in result["source_index"]
+    assert any(
+        warning["check_id"] == "terminal_next_date_not_listing"
+        for warning in result["snapshot"].normalized_payload["quality"]["warnings"]
+    )
+    assert not any(
+        warning["check_id"] == "stale_next_date_before_latest_hearing"
+        for warning in result["snapshot"].normalized_payload["quality"]["warnings"]
+    )
+
+
+def test_ecourts_latest_business_uses_parsed_dates_not_string_order():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+
+    result = adapter._normalize_case_detail(
+        {
+            "data": {
+                "courtCaseData": {
+                    "cnr": "APGU170000142019",
+                    "caseStatus": "PENDING",
+                    "courtName": "Prl. Civil Judge",
+                    "caseType": "OS",
+                    "petitioners": ["A"],
+                    "respondents": ["B"],
+                    "businessOnDateEntries": [
+                        {
+                            "date": "14-04-2026",
+                            "business": "Older April business.",
+                            "nextPurpose": "CALL",
+                        },
+                        {
+                            "date": "02-05-2026",
+                            "business": "Later May business.",
+                            "nextPurpose": "CALL",
+                        },
+                    ],
+                }
+            }
+        },
+        request_kind="case_by_cnr",
+        include_raw=False,
+    )
+
+    assert result["matter"].last_business_text == "Later May business."
+
+
+def test_ecourts_uses_richer_tribunal_case_data_without_losing_provenance():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+
+    result = adapter._normalize_case_detail(
+        {
+            "data": {
+                "courtCaseData": {
+                    "cnr": "NCLTKC0007392023",
+                    "state": "N/A",
+                    "caseType": "CP_IBC",
+                    "caseStatus": "PENDING",
+                    "petitioners": ["JM Financial ARC"],
+                    "respondents": ["KG Paul"],
+                    "nextHearingDate": "2024-04-19",
+                    "historyOfCaseHearings": [
+                        {
+                            "businessOnDate": "2024-04-18",
+                            "hearingDate": "2024-04-19",
+                            "purposeOfListing": "Admission",
+                        }
+                    ],
+                },
+                "tribunalCaseData": {
+                    "cnr": "NCLTKC0007392023",
+                    "state": "KL",
+                    "district": "Kochi",
+                    "courtName": "NCLT Kochi",
+                    "caseType": "CP_IBC",
+                    "caseTypeRaw": "Company Petition IB (IBC)",
+                    "caseStatus": "PENDING",
+                    "petitioners": ["JM Financial ARC"],
+                    "respondents": ["KG Paul"],
+                    "petitionerAdvocates": ["NA"],
+                    "respondentAdvocates": ["Not Available"],
+                    "nextHearingDate": "2024-04-19",
+                    "lastHearingDate": "2024-04-18",
+                    "hearingCount": 2,
+                    "interimOrderCount": 2,
+                    "judgmentCount": 1,
+                    "historyOfCaseHearings": [
+                        {
+                            "businessOnDate": "2024-01-17",
+                            "hearingDate": "2024-02-22",
+                            "purposeOfListing": "Admission",
+                            "actionTaken": "Hearing",
+                            "nextPurpose": "Hearing",
+                        },
+                        {
+                            "businessOnDate": "2024-04-18",
+                            "hearingDate": "2024-04-19",
+                            "purposeOfListing": "Admission",
+                            "actionTaken": "Admitted",
+                            "nextPurpose": "Report Submission",
+                        },
+                    ],
+                    "interimOrders": [
+                        {"orderDate": "2024-01-17", "description": "Interim Order"},
+                        {"orderDate": "2024-04-18", "description": "Interim Order"},
+                    ],
+                    "interlocutoryApplications": [
+                        {
+                            "regNo": "IA(I.B.C)/277/KOB/2024",
+                            "particular": "Interlocutory Application (I.B.C)",
+                            "filingNo": "3214117005842024",
+                            "status": "Pending",
+                        }
+                    ],
+                    "ncltPartyDetails": {
+                        "P1": {
+                            "partyName": "JM Financial ARC",
+                            "partyType": "P1",
+                            "email": "petitioner@example.test",
+                            "mobile": "+919999999999",
+                            "advocates": [{"name": "Counsel P", "mobile": "+918888888888"}],
+                        },
+                        "R1": {
+                            "partyName": "KG Paul",
+                            "partyType": "R1",
+                            "advocateName": "Counsel R",
+                        },
+                    },
+                    "ncltParentCase": {
+                        "caseNo": "CP(IB)/1/KOB/2023",
+                        "filingNo": "3214117001112023",
+                        "caseType": "CP_IBC",
+                    },
+                    "ncltAppealMapping": [
+                        {
+                            "caseNo": "CA(AT)(Ins) 10/2024",
+                            "filingNo": "3214117002222024",
+                            "caseType": "Appeal",
+                        }
+                    ],
+                    "ncltDefectFree": "YES</br>22-05-2019",
+                    "ncltPendingAtScrutiny": "NO",
+                    "ncltRefiled": "YES",
+                    "ncltRefiledDate": "2024-03-01",
+                },
+                "descriptions": {
+                    "enumLookup": {
+                        "caseType": {"CP_IBC": "Company Petition (IBC)"},
+                        "courtCode": {"NCLTKC0": "NCLT - National Company Law Tribunal, Kochi Bench"},
+                    }
+                },
+            }
+        },
+        request_kind="import_cnr_preview",
+        include_raw=True,
+    )
+
+    matter = result["matter"]
+    assert matter.court_type == "nclt"
+    assert matter.state == "KL"
+    assert matter.district == "Kochi"
+    assert matter.case_type_full == "Company Petition (IBC)"
+    assert matter.stage == "Report Submission"
+    assert matter.current_purpose == "Report Submission"
+    assert matter.advocates == []
+    assert matter.respondent_advocates == []
+    assert matter.last_hearing_date == "2024-04-18"
+    assert matter.hearing_count == 2
+    assert matter.order_count == 3
+    assert len(result["timeline_events"]) == 2
+    assert len(result["orders"]) == 2
+    assert result["applications"][0]["filing_number"] == "3214117005842024"
+    assert result["applications"][0]["source_raw_path"] == (
+        "$.data.tribunalCaseData.interlocutoryApplications[0]"
+    )
+    top_level_petitioner = next(
+        item
+        for item in result["parties"]
+        if item.get("source_party_key") == "petitioners" and item.get("side") == "petitioner"
+    )
+    assert top_level_petitioner["advocates"] == []
+    nclt_petitioner = next(
+        item
+        for item in result["parties"]
+        if item.get("source_party_key") == "ncltPartyDetails" and item.get("side") == "petitioner"
+    )
+    assert nclt_petitioner["name"] == "JM Financial ARC"
+    assert nclt_petitioner["advocates"] == ["Counsel P"]
+    assert "email" not in nclt_petitioner
+    assert "mobile" not in nclt_petitioner
+    registry_status = {
+        item["registry_status_type"]: item
+        for item in result["registry_status"]
+    }
+    assert registry_status["defect_free_reported"]["value"] == "YES</br>22-05-2019"
+    assert registry_status["defect_free_reported"]["status_date"] == "22-05-2019"
+    assert registry_status["refiled_date"]["status_date"] == "2024-03-01"
+    connected_relationships = {
+        item["relationship"]: item
+        for item in result["connected_matters"]
+    }
+    assert connected_relationships["parent"]["case_number"] == "CP(IB)/1/KOB/2023"
+    assert connected_relationships["parent"]["filing_number"] == "3214117001112023"
+    assert connected_relationships["appeal_mapping"]["case_number"] == "CA(AT)(Ins) 10/2024"
+    source_index = result["source_index"]
+    assert source_index["matter:stage"]["raw_path"] == (
+        "$.data.tribunalCaseData.historyOfCaseHearings[1].nextPurpose"
+    )
+    assert source_index["matter:hearing_count"]["raw_path"] == "$.data.tribunalCaseData.hearingCount"
+    assert source_index["tribunalCaseData.ncltPartyDetails.P1"]["raw_path"] == (
+        "$.data.tribunalCaseData.ncltPartyDetails.P1"
+    )
+    assert "petitioner@example.test" not in source_index["tribunalCaseData.ncltPartyDetails.P1"][
+        "raw_value_excerpt"
+    ]
+    assert "+919999999999" not in source_index["tribunalCaseData.ncltPartyDetails.P1"]["raw_value_excerpt"]
+    assert source_index["tribunalCaseData.ncltParentCase"]["raw_path"] == (
+        "$.data.tribunalCaseData.ncltParentCase"
+    )
+    assert result["timeline_events"][1].source_raw_path == (
+        "$.data.tribunalCaseData.historyOfCaseHearings[1]"
+    )
+
+
+def test_ecourts_preserves_explicit_zero_provider_counts():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+    result = adapter._normalize_case_detail(
+        {
+            "data": {
+                "courtCaseData": {
+                    "cnr": "NCLTCH0035782024",
+                    "courtName": "NCLT Chennai",
+                    "caseType": "CP",
+                    "caseStatus": "PENDING",
+                    "petitioners": ["A"],
+                    "respondents": ["B"],
+                },
+                "tribunalCaseData": {
+                    "cnr": "NCLTCH0035782024",
+                    "courtName": "NCLT Chennai",
+                    "caseType": "CP",
+                    "caseStatus": "PENDING",
+                    "petitioners": ["A"],
+                    "respondents": ["B"],
+                    "lastHearingDate": "2024-11-06",
+                    "hearingCount": 1,
+                    "orderCount": 0,
+                    "interimOrderCount": 0,
+                    "judgmentCount": 0,
+                },
+            }
+        },
+        request_kind="import_cnr_preview",
+        include_raw=True,
+    )
+
+    assert result["matter"].hearing_count == 1
+    assert result["matter"].order_count == 0
+    assert result["source_index"]["matter:order_count"]["raw_path"] == "$.data.tribunalCaseData.orderCount"
+
+
+def test_ecourts_uses_tribunal_last_business_date_when_last_hearing_date_missing():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+    result = adapter._normalize_case_detail(
+        {
+            "data": {
+                "courtCaseData": {
+                    "cnr": "NCLTCH0035782024",
+                    "courtName": "NCLT Chennai",
+                    "caseType": "CP",
+                    "caseStatus": "PENDING",
+                    "petitioners": ["A"],
+                    "respondents": ["B"],
+                },
+                "tribunalCaseData": {
+                    "cnr": "NCLTCH0035782024",
+                    "courtName": "NCLT Chennai",
+                    "caseType": "CP",
+                    "caseStatus": "PENDING",
+                    "petitioners": ["A"],
+                    "respondents": ["B"],
+                    "lastBusinessDate": "2024-11-06",
+                    "hearingCount": 1,
+                    "orderCount": 0,
+                },
+            }
+        },
+        request_kind="import_cnr_preview",
+        include_raw=True,
+    )
+
+    assert result["matter"].last_hearing_date == "2024-11-06"
+    assert result["source_index"]["matter:last_hearing_date"]["raw_path"] == (
+        "$.data.tribunalCaseData.lastBusinessDate"
+    )
+
+
+def test_ecourts_does_not_promote_future_last_business_date_to_completed_hearing():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+    result = adapter._normalize_case_detail(
+        {
+            "data": {
+                "courtCaseData": {
+                    "cnr": "NCLTCH0035782024",
+                    "courtName": "NCLT Chennai",
+                    "caseType": "CP",
+                    "caseStatus": "PENDING",
+                    "petitioners": ["A"],
+                    "respondents": ["B"],
+                },
+                "tribunalCaseData": {
+                    "cnr": "NCLTCH0035782024",
+                    "courtName": "NCLT Chennai",
+                    "caseType": "CP",
+                    "caseStatus": "PENDING",
+                    "petitioners": ["A"],
+                    "respondents": ["B"],
+                    "lastBusinessDate": "2099-11-06",
+                    "nextHearingDate": "2099-11-06",
+                },
+            }
+        },
+        request_kind="import_cnr_preview",
+        include_raw=True,
+    )
+
+    assert result["matter"].last_hearing_date is None
+    assert "matter:last_hearing_date" not in result["source_index"]
+    assert any(
+        warning["check_id"] == "future_last_hearing_date"
+        for warning in result["snapshot"].normalized_payload["quality"]["warnings"]
+    )
+
+
 def test_ecourts_stage_and_disposal_dates_do_not_create_main_status_when_listing_exists():
     adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
     raw = {
@@ -922,6 +1570,48 @@ def test_sync_party_update_protects_only_the_side_lawyer_edited():
     assert protected["respondents"] == ["Updated Court Respondent"]
 
 
+def test_sync_clears_stale_placeholder_advocates_after_normalization_drops_them():
+    service = LegalMatterSyncService(None, None, None, None, None, None)
+    fresh_matter = LegalMatterImportDraft(
+        provider=LegalProviderSource.ecourts_india,
+        advocates=[],
+        respondent_advocates=[],
+    )
+
+    cleaned = service._clear_stale_provider_placeholders(
+        {
+            "advocates": ["NA"],
+            "respondent_advocates": ["Not Available"],
+        },
+        {},
+        fresh_matter,
+    )
+
+    assert cleaned["advocates"] == []
+    assert cleaned["respondent_advocates"] == []
+
+
+def test_sync_does_not_clear_real_advocate_names_when_provider_has_no_names():
+    service = LegalMatterSyncService(None, None, None, None, None, None)
+    fresh_matter = LegalMatterImportDraft(
+        provider=LegalProviderSource.ecourts_india,
+        advocates=[],
+        respondent_advocates=[],
+    )
+
+    cleaned = service._clear_stale_provider_placeholders(
+        {
+            "advocates": ["A. Kumar"],
+            "respondent_advocates": ["Counsel R"],
+        },
+        {},
+        fresh_matter,
+    )
+
+    assert "advocates" not in cleaned
+    assert "respondent_advocates" not in cleaned
+
+
 def test_sync_preserves_proceeding_status_as_stage_when_stage_missing():
     service = LegalMatterSyncService(None, None, None, None, None, None)
     fresh_matter = LegalMatterImportDraft(
@@ -1064,7 +1754,7 @@ def test_case_lifecycle_restoration_after_dismissal_returns_active():
 
     assert lifecycle.state == "active"
     assert lifecycle.disposition_kind is None
-    assert "next listed hearing" in lifecycle.next_action.lower()
+    assert "next listing" in lifecycle.next_action.lower()
 
 
 def test_case_lifecycle_relisting_after_dismissal_returns_active():
@@ -1084,7 +1774,7 @@ def test_case_lifecycle_relisting_after_dismissal_returns_active():
 
     assert lifecycle.state == "active"
     assert lifecycle.disposition_kind is None
-    assert "next listed hearing" in lifecycle.next_action.lower()
+    assert "next listing" in lifecycle.next_action.lower()
 
 
 def test_case_lifecycle_lawyer_note_can_reopen_stale_stay_status():
@@ -1134,7 +1824,22 @@ def test_case_lifecycle_absence_without_dismissal_stays_active():
 
     assert lifecycle.state == "active"
     assert lifecycle.disposition_kind is None
-    assert "next listed hearing" in lifecycle.next_action
+    assert "next listing" in lifecycle.next_action
+
+
+def test_case_lifecycle_active_past_provider_listing_requires_verification_not_prep():
+    lifecycle = build_case_lifecycle_signal(
+        {"status": "active", "provider": "ecourts_india", "next_date": "2026-05-07"},
+        timeline=[],
+        obligations=[],
+        today=datetime(2026, 5, 27, tzinfo=timezone.utc).date(),
+    )
+
+    assert lifecycle.state == "active"
+    assert lifecycle.urgency == "watch"
+    assert "already passed" in lifecycle.next_action
+    assert "Verify the latest cause list" in lifecycle.next_action
+    assert "Prepare for the next listing" not in lifecycle.next_action
 
 
 def test_case_lifecycle_application_allowed_does_not_dispose_matter():
@@ -1183,11 +1888,12 @@ def test_case_lifecycle_no_compromise_and_issues_settled_for_trial_stays_active(
                 "description": "IA pending call on 14-05-2026. For counter of R1.",
             },
         ],
+        today=datetime(2026, 5, 12, tzinfo=timezone.utc).date(),
     )
 
     assert lifecycle.state == "active"
     assert lifecycle.disposition_kind is None
-    assert "next listed hearing" in lifecycle.next_action
+    assert "next listing" in lifecycle.next_action
 
 
 def test_case_lifecycle_affirmative_compromise_does_not_override_current_pending_status():
@@ -1204,7 +1910,7 @@ def test_case_lifecycle_affirmative_compromise_does_not_override_current_pending
 
     assert lifecycle.state == "active"
     assert lifecycle.disposition_kind is None
-    assert "next listed hearing" in lifecycle.next_action
+    assert "next listing" in lifecycle.next_action
 
 
 def test_case_lifecycle_affirmative_compromise_refines_disposed_status():
@@ -1228,12 +1934,28 @@ def test_case_lifecycle_disposed_with_reported_listing_keeps_prep_context():
         {"status": "DISPOSED", "provider": "ecourts_india", "next_date": "2026-06-22"},
         timeline=[],
         obligations=[],
+        today=datetime(2026, 5, 27, tzinfo=timezone.utc).date(),
     )
 
     assert lifecycle.state == "disposed"
     assert lifecycle.disposition_kind == "other"
     assert "still shows a listed date" in lifecycle.next_action
     assert "pending IA/application" in lifecycle.next_action
+
+
+def test_case_lifecycle_disposed_with_old_reported_listing_does_not_say_prepare():
+    lifecycle = build_case_lifecycle_signal(
+        {"status": "DISPOSED", "provider": "ecourts_india", "next_date": "2024-06-20"},
+        timeline=[],
+        obligations=[],
+        today=datetime(2026, 5, 27, tzinfo=timezone.utc).date(),
+    )
+
+    assert lifecycle.state == "disposed"
+    assert lifecycle.disposition_kind == "other"
+    assert "old listed date" in lifecycle.next_action
+    assert "before treating the file as closed" in lifecycle.next_action
+    assert "prepare for that listing" not in lifecycle.next_action.lower()
 
 
 def test_case_lifecycle_part_heard_without_listing_is_critical():
@@ -1300,6 +2022,44 @@ def test_case_lifecycle_compliance_listing_is_critical():
     assert "Compliance listing on 2026-06-22" in lifecycle.next_action
 
 
+def test_case_lifecycle_past_compliance_listing_requires_verification_not_date_prep():
+    lifecycle = build_case_lifecycle_signal(
+        {
+            "status": "active",
+            "current_purpose": "FOR COMPLIANCE",
+            "next_date": "2026-05-07",
+            "provider": "ecourts_india",
+        },
+        timeline=[],
+        obligations=[],
+        today=datetime(2026, 5, 27, tzinfo=timezone.utc).date(),
+    )
+
+    assert lifecycle.state == "active"
+    assert lifecycle.urgency == "critical"
+    assert "old compliance listed date" in lifecycle.next_action
+    assert "before the date" not in lifecycle.next_action
+
+
+def test_case_lifecycle_past_part_heard_listing_requires_verification_not_date_prep():
+    lifecycle = build_case_lifecycle_signal(
+        {
+            "status": "active",
+            "court_stage": "PART HEARD",
+            "next_date": "2026-05-07",
+            "provider": "ecourts_india",
+        },
+        timeline=[],
+        obligations=[],
+        today=datetime(2026, 5, 27, tzinfo=timezone.utc).date(),
+    )
+
+    assert lifecycle.state == "active"
+    assert lifecycle.urgency == "critical"
+    assert "old part-heard listed date" in lifecycle.next_action
+    assert "Prepare continuation from the last argument" not in lifecycle.next_action
+
+
 def test_case_lifecycle_exparte_event_is_critical_but_not_terminal():
     lifecycle = build_case_lifecycle_signal(
         {"status": "active", "provider": "ecourts_india", "next_date": "2026-06-22"},
@@ -1340,7 +2100,7 @@ def test_case_lifecycle_exparte_set_aside_does_not_keep_emergency_flag():
 
     assert lifecycle.state == "active"
     assert lifecycle.urgency == "normal"
-    assert "next listed hearing" in lifecycle.next_action
+    assert "next listing" in lifecycle.next_action
 
 
 @pytest.mark.parametrize(
@@ -1508,7 +2268,7 @@ def test_ecourts_bare_order_url_is_filename_not_openable_pdf_url():
     assert result["orders"][0].pdf_status == "pending"
 
 
-def test_ecourts_disposed_case_preserves_reported_next_listing():
+def test_ecourts_disposed_order_date_is_not_reported_next_listing():
     adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
     raw = {
         "data": {
@@ -1526,13 +2286,16 @@ def test_ecourts_disposed_case_preserves_reported_next_listing():
     result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
 
     assert result["matter"].status == "DISPOSED"
-    assert result["matter"].next_date == "2023-05-04"
+    assert result["matter"].next_date is None
     assert result["orders"]
     assert result["change_signals"] == []
-    assert all(warning.field != "next_date" for warning in result["warnings"])
+    assert any(
+        warning["check_id"] == "terminal_next_date_not_listing"
+        for warning in result["snapshot"].normalized_payload["quality"]["warnings"]
+    )
 
 
-def test_ecourts_dismissed_case_preserves_reported_next_listing():
+def test_ecourts_dismissed_order_date_is_not_reported_next_listing():
     adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
     raw = {
         "data": {
@@ -1550,7 +2313,85 @@ def test_ecourts_dismissed_case_preserves_reported_next_listing():
     result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
 
     assert result["matter"].status == "DISMISSED AS WITHDRAWN"
-    assert result["matter"].next_date == "2023-05-04"
+    assert result["matter"].next_date is None
+    assert any(
+        warning["check_id"] == "terminal_next_date_not_listing"
+        for warning in result["snapshot"].normalized_payload["quality"]["warnings"]
+    )
+
+
+def test_ecourts_terminal_case_preserves_future_action_after_order_date():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "DLHC010198332022",
+            "courtName": "Delhi High Court",
+            "caseType": "CS(COMM)",
+            "caseStatus": "DISPOSED",
+            "nextHearingDate": "2026-07-08",
+            "decisionDate": "2026-04-30",
+            "lastHearingDate": "2026-04-30",
+            "petitioners": ["A"],
+            "respondents": ["B"],
+            "judgmentOrders": [{"filename": "final-order.pdf", "orderDate": "2026-04-30"}],
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+
+    assert result["matter"].status == "DISPOSED"
+    assert result["matter"].next_date == "2026-07-08"
+
+
+def test_ecourts_allowed_order_only_status_uses_order_date_as_terminal_date():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "SCIN010004332021",
+            "courtName": "Supreme Court of India",
+            "caseType": "SLP",
+            "caseStatus": "ALLOWED",
+            "nextHearingDate": "2021-10-08",
+            "petitioners": ["A"],
+            "respondents": ["B"],
+            "judgmentOrders": [{"orderDate": "2021-10-08", "orderUrl": "order-11.pdf"}],
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=True)
+
+    assert result["matter"].status == "ALLOWED"
+    assert result["matter"].next_date is None
+    assert "matter:next_date" not in result["source_index"]
+    assert any(
+        warning["check_id"] == "terminal_next_date_not_listing"
+        for warning in result["snapshot"].normalized_payload["quality"]["warnings"]
+    )
+
+
+def test_ecourts_terminal_case_does_not_use_interim_order_as_terminal_date():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "DLHC010198332022",
+            "courtName": "Delhi High Court",
+            "caseType": "CS(COMM)",
+            "caseStatus": "DISPOSED",
+            "nextHearingDate": "2026-07-08",
+            "petitioners": ["A"],
+            "respondents": ["B"],
+            "interimOrders": [{"filename": "interim-order.pdf", "orderDate": "2026-07-08"}],
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=True)
+
+    assert result["matter"].status == "DISPOSED"
+    assert result["matter"].next_date == "2026-07-08"
+    assert not any(
+        warning["check_id"] == "terminal_next_date_not_listing"
+        for warning in result["snapshot"].normalized_payload["quality"]["warnings"]
+    )
 
 
 def test_ecourts_stay_vacated_status_is_active_not_stayed():

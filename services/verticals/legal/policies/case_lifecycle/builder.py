@@ -87,6 +87,7 @@ def build_case_lifecycle_signal(
             return _terminal_signal_with_listing_context(
                 _terminal_signal(terminal_evidence, today=today),
                 matter,
+                today=today,
             )
         return _terminal_signal_with_listing_context(
             LegalCaseLifecycleSignal(
@@ -98,23 +99,36 @@ def build_case_lifecycle_signal(
                 source_refs=dedupe_refs([provider_status_ref(matter)]),
             ),
             matter,
+            today=today,
         )
 
-    practitioner_signal = active_practitioner_signal(matter, timeline)
+    practitioner_signal = active_practitioner_signal(matter, timeline, today=today)
     if practitioner_signal:
         return practitioner_signal
 
     if matter.get("next_date"):
+        next_date = _parse_lifecycle_date(matter.get("next_date"))
+        if next_date and next_date < today:
+            return LegalCaseLifecycleSignal(
+                state="active",
+                next_action=(
+                    f"Court provider still reports a listed date ({next_date.isoformat()}) that has already "
+                    "passed. Verify the latest cause list or registry update before preparation."
+                ),
+                urgency="watch",
+                confidence="medium",
+                source_refs=dedupe_refs([provider_status_ref(matter)]),
+            )
         return LegalCaseLifecycleSignal(
             state="active",
-            next_action="Prepare for the next listed hearing.",
+            next_action="Prepare for the next listing.",
             urgency="normal",
             confidence="medium",
             source_refs=dedupe_refs([provider_status_ref(matter)]),
         )
     return LegalCaseLifecycleSignal(
         state="active",
-        next_action="No next hearing date is in the court record. Sync eCourts or verify listing before preparation.",
+        next_action="No next listed date is in the court record. Sync eCourts or verify listing before preparation.",
         urgency="watch",
         confidence="medium",
         source_refs=dedupe_refs([provider_status_ref(matter)]),
@@ -159,17 +173,36 @@ def _terminal_signal(evidence: LifecycleEvidence, *, today: date) -> LegalCaseLi
 def _terminal_signal_with_listing_context(
     signal: LegalCaseLifecycleSignal,
     matter: dict[str, Any],
+    *,
+    today: date,
 ) -> LegalCaseLifecycleSignal:
     next_date = safe_date_string(matter.get("next_date"))
     if not next_date:
         return signal
-    suffix = (
-        f"Court still shows a listed date ({next_date}); verify any pending IA/application "
-        "and prepare for that listing."
-    )
+    parsed_next_date = _parse_lifecycle_date(next_date)
+    if parsed_next_date and parsed_next_date < today:
+        suffix = (
+            f"Court still shows an old listed date ({next_date}); verify latest orders, pending IA/application, "
+            "compliance, or restoration steps before treating the file as closed."
+        )
+    else:
+        suffix = (
+            f"Court still shows a listed date ({next_date}); verify any pending IA/application "
+            "and prepare for that listing."
+        )
     if suffix in signal.next_action:
         return signal
     next_action = f"{signal.next_action} {suffix}"
     if len(next_action) > 300:
         next_action = suffix[:300]
     return signal.model_copy(update={"next_action": next_action})
+
+
+def _parse_lifecycle_date(value: Any) -> date | None:
+    text = safe_date_string(value)
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None

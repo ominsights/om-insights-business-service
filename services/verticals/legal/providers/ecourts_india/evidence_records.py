@@ -52,7 +52,12 @@ class EcourtsIndiaEvidenceRecordsMixin:
                     "classification": self._classify_application(text),
                     "filed_by": self._record_value(item, ["filedBy", "party", "side"]),
                     "filing_date": self._record_value(item, ["filingDate", "date", "filedOn"]),
+                    "filing_number": self._record_value(item, ["filingNo", "filingNumber"]),
+                    "registration_date": self._record_value(item, ["registrationDate", "registeredOn"]),
                     "status": self._record_value(item, ["status", "iaStatus"]),
+                    "respondent": self._record_value(item, ["respondent", "respondents"]),
+                    "action_type": self._record_value(item, ["actionType", "action", "applicationAction"]),
+                    "bench_location": self._record_value(item, ["benchLocation", "bench", "location"]),
                     "remark": self._record_value(item, ["remark", "remarks", "orderResult"]),
                     "source_text": text,
                 }
@@ -131,6 +136,49 @@ class EcourtsIndiaEvidenceRecordsMixin:
                 )
         return records
 
+    def _registry_status(self, data: dict[str, Any]) -> list[dict[str, Any]]:
+        records: list[dict[str, Any]] = []
+        for status_type, source_key in (
+            ("defect_free_reported", "ncltDefectFree"),
+            ("pending_at_scrutiny", "ncltPendingAtScrutiny"),
+            ("refiled_reported", "ncltRefiled"),
+            ("refiled_date", "ncltRefiledDate"),
+            ("filing_info_backlog", "ncltFilingInfoBacklog"),
+        ):
+            value = data.get(source_key)
+            if not self._meaningful(value):
+                continue
+            text = self._record_text(
+                value,
+                ["status", "value", "date", "remark", "remarks", "description", "message"],
+            )
+            text = text or self._string(value)
+            records.append(
+                {
+                    **self._envelope(
+                        self._case_data_source_ref(data, source_key),
+                        raw_keys=[source_key],
+                    ),
+                    "registry_status_type": status_type,
+                    "value": text,
+                    "status_date": self._registry_status_date(source_key=source_key, value=value),
+                    "record": self._safe_record(value) if isinstance(value, (dict, list)) else {"value": text},
+                    "source_text": text,
+                }
+            )
+        return records
+
+    def _registry_status_date(self, *, source_key: str, value: Any) -> str | None:
+        if source_key == "ncltRefiledDate":
+            return self._string(value)
+        if isinstance(value, dict):
+            return self._record_value(value, ["date", "statusDate", "updatedOn", "refiledDate"])
+        text = self._string(value)
+        if not text:
+            return None
+        match = re.search(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b", text)
+        return self._string(match.group(0)) if match else None
+
     def _criminal_context(self, data: dict[str, Any]) -> dict[str, Any]:
         source_key, value = self._first_present_with_key(data, ["firDetails", "fir", "firInfo"])
         if not self._meaningful(value):
@@ -149,6 +197,8 @@ class EcourtsIndiaEvidenceRecordsMixin:
         for aliases, relationship in (
             (["linkCases", "linkedCases"], "linked"),
             (["taggedMatters", "taggedCases"], "tagged"),
+            (["ncltParentCase"], "parent"),
+            (["ncltAppealMapping"], "appeal_mapping"),
         ):
             for source_key, index, item in self._records_from_aliases(data, aliases):
                 records.append(
@@ -158,7 +208,13 @@ class EcourtsIndiaEvidenceRecordsMixin:
                             raw_keys=(list(item.keys()) if isinstance(item, dict) else [source_key]),
                         ),
                         "relationship": relationship,
-                        "case_number": self._record_value(item, ["caseNumber", "caseNo", "cnr", "cnrNumber"]),
+                        "case_number": self._record_value(
+                            item,
+                            ["caseNumber", "caseNo", "case_no", "caseNoDisplay", "cnr", "cnrNumber"],
+                        ),
+                        "filing_number": self._record_value(item, ["filingNumber", "filingNo", "filing_no"]),
+                        "case_type": self._record_value(item, ["caseType", "caseTypeRaw", "case_type"]),
+                        "cnr_number": self._record_value(item, ["cnr", "cnrNumber", "cino"]),
                         "record": self._safe_record(item),
                     }
                 )

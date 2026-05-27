@@ -70,7 +70,18 @@ class LegalMatterTimelineMixin:
     ) -> dict[str, Any]:
         self._ensure_matter_editable(business_id, matter_id)
         self._validate_documents_for_matter_link(business_id, [payload.document_id])
-        self.repository.append_document_link(
+        if not self.timeline_repository.find_active_event(
+            business_id=business_id,
+            matter_id=matter_id,
+            event_id=event_id,
+        ):
+            raise LegalProviderError(
+                code="LEGAL_TIMELINE_EVENT_NOT_FOUND",
+                message="Legal timeline event was not found",
+                provider="legal",
+                status_code=404,
+            )
+        matter = self.repository.append_document_link(
             business_id,
             matter_id,
             LegalMatterDocumentLink(
@@ -78,6 +89,14 @@ class LegalMatterTimelineMixin:
                 role=payload.role or LegalMatterDocumentRole.order,
             ),
         )
+        if not matter:
+            raise LegalProviderError(
+                code="LEGAL_MATTER_NOT_FOUND",
+                message="Legal matter not found",
+                provider="legal",
+                status_code=404,
+            )
+        self._record_matter_document_sources(business_id=business_id, matter=matter)
         event = self.timeline_repository.link_document_by_event_id(
             business_id=business_id,
             matter_id=matter_id,
@@ -91,6 +110,9 @@ class LegalMatterTimelineMixin:
                 provider="legal",
                 status_code=404,
             )
+        matter = self.repository.find_by_id(business_id, matter_id)
+        if matter:
+            self._record_matter_document_sources(business_id=business_id, matter=matter)
         return event
 
     def unlink_timeline_document(
@@ -114,6 +136,9 @@ class LegalMatterTimelineMixin:
                 provider="legal",
                 status_code=404,
             )
+        matter = self.repository.find_by_id(business_id, matter_id)
+        if matter:
+            self._record_matter_document_sources(business_id=business_id, matter=matter)
         return event
 
     def log_hearing_outcome(

@@ -39,7 +39,11 @@ class LegalMatterAISummaryCERequestMixin(LegalMatterAISummaryHostContract):
             "domain": "legal",
             "tier": self._ce_tier_for_plan(PlanCode.FREE),
             "project_id": matter.get("linked_project_id"),
-            "query": "Generate the imported legal matter AI summary from the provided matter brief.",
+            "query": (
+                "Generate the imported legal matter AI summary from the provided matter brief. "
+                "Use the matter brief temporal context: future dates are upcoming listings, "
+                "not hearings already held."
+            ),
             "response_mode": "raw_json",
             "token_budget": self.derive_token_budget(PlanCode.FREE, "matter_ai_summary"),
             "active_tools": [MATTER_AI_SUMMARY_TOOL],

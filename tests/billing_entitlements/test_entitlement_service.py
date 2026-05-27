@@ -156,10 +156,10 @@ def test_higher_subscription_overrides_lower_active_grant():
     assert plan_code.value == "professional"
     assert status.value == "active"
     assert subscription is not None
-    assert grant is not None
+    assert grant is None
 
 
-def test_equal_founding_grant_and_paid_subscription_keeps_subscription_metadata():
+def test_equal_founding_grant_and_paid_subscription_suppresses_background_grant_display():
     now = datetime.now(timezone.utc)
     service = make_service(
         subscription={
@@ -188,7 +188,7 @@ def test_equal_founding_grant_and_paid_subscription_keeps_subscription_metadata(
     assert plan_code.value == "professional"
     assert status.value == "active"
     assert subscription is not None
-    assert grant is not None
+    assert grant is None
 
 
 def test_free_user_blocked_on_second_active_matter():

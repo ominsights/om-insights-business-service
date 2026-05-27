@@ -110,6 +110,15 @@ class LegalMatterLifecycleMixin:
         self._ensure_matter_editable(business_id, matter_id)
         current_matter = self.repository.find_by_id(business_id, matter_id)
         values = payload.model_dump(exclude_unset=True)
+        if "linked_document_ids" in values:
+            requested_links = self._document_links_for_requested_ids(
+                current_matter or {},
+                values.get("linked_document_ids") or [],
+            )
+            protected_links = self._workflow_document_links(business_id=business_id, matter_id=matter_id)
+            merged_links = self._merge_document_links(requested_links, protected_links)
+            values["linked_document_ids"] = [link.document_id for link in merged_links]
+            values["linked_document_links"] = [link.model_dump(mode="json") for link in merged_links]
         self._validate_links(
             business_id,
             linked_project_id=values.get("linked_project_id"),
@@ -118,7 +127,7 @@ class LegalMatterLifecycleMixin:
         updated_matter = self.repository.update(
             business_id,
             matter_id,
-            payload.model_dump(exclude_unset=True, mode="json"),
+            values,
         )
         if updated_matter and "notes" in values:
             self._record_matter_note_source(business_id=business_id, matter=updated_matter)
@@ -198,7 +207,10 @@ class LegalMatterLifecycleMixin:
         payload: LinkLegalMatterDocumentsRequest,
     ) -> dict[str, Any]:
         self._ensure_matter_editable(business_id, matter_id)
-        linked_documents = payload.normalized_links()
+        linked_documents = self._merge_document_links(
+            payload.normalized_links(),
+            self._workflow_document_links(business_id=business_id, matter_id=matter_id),
+        )
         self._validate_documents_for_matter_link(
             business_id,
             [link.document_id for link in linked_documents],
@@ -221,7 +233,12 @@ class LegalMatterLifecycleMixin:
     def _record_matter_document_sources(self, *, business_id: str, matter: dict[str, Any]) -> None:
         if not self.matter_source_ledger_repository:
             return
-        active_document_ids = [str(item) for item in matter.get("linked_document_ids") or [] if item]
+        active_document_links = self._active_document_source_links(business_id=business_id, matter=matter)
+        active_document_ids = [link.document_id for link in active_document_links]
+        active_roles = {
+            link.document_id: link.role.value if hasattr(link.role, "value") else str(link.role)
+            for link in active_document_links
+        }
         documents = self.document_repository.find_by_ids(
             business_id,
             active_document_ids,
@@ -230,14 +247,7 @@ class LegalMatterLifecycleMixin:
             document_id = str(document.get("document_id") or "").strip()
             if not document_id:
                 continue
-            link = next(
-                (
-                    item
-                    for item in matter.get("linked_document_links") or []
-                    if str(item.get("document_id") or "") == document_id
-                ),
-                {},
-            )
+            link = {"document_id": document_id, "role": active_roles.get(document_id) or "other"}
             title = self._matter_document_source_title(document, document_id)
             source_hash = self._matter_document_source_hash(
                 document_id=document_id,
@@ -267,9 +277,12 @@ class LegalMatterLifecycleMixin:
     def _matter_document_sources_need_reconcile(self, *, business_id: str, matter: dict[str, Any]) -> bool:
         if not self.matter_source_ledger_repository:
             return False
-        active_document_ids = [str(item) for item in matter.get("linked_document_ids") or [] if item]
-        if not active_document_ids:
-            return False
+        active_document_links = self._active_document_source_links(business_id=business_id, matter=matter)
+        active_document_ids = [link.document_id for link in active_document_links]
+        active_roles = {
+            link.document_id: link.role.value if hasattr(link.role, "value") else str(link.role)
+            for link in active_document_links
+        }
         documents = self.document_repository.find_by_ids(business_id, active_document_ids)
         documents_by_id = {str(document.get("document_id") or ""): document for document in documents}
         ledger_entries = self.matter_source_ledger_repository.list_for_matter(
@@ -288,14 +301,7 @@ class LegalMatterLifecycleMixin:
             document = documents_by_id.get(document_id)
             if not document:
                 continue
-            link = next(
-                (
-                    item
-                    for item in matter.get("linked_document_links") or []
-                    if str(item.get("document_id") or "") == document_id
-                ),
-                {},
-            )
+            link = {"document_id": document_id, "role": active_roles.get(document_id) or "other"}
             title = self._matter_document_source_title(document, document_id)
             expected_hash = self._matter_document_source_hash(
                 document_id=document_id,
@@ -313,6 +319,92 @@ class LegalMatterLifecycleMixin:
             if str(existing.get("title") or "") != title:
                 return True
         return False
+
+    def _active_document_source_links(
+        self,
+        *,
+        business_id: str,
+        matter: dict[str, Any],
+    ) -> list[LegalMatterDocumentLink]:
+        matter_links = [
+            LegalMatterDocumentLink(
+                document_id=str(link.get("document_id") or ""),
+                role=link.get("role") or LegalMatterDocumentRole.other,
+            )
+            for link in matter.get("linked_document_links") or []
+            if link.get("document_id")
+        ]
+        if not matter_links:
+            matter_links = self._document_links_for_requested_ids(matter, matter.get("linked_document_ids") or [])
+        workflow_links = self._workflow_document_links(
+            business_id=business_id,
+            matter_id=str(matter.get("matter_id") or ""),
+        )
+        return self._merge_document_links(matter_links, workflow_links)
+
+    def _workflow_document_links(self, *, business_id: str, matter_id: str) -> list[LegalMatterDocumentLink]:
+        if not matter_id:
+            return []
+        links: list[LegalMatterDocumentLink] = []
+        for event in self.timeline_repository.list_by_matter(business_id=business_id, matter_id=matter_id):
+            for document_id in event.get("linked_document_ids") or [event.get("linked_document_id")]:
+                if document_id:
+                    links.append(
+                        LegalMatterDocumentLink(
+                            document_id=str(document_id),
+                            role=LegalMatterDocumentRole.order,
+                        )
+                    )
+            for document_id in event.get("note_document_ids") or []:
+                if document_id:
+                    links.append(
+                        LegalMatterDocumentLink(
+                            document_id=str(document_id),
+                            role=LegalMatterDocumentRole.note,
+                        )
+                    )
+        for obligation in self.action_repository.list_by_matter(business_id=business_id, matter_id=matter_id):
+            for document_id in obligation.get("proof_document_ids") or []:
+                if document_id:
+                    links.append(
+                        LegalMatterDocumentLink(
+                            document_id=str(document_id),
+                            role=LegalMatterDocumentRole.evidence,
+                        )
+                    )
+        return links
+
+    @staticmethod
+    def _merge_document_links(
+        primary_links: list[LegalMatterDocumentLink],
+        protected_links: list[LegalMatterDocumentLink],
+    ) -> list[LegalMatterDocumentLink]:
+        merged: dict[str, LegalMatterDocumentLink] = {}
+        for link in [*primary_links, *protected_links]:
+            document_id = str(link.document_id or "").strip()
+            if not document_id or document_id in merged:
+                continue
+            merged[document_id] = LegalMatterDocumentLink(document_id=document_id, role=link.role)
+        return list(merged.values())
+
+    @staticmethod
+    def _document_links_for_requested_ids(
+        current_matter: dict[str, Any],
+        document_ids: list[str],
+    ) -> list[LegalMatterDocumentLink]:
+        current_roles = {
+            str(link.get("document_id") or ""): link.get("role") or LegalMatterDocumentRole.other
+            for link in current_matter.get("linked_document_links") or []
+            if link.get("document_id")
+        }
+        return [
+            LegalMatterDocumentLink(
+                document_id=str(document_id),
+                role=current_roles.get(str(document_id), LegalMatterDocumentRole.other),
+            )
+            for document_id in document_ids
+            if document_id
+        ]
 
     @staticmethod
     def _matter_document_source_title(document: dict[str, Any], document_id: str) -> str:

@@ -62,7 +62,7 @@ class EntitlementResolutionMixin:
                 effective_plan_code=plan_code,
                 previous_plan_code=subscription.plan_code,
             )
-        selected_grant = best_grant if best_grant and source == "grant" else (best_grant if best_grant else None)
+        selected_grant = best_grant if best_grant and source == "grant" else None
         return plan_code, status, subscription, selected_grant
 
     def _best_grant(self, grants: list[AccessGrant]) -> AccessGrant | None:

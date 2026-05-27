@@ -95,6 +95,7 @@ class ProjectRepository:
                     "size_bytes": 1,
                     "created_at": 1,
                     "status": 1,
+                    "processing_error": 1,
                 }
             }
         )

@@ -387,17 +387,16 @@ class LegalMatterImportConfirmMixin:
         return payload
 
     def _ensure_import_snapshot_is_fresh(self, snapshot: dict[str, Any]) -> None:
-        """Allow only refreshed, importable Case Detail previews to become matters.
+        """Allow only importable Case Detail previews to become matters.
 
-        Preview can be called in poll/check mode without triggering a new
-        provider refresh, and refresh-request snapshots can exist before Case
-        Detail is available. Those records are useful UI state, but they are not
-        trustworthy enough to become the first imported court record.
+        A provider Case Detail response is importable whether it came from the
+        provider's available cache or from a refresh fallback. Refresh-request
+        snapshots without Case Detail remain UI state only.
         """
         if snapshot.get("request_kind") != "import_cnr_preview":
             raise LegalProviderError(
                 code="LEGAL_IMPORT_SNAPSHOT_NOT_READY",
-                message="Use a refreshed import preview before confirming this matter.",
+                message="Use a ready import preview before confirming this matter.",
                 provider=snapshot.get("provider") or LegalProviderSource.ecourts_india.value,
                 status_code=409,
             )
@@ -405,20 +404,10 @@ class LegalMatterImportConfirmMixin:
         if not isinstance(normalized_payload.get("matter"), dict):
             raise LegalProviderError(
                 code="LEGAL_IMPORT_SNAPSHOT_NOT_READY",
-                message="Use a refreshed import preview before confirming this matter.",
+                message="Use a ready import preview before confirming this matter.",
                 provider=snapshot.get("provider") or LegalProviderSource.ecourts_india.value,
                 status_code=409,
             )
-        provider_transport = normalized_payload.get("provider_transport")
-        import_freshness = provider_transport.get("import_freshness") if isinstance(provider_transport, dict) else None
-        if import_freshness != "cached_case_detail":
-            return
-        raise LegalProviderError(
-            code="LEGAL_IMPORT_REFRESH_REQUIRED",
-            message="Refresh court data before importing this matter.",
-            provider=snapshot.get("provider") or LegalProviderSource.ecourts_india.value,
-            status_code=409,
-        )
 
     def _normalized_payload_from_snapshot(self, snapshot: dict[str, Any]) -> dict[str, Any]:
         """Apply the current normalizer to retained raw provider payloads.

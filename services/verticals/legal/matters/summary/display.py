@@ -17,6 +17,7 @@ from models.verticals.legal import (
     LegalMatterIntelligenceStatus,
 )
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
+from services.verticals.legal.policies.matter_summary_temporal_truth import apply_matter_summary_temporal_guard
 
 
 class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
@@ -25,7 +26,8 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
     def get_matter_ai_summary_latest(self, *, business_id: str, matter_id: str) -> dict[str, Any]:
         if not self.matter_ai_summary_repository:
             raise ValueError("Legal matter AI summary repository is not configured")
-        self._get_matter_or_raise(business_id, matter_id)
+        matter = self._get_matter_or_raise(business_id, matter_id)
+        refresh = self.get_matter_ai_summary_status(business_id=business_id, matter_id=matter_id)
         latest_completed = self.matter_ai_summary_repository.find_latest_completed(
             business_id=business_id,
             matter_id=matter_id,
@@ -39,9 +41,8 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
             matter_id=matter_id,
             include_stale=False,
         )
-        refresh = self.get_matter_ai_summary_status(business_id=business_id, matter_id=matter_id)
         response = LegalMatterIntelligenceResponse(
-            brief=self._matter_intelligence_brief(display_summary) if display_summary else None,
+            brief=self._matter_intelligence_brief(display_summary, matter=matter) if display_summary else None,
             status=self._matter_intelligence_status(latest_run, display_summary),
             refresh=refresh,
         )
@@ -86,8 +87,19 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
             updated_at=latest_run.get("updated_at"),
         )
 
-    def _matter_intelligence_brief(self, summary: dict[str, Any]) -> LegalMatterIntelligenceBrief:
+    def _matter_intelligence_brief(
+        self,
+        summary: dict[str, Any],
+        *,
+        matter: dict[str, Any] | None = None,
+    ) -> LegalMatterIntelligenceBrief:
         sections = summary.get("summary_sections") if isinstance(summary.get("summary_sections"), dict) else {}
+        temporal_warnings: list[dict[str, Any]] = []
+        if matter:
+            sections, temporal_warnings = apply_matter_summary_temporal_guard(
+                summary_sections=sections,
+                matter_facts=matter,
+            )
         sources = self._matter_intelligence_sources(sections, summary.get("source_manifest"))
         authority_cards = self._matter_intelligence_authority_cards(
             sections=sections,
@@ -123,12 +135,18 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
             sources_checked=sources,
             change_log=self._matter_intelligence_change_log(summary.get("change_log")),
             change_summary=self._matter_intelligence_change_summary(summary),
-            warnings=self._matter_intelligence_warnings(summary),
+            warnings=self._matter_intelligence_warnings(summary, extra_warnings=temporal_warnings),
             source_count=len(sources),
         )
 
-    def _matter_intelligence_warnings(self, summary: dict[str, Any]) -> list[dict[str, Any]]:
+    def _matter_intelligence_warnings(
+        self,
+        summary: dict[str, Any],
+        *,
+        extra_warnings: list[dict[str, Any]] | None = None,
+    ) -> list[dict[str, Any]]:
         warnings = [warning for warning in summary.get("warnings") or [] if isinstance(warning, dict)]
+        warnings.extend(warning for warning in extra_warnings or [] if isinstance(warning, dict))
         if summary.get("status") == "stale":
             warnings.append(
                 {
@@ -448,9 +466,19 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
         if isinstance(source_manifest, dict):
             court_snapshot = source_manifest.get("court_snapshot")
             if isinstance(court_snapshot, dict):
-                raw_refs.append(court_snapshot)
-            raw_refs.extend(item for item in source_manifest.get("documents") or [] if isinstance(item, dict))
-            raw_refs.extend(item for item in source_manifest.get("notes") or [] if isinstance(item, dict))
+                raw_refs.append(
+                    {**court_snapshot, "source_type": court_snapshot.get("source_type") or "court_snapshot"}
+                )
+            raw_refs.extend(
+                {**item, "source_type": item.get("source_type") or "uploaded_document"}
+                for item in source_manifest.get("documents") or []
+                if isinstance(item, dict)
+            )
+            raw_refs.extend(
+                {**item, "source_type": item.get("source_type") or "lawyer_note"}
+                for item in source_manifest.get("notes") or []
+                if isinstance(item, dict)
+            )
 
         sources: list[LegalMatterIntelligenceSource] = []
         seen: set[str] = set()

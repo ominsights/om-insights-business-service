@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -19,6 +19,7 @@ from services.verticals.legal.matters.source_context.packet_builder import Matte
 from services.verticals.legal.matters.source_context.source_ref_resolver import MatterSourceRefResolver
 from services.verticals.legal.matters.summary.enrichment.current_status import LegalMatterCurrentStatusProjector
 from services.verticals.legal.matters.summary.enrichment.patch_applier import LegalMatterSummaryPatchApplier
+from services.verticals.legal.policies.matter_summary_temporal_truth import LegalMatterSummaryTemporalGuard
 from tests.verticals.legal.test_import_service import (
     FakeMatterAISummaryTransport,
     build_service,
@@ -267,6 +268,76 @@ def test_failed_summary_retry_clears_stale_result_fields():
     assert retry["change_log"] == []
     assert retry["patch_history"] == []
     assert retry["source_signal_hints"] == {}
+
+
+@pytest.mark.asyncio
+async def test_failed_initial_summary_status_allows_source_backed_retry():
+    service, *_ = build_service()
+    service.context_engine_adapter = _TimeoutContextEngineAdapter()
+
+    preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+    confirmed = service.confirm_import_from_snapshot(
+        "business-1",
+        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        generated_by="user-1",
+    )
+    pending = service.matter_ai_summary_repository.rows[0]
+    service.process_matter_ai_summary_message(
+        _worker_message("business-1", confirmed.matter_id, preview.snapshot_id, pending)
+    )
+
+    status = service.get_matter_ai_summary_status(
+        business_id="business-1",
+        matter_id=confirmed.matter_id,
+    )
+
+    assert status["can_refresh"] is True
+    assert status["refresh_mode"] == "initial_retry_required"
+    assert status["refresh_status"] == "failed"
+    assert status["new_source_types"] == ["court_snapshot"]
+
+
+@pytest.mark.asyncio
+async def test_failed_initial_summary_refresh_requeues_same_court_snapshot(monkeypatch):
+    service, *_ = build_service()
+    service.context_engine_adapter = _TimeoutContextEngineAdapter()
+
+    preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+    confirmed = service.confirm_import_from_snapshot(
+        "business-1",
+        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        generated_by="user-1",
+    )
+    pending = service.matter_ai_summary_repository.rows[0]
+    failed = service.process_matter_ai_summary_message(
+        _worker_message("business-1", confirmed.matter_id, preview.snapshot_id, pending)
+    )
+    local_messages: list[dict] = []
+
+    def capture_local_worker(*, message: dict, action: str, target):
+        local_messages.append({"message": message, "action": action, "target": target})
+
+    service.settings = LegalVerticalSettings(matter_ai_summary_local_worker_enabled=True)
+    monkeypatch.setattr(service, "_start_local_summary_worker", capture_local_worker)
+
+    refresh = service.request_matter_ai_summary_enrichment(
+        business_id="business-1",
+        matter_id=confirmed.matter_id,
+        generated_by="user-2",
+    )
+
+    assert refresh["refresh_status"] == "queued"
+    assert refresh["refresh_mode"] == "initial_retry_required"
+    assert refresh["summary_id"] == failed["summary_id"]
+    assert local_messages[0]["action"] == "generate"
+    assert local_messages[0]["message"]["source_snapshot_id"] == preview.snapshot_id
+    assert local_messages[0]["target"] == service.process_matter_ai_summary_message
 
 
 def test_terminal_failed_summary_is_not_overwritten_by_late_worker_completion():
@@ -612,12 +683,138 @@ def test_build_matter_ai_summary_brief_respects_size_cap_and_preserves_core_fiel
     assert brief["matter"]["court_name"] == "Delhi High Court"
     assert brief["source_ref_guide"]["core_refs"][0]["ref"] == "matter:case_type_full"
     assert brief["source_ref_guide"]["timeline_refs"][0]["ref"].startswith("event-")
-    assert brief["procedural_posture"]["latest_timeline_event"]["title"] == "Timeline event 199"
+    assert brief["procedural_posture"]["latest_recorded_timeline_event"]["title"] == "Timeline event 199"
+    assert brief["procedural_posture"]["last_completed_timeline_event"]["title"] == "Timeline event 195"
     assert brief["procedural_posture"]["latest_order"]["title"] == "Order 49"
     assert "Timeline event 100" not in serialized
     assert "Order 25" not in serialized
     assert "recent_orders" in brief["truncated_sections"]
     assert "timeline_highlights" in brief["truncated_sections"]
+
+
+def test_build_matter_ai_summary_brief_separates_future_listing_from_completed_hearing():
+    service, *_ = build_service()
+    service.settings = LegalVerticalSettings(matter_ai_summary_matter_brief_max_chars=8000)
+    matter = {
+        "matter_id": "matter-1",
+        "title": "Alpha v Beta",
+        "cnr_number": "DLHC010001232026",
+        "court_name": "Delhi High Court",
+        "next_date": "2099-09-15",
+        "last_hearing_date": "2000-01-10",
+    }
+    payload = _normalized_payload("DLHC010001232026", title="Alpha v Beta")
+    payload["timeline_events"] = [
+        {
+            "event_date": "2000-01-10",
+            "event_type": "hearing",
+            "title": "Last completed hearing",
+            "business_text": "Arguments heard in part.",
+            "source_ref": "event-completed",
+        },
+        {
+            "event_date": "2099-09-15",
+            "event_type": "hearing",
+            "title": "Future listing",
+            "business_text": "Matter listed for further arguments.",
+            "next_purpose": "Further arguments",
+            "source_ref": "event-future",
+        },
+    ]
+
+    brief = service._build_matter_ai_summary_brief(matter=matter, normalized_payload=payload)
+    posture = brief["procedural_posture"]
+
+    assert posture["next_date"] == "2099-09-15"
+    assert posture["last_hearing_date"] == "2000-01-10"
+    assert "date_interpretation_rule" not in posture
+    assert "as_of_date" in posture
+    assert posture["last_completed_timeline_event"]["title"] == "Last completed hearing"
+    assert posture["last_completed_timeline_event"]["temporal_position"] == "completed_or_today"
+    assert posture["next_listed_timeline_event"]["title"] == "Future listing"
+    assert posture["next_listed_timeline_event"]["date_role"] == "listed_date_not_yet_heard"
+    assert posture["latest_recorded_timeline_event"]["title"] == "Future listing"
+    assert brief["timeline_highlights"][-1]["temporal_position"] == "upcoming"
+
+
+def test_temporal_guard_replaces_future_listing_described_as_hearing_held():
+    sections = {
+        "case_overview": (
+            "The matter is pending, with the latest hearing held on 15 September 2099 "
+            "and the next scheduled for the same date."
+        ),
+        "current_status": "Next listing is 2099-09-15 for FRESH MATTERS and IAS.",
+        "risk_flags": [],
+    }
+    matter_facts = {
+        "title": "Sporta Technologies Pvt. Ltd. vs Naveen Singh Dhami",
+        "court_name": "Delhi High Court",
+        "status": "active",
+        "current_purpose": "FRESH MATTERS and IAS",
+        "last_hearing_date": "2026-05-11",
+        "next_date": "2099-09-15",
+    }
+
+    guarded, warnings = LegalMatterSummaryTemporalGuard().apply(
+        summary_sections=sections,
+        matter_facts=matter_facts,
+    )
+
+    assert guarded["case_overview"] == (
+        "Sporta Technologies Pvt. Ltd. vs Naveen Singh Dhami is before Delhi High Court "
+        "with court status active. Last completed hearing: 2026-05-11. "
+        "Next listing: 2099-09-15 for FRESH MATTERS and IAS."
+    )
+    assert guarded["current_status"] == sections["current_status"]
+    assert warnings == [
+        {
+            "code": "LEGAL_SUMMARY_TEMPORAL_GUARD_APPLIED",
+            "field": "case_overview",
+            "message": (
+                "Summary text that treated a future listing as an already-held hearing was replaced "
+                "with source-backed court dates."
+            ),
+            "source_refs": ["matter:next_date", "matter:last_hearing_date", "matter:current_purpose"],
+        }
+    ]
+
+
+def test_matter_intelligence_display_applies_temporal_guard_to_existing_summary():
+    service, *_ = build_service()
+    summary = {
+        "summary_id": "summary-1",
+        "matter_id": "matter-1",
+        "completed_at": "2026-05-27T00:00:00Z",
+        "generation_mode": "enrichment",
+        "refresh_reason": "summary_enrichment",
+        "summary_sections": {
+            "current_status": "Next listing is 2099-09-15 for FRESH MATTERS and IAS.",
+            "case_overview": (
+                "The matter is pending, with the latest hearing held on 15 September 2099 "
+                "and the next scheduled for the same date."
+            ),
+        },
+        "source_manifest": {},
+        "warnings": [],
+    }
+    matter = {
+        "title": "Sporta Technologies Pvt. Ltd. vs Naveen Singh Dhami",
+        "court_name": "Delhi High Court",
+        "status": "active",
+        "current_purpose": "FRESH MATTERS and IAS",
+        "last_hearing_date": "2026-05-11",
+        "next_date": "2099-09-15",
+    }
+
+    brief = service._matter_intelligence_brief(summary, matter=matter)
+
+    assert "latest hearing held on 15 September 2099" not in (brief.case_overview or "")
+    assert brief.case_overview == (
+        "Sporta Technologies Pvt. Ltd. vs Naveen Singh Dhami is before Delhi High Court "
+        "with court status active. Last completed hearing: 2026-05-11. "
+        "Next listing: 2099-09-15 for FRESH MATTERS and IAS."
+    )
+    assert any(warning["code"] == "LEGAL_SUMMARY_TEMPORAL_GUARD_APPLIED" for warning in brief.warnings)
 
 
 def test_build_matter_ai_summary_brief_preserves_provider_evidence_for_llm_context():
@@ -2284,6 +2481,46 @@ def test_enrichment_worker_fails_when_base_summary_is_not_latest_completed():
         )["status"]
         == "completed"
     )
+
+
+def test_latest_summary_read_fails_timed_out_started_refresh_and_keeps_base_brief():
+    service, *_ = build_service()
+    service.settings = LegalVerticalSettings(matter_ai_summary_ce_timeout_seconds=120)
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    base_summary = _completed_base_summary(service, matter["matter_id"])
+    pending, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        source_snapshot_id=None,
+        source_normalized_hash="source-hash-base",
+        generated_by="user-1",
+        generation_mode="enrichment",
+        summary_input_hash="stuck-enrichment-hash",
+        base_summary_id=base_summary["summary_id"],
+        source_delta_hash="delta-hash",
+        source_manifest=_source_manifest(),
+        refresh_reason="summary_enrichment",
+    )
+    stale_time = datetime.now(timezone.utc) - timedelta(seconds=240)
+    service.matter_ai_summary_repository.rows[-1].update(
+        {"queued_at": stale_time, "started_at": stale_time, "updated_at": stale_time}
+    )
+
+    latest = service.get_matter_ai_summary_latest(business_id="business-1", matter_id=matter["matter_id"])
+    failed = service.matter_ai_summary_repository.find_by_id(
+        business_id="business-1",
+        summary_id=pending["summary_id"],
+    )
+
+    assert failed["status"] == "failed"
+    assert "worker timeout" in failed["failure_reason"]
+    assert latest["brief"]["summary_id"] == base_summary["summary_id"]
+    assert latest["status"]["run_status"] == "completed"
+    assert latest["status"]["active_run_status"] == "failed"
+    assert latest["status"]["refresh_failure_reason"] == failed["failure_reason"]
 
 
 def test_enrichment_patch_rejects_fabricated_non_document_source_ref():

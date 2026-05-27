@@ -132,6 +132,34 @@ def test_latest_matter_intelligence_returns_completed_brief_without_patch_intern
     assert response["refresh"]["refresh_mode"] == "no_new_sources"
 
 
+def test_matter_intelligence_sources_infer_manifest_source_types_and_dedupe_documents():
+    service, *_ = build_service()
+
+    sources = service._matter_intelligence_sources(
+        {
+            "source_refs": [
+                {
+                    "type": "uploaded_document",
+                    "source_id": "doc-1",
+                    "label": "Plaint",
+                    "url": "/documents/doc-1",
+                }
+            ]
+        },
+        {
+            "court_snapshot": {"source_id": "snapshot-1", "title": "Court import snapshot"},
+            "documents": [{"source_id": "doc-1", "title": "Plaint"}],
+            "notes": [{"source_id": "matter-1:notes", "title": "Matter notes"}],
+        },
+    )
+
+    by_label = {source.label: source for source in sources}
+    assert by_label["Court import snapshot"].type == "court_snapshot"
+    assert by_label["Plaint"].type == "uploaded_document"
+    assert by_label["Matter notes"].type == "lawyer_note"
+    assert [source.source_id for source in sources].count("doc-1") == 1
+
+
 def test_latest_matter_intelligence_exposes_lawyer_facing_change_record_without_patch_history():
     service, *_ = build_service()
     matter = service.create_matter(

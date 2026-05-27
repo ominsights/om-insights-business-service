@@ -71,6 +71,40 @@ def test_ecourts_case_detail_normalizes_sparse_payload_without_crashing():
     assert result["warnings"]
 
 
+def test_ecourts_truncates_long_court_business_without_breaking_sync():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+    long_business = "ADJOURNED for filing detailed objections. " * 120
+    raw = {
+        "data": {
+            "courtCaseData": {
+                "cnr": "KAHC030011922025",
+                "courtName": "Karnataka High Court",
+                "caseType": "WA",
+                "caseStatus": "PENDING",
+                "petitioners": ["Yashwanth Kumar N"],
+                "respondents": ["Karnataka Power Corporation Limited"],
+                "businessOnDateEntries": [
+                    {
+                        "date": "2025-03-17",
+                        "courtOf": "Honorable Judge " * 40,
+                        "business": long_business,
+                        "nextPurpose": "ADJOURNED",
+                    }
+                ],
+            }
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=True)
+
+    event = result["timeline_events"][0]
+    assert len(event.description or "") <= 2000
+    assert len(event.business_text or "") <= 2000
+    assert len(event.court_officer or "") <= 240
+    assert len(event.source_value_excerpt or "") <= 1000
+    assert result["snapshot"].raw_payload is not None
+
+
 def test_ecourts_normalizes_source_linked_evidence_families():
     adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
     raw = {
@@ -525,6 +559,74 @@ def test_ecourts_stage_prefers_specific_non_garbage_value():
     assert real_stage["matter"].stage == "For Arguments"
 
 
+def test_ecourts_stage_skips_separator_only_provider_values():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+
+    result = adapter._normalize_case_detail(
+        {
+            "data": {
+                "courtCaseData": {
+                    "cnr": "HCMA011752952024",
+                    "caseStatus": "DISPOSED",
+                    "courtName": "Madras High Court",
+                    "caseType": "WA",
+                    "petitioners": ["A"],
+                    "respondents": ["B"],
+                    "stageOfCase": "==============================",
+                    "stageOfCaseRaw": "FOR REPORTING COMPLIANCE",
+                    "purpose": "==============================",
+                }
+            }
+        },
+        request_kind="case_by_cnr",
+        include_raw=False,
+    )
+
+    assert result["matter"].stage == "FOR REPORTING COMPLIANCE"
+    assert result["matter"].current_purpose == "FOR REPORTING COMPLIANCE"
+
+
+def test_ecourts_generic_value_detection_preserves_legal_identifiers():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+
+    assert adapter._normalizer._is_generic_court_value("==============================") is True
+    assert adapter._normalizer._is_generic_court_value("N.A.") is True
+    assert adapter._normalizer._is_generic_court_value("IA-1/2025") is False
+    assert adapter._normalizer._is_generic_court_value("O.S. 459/2025") is False
+    assert adapter._normalizer._is_generic_court_value("FOR REPORTING COMPLIANCE") is False
+
+
+def test_ecourts_court_name_prefers_enum_label_over_short_provider_code():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+
+    result = adapter._normalize_case_detail(
+        {
+            "data": {
+                "courtCaseData": {
+                    "cnr": "HCMA011752952024",
+                    "caseStatus": "DISPOSED",
+                    "courtName": "HCHC",
+                    "cnrCourtCode": "HCMA01",
+                    "caseType": "CA",
+                    "petitioners": ["Thyro Laboratories"],
+                    "respondents": ["Thyrocare Technologies LTD"],
+                },
+                "descriptions": {
+                    "enumLookup": {
+                        "courtCode": {
+                            "HCMA01": "Madras High Court, Chennai, Tamil Nadu",
+                        }
+                    }
+                },
+            }
+        },
+        request_kind="case_by_cnr",
+        include_raw=False,
+    )
+
+    assert result["matter"].court_name == "Madras High Court, Chennai, Tamil Nadu"
+
+
 def test_ecourts_preserves_proceeding_status_as_stage_when_stage_missing():
     adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
 
@@ -647,12 +749,21 @@ def test_sync_tracks_provider_stage_purpose_business_and_bench_changes():
     service = LegalMatterSyncService(None, None, None, None, None, None)
     fresh_matter = LegalMatterImportDraft(
         provider=LegalProviderSource.ecourts_india,
+        court_type="high_court",
+        court_name="Madras High Court, Chennai, Tamil Nadu",
+        case_type="CA",
+        case_type_full="Civil Appeal",
+        case_number="210100048432024",
+        filing_number="126303/2024",
+        registration_number="4843/2024",
         status="PENDING",
         stage="CALL WITH IAS",
         current_purpose="CALL WITH IAS",
         next_date="2026-06-22",
         last_hearing_date="2026-05-11",
         last_business_text="IA pending call on 22-06-2026.",
+        petitioners=["Thyro Laboratories"],
+        respondents=["Thyrocare Technologies LTD"],
         judges=["PRL. JR. CIVIL JUDGE"],
     )
 
@@ -685,8 +796,130 @@ def test_sync_tracks_provider_stage_purpose_business_and_bench_changes():
     }.issubset({doc["change_kind"] for doc in docs})
     assert provider_state["court_stage"] == "CALL WITH IAS"
     assert provider_state["current_purpose"] == "CALL WITH IAS"
+    assert provider_state["court_name"] == "Madras High Court, Chennai, Tamil Nadu"
+    assert provider_state["case_type_full"] == "Civil Appeal"
+    assert provider_state["petitioners"] == ["Thyro Laboratories"]
+    assert provider_state["respondents"] == ["Thyrocare Technologies LTD"]
     assert provider_state["last_hearing_date"] == "2026-05-11"
     assert provider_state["last_business_text"] == "IA pending call on 22-06-2026."
+    assert service._matter_state_changed({"court_name": "HCHC"}, provider_state) is True
+
+
+def test_sync_party_update_allowed_when_lawyer_has_not_edited_parties():
+    service = LegalMatterSyncService(None, None, None, None, None, None)
+    provider_state = {
+        "court_name": "High Court of Delhi, Delhi",
+        "petitioners": ["Corrected Court Petitioner"],
+        "respondents": ["Corrected Court Respondent"],
+    }
+
+    protected = service._protect_lawyer_owned_party_fields(
+        {
+            "petitioners": ["Court Petitioner"],
+            "respondents": ["Court Respondent"],
+        },
+        provider_state,
+        {
+            "matter": {
+                "petitioners": ["Court Petitioner"],
+                "respondents": ["Court Respondent"],
+            }
+        },
+    )
+
+    assert protected["court_name"] == "High Court of Delhi, Delhi"
+    assert protected["petitioners"] == ["Corrected Court Petitioner"]
+    assert protected["respondents"] == ["Corrected Court Respondent"]
+
+
+def test_sync_party_update_does_not_overwrite_lawyer_edited_parties():
+    service = LegalMatterSyncService(None, None, None, None, None, None)
+    provider_state = {
+        "court_name": "High Court of Delhi, Delhi",
+        "petitioners": ["Court Returned Petitioner"],
+        "respondents": ["Court Returned Respondent"],
+    }
+
+    protected = service._protect_lawyer_owned_party_fields(
+        {
+            "petitioners": ["Yaswanth Chennupati"],
+            "respondents": ["Corrected Opponent"],
+        },
+        provider_state,
+        {
+            "matter": {
+                "petitioners": ["CHENNUPATI YASWANTH"],
+                "respondents": ["Court Opponent"],
+            }
+        },
+    )
+
+    assert protected["court_name"] == "High Court of Delhi, Delhi"
+    assert "petitioners" not in protected
+    assert "respondents" not in protected
+
+
+def test_sync_party_update_protects_lawyer_casing_and_order_edits():
+    service = LegalMatterSyncService(None, None, None, None, None, None)
+    provider_state = {
+        "petitioners": ["COURT RETURNED PETITIONER"],
+        "respondents": ["First Respondent", "Second Respondent"],
+    }
+
+    protected = service._protect_lawyer_owned_party_fields(
+        {
+            "petitioners": ["Court Returned Petitioner"],
+            "respondents": ["Second Respondent", "First Respondent"],
+        },
+        provider_state,
+        {
+            "matter": {
+                "petitioners": ["COURT RETURNED PETITIONER"],
+                "respondents": ["First Respondent", "Second Respondent"],
+            }
+        },
+    )
+
+    assert "petitioners" not in protected
+    assert "respondents" not in protected
+
+
+def test_sync_party_update_ignores_whitespace_only_party_drift():
+    service = LegalMatterSyncService(None, None, None, None, None, None)
+    provider_state = {"petitioners": ["Updated Court Petitioner"]}
+
+    protected = service._protect_lawyer_owned_party_fields(
+        {"petitioners": ["Court   Petitioner"]},
+        provider_state,
+        {"matter": {"petitioners": ["Court Petitioner"]}},
+    )
+
+    assert protected["petitioners"] == ["Updated Court Petitioner"]
+
+
+def test_sync_party_update_protects_only_the_side_lawyer_edited():
+    service = LegalMatterSyncService(None, None, None, None, None, None)
+    provider_state = {
+        "petitioners": ["Updated Court Petitioner"],
+        "respondents": ["Updated Court Respondent"],
+    }
+
+    protected = service._protect_lawyer_owned_party_fields(
+        {
+            "petitioners": ["Lawyer Corrected Petitioner"],
+            "respondents": ["Court Respondent"],
+        },
+        provider_state,
+        {
+            "matter": {
+                "petitioners": ["Court Petitioner"],
+                "respondents": ["Court Respondent"],
+            }
+        },
+    )
+
+    assert "petitioners" not in protected
+    assert protected["respondents"] == ["Updated Court Respondent"]
 
 
 def test_sync_preserves_proceeding_status_as_stage_when_stage_missing():
@@ -1546,6 +1779,87 @@ def test_ecourts_order_only_payload_creates_timeline_events():
     assert result["timeline_events"][0].importance == "normal"
     assert result["orders"][0].filename == "order-1.pdf"
     assert result["orders"][0].text_available is True
+
+
+def test_ecourts_supreme_court_order_text_dates_create_timeline_events():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "SCIN010457632018",
+            "courtName": "Supreme Court of India",
+            "caseType": "CA",
+            "caseStatus": "PART_HEARD",
+            "petitioners": ["Punjab State Power Corporation LTD"],
+            "respondents": ["Sasan Power Limited"],
+            "files": {
+                "files": [
+                    {
+                        "pdfFile": "SCIN010457632018-order-1.pdf",
+                        "markdownContent": (
+                            "SUPREME COURT OF INDIA RECORD OF PROCEEDINGS\n"
+                            "Date : 03-01-2019 These appeals were called on for hearing today.\n"
+                            "O R D E R\nAppeals admitted."
+                        ),
+                    },
+                    {
+                        "pdfFile": "SCIN010457632018-order-2.pdf",
+                        "markdownContent": (
+                            "SUPREME COURT OF INDIA RECORD OF PROCEEDINGS\n"
+                            "Date: 18-05-2022 This appeal was orally mentioned today.\n"
+                            "Registry is directed to list the appeal."
+                        ),
+                    },
+                ]
+            },
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+
+    assert [order.order_date for order in result["orders"]] == [
+        "2019-01-03",
+        "2022-05-18",
+    ]
+    assert [event.event_date for event in result["timeline_events"]] == [
+        "2019-01-03",
+        "2022-05-18",
+    ]
+    assert [event.event_type for event in result["timeline_events"]] == [
+        "court_order",
+        "court_order",
+    ]
+    assert result["timeline_events"][0].source_order_ids == ["order-1.pdf"]
+
+
+def test_ecourts_order_date_text_fallback_does_not_use_inline_filing_date():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "cnr": "SCIN010457632018",
+            "courtName": "Supreme Court of India",
+            "caseType": "CA",
+            "caseStatus": "PART_HEARD",
+            "petitioners": ["A"],
+            "respondents": ["B"],
+            "files": {
+                "files": [
+                    {
+                        "pdfFile": "SCIN010457632018-order-1.pdf",
+                        "markdownContent": (
+                            "SUPREME COURT OF INDIA RECORD OF PROCEEDINGS\n"
+                            "Filing Date: 15-03-2018\n"
+                            "O R D E R\nList the appeals after pleadings are complete."
+                        ),
+                    }
+                ]
+            },
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+
+    assert result["orders"][0].order_date is None
+    assert result["timeline_events"] == []
 
 
 def test_ecourts_order_date_without_hearing_row_is_not_lost():

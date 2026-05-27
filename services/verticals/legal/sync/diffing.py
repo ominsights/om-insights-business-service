@@ -418,7 +418,12 @@ class LegalMatterSyncDiffingMixin:
         fresh_stage = self._fresh_court_stage(fresh_matter)
         fresh_purpose = self._fresh_current_purpose(fresh_matter)
         optional_fields = {
+            "court_type": fresh_matter.court_type,
+            "court_name": fresh_matter.court_name,
+            "case_type": fresh_matter.case_type,
             "case_type_full": fresh_matter.case_type_full,
+            "case_number": fresh_matter.case_number,
+            "filing_number": fresh_matter.filing_number,
             "registration_number": fresh_matter.registration_number,
             "court_stage": fresh_stage,
             "current_purpose": fresh_purpose,
@@ -433,6 +438,8 @@ class LegalMatterSyncDiffingMixin:
             "order_count": fresh_matter.order_count,
             "district": fresh_matter.district,
             "state": fresh_matter.state,
+            "petitioners": fresh_matter.petitioners,
+            "respondents": fresh_matter.respondents,
             "judges": fresh_matter.judges,
             "advocates": fresh_matter.advocates,
             "respondent_advocates": fresh_matter.respondent_advocates,
@@ -460,6 +467,13 @@ class LegalMatterSyncDiffingMixin:
         ):
             return True
         for key in (
+            "court_type",
+            "court_name",
+            "case_type",
+            "case_type_full",
+            "case_number",
+            "filing_number",
+            "registration_number",
             "court_stage",
             "current_purpose",
             "last_hearing_date",
@@ -469,10 +483,59 @@ class LegalMatterSyncDiffingMixin:
                 provider_state.get(key)
             ):
                 return True
-        for key in ("judges", "advocates", "respondent_advocates"):
+        for key in ("petitioners", "respondents", "judges", "advocates", "respondent_advocates"):
             if key in provider_state and self._list_changed(matter.get(key), provider_state.get(key)):
                 return True
         return False
+
+    def _material_matter_state_changed(self, matter: dict[str, Any], provider_state: dict[str, Any]) -> bool:
+        """Return whether provider state changed the court story, not just display labels.
+
+        Sync may legitimately self-heal provider-owned display fields such as a
+        full court name or missing filing number. Those should update the matter
+        row quietly, but they should not tell a lawyer that new court activity
+        was found.
+        """
+
+        if "status" in provider_state:
+            stored_status = matter.get("status")
+            if stored_status != "inactive_over_limit":
+                if self._canonical_stored_status(stored_status) != str(provider_state.get("status") or ""):
+                    return True
+        if "next_date" in provider_state and str(matter.get("next_date") or "") != str(
+            provider_state.get("next_date") or ""
+        ):
+            return True
+        for key in ("court_stage", "current_purpose", "last_hearing_date", "last_business_text"):
+            if key in provider_state and self._normalized_text(matter.get(key)) != self._normalized_text(
+                provider_state.get(key)
+            ):
+                return True
+        if "judges" in provider_state and self._list_changed(matter.get("judges"), provider_state.get("judges")):
+            return True
+        return False
+
+    def _protect_lawyer_owned_party_fields(
+        self,
+        matter: dict[str, Any],
+        provider_state: dict[str, Any],
+        previous_normalized_payload: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        """Skip provider party updates after a lawyer has edited party names."""
+        protected_state = dict(provider_state)
+        previous_matter = (previous_normalized_payload or {}).get("matter")
+        if not isinstance(previous_matter, dict):
+            previous_matter = {}
+
+        for key in ("petitioners", "respondents"):
+            if key not in protected_state:
+                continue
+            previous_provider_value = previous_matter.get(key)
+            if self._lawyer_owned_party_sequence(matter.get(key)) != self._lawyer_owned_party_sequence(
+                previous_provider_value
+            ):
+                protected_state.pop(key, None)
+        return protected_state
 
     def _canonical_stored_status(self, status: Any) -> str:
         value = str(status or "").strip()
@@ -534,3 +597,14 @@ class LegalMatterSyncDiffingMixin:
         return tuple(
             sorted({" ".join(str(item or "").strip().lower().split()) for item in values if str(item or "").strip()})
         )
+
+    def _lawyer_owned_party_sequence(self, value: Any) -> tuple[str, ...]:
+        if value is None:
+            return ()
+        if isinstance(value, str):
+            values = [value]
+        elif isinstance(value, list):
+            values = value
+        else:
+            values = [value]
+        return tuple(" ".join(str(item or "").strip().split()) for item in values if str(item or "").strip())

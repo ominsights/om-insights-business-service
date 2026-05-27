@@ -62,7 +62,10 @@ def _ensure_scoped_session_has_record_scope(request: "AskAiRequest") -> None:
         400,
         {
             "code": "RECORD_SCOPE_REQUIRED_FOR_SCOPED_SESSION",
-            "message": "This scoped chat requires its selected record context. Reopen the record or choose Ask generally.",
+            "message": (
+                "This scoped chat requires its selected record context. "
+                "Reopen the record or choose Ask generally."
+            ),
         },
     )
 
@@ -382,11 +385,9 @@ def _empty_record_payload(
 
 def _strip_client_scope_metadata(ce_body: Dict[str, Any]) -> None:
     metadata = dict(ce_body.get("metadata") or {})
-    # Browser-supplied KB ids are not a record-scope composer contract.
-    # KB application remains a BS/CE policy path, not user-authored scope metadata.
+    # Explicit KB selections are preserved because CE resolves them through the
+    # Business Service's tenant-scoped KB owner before prompt injection.
     for key in (
-        "kb_entry_ids",
-        "knowledge_base_entry_ids",
         "document_id",
         "document_ids",
         "retrieval_query",

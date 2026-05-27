@@ -353,15 +353,19 @@ class LegalMatterRepository(
         sync_status: str,
         snapshot_id: str | None = None,
         provider_state: dict[str, Any] | None = None,
+        successful: bool = True,
     ) -> dict[str, Any] | None:
         self._ensure_indexes()
 
         now = datetime.now(timezone.utc)
         updates: dict[str, Any] = {
-            "last_synced_at": now,
             "sync_status": sync_status,
             "updated_at": now,
         }
+        if successful:
+            updates["last_synced_at"] = now
+        else:
+            updates["last_sync_failed_at"] = now
         if snapshot_id:
             updates["last_refresh_snapshot_id"] = snapshot_id
         if provider_state:
@@ -369,7 +373,12 @@ class LegalMatterRepository(
                 "status",
                 "next_date",
                 "next_date_source",
+                "court_type",
+                "court_name",
+                "case_type",
                 "case_type_full",
+                "case_number",
+                "filing_number",
                 "registration_number",
                 "court_stage",
                 "current_purpose",
@@ -384,6 +393,8 @@ class LegalMatterRepository(
                 "order_count",
                 "district",
                 "state",
+                "petitioners",
+                "respondents",
                 "judges",
                 "advocates",
                 "respondent_advocates",

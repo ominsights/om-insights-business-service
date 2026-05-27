@@ -6,18 +6,36 @@ from typing import Any
 
 SEVERITY_ORDER = {"critical": 4, "high": 3, "medium": 2, "low": 1}
 CORE_FACT_SIGNAL_KINDS = {
-    "status_changed",
-    "case_type_changed",
-    "court_changed",
-    "parties_changed",
     "acts_sections_changed",
+    "bench_changed",
+    "case_type_changed",
+    "caveat_update",
+    "cause_list_update",
+    "connected_matter_update",
+    "court_changed",
+    "criminal_context_update",
+    "filed_document_update",
+    "last_business_changed",
+    "last_hearing_changed",
     "legal_provisions_changed",
+    "lower_court_context_update",
+    "new_application_records",
+    "new_order_pdf_available",
+    "new_order_records",
+    "new_timeline_events",
+    "next_date_changed",
+    "next_date_cleared",
+    "notice_update",
+    "parties_changed",
+    "process_service_update",
+    "purpose_changed",
+    "registry_defect_update",
+    "stage_changed",
+    "status_changed",
 }
 RESEARCH_SUGGESTION_KINDS = {
     "new_legal_issue",
-    "new_application_records",
-    "connected_matter_update",
-    "lower_court_context_update",
+    "provider_analysis_update",
 }
 
 

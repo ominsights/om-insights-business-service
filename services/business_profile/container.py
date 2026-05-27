@@ -41,7 +41,10 @@ class BusinessProfileContainer:
         if self._profile_service is None:
             from services.business_profile.profile_service import ProfileService
 
-            self._profile_service = ProfileService(self.business_repo)
+            self._profile_service = ProfileService(
+                self.business_repo,
+                effective_plan_resolver_factory=lambda: self._root.billing_entitlements.entitlement_service,
+            )
         return self._profile_service
 
     @property

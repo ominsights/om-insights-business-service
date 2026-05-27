@@ -66,6 +66,15 @@ def _strip_client_tool_stage_deadline_policy(ce_body: dict[str, Any]) -> None:
     ce_body["metadata"] = metadata
 
 
+def _safe_ce_proxy_status(status_code: int) -> int:
+    """Map CE failures to browser-safe proxy statuses without leaking CE bodies."""
+    if status_code == 504:
+        return 504
+    if status_code >= 500:
+        return 502
+    return 400
+
+
 class AskAiProxyService:
     """Coordinates authenticated browser query requests with Context Engine."""
 
@@ -262,6 +271,10 @@ class AskAiProxyService:
                         scope_mode=scope_mode,
                         **counts,
                     )
+                    raise AskAiProxyServiceError(
+                        _safe_ce_proxy_status(resp.status_code),
+                        {"code": "CE_ERROR", "message": "Ask AI is temporarily unavailable. Please try again."},
+                    )
                 else:
                     if scoped_record_result:
                         _append_record_scope_metadata(
@@ -331,7 +344,7 @@ class AskAiProxyService:
             )
             raise AskAiProxyServiceError(
                 resp.status_code,
-                {"code": "CE_ERROR", "message": "AI processing failed"},
+                {"code": "CE_ERROR", "message": "Ask AI is temporarily unavailable. Please try again."},
             )
         except ContextEngineTimeoutError:
             duration_ms = round((time.perf_counter() - request_started) * 1000, 2)

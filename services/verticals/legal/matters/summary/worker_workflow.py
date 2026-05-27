@@ -16,6 +16,7 @@ from services.context_engine.errors import (
 )
 from services.verticals.legal.matters.summary.constants import MATTER_AI_SUMMARY_ACTION
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
+from services.verticals.legal.policies.matter_summary_temporal_truth import apply_matter_summary_temporal_guard
 
 
 class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
@@ -139,6 +140,12 @@ class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
                 run_id=run_id,
                 schema_attempts=schema_attempts,
             )
+            parsed["summary_sections"], temporal_warnings = apply_matter_summary_temporal_guard(
+                summary_sections=parsed["summary_sections"],
+                matter_facts=matter,
+            )
+            if temporal_warnings:
+                parsed["warnings"] = [*parsed["warnings"], *temporal_warnings]
             validation_result = self._validate_legal_summary_specificity(
                 business_id=business_id,
                 matter_id=matter["matter_id"],

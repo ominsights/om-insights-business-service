@@ -269,6 +269,7 @@ class LegalMatterResponse(BaseModel):
     provider: str | None = None
     imported_at: datetime | None = None
     last_synced_at: datetime | None = None
+    last_sync_failed_at: datetime | None = None
     sync_status: str | None = None
     pending_summary_delta_count: int = 0
     last_summary_enrichment_at: datetime | None = None

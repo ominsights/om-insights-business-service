@@ -51,12 +51,25 @@ GENERIC_COURT_VALUES = {
     "--",
     "NA",
     "N/A",
+    "NIL",
     "NONE",
     "NULL",
     "UNKNOWN",
     "NOT AVAILABLE",
     "NOT APPLICABLE",
     "NOT KNOWN",
+    "UNAVAILABLE",
+}
+
+GENERIC_COURT_ALNUM_VALUES = {
+    "NA",
+    "NIL",
+    "NONE",
+    "NULL",
+    "UNKNOWN",
+    "NOTAVAILABLE",
+    "NOTAPPLICABLE",
+    "NOTKNOWN",
     "UNAVAILABLE",
 }
 
@@ -166,9 +179,13 @@ class EcourtsIndiaCaseNormalizer(
             self._first_present(data, ["caseTypeSub", "caseTypeDescription"])
         ) or self._enum_description(data, "caseType", case_type)
         court_code = self._string(self._first_present(data, ["courtCode", "court_code", "cnrCourtCode"]))
-        court_name = self._string(
-            self._first_present(data, ["courtName", "court", "establishmentName"])
-        ) or self._enum_description(data, "courtCode", court_code)
+        court_name = self._specific_court_value(
+            {
+                "courtName": self._first_present(data, ["courtName", "court", "establishmentName"]),
+                "courtCodeLabel": self._enum_description(data, "courtCode", court_code),
+            },
+            ["courtName", "courtCodeLabel"],
+        )
         matter = LegalMatterImportDraft(
             provider=self.PROVIDER,
             provider_request_id=self._provider_request_id(raw),
@@ -449,7 +466,12 @@ class EcourtsIndiaCaseNormalizer(
         if value is None:
             return True
         normalized = " ".join(str(value).strip().upper().replace("_", " ").split())
-        return normalized in GENERIC_COURT_VALUES
+        if not normalized or normalized in GENERIC_COURT_VALUES:
+            return True
+        if not any(char.isalnum() for char in normalized):
+            return True
+        compact = "".join(char for char in normalized if char.isalnum())
+        return compact in GENERIC_COURT_ALNUM_VALUES
 
     def _is_provider_transport_status(self, value: str | None) -> bool:
         if value is None:
@@ -460,7 +482,7 @@ class EcourtsIndiaCaseNormalizer(
     def _last_business_text(self, data: dict[str, Any]) -> str | None:
         latest = self._latest_business_entry(data)
         if latest:
-            return self._string(
+            return self._limit_text(
                 self._first_present(
                     latest,
                     [
@@ -476,7 +498,8 @@ class EcourtsIndiaCaseNormalizer(
                         "dailyOrder",
                         "hearingOutcome",
                     ],
-                )
+                ),
+                2000,
             )
         return None
 
@@ -736,6 +759,15 @@ class EcourtsIndiaCaseNormalizer(
         text = str(value).strip()
         return text or None
 
+    def _limit_text(self, value: Any, limit: int) -> str | None:
+        text = self._string(value)
+        if not text:
+            return None
+        if len(text) <= limit:
+            return text
+        suffix = "..."
+        return text[: max(0, limit - len(suffix))].rstrip() + suffix
+
     def _positive_int(self, value: Any) -> int | None:
         if value is None:
             return None
@@ -746,10 +778,7 @@ class EcourtsIndiaCaseNormalizer(
         return parsed if parsed > 0 else None
 
     def _excerpt(self, value: Any, limit: int = 1800) -> str | None:
-        text = self._string(value)
-        if not text:
-            return None
-        return text[:limit]
+        return self._limit_text(value, limit)
 
     def _retry_after(self, response: Any) -> int | None:
         value = response.headers.get("Retry-After")

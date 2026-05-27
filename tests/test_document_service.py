@@ -39,9 +39,18 @@ class FakeDocumentRepository:
             return {"document_id": document_id, "business_id": business_id}
         return None
 
+    def find_by_business(self, business_id, page=1, page_size=20):
+        if self.document and self.document.get("business_id") == business_id:
+            return [self.document], 1
+        return [], 0
+
     def mark_processing_started(self, document_id, business_id):
         self.mark_processing_calls.append((document_id, business_id))
-        if self.document and self.document["document_id"] == document_id and self.document["business_id"] == business_id:
+        if (
+            self.document
+            and self.document["document_id"] == document_id
+            and self.document["business_id"] == business_id
+        ):
             self.document["status"] = "processing"
             self.document["processing_error"] = None
             return True
@@ -272,6 +281,28 @@ def test_get_document_returns_processing_state_fields(tmp_path):
     assert doc["chunks_count"] == 0
     assert doc["processing_error"] == "primary vector store unavailable"
     assert doc["processed_at"] == "2026-05-07T12:00:00+00:00"
+
+
+def test_list_documents_returns_processing_error_for_failed_upload(tmp_path):
+    repo = FakeDocumentRepository(
+        [],
+        document={
+            "document_id": "doc_1",
+            "business_id": "biz_1",
+            "filename": "scan.pdf",
+            "status": "failed",
+            "processing_error": "Parser returned empty text",
+        },
+    )
+    service = _document_service(
+        repo,
+        SimpleNamespace(file_storage_type="local", local_upload_dir=str(tmp_path)),
+    )
+
+    result = service.list_documents("biz_1")
+
+    assert result["documents"][0]["status"] == "failed"
+    assert result["documents"][0]["processing_error"] == "Parser returned empty text"
 
 
 def test_mark_processing_started_updates_owned_document_state(tmp_path):

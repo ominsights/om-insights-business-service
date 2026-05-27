@@ -32,7 +32,7 @@ async def get_my_business(
     service: ProfileService = Depends(get_profile_service),
 ):
     """Get the authenticated owner's business profile."""
-    profile = service.get_profile(owner.business_id)
+    profile = service.get_owner_profile(owner.business_id, user_id=owner.user_id)
     if not profile:
         raise BusinessNotFoundException(owner.business_id)
     return {
@@ -53,7 +53,7 @@ async def update_my_business(
     service: ProfileService = Depends(get_profile_service),
 ):
     """Update the authenticated owner's business profile."""
-    profile = service.update_profile(owner.business_id, request)
+    profile = service.update_owner_profile(owner.business_id, request, user_id=owner.user_id)
     if not profile:
         raise BusinessNotFoundException(owner.business_id)
     logger.info("User updated business", user_id=owner.user_id, business_id=owner.business_id)

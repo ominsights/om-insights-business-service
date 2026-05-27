@@ -10,8 +10,16 @@ class FakeChatSessionService:
     def __init__(self):
         self.calls = []
 
-    def list_sessions(self, business_id, user_id, *, document_id=None, limit=20, page=1):
-        self.calls.append(("list_sessions", business_id, user_id, document_id or None, limit, page))
+    def list_sessions(self, business_id, user_id, *, document_id=None, include_record_scoped=False, limit=20, page=1):
+        self.calls.append((
+            "list_sessions",
+            business_id,
+            user_id,
+            document_id or None,
+            include_record_scoped,
+            limit,
+            page,
+        ))
         return {
             "sessions": [
                 {
@@ -163,7 +171,17 @@ def test_list_sessions_converts_payload_and_enforces_business_requirement():
     assert body["total"] == 1
     assert len(body["sessions"]) == 1
     assert body["sessions"][0]["id"] == "session_1"
-    assert ("list_sessions", "biz_1", "user_1", None, 5, 2) in service.calls
+    assert ("list_sessions", "biz_1", "user_1", None, False, 5, 2) in service.calls
+
+
+def test_list_sessions_can_include_record_scoped_conversations():
+    service = FakeChatSessionService()
+    client = _build_client(service)
+
+    response = client.get("/sessions", params={"include_record_scoped": "true"})
+
+    assert response.status_code == 200
+    assert ("list_sessions", "biz_1", "user_1", None, True, 20, 1) in service.calls
 
 
 def test_get_session_returns_not_found_when_not_present_and_no_fallback_session():

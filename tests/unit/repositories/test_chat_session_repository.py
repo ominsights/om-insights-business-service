@@ -62,7 +62,31 @@ def test_list_lightweight_without_document_filters_scoped_chat_sessions():
     assert last_call[0] == "aggregate"
     pipeline = last_call[1]
     match_stage = next(stage for stage in pipeline if "$match" in stage)
-    assert match_stage["$match"]["session_id"] == {"$not": {"$regex": "^(doc_chat_|matter_chat_|project_chat_|record_chat_)"}}
+    assert match_stage["$match"]["session_id"] == {
+        "$not": {"$regex": "^(doc_chat_|matter_chat_|project_chat_|record_chat_)"}
+    }
+
+
+def test_list_lightweight_can_include_record_scoped_sessions():
+    client, collection = _mongo(
+        rows=[
+            {
+                "session_id": "record_chat_legal_matter_m1",
+                "title": "Matter",
+                "business_id": "biz",
+                "user_id": "u",
+            }
+        ]
+    )
+    repo = ChatSessionRepository(client)
+    repo.list_lightweight("biz", "u", document_id=None, include_record_scoped=True, limit=10, skip=0)
+
+    last_call = collection.calls[-1]
+    pipeline = last_call[1]
+    match_stage = next(stage for stage in pipeline if "$match" in stage)
+    assert match_stage["$match"]["session_id"] == {
+        "$not": {"$regex": "^(doc_chat_|matter_chat_|project_chat_)"}
+    }
 
 
 def test_get_by_id_delegates_to_find_one():

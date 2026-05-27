@@ -5,7 +5,8 @@ Handles business profile CRUD operations.
 Uses shared_layer for logging.
 """
 
-from typing import Optional
+from collections.abc import Callable
+from typing import Any, Optional
 
 from shared_layer.logging import StructuredLogger
 
@@ -26,9 +27,16 @@ class ProfileService:
     3. Delete business (soft delete)
     """
 
-    def __init__(self, business_repo: BusinessRepository):
+    def __init__(
+        self,
+        business_repo: BusinessRepository,
+        *,
+        effective_plan_resolver_factory: Callable[[], Any] | None = None,
+    ):
         """Initialize with dependencies."""
         self._business_repo = business_repo
+        self._effective_plan_resolver_factory = effective_plan_resolver_factory
+        self._effective_plan_resolver = None
 
     def get_profile(self, business_id: str) -> Optional[BusinessResponse]:
         """
@@ -46,6 +54,18 @@ class ProfileService:
             return None
 
         return self._to_response(business)
+
+    def get_owner_profile(self, business_id: str, *, user_id: str | None = None) -> Optional[BusinessResponse]:
+        """Get the owner-facing business profile with authoritative billing plan."""
+        business = self._business_repo.get_by_id(business_id)
+
+        if not business:
+            return None
+
+        return self._to_response(
+            business,
+            plan_override=self._effective_plan_for_owner(business, user_id=user_id),
+        )
 
     def update_profile(
         self,
@@ -104,13 +124,26 @@ class ProfileService:
             # No updates provided, just return current profile
             return self.get_profile(business_id)
 
-            business = self._business_repo.update(business_id, updates)
+        business = self._business_repo.update(business_id, updates)
 
         if business:
             logger.info("Updated business profile", business_id=business_id)
             return self._to_response(business)
 
         return None
+
+    def update_owner_profile(
+        self,
+        business_id: str,
+        request: UpdateBusinessRequest,
+        *,
+        user_id: str | None = None,
+    ) -> Optional[BusinessResponse]:
+        """Update the owner-facing profile and return authoritative billing plan."""
+        updated = self.update_profile(business_id, request)
+        if not updated:
+            return None
+        return self.get_owner_profile(business_id, user_id=user_id)
 
     def delete_profile(self, business_id: str) -> bool:
         """
@@ -129,7 +162,7 @@ class ProfileService:
 
         return deleted
 
-    def _to_response(self, business: Business) -> BusinessResponse:
+    def _to_response(self, business: Business, *, plan_override: str | None = None) -> BusinessResponse:
         """Convert Business entity to response model."""
         return BusinessResponse(
             business_id=business.business_id,
@@ -143,11 +176,30 @@ class ProfileService:
             owner_email=business.owner_email,
             status=business.status,
             tool_config=business.tool_config,
-            plan=business.plan,
+            plan=plan_override or business.plan,
             created_at=business.created_at,
             updated_at=business.updated_at,
             activated_at=business.activated_at,
         )
+
+    def _effective_plan_for_owner(self, business: Business, *, user_id: str | None) -> str:
+        """Return billing-owned plan truth for owner-facing profile reads."""
+        resolver = self._get_effective_plan_resolver()
+        if not resolver:
+            return business.plan
+        plan_code, _, _, _ = resolver.resolve_effective_plan(
+            business.business_id,
+            user_id=user_id,
+            legacy_plan=business.plan,
+        )
+        return getattr(plan_code, "value", str(plan_code))
+
+    def _get_effective_plan_resolver(self) -> Any | None:
+        if not self._effective_plan_resolver_factory:
+            return None
+        if self._effective_plan_resolver is None:
+            self._effective_plan_resolver = self._effective_plan_resolver_factory()
+        return self._effective_plan_resolver
 
     def list_businesses(
         self,

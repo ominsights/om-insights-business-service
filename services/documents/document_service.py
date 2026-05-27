@@ -151,6 +151,7 @@ class DocumentService(DocumentLibraryPort, DocumentCleanupPort):
                 "size_bytes": doc.get("size_bytes"),
                 "url": doc.get("url"),
                 "status": doc.get("status"),
+                "processing_error": doc.get("processing_error"),
                 "created_at": doc.get("created_at"),
             }
             for doc in docs

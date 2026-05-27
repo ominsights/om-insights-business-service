@@ -68,3 +68,12 @@ def _trim_unique_string_list(value: list[str] | None) -> list[str]:
             seen.add(item.lower())
             items.append(item)
     return items
+
+
+def _trim_optional_text(value: Any, *, max_length: int) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    return text[:max_length]

@@ -195,7 +195,7 @@ def test_generic_record_scope_overrides_client_supplied_document_filters():
     assert ce_body["metadata"]["record_scope"] == {"domain": "legal", "kind": "matter", "id": "matter-a"}
     assert ce_body["metadata"]["record_scope_context"]["linked_document_count"] == 2
     assert ce_body["metadata"]["retrieval_query"] == "What did the last order say?"
-    assert "kb_entry_ids" not in ce_body["metadata"]
+    assert ce_body["metadata"]["kb_entry_ids"] == ["kb-outside"]
     assert "matter_scope" not in ce_body["metadata"]
     assert "project_scope" not in ce_body["metadata"]
     assert ce_body["metadata"]["idempotency_key_present"] is True
@@ -238,7 +238,7 @@ def test_record_scope_marks_mismatched_session_id_as_corrected():
     assert result["session_id_corrected"] is True
 
 
-def test_record_scope_strips_browser_supplied_kb_metadata():
+def test_record_scope_preserves_user_selected_kb_metadata():
     request = AskAiRequest(
         query="Use this matter with a client-supplied KB entry.",
         record_scope={"domain": "legal", "kind": "matter", "id": "matter-a"},
@@ -257,8 +257,8 @@ def test_record_scope_strips_browser_supplied_kb_metadata():
         scope_context_builder=_record_scope_builder(["doc-a"]),
     )
 
-    assert "kb_entry_ids" not in ce_body["metadata"]
-    assert "knowledge_base_entry_ids" not in ce_body["metadata"]
+    assert ce_body["metadata"]["kb_entry_ids"] == ["kb-browser"]
+    assert ce_body["metadata"]["knowledge_base_entry_ids"] == ["kb-browser-alt"]
 
 
 def test_browser_request_rejects_legacy_scope_selectors():

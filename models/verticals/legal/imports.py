@@ -25,6 +25,7 @@ from models.verticals.legal.providers import LegalProviderWarning
 from models.verticals.legal.validators import (
     _normalize_document_ids,
     _normalize_string_list,
+    _trim_optional_text,
     _trim_unique_document_ids,
     _trim_unique_string_list,
 )
@@ -144,6 +145,11 @@ class LegalTimelineEventDraft(BaseModel):
     _normalize_note_directions = field_validator("note_directions", mode="before")(_normalize_string_list)
     _trim_unique_note_directions = field_validator("note_directions")(_trim_unique_string_list)
 
+    @field_validator("source_value_excerpt", mode="before")
+    @classmethod
+    def _trim_source_value_excerpt(cls, value: Any) -> str | None:
+        return _trim_optional_text(value, max_length=1000)
+
 
 class LegalCourtOrderDraft(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
@@ -173,6 +179,16 @@ class LegalCourtOrderDraft(BaseModel):
     _trim_unique_source_raw_paths = field_validator("source_raw_paths")(_trim_unique_string_list)
     _normalize_source_raw_keys = field_validator("source_raw_keys", mode="before")(_normalize_string_list)
     _trim_unique_source_raw_keys = field_validator("source_raw_keys")(_trim_unique_string_list)
+
+    @field_validator("text_excerpt", mode="before")
+    @classmethod
+    def _trim_text_excerpt(cls, value: Any) -> str | None:
+        return _trim_optional_text(value, max_length=2000)
+
+    @field_validator("source_value_excerpt", mode="before")
+    @classmethod
+    def _trim_source_value_excerpt(cls, value: Any) -> str | None:
+        return _trim_optional_text(value, max_length=1000)
 
     @model_validator(mode="after")
     def _default_pdf_status(self):

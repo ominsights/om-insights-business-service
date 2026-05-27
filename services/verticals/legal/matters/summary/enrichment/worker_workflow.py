@@ -24,6 +24,7 @@ from services.verticals.legal.matters.summary.enrichment.patch_applier import (
     LegalMatterSummaryPatchApplier,
 )
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
+from services.verticals.legal.policies.matter_summary_temporal_truth import apply_matter_summary_temporal_guard
 
 
 class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
@@ -168,6 +169,7 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
                 applied=applied,
                 covered_manifest=covered_manifest,
                 source_delta=source_delta,
+                matter_source_packet=packet,
                 run_id=run_id,
                 raw_response_status="no_source_backed_changes",
             )
@@ -181,6 +183,7 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
             applied=applied,
             covered_manifest=covered_manifest,
             source_delta=source_delta,
+            matter_source_packet=packet,
             run_id=run_id,
         )
 
@@ -264,6 +267,7 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
         applied: dict[str, Any],
         covered_manifest: dict[str, Any],
         source_delta: dict[str, Any],
+        matter_source_packet: dict[str, Any],
         run_id: str,
         raw_response_status: str | None = None,
     ) -> dict[str, Any] | None:
@@ -275,6 +279,13 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
         )
         if coverage_warnings:
             applied["warnings"] = [*applied.get("warnings", []), *coverage_warnings]
+        guarded_sections, temporal_warnings = apply_matter_summary_temporal_guard(
+            summary_sections=applied["summary_sections"],
+            matter_facts=matter_source_packet.get("core_matter_facts") or {},
+        )
+        applied["summary_sections"] = guarded_sections
+        if temporal_warnings:
+            applied["warnings"] = [*applied.get("warnings", []), *temporal_warnings]
         if remaining_delta_count and not applied.get("accepted_count"):
             return self.matter_ai_summary_repository.mark_failed(
                 business_id=business_id,

@@ -67,6 +67,30 @@ def _normalized_action_text(value) -> str:
     return re.sub(r"\s+", " ", str(value or "").strip().lower())
 
 
+def test_provider_excerpt_fields_trim_before_validation():
+    long_text = "Court order text. " * 120
+
+    order = LegalCourtOrderDraft(
+        provider=LegalProviderSource.ecourts_india,
+        order_id="order-long",
+        text_excerpt=long_text,
+        source_value_excerpt=long_text,
+    )
+    event = LegalTimelineEventDraft(
+        provider=LegalProviderSource.ecourts_india,
+        event_type="court_hearing",
+        title="Long business text",
+        source_value_excerpt=long_text,
+    )
+
+    assert order.text_excerpt is not None
+    assert len(order.text_excerpt) == 2000
+    assert order.source_value_excerpt is not None
+    assert len(order.source_value_excerpt) == 1000
+    assert event.source_value_excerpt is not None
+    assert len(event.source_value_excerpt) == 1000
+
+
 def test_court_snapshot_hash_ignores_sync_freshness_metadata_but_not_court_facts():
     base_payload = {
         "matter": {
@@ -377,9 +401,29 @@ class RefreshDetailCourtProvider(FakeCourtProvider):
         return await self.refresh_case(cnr_number, **kwargs)
 
 
+class MissingThenRefreshDetailCourtProvider(RefreshDetailCourtProvider):
+    async def fetch_case_by_cnr(self, cnr_number: str, **kwargs):
+        raise LegalProviderError(
+            code="LEGAL_PROVIDER_NOT_FOUND",
+            message="The court record was not found",
+            provider=LegalProviderSource.ecourts_india.value,
+            status_code=404,
+        )
+
+
 class PendingRefreshDetailCourtProvider(FakeCourtProvider):
     async def refresh_case_detail(self, cnr_number: str, **kwargs):
         return await self.request_case_refresh(cnr_number, **kwargs)
+
+
+class MissingThenPendingRefreshDetailCourtProvider(PendingRefreshDetailCourtProvider):
+    async def fetch_case_by_cnr(self, cnr_number: str, **kwargs):
+        raise LegalProviderError(
+            code="LEGAL_PROVIDER_NOT_FOUND",
+            message="The court record was not found",
+            provider=LegalProviderSource.ecourts_india.value,
+            status_code=404,
+        )
 
 
 class FakeImportRepository:
@@ -636,11 +680,15 @@ class FakeMatterRepository:
         sync_status: str,
         snapshot_id: str | None = None,
         provider_state: dict | None = None,
+        successful: bool = True,
     ):
         matter = self.find_by_id(business_id, matter_id)
         if not matter:
             return None
-        matter["last_synced_at"] = datetime.now(timezone.utc)
+        if successful:
+            matter["last_synced_at"] = datetime.now(timezone.utc)
+        else:
+            matter["last_sync_failed_at"] = datetime.now(timezone.utc)
         matter["sync_status"] = sync_status
         matter["last_refresh_snapshot_id"] = snapshot_id
         if provider_state:
@@ -1822,6 +1870,32 @@ class FakeMatterAISummaryRepository:
                 count += 1
         return count
 
+    def fail_started_pending_older_than(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        cutoff: datetime,
+        failure_reason: str,
+    ):
+        count = 0
+        now = datetime.now(timezone.utc)
+        for row in self.rows:
+            if (
+                row["business_id"] == business_id
+                and row["matter_id"] == matter_id
+                and row["status"] == "pending"
+                and row.get("started_at") is not None
+                and row["started_at"] < cutoff
+            ):
+                row["status"] = "failed"
+                row["failure_reason"] = failure_reason
+                row["completed_at"] = now
+                row["updated_at"] = now
+                row.setdefault("model_metadata", {})["worker_timeout_status"] = "failed_by_read_repair"
+                count += 1
+        return count
+
     def find_by_id(self, *, business_id: str, summary_id: str):
         row = next(
             (item for item in self.rows if item["business_id"] == business_id and item["summary_id"] == summary_id),
@@ -1931,6 +2005,15 @@ class FakeMatterSourceLedgerRepository:
             None,
         )
         if existing:
+            next_metadata = metadata or {}
+            if (
+                existing.get("source_role") == source_role
+                and existing.get("title") == title
+                and existing.get("source_hash") == source_hash
+                and existing.get("deleted_at") == deleted_at
+                and (existing.get("metadata") or {}) == next_metadata
+            ):
+                return dict(existing)
             existing.update(
                 {
                     "source_role": source_role,
@@ -1938,7 +2021,7 @@ class FakeMatterSourceLedgerRepository:
                     "source_hash": source_hash,
                     "updated_at": updated_at or now,
                     "deleted_at": deleted_at,
-                    "metadata": metadata or {},
+                    "metadata": next_metadata,
                 }
             )
             return dict(existing)
@@ -2389,7 +2472,7 @@ async def test_inactive_over_limit_matter_cannot_run_provider_refresh():
     assert exc_info.value.status_code == 403
 
 
-def test_dashboard_summary_uses_real_overdue_obligations_not_past_hearing_dates():
+def test_dashboard_summary_separates_stale_listings_from_overdue_obligations():
     (
         service,
         _import_repository,
@@ -2427,6 +2510,7 @@ def test_dashboard_summary_uses_real_overdue_obligations_not_past_hearing_dates(
             court_name="District Court",
             client_name="Client",
             next_date=tomorrow,
+            current_purpose="FOR COMPLIANCE",
         ),
     )
     service.document_repository.documents["doc-3"] = {
@@ -2481,6 +2565,16 @@ def test_dashboard_summary_uses_real_overdue_obligations_not_past_hearing_dates(
                 "relevance": "opponent_side",
                 "trust_state": "user_verified",
             },
+            {
+                "action_type": "imported_order_review",
+                "description": "Review imported order record for possible court directions",
+                "priority": "normal",
+                "status": "needs_review",
+                "review_status": "needs_review",
+                "lifecycle_status": "open",
+                "relevance": "unknown",
+                "trust_state": "ai_extracted_needs_review",
+            },
         ],
     )
 
@@ -2489,7 +2583,13 @@ def test_dashboard_summary_uses_real_overdue_obligations_not_past_hearing_dates(
     assert summary["active_matter_count"] == 3
     assert [item["title"] for item in summary["today"]] == ["Today matter"]
     assert [item["title"] for item in summary["this_week"]] == ["Tomorrow matter"]
+    assert [item["title"] for item in summary["upcoming"]] == ["Tomorrow matter"]
+    assert summary["upcoming"][0]["hearing_purpose"] == "FOR COMPLIANCE"
+    assert [item["title"] for item in summary["stale_listings"]] == ["Stale listing matter"]
+    assert summary["stale_listing_count"] == 1
     assert summary["overdue_obligation_count"] == 1
+    assert summary["unreviewed_count"] == 0
+    assert summary["unreviewed_obligations"] == []
     assert summary["overdue_obligations"][0]["matter_id"] == stale_listing["matter_id"]
     assert summary["overdue_obligations"][0]["days_overdue"] == 1
     assert summary["coverage_gaps"] == {
@@ -2502,6 +2602,7 @@ def test_dashboard_summary_uses_real_overdue_obligations_not_past_hearing_dates(
 
     alerts = service.list_dashboard_attention("business-1")
     assert "Overdue matter date" not in {alert["title"] for alert in alerts}
+    assert any(alert["title"] == "Matter has past listed date" for alert in alerts)
     assert any(alert["title"] == "Overdue court direction" for alert in alerts)
 
 
@@ -2864,6 +2965,7 @@ async def test_check_updates_marks_provider_unavailable_without_throwing():
         "business-1",
         ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
     )
+    previous_synced_at = confirmed.matter.last_synced_at
     service.sync_service.court_data_provider = None
 
     result = await service.check_for_updates("business-1", confirmed.matter_id)
@@ -2871,6 +2973,7 @@ async def test_check_updates_marks_provider_unavailable_without_throwing():
     assert result.status == "provider_unavailable"
     assert result.changed is False
     assert result.matter.sync_status == "provider_unavailable"
+    assert result.matter.last_synced_at == previous_synced_at
     assert result.warnings[0].code == "LEGAL_PROVIDER_NOT_CONFIGURED"
 
 
@@ -3007,8 +3110,8 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
 
     snapshot = import_repository.snapshots[preview.snapshot_id]
     assert preview.snapshot_id
-    assert snapshot["raw_payload"] == {"case": {"cnr": "DLHC010001232026", "next": "10/05/2026"}}
-    assert snapshot["normalized_payload"]["provider_transport"]["import_freshness"] == "refreshed_case_detail"
+    assert snapshot["raw_payload"] == {"case": {"cnr": "DLHC010001232026"}}
+    assert snapshot["normalized_payload"]["provider_transport"]["import_freshness"] == "cached_case_detail"
     snapshot["raw_payload"]["secret_token"] = "hidden"
     assert snapshot["normalized_payload"]["matter"]["cnr_number"] == "DLHC010001232026"
     assert len(preview.obligation_candidates) == 1
@@ -3038,7 +3141,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     source_snapshot = service.get_source_snapshot("business-1", confirmed.matter_id)
     assert source_snapshot.snapshot_id == preview.snapshot_id
     assert source_snapshot.matter_id == confirmed.matter_id
-    assert source_snapshot.raw_payload == {"case": {"cnr": "DLHC010001232026", "next": "10/05/2026"}}
+    assert source_snapshot.raw_payload == {"case": {"cnr": "DLHC010001232026"}}
     allowed_source_types = {
         "matter_field",
         "court_order",
@@ -5492,6 +5595,96 @@ async def test_link_timeline_document_updates_event_and_matter_document_role():
     assert event["linked_document_id"] == "doc-1"
     matter = service.repository.find_by_id("business-1", confirmed.matter_id)
     assert matter["linked_document_links"] == [{"document_id": "doc-1", "role": "evidence"}]
+    ledger = service.matter_source_ledger_repository.list_for_matter(
+        business_id="business-1",
+        matter_id=confirmed.matter_id,
+    )
+    assert [
+        {
+            "source_type": "uploaded_document",
+            "source_id": "doc-1",
+            "source_role": "evidence",
+        }
+    ] == [
+        {
+            "source_type": entry["source_type"],
+            "source_id": entry["source_id"],
+            "source_role": entry["source_role"],
+        }
+        for entry in ledger
+        if entry["source_type"] == "uploaded_document"
+    ]
+
+    cleared_while_timeline_linked = service.link_documents(
+        "business-1",
+        confirmed.matter_id,
+        LinkLegalMatterDocumentsRequest(linked_document_ids=[]),
+    )
+    assert cleared_while_timeline_linked["linked_document_links"] == [{"document_id": "doc-1", "role": "order"}]
+    assert service.get_matter_document_scope("business-1", confirmed.matter_id) == ["doc-1"]
+
+    service.unlink_timeline_document("business-1", confirmed.matter_id, event_id, "doc-1")
+    cleared_after_timeline_unlink = service.link_documents(
+        "business-1",
+        confirmed.matter_id,
+        LinkLegalMatterDocumentsRequest(linked_document_ids=[]),
+    )
+    assert cleared_after_timeline_unlink["linked_document_links"] == []
+    assert service.get_matter_document_scope("business-1", confirmed.matter_id) == []
+    assert [
+        entry
+        for entry in service.matter_source_ledger_repository.list_for_matter(
+            business_id="business-1",
+            matter_id=confirmed.matter_id,
+        )
+        if entry["source_type"] == "uploaded_document"
+    ] == []
+
+
+def test_noop_matter_source_updates_do_not_touch_ledger_timestamps():
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_document_ids=["doc-1"]),
+    )
+    service.update_matter(
+        "business-1",
+        matter["matter_id"],
+        UpdateLegalMatterRequest(notes="Review the disposal order.", linked_document_ids=["doc-1"]),
+    )
+    first_entries = service.matter_source_ledger_repository.list_for_matter(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+    )
+    first_by_type = {entry["source_type"]: entry for entry in first_entries}
+
+    service.update_matter(
+        "business-1",
+        matter["matter_id"],
+        UpdateLegalMatterRequest(notes="Review the disposal order.   ", linked_document_ids=["doc-1"]),
+    )
+    second_entries = service.matter_source_ledger_repository.list_for_matter(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+    )
+    second_by_type = {entry["source_type"]: entry for entry in second_entries}
+
+    assert second_by_type["lawyer_note"]["source_hash"] == first_by_type["lawyer_note"]["source_hash"]
+    assert second_by_type["lawyer_note"]["updated_at"] == first_by_type["lawyer_note"]["updated_at"]
+    assert second_by_type["uploaded_document"]["source_hash"] == first_by_type["uploaded_document"]["source_hash"]
+    assert second_by_type["uploaded_document"]["updated_at"] == first_by_type["uploaded_document"]["updated_at"]
 
 
 @pytest.mark.asyncio
@@ -5522,7 +5715,7 @@ async def test_import_preview_requests_provider_refresh_when_valid_cnr_is_missin
 
 
 @pytest.mark.asyncio
-async def test_import_preview_uses_refreshed_case_detail_when_provider_supports_it():
+async def test_import_preview_fetches_available_case_detail_before_refresh():
     (
         service,
         import_repository,
@@ -5532,6 +5725,32 @@ async def test_import_preview_uses_refreshed_case_detail_when_provider_supports_
         _readiness_repository,
     ) = build_service()
     provider = RefreshDetailCourtProvider()
+    service.court_data_provider = provider
+
+    preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+
+    assert preview.status == "ready"
+    assert provider.refreshed is False
+    assert preview.matter.next_date == "04/05/2026"
+    snapshot = import_repository.snapshots[preview.snapshot_id]
+    assert snapshot["status"] == "previewed"
+    assert snapshot["normalized_payload"]["provider_transport"]["import_freshness"] == "cached_case_detail"
+
+
+@pytest.mark.asyncio
+async def test_import_preview_uses_refresh_detail_when_case_detail_is_missing():
+    (
+        service,
+        import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    provider = MissingThenRefreshDetailCourtProvider()
     service.court_data_provider = provider
 
     preview = await service.preview_import_from_cnr(
@@ -5557,7 +5776,7 @@ async def test_import_preview_returns_refresh_requested_without_stale_import_sna
         _change_signal_repository,
         _readiness_repository,
     ) = build_service()
-    service.court_data_provider = PendingRefreshDetailCourtProvider()
+    service.court_data_provider = MissingThenPendingRefreshDetailCourtProvider()
 
     result = await service.preview_import_from_cnr(
         "business-1",
@@ -5582,7 +5801,7 @@ async def test_confirm_rejects_refresh_request_snapshot_without_case_detail():
         _change_signal_repository,
         _readiness_repository,
     ) = build_service()
-    service.court_data_provider = PendingRefreshDetailCourtProvider()
+    service.court_data_provider = MissingThenPendingRefreshDetailCourtProvider()
 
     result = await service.preview_import_from_cnr(
         "business-1",
@@ -5625,7 +5844,7 @@ async def test_import_preview_poll_returns_pending_without_retriggering_refresh(
 
 
 @pytest.mark.asyncio
-async def test_confirm_rejects_cached_case_detail_preview_without_refresh():
+async def test_confirm_accepts_importable_cached_case_detail_preview():
     (
         service,
         _import_repository,
@@ -5643,16 +5862,15 @@ async def test_confirm_rejects_cached_case_detail_preview_without_refresh():
         ),
     )
 
-    with pytest.raises(LegalProviderError) as exc:
-        service.confirm_import_from_snapshot(
-            "business-1",
-            ConfirmLegalMatterImportRequest(
-                snapshot_id=preview.snapshot_id,
-                client_role="petitioner",
-            ),
+    confirmed = service.confirm_import_from_snapshot(
+        "business-1",
+        ConfirmLegalMatterImportRequest(
+            snapshot_id=preview.snapshot_id,
+            client_role="petitioner",
         )
+    )
 
-    assert exc.value.code == "LEGAL_IMPORT_REFRESH_REQUIRED"
+    assert confirmed.matter.cnr_number == "DLHC010001232026"
 
 
 @pytest.mark.asyncio

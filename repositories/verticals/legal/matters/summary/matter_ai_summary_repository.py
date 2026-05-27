@@ -36,8 +36,6 @@ class LegalMatterAISummaryRepository:
         if not getattr(self.mongodb, "auto_create_indexes", True):
             self._indexes_ready = True
             return
-        self._backfill_summary_input_fields()
-        self._drop_legacy_source_hash_unique_index()
         self.mongodb.ensure_collection_exists(
             self.COLLECTION_NAME,
             [
@@ -69,100 +67,6 @@ class LegalMatterAISummaryRepository:
             ],
         )
         self._indexes_ready = True
-
-    def _backfill_summary_input_fields(self) -> None:
-        try:
-            if self.COLLECTION_NAME not in self.mongodb.db.list_collection_names():
-                return
-            for doc in self.collection.find(
-                {
-                    "$or": [
-                        {"summary_input_hash": {"$exists": False}},
-                        {"generation_mode": {"$exists": False}},
-                        {"refresh_reason": {"$exists": False}},
-                    ]
-                },
-                {
-                    "summary_id": 1,
-                    "source_snapshot_id": 1,
-                    "source_normalized_hash": 1,
-                    "summary_input_hash": 1,
-                    "generation_mode": 1,
-                    "refresh_reason": 1,
-                    "base_summary_id": 1,
-                    "source_delta_hash": 1,
-                    "source_manifest": 1,
-                    "change_log": 1,
-                    "patch_history": 1,
-                    "source_signal_hints": 1,
-                },
-            ):
-                source_hash = str(doc.get("source_normalized_hash") or doc.get("summary_id") or uuid4())
-                source_snapshot_id = doc.get("source_snapshot_id")
-                source_manifest = {
-                    "court_snapshot": (
-                        {
-                            "source_id": source_snapshot_id,
-                            "source_hash": source_hash,
-                            "linked_at": None,
-                            "updated_at": None,
-                            "source_role": None,
-                            "title": "Court import snapshot",
-                        }
-                        if source_snapshot_id
-                        else None
-                    ),
-                    "documents": [],
-                    "notes": [],
-                }
-                update = {
-                    "$set": {
-                        "summary_input_hash": doc.get("summary_input_hash") or source_hash,
-                        "generation_mode": doc.get("generation_mode") or "initial",
-                        "refresh_reason": doc.get("refresh_reason") or "initial_import",
-                    }
-                }
-                set_defaults = {
-                    "base_summary_id": None,
-                    "source_delta_hash": None,
-                    "change_log": [],
-                    "patch_history": [],
-                    "source_signal_hints": {},
-                }
-                for key, value in set_defaults.items():
-                    if key not in doc:
-                        update["$set"][key] = value
-                if "source_manifest" not in doc:
-                    update["$set"]["source_manifest"] = source_manifest
-                self.collection.update_one({"_id": doc["_id"]}, update)
-        except Exception as exc:
-            logger.warning(
-                "Could not backfill Legal matter summary input fields before index creation",
-                component="LegalMatterAISummaryRepository",
-                operation="backfill_summary_input_fields",
-                error_type=type(exc).__name__,
-            )
-
-    def _drop_legacy_source_hash_unique_index(self) -> None:
-        try:
-            if self.COLLECTION_NAME not in self.mongodb.db.list_collection_names():
-                return
-            for index in self.collection.list_indexes():
-                key = dict(index.get("key") or {})
-                if key == {"business_id": 1, "matter_id": 1, "source_normalized_hash": 1} and index.get("unique"):
-                    self.collection.drop_index(index["name"])
-                    logger.info(
-                        "Dropped legacy source-hash unique matter summary index",
-                        component="LegalMatterAISummaryRepository",
-                        operation="drop_legacy_source_hash_unique_index",
-                    )
-        except Exception as exc:
-            logger.warning(
-                "Could not inspect legacy matter summary source-hash index",
-                component="LegalMatterAISummaryRepository",
-                operation="drop_legacy_source_hash_unique_index",
-                error_type=type(exc).__name__,
-            )
 
     def normalized_hash(self, normalized_payload: dict[str, Any]) -> str:
         """Return a stable hash for the normalized provider snapshot payload.
@@ -448,6 +352,37 @@ class LegalMatterAISummaryRepository:
                     "failure_reason": str(failure_reason or "Enrichment superseded")[:600],
                     "completed_at": now,
                     "updated_at": now,
+                }
+            },
+        )
+        return int(result.modified_count or 0)
+
+    def fail_started_pending_older_than(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        cutoff: datetime,
+        failure_reason: str,
+    ) -> int:
+        """Fail started pending runs that exceeded the worker timeout envelope."""
+
+        self._ensure_indexes()
+        now = _now()
+        result = self.collection.update_many(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "status": "pending",
+                "started_at": {"$ne": None, "$lt": cutoff},
+            },
+            {
+                "$set": {
+                    "status": "failed",
+                    "failure_reason": str(failure_reason or "Matter summary worker did not finish")[:600],
+                    "completed_at": now,
+                    "updated_at": now,
+                    "model_metadata.worker_timeout_status": "failed_by_read_repair",
                 }
             },
         )

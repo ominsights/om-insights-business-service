@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from shared_layer.logging import StructuredLogger
@@ -31,12 +32,17 @@ class LegalMatterAISummaryEnrichmentRequestWorkflowMixin(LegalMatterAISummaryHos
         if not self.matter_ai_summary_repository:
             raise ValueError("Legal matter AI summary repository is not configured")
         matter = self._get_matter_or_raise(business_id, matter_id)
+        self._fail_timed_out_started_matter_ai_summary_runs(business_id=business_id, matter_id=matter_id)
         base_summary = self.matter_ai_summary_repository.find_latest_completed(
             business_id=business_id,
             matter_id=matter_id,
         )
         if not base_summary:
-            raise ValueError("No completed Legal matter AI summary exists to enrich")
+            return self._request_initial_summary_retry(
+                business_id=business_id,
+                matter=matter,
+                generated_by=generated_by,
+            )
 
         packet, _full_manifest, source_delta, covered_manifest = self._build_matter_source_context(
             business_id=business_id,
@@ -157,11 +163,36 @@ class LegalMatterAISummaryEnrichmentRequestWorkflowMixin(LegalMatterAISummaryHos
         if not self.matter_ai_summary_repository:
             raise ValueError("Legal matter AI summary repository is not configured")
         matter = self._get_matter_or_raise(business_id, matter_id)
+        self._fail_timed_out_started_matter_ai_summary_runs(business_id=business_id, matter_id=matter_id)
         latest = self.matter_ai_summary_repository.find_latest_completed(
             business_id=business_id,
             matter_id=matter_id,
         )
         if not latest:
+            latest_run = self.matter_ai_summary_repository.find_latest(
+                business_id=business_id,
+                matter_id=matter_id,
+                include_stale=False,
+            )
+            if self._can_retry_initial_summary(
+                business_id=business_id,
+                matter=matter,
+                latest_run=latest_run,
+            ):
+                return {
+                    "latest_summary_id": None,
+                    "summary_id": latest_run.get("summary_id") if latest_run else None,
+                    "base_summary_id": None,
+                    "refresh_status": "failed",
+                    "new_source_count": 1,
+                    "new_source_types": ["court_snapshot"],
+                    "can_refresh": True,
+                    "refresh_mode": "initial_retry_required",
+                    "summary_delta_status": "clean",
+                    "court_signal_count": 0,
+                    "highest_signal_severity": None,
+                    "new_delta_count": 0,
+                }
             return {
                 "latest_summary_id": None,
                 "new_source_count": 0,
@@ -192,6 +223,40 @@ class LegalMatterAISummaryEnrichmentRequestWorkflowMixin(LegalMatterAISummaryHos
             "new_delta_count": count,
         }
 
+    def _fail_timed_out_started_matter_ai_summary_runs(self, *, business_id: str, matter_id: str) -> int:
+        if not self.matter_ai_summary_repository:
+            return 0
+        timeout_seconds = self._matter_ai_summary_started_run_timeout_seconds()
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=timeout_seconds)
+        failure_reason = (
+            "Matter intelligence refresh did not finish inside the worker timeout window. "
+            "Retry after confirming Context Engine is running."
+        )
+        failer = getattr(self.matter_ai_summary_repository, "fail_started_pending_older_than", None)
+        if not callable(failer):
+            return 0
+        failed_count = failer(
+            business_id=business_id,
+            matter_id=matter_id,
+            cutoff=cutoff,
+            failure_reason=failure_reason,
+        )
+        if failed_count:
+            logger.warning(
+                "Failed timed-out Legal matter AI summary run",
+                component="LegalMatterService",
+                operation="fail_timed_out_started_matter_ai_summary_runs",
+                business_id=business_id,
+                matter_id=matter_id,
+                failed_count=failed_count,
+                timeout_seconds=timeout_seconds,
+            )
+        return int(failed_count or 0)
+
+    def _matter_ai_summary_started_run_timeout_seconds(self) -> int:
+        configured = int(getattr(self.settings, "matter_ai_summary_ce_timeout_seconds", 120) or 120)
+        return max(120, configured + 60)
+
     def _build_matter_source_packet(
         self,
         *,
@@ -221,7 +286,18 @@ class LegalMatterAISummaryEnrichmentRequestWorkflowMixin(LegalMatterAISummaryHos
             if self.matter_source_ledger_repository
             else []
         )
-        document_ids = [str(item) for item in matter.get("linked_document_ids") or [] if item]
+        document_ids = list(
+            dict.fromkeys(
+                [
+                    *[str(item) for item in matter.get("linked_document_ids") or [] if item],
+                    *[
+                        str(entry.get("source_id") or "")
+                        for entry in ledger_entries
+                        if entry.get("source_type") == "uploaded_document" and entry.get("source_id")
+                    ],
+                ]
+            )
+        )
         documents = self.document_repository.find_by_ids(business_id, document_ids) if document_ids else []
         builder = MatterSourcePacketBuilder(
             max_chars=getattr(self.settings, "matter_ai_summary_source_packet_max_chars", 14000),
@@ -349,6 +425,93 @@ class LegalMatterAISummaryEnrichmentRequestWorkflowMixin(LegalMatterAISummaryHos
             "highest_signal_severity": highest_signal_severity(source_delta),
             "new_delta_count": self._source_delta_count(source_delta),
         }
+
+    def _request_initial_summary_retry(
+        self,
+        *,
+        business_id: str,
+        matter: dict[str, Any],
+        generated_by: str | None,
+    ) -> dict[str, Any]:
+        matter_id = matter["matter_id"]
+        latest_run = self.matter_ai_summary_repository.find_latest(
+            business_id=business_id,
+            matter_id=matter_id,
+            include_stale=False,
+        )
+        snapshot_id = self._initial_summary_retry_snapshot_id(matter=matter, latest_run=latest_run)
+        snapshot = (
+            self.import_repository.find_by_id(business_id, snapshot_id, include_expired=True)
+            if snapshot_id
+            else None
+        )
+        normalized_payload = self._normalized_payload_from_snapshot(snapshot or {})
+        if not snapshot_id or not normalized_payload:
+            raise ValueError("No source-backed court snapshot is available to retry matter intelligence")
+        if latest_run and latest_run.get("status") not in {"failed", "pending"}:
+            raise ValueError("No completed Legal matter AI summary exists to enrich")
+
+        summary = self.request_matter_ai_summary_generation(
+            business_id=business_id,
+            matter_id=matter_id,
+            snapshot_id=snapshot_id,
+            normalized_payload=normalized_payload,
+            generated_by=generated_by,
+            generation_mode="initial",
+            refresh_reason="manual_initial_retry",
+        )
+        if summary:
+            summary = (
+                self.matter_ai_summary_repository.find_by_id(
+                    business_id=business_id,
+                    summary_id=summary["summary_id"],
+                )
+                or summary
+            )
+        refresh_status = "pending"
+        if summary and summary.get("queued_at"):
+            refresh_status = "queued"
+        elif summary:
+            refresh_status = str(summary.get("status") or "pending")
+        return {
+            "refresh_status": refresh_status,
+            "latest_summary_id": None,
+            "summary_id": (summary or latest_run or {}).get("summary_id"),
+            "base_summary_id": None,
+            "new_source_count": 1,
+            "new_source_types": ["court_snapshot"],
+            "can_refresh": bool(summary and refresh_status == "failed"),
+            "refresh_mode": "initial_retry_required",
+            "summary_delta_status": "clean",
+            "court_signal_count": 0,
+            "highest_signal_severity": None,
+            "new_delta_count": 0,
+        }
+
+    def _can_retry_initial_summary(
+        self,
+        *,
+        business_id: str,
+        matter: dict[str, Any],
+        latest_run: dict[str, Any] | None,
+    ) -> bool:
+        if not latest_run or latest_run.get("status") != "failed":
+            return False
+        snapshot_id = self._initial_summary_retry_snapshot_id(matter=matter, latest_run=latest_run)
+        if not snapshot_id:
+            return False
+        snapshot = self.import_repository.find_by_id(business_id, snapshot_id, include_expired=True)
+        return bool(self._normalized_payload_from_snapshot(snapshot or {}))
+
+    def _initial_summary_retry_snapshot_id(
+        self,
+        *,
+        matter: dict[str, Any],
+        latest_run: dict[str, Any] | None,
+    ) -> str | None:
+        if latest_run and latest_run.get("source_snapshot_id"):
+            return str(latest_run["source_snapshot_id"])
+        return matter.get("last_refresh_snapshot_id") or matter.get("import_snapshot_id")
 
     def _latest_court_snapshot_id(self, *, matter: dict[str, Any], source_delta: dict[str, Any]) -> str | None:
         for item in source_delta.get("court_snapshot_changes") or []:

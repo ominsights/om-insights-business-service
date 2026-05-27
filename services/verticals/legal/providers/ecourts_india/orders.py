@@ -6,6 +6,7 @@ and order-only timeline event support. It has no HTTP download behavior.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import parse_qs, urljoin, urlparse
 
@@ -82,6 +83,8 @@ class EcourtsIndiaOrderMixin:
 
             # Extract filename from this order entry
             filename = self._order_filename(item, order_url_source)
+            if filename:
+                filename = self._strip_cnr_prefix(filename)
 
             # Try to merge enriched data from files.files section
             if filename and filename.lower() in files_by_base_name:
@@ -110,12 +113,13 @@ class EcourtsIndiaOrderMixin:
             seen_order_keys.add(dedup_key)
 
             text = self._first_present(item, ["markdownContent", "markdown", "text", "orderText"])
+            order_date = self._order_date(item, text)
 
             orders.append(
                 LegalCourtOrderDraft(
                     provider=self.PROVIDER,
                     order_id=order_id,
-                    order_date=self._string(self._first_present(item, ["orderDate", "order_date", "date"])),
+                    order_date=order_date,
                     title=self._string(self._first_present(item, ["title", "orderType", "description"])),
                     filename=filename,
                     order_url=order_url,
@@ -133,6 +137,28 @@ class EcourtsIndiaOrderMixin:
                 )
             )
         return orders
+
+    def _order_date(self, item: dict[str, Any], text: Any) -> str | None:
+        explicit = self._string(self._first_present(item, ["orderDate", "order_date", "date"]))
+        if explicit:
+            return explicit
+        return self._order_date_from_text(text)
+
+    def _order_date_from_text(self, text: Any) -> str | None:
+        source = self._string(text)
+        if not source:
+            return None
+        for pattern in (
+            r"(?im)^\s*Date\s*[:\-]\s*(\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})\b",
+            r"(?im)^\s*Date\s*[:\-]\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\b",
+        ):
+            match = re.search(pattern, source)
+            if not match:
+                continue
+            parsed = self._parse_provider_date(match.group(1))
+            if parsed:
+                return parsed.date().isoformat()
+        return None
 
     def _strip_cnr_prefix(self, filename: str) -> str:
         """Strip CNR number prefix from provider filenames.

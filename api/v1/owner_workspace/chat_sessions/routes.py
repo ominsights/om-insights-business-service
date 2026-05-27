@@ -66,6 +66,7 @@ def _require_business(current_user: dict) -> tuple[str, str]:
 @api_handler()
 async def list_sessions(
     document_id: Optional[str] = None,
+    include_record_scoped: bool = Query(False),
     limit: int = Query(20, ge=1, le=50),
     page: int = Query(1, ge=1),
     current_user: dict = Depends(get_current_user),
@@ -76,6 +77,7 @@ async def list_sessions(
         business_id,
         user_id,
         document_id=document_id,
+        include_record_scoped=include_record_scoped,
         limit=limit,
         page=page,
     )

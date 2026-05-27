@@ -113,6 +113,7 @@ class ChatSessionService(QueryTurnRecorderPort):
         user_id: str,
         *,
         document_id: Optional[str] = None,
+        include_record_scoped: bool = False,
         limit: int = 20,
         page: int = 1,
     ) -> Dict[str, Any]:
@@ -122,6 +123,7 @@ class ChatSessionService(QueryTurnRecorderPort):
             business_id,
             user_id,
             document_id=document_id,
+            include_record_scoped=include_record_scoped,
             limit=limit,
             skip=skip,
         )

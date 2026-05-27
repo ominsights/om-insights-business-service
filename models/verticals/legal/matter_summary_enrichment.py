@@ -12,6 +12,7 @@ MatterAISummaryRefreshMode = Literal[
     "no_new_sources",
     "enrichment",
     "court_refresh_required",
+    "initial_retry_required",
     "research_refresh_suggested",
 ]
 

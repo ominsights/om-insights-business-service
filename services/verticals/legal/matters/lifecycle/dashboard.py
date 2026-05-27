@@ -47,12 +47,34 @@ class LegalMatterDashboardMixin:
                 matter.get("title") or "",
             ),
         )
+        stale_listing_matters = sorted(
+            [
+                matter
+                for matter in active_matters
+                if (next_date := self._parse_date(matter.get("next_date"))) and next_date < today
+            ],
+            key=lambda matter: (
+                matter.get("next_date") or "9999-12-31",
+                matter.get("title") or "",
+            ),
+        )
         week_end = today + timedelta(days=7)
         this_week_matters = sorted(
             [
                 matter
                 for matter in active_matters
                 if (next_date := self._parse_date(matter.get("next_date"))) and today < next_date <= week_end
+            ],
+            key=lambda matter: (
+                matter.get("next_date") or "9999-12-31",
+                matter.get("title") or "",
+            ),
+        )
+        upcoming_matters = sorted(
+            [
+                matter
+                for matter in active_matters
+                if (next_date := self._parse_date(matter.get("next_date"))) and next_date > today
             ],
             key=lambda matter: (
                 matter.get("next_date") or "9999-12-31",
@@ -100,6 +122,12 @@ class LegalMatterDashboardMixin:
             this_week=[
                 self._dashboard_matter_summary(matter, action_label="Prepare") for matter in this_week_matters[:10]
             ],
+            upcoming=[
+                self._dashboard_matter_summary(matter, action_label="Prepare") for matter in upcoming_matters[:10]
+            ],
+            stale_listings=[
+                self._dashboard_matter_summary(matter, action_label="Sync") for matter in stale_listing_matters[:10]
+            ],
             overdue_obligations=[
                 self._dashboard_obligation_summary(
                     obligation,
@@ -122,6 +150,7 @@ class LegalMatterDashboardMixin:
                 self._dashboard_matter_summary(matter, action_label="Review updates")
                 for matter in court_update_matters[:10]
             ],
+            stale_listing_count=len(stale_listing_matters),
             overdue_obligation_count=len(overdue_obligations),
             unreviewed_count=len(unreviewed_obligations),
             court_updates_count=sum(matter.get("unreviewed_change_signal_count") or 0 for matter in matters),
@@ -166,6 +195,25 @@ class LegalMatterDashboardMixin:
                     "timestamp": str(matter.get("next_date") or summary.get("as_of") or ""),
                     "icon": "calendar",
                     "_priority": 5,
+                }
+            )
+
+        for matter in summary.get("stale_listings", []):
+            listed_date = matter.get("next_date") or summary.get("as_of") or ""
+            alerts.append(
+                {
+                    "id": f"legal:matter:{matter['matter_id']}:stale-listing",
+                    "type": "warning",
+                    "title": "Matter has past listed date",
+                    "message": (
+                        f"{matter.get('title', 'Matter')} still shows {listed_date}. "
+                        "Sync before relying on the next court date."
+                    ),
+                    "actionLabel": "Sync matter",
+                    "actionRoute": f"/my/business/vertical/legal/matters/{matter['matter_id']}",
+                    "timestamp": str(listed_date),
+                    "icon": "!",
+                    "_priority": 10,
                 }
             )
 
@@ -226,6 +274,7 @@ class LegalMatterDashboardMixin:
             next_date=matter.get("next_date"),
             hearing_purpose=self._dashboard_hearing_purpose(matter),
             status=matter.get("status"),
+            sync_status=matter.get("sync_status"),
             lifecycle_state=(
                 lifecycle_state
                 if lifecycle_state
@@ -244,13 +293,21 @@ class LegalMatterDashboardMixin:
         )
 
     def _dashboard_hearing_purpose(self, matter: dict[str, Any]) -> str | None:
-        lifecycle = matter.get("case_lifecycle") if isinstance(matter.get("case_lifecycle"), dict) else {}
-        next_action = str(lifecycle.get("next_action") or "").strip()
-        if not next_action or "prepare for the next listed hearing" in next_action.lower():
+        for field in ("current_purpose", "court_stage", "last_business_text"):
+            value = self._dashboard_purpose_value(matter.get(field))
+            if value:
+                return value
+        return None
+
+    def _dashboard_purpose_value(self, value: Any) -> str | None:
+        text = str(value or "").strip()
+        if not text:
             return None
-        if len(next_action) > 120:
-            return f"{next_action[:117].rstrip()}..."
-        return next_action
+        if text.lower() in {"active", "pending", "disposed", "dismissed", "stayed", "unknown", "not available"}:
+            return None
+        if len(text) > 120:
+            return f"{text[:117].rstrip()}..."
+        return text
 
     def _dashboard_obligation_summary(
         self,
@@ -299,6 +356,19 @@ class LegalMatterDashboardMixin:
             review_status in {"", "needs_review", "unreviewed", "cannot_determine"}
             and self._is_dashboard_open_obligation(obligation)
             and self._is_dashboard_lawyer_relevant(obligation)
+            and self._is_dashboard_actionable_suggestion(obligation)
+        )
+
+    def _is_dashboard_actionable_suggestion(self, obligation: dict[str, Any]) -> bool:
+        action_type = str(obligation.get("action_type") or "").strip().lower()
+        if action_type != "imported_order_review":
+            return True
+        priority = str(obligation.get("priority") or "").strip().lower()
+        return bool(
+            obligation.get("due_date")
+            or obligation.get("lawyer_action")
+            or obligation.get("proof_required")
+            or priority in {"high", "critical"}
         )
 
     def _is_dashboard_verified_obligation(self, obligation: dict[str, Any]) -> bool:

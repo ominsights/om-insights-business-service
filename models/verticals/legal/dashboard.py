@@ -25,6 +25,7 @@ class LegalDashboardMatterSummary(BaseModel):
     next_date: str | None = Field(default=None, max_length=40)
     hearing_purpose: str | None = Field(default=None, max_length=120)
     status: str | None = Field(default=None, max_length=80)
+    sync_status: str | None = Field(default=None, max_length=80)
     lifecycle_state: LegalCaseLifecycleState | None = None
     action_label: str = Field(default="Open matter", max_length=80)
     last_synced_at: datetime | None = None
@@ -68,9 +69,12 @@ class LegalDashboardSummaryResponse(BaseModel):
     disposed_needing_action_count: int = Field(default=0, ge=0)
     today: list[LegalDashboardMatterSummary] = Field(default_factory=list, max_length=10)
     this_week: list[LegalDashboardMatterSummary] = Field(default_factory=list, max_length=10)
+    upcoming: list[LegalDashboardMatterSummary] = Field(default_factory=list, max_length=10)
+    stale_listings: list[LegalDashboardMatterSummary] = Field(default_factory=list, max_length=10)
     overdue_obligations: list[LegalDashboardObligationSummary] = Field(default_factory=list, max_length=10)
     unreviewed_obligations: list[LegalDashboardObligationSummary] = Field(default_factory=list, max_length=10)
     court_updates: list[LegalDashboardMatterSummary] = Field(default_factory=list, max_length=10)
+    stale_listing_count: int = Field(default=0, ge=0)
     overdue_obligation_count: int = Field(default=0, ge=0)
     unreviewed_count: int = Field(default=0, ge=0)
     court_updates_count: int = Field(default=0, ge=0)

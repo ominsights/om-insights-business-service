@@ -51,48 +51,6 @@ class LegalMatterImportRefreshMixin:
         provider = self._court_provider()
         cnr_number = payload.cnr_number.strip().upper()
         request_id = self._request_id(business_id, "import-preview")
-        if payload.refresh_if_missing:
-            try:
-                result = await self._refresh_case_detail_for_import(
-                    provider=provider,
-                    cnr_number=cnr_number,
-                    request_id=request_id,
-                )
-            except LegalProviderError as exc:
-                log_provider_failure(
-                    operation="legal_import_preview_refresh_failed",
-                    business_id=business_id,
-                    provider=LegalProviderSource.ecourts_india.value,
-                    request_kind="import_cnr_preview_refresh",
-                    request_id=request_id,
-                    cnr_hash=stable_log_id(cnr_number),
-                    error=exc,
-                )
-                if exc.status_code == 202 or exc.code in {
-                    "LEGAL_PROVIDER_NOT_FOUND",
-                    "LEGAL_PROVIDER_REFRESH_PENDING",
-                }:
-                    return self._cnr_import_refresh_pending(
-                        cnr_number=cnr_number,
-                        message="Court refresh was requested. Updated case detail is still being prepared.",
-                        warning_code=exc.code,
-                        warning_message=exc.message,
-                    )
-                raise
-            if result.get("matter") is None:
-                return self._store_cnr_import_refresh_result(
-                    business_id=business_id,
-                    cnr_number=cnr_number,
-                    request_id=request_id,
-                    refresh_result=result,
-                )
-            return self._store_cnr_import_preview(
-                business_id=business_id,
-                cnr_number=cnr_number,
-                request_id=request_id,
-                result=result,
-                refreshed=True,
-            )
         try:
             result = await provider.fetch_case_by_cnr(
                 cnr_number,
@@ -112,10 +70,46 @@ class LegalMatterImportRefreshMixin:
             if exc.code != "LEGAL_PROVIDER_NOT_FOUND":
                 raise
             if payload.refresh_if_missing:
-                return await self._request_cnr_import_refresh(
+                try:
+                    refresh_result = await self._refresh_case_detail_for_import(
+                        provider=provider,
+                        cnr_number=cnr_number,
+                        request_id=request_id,
+                    )
+                except LegalProviderError as refresh_exc:
+                    log_provider_failure(
+                        operation="legal_import_preview_refresh_failed",
+                        business_id=business_id,
+                        provider=LegalProviderSource.ecourts_india.value,
+                        request_kind="import_cnr_preview_refresh",
+                        request_id=request_id,
+                        cnr_hash=stable_log_id(cnr_number),
+                        error=refresh_exc,
+                    )
+                    if refresh_exc.status_code == 202 or refresh_exc.code in {
+                        "LEGAL_PROVIDER_NOT_FOUND",
+                        "LEGAL_PROVIDER_REFRESH_PENDING",
+                    }:
+                        return self._cnr_import_refresh_pending(
+                            cnr_number=cnr_number,
+                            message="Court refresh was requested. Updated case detail is still being prepared.",
+                            warning_code=refresh_exc.code,
+                            warning_message=refresh_exc.message,
+                        )
+                    raise
+                if refresh_result.get("matter") is None:
+                    return self._store_cnr_import_refresh_result(
+                        business_id=business_id,
+                        cnr_number=cnr_number,
+                        request_id=request_id,
+                        refresh_result=refresh_result,
+                    )
+                return self._store_cnr_import_preview(
                     business_id=business_id,
                     cnr_number=cnr_number,
-                    provider=provider,
+                    request_id=request_id,
+                    result=refresh_result,
+                    refreshed=True,
                 )
             return self._cnr_import_refresh_pending(
                 cnr_number=cnr_number,

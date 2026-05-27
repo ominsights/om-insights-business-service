@@ -42,6 +42,7 @@ class LegalMatterSyncRefreshMixin:
                 business_id,
                 matter_id,
                 sync_status="no_cnr",
+                successful=False,
             )
             return self._empty_response(
                 status="no_cnr",
@@ -53,6 +54,7 @@ class LegalMatterSyncRefreshMixin:
                 business_id,
                 matter_id,
                 sync_status="provider_unavailable",
+                successful=False,
             )
             return self._empty_response(
                 status="provider_unavailable",
@@ -95,6 +97,7 @@ class LegalMatterSyncRefreshMixin:
                 business_id,
                 matter_id,
                 sync_status="provider_unavailable",
+                successful=False,
             )
             return self._empty_response(
                 status="provider_unavailable",
@@ -223,10 +226,16 @@ class LegalMatterSyncRefreshMixin:
             fresh_matter,
             provider_status=fresh_status,
         )
+        provider_state = self._protect_lawyer_owned_party_fields(
+            matter,
+            provider_state,
+            previous_normalized_payload,
+        )
         matter_state_changed = self._matter_state_changed(matter, provider_state)
-        changed = bool(created_timeline or created_obligations or created_signals or matter_state_changed)
+        material_matter_state_changed = self._material_matter_state_changed(matter, provider_state)
+        changed = bool(created_timeline or created_obligations or created_signals or material_matter_state_changed)
         summary_relevant_signals = summary_relevant_court_signals(created_signals)
-        summary_delta_eligible = bool(matter_state_changed or summary_relevant_signals)
+        summary_delta_eligible = bool(material_matter_state_changed or summary_relevant_signals)
         self._record_refresh_source_ledger(
             business_id=business_id,
             matter_id=matter_id,
@@ -508,6 +517,7 @@ class LegalMatterSyncRefreshMixin:
             matter_id,
             sync_status=status,
             snapshot_id=snapshot["snapshot_id"],
+            successful=False,
         )
         message = (
             "Court refresh completed, but refreshed case detail is still not available."

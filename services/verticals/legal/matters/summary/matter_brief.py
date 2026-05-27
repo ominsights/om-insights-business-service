@@ -9,6 +9,7 @@ CE needs, then caps the payload so the worker cannot send an unbounded snapshot.
 from __future__ import annotations
 
 import json
+from datetime import date, datetime, timezone
 from typing import Any
 
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
@@ -31,8 +32,12 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
         """
         source_matter = normalized_payload.get("matter") if isinstance(normalized_payload, dict) else {}
         source_matter = source_matter if isinstance(source_matter, dict) else {}
-        timeline_events = self._list_or_empty(normalized_payload.get("timeline_events"))
+        timeline_events = self._timeline_events_with_temporal_context(
+            self._list_or_empty(normalized_payload.get("timeline_events"))
+        )
         orders = self._list_or_empty(normalized_payload.get("orders"))
+        next_date = matter.get("next_date") or source_matter.get("next_date")
+        last_hearing_date = matter.get("last_hearing_date") or source_matter.get("last_hearing_date")
         brief = {
             "matter": self._compact_dict(
                 {
@@ -59,12 +64,12 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                     "respondent_advocates": matter.get("respondent_advocates")
                     or source_matter.get("respondent_advocates"),
                     "acts_sections": matter.get("acts_sections") or source_matter.get("acts_sections"),
-                    "next_date": matter.get("next_date") or source_matter.get("next_date"),
+                    "next_date": next_date,
                     "filing_date": matter.get("filing_date") or source_matter.get("filing_date"),
                     "registration_date": matter.get("registration_date") or source_matter.get("registration_date"),
                     "decision_date": matter.get("decision_date") or source_matter.get("decision_date"),
                     "first_hearing_date": matter.get("first_hearing_date") or source_matter.get("first_hearing_date"),
-                    "last_hearing_date": matter.get("last_hearing_date") or source_matter.get("last_hearing_date"),
+                    "last_hearing_date": last_hearing_date,
                     "last_business_text": matter.get("last_business_text") or source_matter.get("last_business_text"),
                     "provider_data_modified_at": matter.get("provider_data_modified_at")
                     or source_matter.get("provider_data_modified_at"),
@@ -82,10 +87,13 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                     "status": matter.get("status") or source_matter.get("status"),
                     "stage": matter.get("court_stage") or source_matter.get("stage"),
                     "current_purpose": matter.get("current_purpose") or source_matter.get("current_purpose"),
-                    "next_date": matter.get("next_date") or source_matter.get("next_date"),
-                    "last_hearing_date": matter.get("last_hearing_date") or source_matter.get("last_hearing_date"),
+                    "next_date": next_date,
+                    "last_hearing_date": last_hearing_date,
                     "last_business_text": matter.get("last_business_text") or source_matter.get("last_business_text"),
-                    "latest_timeline_event": self._latest_dict(timeline_events),
+                    "as_of_date": self._today_utc_date().isoformat(),
+                    "last_completed_timeline_event": self._latest_completed_dict(timeline_events),
+                    "next_listed_timeline_event": self._next_listed_dict(timeline_events),
+                    "latest_recorded_timeline_event": self._latest_dict(timeline_events),
                     "latest_order": self._latest_dict(orders),
                 },
                 max_value_chars=500,
@@ -102,6 +110,8 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                     "court_officer",
                     "next_purpose",
                     "next_hearing_date",
+                    "temporal_position",
+                    "date_role",
                     "importance",
                     "context_reasons",
                     "source_ref",
@@ -578,6 +588,34 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
         """Use only real dictionaries from normalized provider payloads."""
         return value if isinstance(value, dict) else {}
 
+    def _today_utc_date(self) -> date:
+        return datetime.now(timezone.utc).date()
+
+    def _timeline_events_with_temporal_context(self, values: Any) -> list[Any]:
+        """Label event dates so future listings are not misread as completed hearings."""
+        if not isinstance(values, list):
+            return []
+        today = self._today_utc_date()
+        annotated: list[Any] = []
+        for item in values:
+            if not isinstance(item, dict):
+                annotated.append(item)
+                continue
+            event_date = self._parse_date_value(item.get("event_date"))
+            if not event_date:
+                annotated.append(dict(item))
+                continue
+            temporal_position = "completed_or_today" if event_date <= today else "upcoming"
+            date_role = "completed_event_date" if event_date <= today else "listed_date_not_yet_heard"
+            annotated.append(
+                {
+                    **item,
+                    "temporal_position": temporal_position,
+                    "date_role": date_role,
+                }
+            )
+        return annotated
+
     def _edge_preserving_items(self, values: Any, *, limit: int, head_count: int) -> list[Any]:
         """Preserve initial context and latest procedural state for long histories."""
         if not isinstance(values, list):
@@ -598,6 +636,53 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
             if isinstance(item, dict) and item:
                 return self._compact_dict(item, max_value_chars=360)
         return {}
+
+    def _latest_completed_dict(self, values: Any) -> dict[str, Any]:
+        """Return the latest event whose event date is not in the future."""
+        item = self._dated_timeline_edge(values, future=False)
+        return self._compact_dict(item, max_value_chars=360) if item else {}
+
+    def _next_listed_dict(self, values: Any) -> dict[str, Any]:
+        """Return the nearest future listing event, if the provider included one."""
+        item = self._dated_timeline_edge(values, future=True)
+        return self._compact_dict(item, max_value_chars=360) if item else {}
+
+    def _dated_timeline_edge(self, values: Any, *, future: bool) -> dict[str, Any] | None:
+        if not isinstance(values, list):
+            return None
+        today = self._today_utc_date()
+        candidates: list[tuple[date, int, dict[str, Any]]] = []
+        for index, item in enumerate(values):
+            if not isinstance(item, dict):
+                continue
+            event_date = self._parse_date_value(item.get("event_date"))
+            if not event_date:
+                continue
+            if future and event_date > today:
+                candidates.append((event_date, index, item))
+            elif not future and event_date <= today:
+                candidates.append((event_date, index, item))
+        if not candidates:
+            return None
+        key = min if future else max
+        return key(candidates, key=lambda candidate: (candidate[0], candidate[1]))[2]
+
+    def _parse_date_value(self, value: Any) -> date | None:
+        if isinstance(value, datetime):
+            return value.date()
+        if isinstance(value, date):
+            return value
+        if not isinstance(value, str):
+            return None
+        raw = value.strip()
+        if not raw:
+            return None
+        try:
+            if "T" in raw:
+                return datetime.fromisoformat(raw.replace("Z", "+00:00")).date()
+            return date.fromisoformat(raw[:10])
+        except ValueError:
+            return None
 
     def _trim_brief_list(self, items: list[Any], *, preserve_first: bool, preserve_last: bool) -> None:
         """Trim a list while keeping edge items when they carry procedural meaning."""
@@ -648,7 +733,9 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
             ("provider_evidence", "legal_provisions"),
             ("provider_evidence", "legal_intelligence"),
             ("procedural_posture", "latest_order"),
-            ("procedural_posture", "latest_timeline_event"),
+            ("procedural_posture", "latest_recorded_timeline_event"),
+            ("procedural_posture", "last_completed_timeline_event"),
+            ("procedural_posture", "next_listed_timeline_event"),
         )
         for parent_key, child_key in drop_paths:
             parent = brief.get(parent_key)

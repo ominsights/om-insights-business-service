@@ -78,6 +78,7 @@ class ChatSessionRepository:
         user_id: str,
         *,
         document_id: Optional[str] = None,
+        include_record_scoped: bool = False,
         limit: int = 20,
         skip: int = 0,
     ) -> tuple[List[Dict[str, Any]], int]:
@@ -93,7 +94,10 @@ class ChatSessionRepository:
         if document_id:
             query_filter["document_id"] = document_id
         else:
-            query_filter["session_id"] = {"$not": {"$regex": "^(doc_chat_|matter_chat_|project_chat_|record_chat_)"}}
+            hidden_prefixes = "doc_chat_|matter_chat_|project_chat_"
+            if not include_record_scoped:
+                hidden_prefixes += "|record_chat_"
+            query_filter["session_id"] = {"$not": {"$regex": f"^({hidden_prefixes})"}}
 
         total = col.count_documents(query_filter)
 

@@ -14,6 +14,14 @@ from services.verticals.legal.policies.timeline_intelligence import (
     classify_timeline_context,
 )
 
+TIMELINE_TITLE_LIMIT = 240
+TIMELINE_DESCRIPTION_LIMIT = 2000
+TIMELINE_BUSINESS_TEXT_LIMIT = 2000
+TIMELINE_COURT_OFFICER_LIMIT = 240
+TIMELINE_PURPOSE_LIMIT = 180
+TIMELINE_DATE_LIMIT = 40
+TIMELINE_SOURCE_EXCERPT_LIMIT = 1000
+
 
 class EcourtsIndiaTimelineMixin:
     """Timeline methods used by the eCourts normalizer."""
@@ -119,7 +127,7 @@ class EcourtsIndiaTimelineMixin:
         compact_date = self._timeline_event_date(compact or {}, rich=False)
         if not event_date:
             event_date = compact_date
-        business_text = self._string(
+        business_text = self._limit_text(
             self._first_present(
                 rich or {},
                 [
@@ -135,9 +143,10 @@ class EcourtsIndiaTimelineMixin:
                     "dailyOrder",
                     "hearingOutcome",
                 ],
-            )
+            ),
+            TIMELINE_BUSINESS_TEXT_LIMIT,
         )
-        purpose = self._string(
+        purpose = self._limit_text(
             self._first_present(
                 {**(compact or {}), **(rich or {})},
                 [
@@ -150,21 +159,25 @@ class EcourtsIndiaTimelineMixin:
                     "stageOfCase",
                     "status",
                 ],
-            )
+            ),
+            TIMELINE_PURPOSE_LIMIT,
         )
-        next_purpose = self._specific_court_value(
-            {**(compact or {}), **(rich or {})},
-            [
-                "nextPurpose",
-                "next_purpose",
-                "purposeOfListing",
-                "purpose_of_hearing",
-                "purpose",
-                "stage",
-                "stageOfCase",
-            ],
+        next_purpose = self._limit_text(
+            self._specific_court_value(
+                {**(compact or {}), **(rich or {})},
+                [
+                    "nextPurpose",
+                    "next_purpose",
+                    "purposeOfListing",
+                    "purpose_of_hearing",
+                    "purpose",
+                    "stage",
+                    "stageOfCase",
+                ],
+            ),
+            TIMELINE_PURPOSE_LIMIT,
         )
-        judge = self._string(
+        judge = self._limit_text(
             self._first_present(
                 {**(compact or {}), **(rich or {})},
                 [
@@ -177,9 +190,10 @@ class EcourtsIndiaTimelineMixin:
                     "coram",
                     "presidingOfficer",
                 ],
-            )
+            ),
+            TIMELINE_COURT_OFFICER_LIMIT,
         )
-        next_hearing_date = self._string(
+        next_hearing_date = self._limit_text(
             self._first_present(
                 {**(rich or {}), **(compact or {})},
                 [
@@ -190,9 +204,13 @@ class EcourtsIndiaTimelineMixin:
                     "dateNextList",
                     "hearingDate",
                 ],
-            )
+            ),
+            TIMELINE_DATE_LIMIT,
         )
-        title = purpose or self._derive_purpose_from_business(business_text or "") or "Court hearing"
+        title = self._limit_text(
+            purpose or self._derive_purpose_from_business(business_text or "") or "Court hearing",
+            TIMELINE_TITLE_LIMIT,
+        ) or "Court hearing"
         description_parts: list[str] = []
         if judge:
             description_parts.append(f"Before: {judge}")
@@ -200,7 +218,10 @@ class EcourtsIndiaTimelineMixin:
             description_parts.append(business_text)
         if next_hearing_date and not business_text:
             description_parts.append(f"Next: {next_hearing_date}")
-        description = " · ".join(description_parts) if description_parts else None
+        description = self._limit_text(
+            " · ".join(description_parts) if description_parts else None,
+            TIMELINE_DESCRIPTION_LIMIT,
+        )
         context_signal = classify_timeline_context(
             title=title,
             description=description,
@@ -231,7 +252,7 @@ class EcourtsIndiaTimelineMixin:
             source_raw_path=source_raw_paths[0] if source_raw_paths else None,
             source_raw_paths=source_raw_paths,
             source_raw_keys=primary_keys,
-            source_value_excerpt=business_text or description,
+            source_value_excerpt=self._excerpt(business_text or description, TIMELINE_SOURCE_EXCERPT_LIMIT),
             importance=context_signal.importance,
             context_reasons=context_signal.reasons,
             confidence=0.9 if business_text else 0.7,

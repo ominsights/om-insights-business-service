@@ -15,8 +15,8 @@ from services.verticals.legal.policies.case_lifecycle.text_utils import (
     normalized_text,
     safe_date_string,
 )
-from services.verticals.legal.policies.court_practitioner_signals import court_signal_text
 from services.verticals.legal.policies.case_lifecycle.types import LifecycleEvidence
+from services.verticals.legal.policies.court_practitioner_signals import court_signal_text
 
 
 def order_evidence(

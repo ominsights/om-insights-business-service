@@ -68,6 +68,23 @@ class MatterSourceLedgerRepository:
         now = _now()
         effective_linked_at = linked_at or now
         effective_updated_at = updated_at or now
+        metadata_value = metadata or {}
+        query = {
+            "business_id": business_id,
+            "matter_id": matter_id,
+            "source_type": source_type,
+            "source_id": source_id,
+        }
+        existing = self.collection.find_one(query)
+        if existing and self._is_noop_upsert(
+            existing,
+            source_hash=source_hash,
+            source_role=source_role,
+            title=title,
+            metadata=metadata_value,
+            deleted_at=deleted_at,
+        ):
+            return self._to_response_doc(existing)
         update = {
             "$set": {
                 "source_role": source_role,
@@ -75,7 +92,7 @@ class MatterSourceLedgerRepository:
                 "source_hash": source_hash,
                 "updated_at": effective_updated_at,
                 "deleted_at": deleted_at,
-                "metadata": metadata or {},
+                "metadata": metadata_value,
             },
             "$setOnInsert": {
                 "_id": str(uuid4()),
@@ -88,12 +105,7 @@ class MatterSourceLedgerRepository:
             },
         }
         doc = self.collection.find_one_and_update(
-            {
-                "business_id": business_id,
-                "matter_id": matter_id,
-                "source_type": source_type,
-                "source_id": source_id,
-            },
+            query,
             update,
             upsert=True,
             return_document=ReturnDocument.AFTER,
@@ -168,6 +180,24 @@ class MatterSourceLedgerRepository:
         response = dict(doc)
         response.pop("_id", None)
         return MatterSourceLedgerEntry.model_validate(response).model_dump(mode="json")
+
+    @staticmethod
+    def _is_noop_upsert(
+        existing: dict[str, Any],
+        *,
+        source_hash: str,
+        source_role: str | None,
+        title: str | None,
+        metadata: dict[str, Any],
+        deleted_at: datetime | None,
+    ) -> bool:
+        return (
+            existing.get("source_hash") == source_hash
+            and existing.get("source_role") == source_role
+            and existing.get("title") == title
+            and (existing.get("metadata") or {}) == metadata
+            and existing.get("deleted_at") == deleted_at
+        )
 
 
 def _now() -> datetime:

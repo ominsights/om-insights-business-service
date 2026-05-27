@@ -13,7 +13,10 @@ class LegalMatterScopeMixin:
         """Return exact document IDs CE/MCP may use for this matter-scoped operation."""
 
         matter = self._get_matter_or_raise(business_id, matter_id)
-        return list(matter.get("linked_document_ids") or [])
+        return [
+            link.document_id
+            for link in self._active_document_source_links(business_id=business_id, matter=matter)
+        ]
 
     def build_matter_record_ask_context(self, business_id: str, matter_id: str) -> dict[str, Any]:
         """Return the bounded, prompt-visible context for Matter Record Ask V1."""
@@ -32,7 +35,10 @@ class LegalMatterScopeMixin:
             timeline=timeline,
             obligations=obligations,
         )
-        all_document_ids = list(matter.get("linked_document_ids") or [])
+        all_document_ids = [
+            link.document_id
+            for link in self._active_document_source_links(business_id=business_id, matter=matter)
+        ]
         document_ids, skipped_document_ids = self._ready_document_ids_for_extraction(
             business_id=business_id,
             document_ids=all_document_ids,

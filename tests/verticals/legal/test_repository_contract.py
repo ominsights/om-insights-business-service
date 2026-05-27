@@ -248,6 +248,59 @@ def test_link_documents_replaces_current_set_and_allows_clearing():
     assert cleared["linked_document_links"] == []
 
 
+def test_mark_checked_applies_provider_owned_display_fields():
+    now = datetime.now(timezone.utc)
+    collection = FakeLegalMatterCollection(
+        {
+            "_id": "matter-1",
+            "matter_id": "matter-1",
+            "business_id": "business-1",
+            "title": "Imported matter",
+            "matter_type": "litigation",
+            "status": "disposed",
+            "court_type": "high_court",
+            "court_name": "HCHC",
+            "case_type": "IA",
+            "client_name": "Petitioner A",
+            "client_role": "petitioner",
+            "linked_document_ids": [],
+            "linked_document_links": [],
+            "next_date_source": "ecourts_india",
+            "is_active": True,
+            "created_at": now,
+            "updated_at": now,
+            "deleted_at": None,
+        }
+    )
+    repository = LegalMatterRepository(FakeMongoDB(collection))
+
+    updated = repository.mark_checked(
+        "business-1",
+        "matter-1",
+        sync_status="changes_found",
+        provider_state={
+            "court_name": "Bombay High Court, Mumbai, Maharashtra",
+            "court_type": "high_court",
+            "case_type": "IA",
+            "case_type_full": "Interlocutory Application",
+            "case_number": "233700022892021",
+            "filing_number": "13786/2021",
+            "registration_number": "2289/2021",
+            "petitioners": ["Kisanrao Dhavaji Rathod"],
+            "respondents": ["The State of Maharashtra"],
+        },
+    )
+
+    assert updated["court_name"] == "Bombay High Court, Mumbai, Maharashtra"
+    assert updated["case_type_full"] == "Interlocutory Application"
+    assert updated["case_number"] == "233700022892021"
+    assert updated["filing_number"] == "13786/2021"
+    assert updated["registration_number"] == "2289/2021"
+    assert updated["petitioners"] == ["Kisanrao Dhavaji Rathod"]
+    assert updated["respondents"] == ["The State of Maharashtra"]
+    assert updated["client_name"] == "Petitioner A"
+
+
 def test_action_ledger_list_by_matter_hides_dismissed_unless_requested():
     now = datetime.now(timezone.utc)
     action_collection = FakeLegalMatterCollection(

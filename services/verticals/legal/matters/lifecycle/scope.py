@@ -267,7 +267,7 @@ class LegalMatterScopeMixin:
         self._append_matter_fact(lines, "Client", matter.get("client_name"))
         self._append_matter_fact(lines, "Client role", matter.get("client_role"))
         self._append_matter_fact(lines, "Opponent display name", matter.get("opponent_name"))
-        self._append_matter_fact(lines, "Next date", matter.get("next_date"))
+        self._append_matter_fact(lines, "Provider listed date", matter.get("next_date"))
         self._append_matter_fact(lines, "Limitation date", matter.get("limitation_date"))
         self._append_matter_fact(lines, "Lifecycle status", getattr(lifecycle, "state", None))
         self._append_matter_fact(lines, "Next action", getattr(lifecycle, "next_action", None))

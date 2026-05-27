@@ -10,6 +10,19 @@ from services.verticals.legal.sync.dependencies import *
 from services.verticals.legal.sync.evidence_diff import evidence_change_signal_drafts
 
 
+PROVIDER_PLACEHOLDER_ALNUM_VALUES = {
+    "NA",
+    "NIL",
+    "NONE",
+    "NULL",
+    "UNKNOWN",
+    "NOTAVAILABLE",
+    "NOTAPPLICABLE",
+    "NOTKNOWN",
+    "UNAVAILABLE",
+}
+
+
 class LegalMatterSyncDiffingMixin:
     """Internal workflow slice mixed into LegalMatterSyncService."""
 
@@ -147,6 +160,8 @@ class LegalMatterSyncDiffingMixin:
             return True
         if fresh_title and fresh_title != "court hearing" and existing_title in {"", "court hearing"}:
             return True
+        if self._timeline_provider_field_changed(existing, fresh):
+            return True
         return False
 
     def _enrich_existing_timeline_entry(self, existing: dict[str, Any], fresh: dict[str, Any]) -> dict[str, Any] | None:
@@ -165,6 +180,22 @@ class LegalMatterSyncDiffingMixin:
             updates["title"] = fresh["title"]
         if fresh.get("source_ref") and self._is_compact_hearing_source_ref(existing.get("source_ref")):
             updates["source_ref"] = fresh["source_ref"]
+        for field in (
+            "business_text",
+            "court_officer",
+            "next_purpose",
+            "source_raw_path",
+            "source_raw_paths",
+            "source_raw_keys",
+            "source_value_excerpt",
+            "importance",
+            "context_reasons",
+            "trust_state",
+        ):
+            if self._should_update_timeline_provider_field(existing, fresh, field):
+                updates[field] = fresh[field]
+        if self._should_update_timeline_confidence(existing, fresh):
+            updates["confidence"] = fresh["confidence"]
         if not updates:
             return None
         return self.timeline_repository.update_event_fields(
@@ -177,6 +208,61 @@ class LegalMatterSyncDiffingMixin:
     def _is_compact_hearing_source_ref(self, source_ref: Any) -> bool:
         value = str(source_ref or "")
         return value.startswith("hearing_history[") or "historyOfCaseHearings" in value
+
+    def _timeline_provider_field_changed(self, existing: dict[str, Any], fresh: dict[str, Any]) -> bool:
+        for field in (
+            "business_text",
+            "court_officer",
+            "next_purpose",
+            "source_raw_path",
+            "source_raw_paths",
+            "source_raw_keys",
+            "source_value_excerpt",
+            "importance",
+            "context_reasons",
+            "trust_state",
+        ):
+            if self._should_update_timeline_provider_field(existing, fresh, field):
+                return True
+        return self._should_update_timeline_confidence(existing, fresh)
+
+    def _should_update_timeline_provider_field(
+        self,
+        existing: dict[str, Any],
+        fresh: dict[str, Any],
+        field: str,
+    ) -> bool:
+        if field not in fresh:
+            return False
+        fresh_value = fresh.get(field)
+        if fresh_value in (None, "", []):
+            return False
+        return self._timeline_provider_value_key(existing.get(field)) != self._timeline_provider_value_key(fresh_value)
+
+    def _should_update_timeline_confidence(self, existing: dict[str, Any], fresh: dict[str, Any]) -> bool:
+        if "confidence" not in fresh or fresh.get("confidence") is None:
+            return False
+        try:
+            fresh_confidence = float(fresh.get("confidence"))
+        except (TypeError, ValueError):
+            return False
+        try:
+            existing_confidence = float(existing.get("confidence") or 0)
+        except (TypeError, ValueError):
+            existing_confidence = 0
+        return fresh_confidence > existing_confidence
+
+    def _timeline_provider_value_key(self, value: Any) -> Any:
+        if isinstance(value, list):
+            return tuple(self._timeline_provider_value_key(item) for item in value)
+        if isinstance(value, dict):
+            return tuple(
+                (str(key), self._timeline_provider_value_key(value[key]))
+                for key in sorted(value)
+            )
+        if isinstance(value, str):
+            return " ".join(value.split())
+        return value
 
     def _new_obligation_docs(
         self,
@@ -230,8 +316,8 @@ class LegalMatterSyncDiffingMixin:
         self._append_field_change(
             candidates,
             change_kind="next_date_changed",
-            title="Next hearing date changed",
-            field_label="next hearing date",
+            title="Listed date changed",
+            field_label="listed date",
             previous_value=matter.get("next_date"),
             new_value=provider_next_date,
             detected_at=detected_at,
@@ -242,10 +328,10 @@ class LegalMatterSyncDiffingMixin:
                 LegalChangeSignalDraft(
                     provider=LegalProviderSource.ecourts_india,
                     change_kind="next_date_cleared",
-                    title="Next hearing date not reported",
+                    title="Listed date not reported",
                     description=(
-                        "Provider no longer reports a next hearing date. "
-                        "Refresh again before relying on hearing-prep facts."
+                        "Provider no longer reports a listed date. "
+                        "Refresh again before relying on preparation facts."
                     ),
                     detected_at=detected_at,
                     source_type="provider",
@@ -450,6 +536,22 @@ class LegalMatterSyncDiffingMixin:
                 updates[key] = value
         return updates
 
+    def _clear_stale_provider_placeholders(
+        self,
+        matter: dict[str, Any],
+        provider_state: dict[str, Any],
+        fresh_matter: LegalMatterImportDraft,
+    ) -> dict[str, Any]:
+        """Clear old placeholder-only provider fields after normalization drops them."""
+        cleaned = dict(provider_state)
+        for key in ("advocates", "respondent_advocates"):
+            if key in cleaned:
+                continue
+            fresh_values = getattr(fresh_matter, key, None)
+            if fresh_values == [] and self._provider_placeholder_sequence(matter.get(key)):
+                cleaned[key] = []
+        return cleaned
+
     def _fresh_court_stage(self, fresh_matter: LegalMatterImportDraft) -> str | None:
         return fresh_matter.stage or status_text_as_proceeding_stage(fresh_matter.status)
 
@@ -597,6 +699,31 @@ class LegalMatterSyncDiffingMixin:
         return tuple(
             sorted({" ".join(str(item or "").strip().lower().split()) for item in values if str(item or "").strip()})
         )
+
+    def _provider_placeholder_sequence(self, value: Any) -> tuple[str, ...]:
+        values = self._raw_string_sequence(value)
+        if not values:
+            return ()
+        placeholders = tuple(item for item in values if self._is_provider_placeholder_value(item))
+        return placeholders if len(placeholders) == len(values) else ()
+
+    def _raw_string_sequence(self, value: Any) -> tuple[str, ...]:
+        if value is None:
+            return ()
+        if isinstance(value, str):
+            values = [value]
+        elif isinstance(value, list):
+            values = value
+        else:
+            values = [value]
+        return tuple(str(item or "").strip() for item in values if str(item or "").strip())
+
+    def _is_provider_placeholder_value(self, value: Any) -> bool:
+        normalized = " ".join(str(value or "").strip().upper().replace("_", " ").split())
+        if not normalized or not any(char.isalnum() for char in normalized):
+            return True
+        compact = "".join(char for char in normalized if char.isalnum())
+        return compact in PROVIDER_PLACEHOLDER_ALNUM_VALUES
 
     def _lawyer_owned_party_sequence(self, value: Any) -> tuple[str, ...]:
         if value is None:

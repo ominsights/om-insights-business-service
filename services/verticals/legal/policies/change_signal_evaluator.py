@@ -60,9 +60,9 @@ _BASE_SEVERITY_BY_KIND: dict[str, str] = {
 
 _ACTION_HINT_BY_KIND: dict[str, str] = {
     "next_date_changed": "Verify the new listing date and update hearing preparation.",
-    "next_date_cleared": "Verify the listing status before relying on the old next hearing date.",
+    "next_date_cleared": "Verify the listing status before relying on the old listed date.",
     "status_changed": "Review the lifecycle impact before treating the matter as unchanged.",
-    "last_business_changed": "Review the latest court business before preparing for the next hearing.",
+    "last_business_changed": "Review the latest court business before preparing for the next listing.",
     "last_hearing_changed": "Check what happened at the latest hearing before the next appearance.",
     "new_timeline_events": "Review the new court activity and decide whether it changes preparation.",
     "new_order_records": "Open the new order source and check for directions, costs, or deadlines.",
@@ -92,6 +92,46 @@ _FIELD_CHANGE_KINDS = {
     "last_hearing_changed",
     "last_business_changed",
     "bench_changed",
+}
+
+_ACTION_DATE_KEYS_BY_KIND: dict[str, tuple[str, ...]] = {
+    "connected_matter_update": (
+        "next_hearing_date",
+        "nextHearingDate",
+        "next_date",
+        "nextDate",
+        "listing_date",
+        "listingDate",
+        "dateNextList",
+    ),
+    "lower_court_context_update": (
+        "next_hearing_date",
+        "nextHearingDate",
+        "next_date",
+        "nextDate",
+        "listing_date",
+        "listingDate",
+        "decision_date",
+        "decisionDate",
+    ),
+    "caveat_update": ("expiry_date", "expiryDate", "valid_until", "validUntil", "filing_date", "filingDate"),
+    "criminal_context_update": ("next_hearing_date", "nextHearingDate", "next_date", "nextDate", "listing_date"),
+    "filed_document_update": ("filing_date", "filingDate", "filed_on", "filedOn"),
+    "notice_update": ("service_date", "serviceDate", "return_date", "returnDate", "next_hearing_date", "nextHearingDate"),
+    "process_service_update": ("process_date", "processDate", "service_date", "serviceDate", "return_date", "returnDate"),
+    "registry_defect_update": ("defect_due_date", "defectDueDate", "due_date", "dueDate", "listing_date", "listingDate"),
+    "new_application_records": (
+        "next_hearing_date",
+        "nextHearingDate",
+        "next_date",
+        "nextDate",
+        "listing_date",
+        "listingDate",
+        "registration_date",
+        "registrationDate",
+        "filing_date",
+        "filingDate",
+    ),
 }
 
 _PRACTITIONER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -304,7 +344,29 @@ def _review_date_for_signal(signal: dict[str, Any], *, matter: dict[str, Any] | 
         matter_date = _first_date((matter or {}).get("next_date"))
         if matter_date:
             return matter_date
-    return _first_date(signal.get("new_value"))
+    action_date_keys = _ACTION_DATE_KEYS_BY_KIND.get(kind)
+    if action_date_keys:
+        return _first_date_for_keys(signal.get("new_value"), action_date_keys)
+    return None
+
+
+def _first_date_for_keys(value: Any, keys: tuple[str, ...]) -> date | None:
+    if value in (None, "", [], {}):
+        return None
+    if isinstance(value, dict):
+        for key in keys:
+            parsed = _first_date(value.get(key))
+            if parsed:
+                return parsed
+        for item in value.values():
+            parsed = _first_date_for_keys(item, keys)
+            if parsed:
+                return parsed
+        return None
+    if isinstance(value, (list, tuple, set)):
+        dates = [parsed for item in value if (parsed := _first_date_for_keys(item, keys))]
+        return min(dates) if dates else None
+    return None
 
 
 def _urgency_for_review_date(review_date: date | None, *, today: date | None) -> str:
@@ -403,7 +465,7 @@ def _first_date(value: Any) -> date | None:
     text = str(value).strip()
     if not text:
         return None
-    if len(text) >= 10:
+    if re.match(r"^\d{4}-\d{2}-\d{2}(?:$|[T\\s])", text):
         try:
             return date.fromisoformat(text[:10])
         except ValueError:

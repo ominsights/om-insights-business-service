@@ -49,6 +49,7 @@ class EcourtsIndiaEvidenceMixin(
                 ["filedDocuments", "documentsFiled", "documentDetails"],
                 "filed_document",
             ),
+            "registry_status": self._registry_status(data),
             "registry_defects": self._registry_defects(data),
             "criminal_context": self._criminal_context(data),
             "connected_matters": self._connected_matters(data),
@@ -239,6 +240,7 @@ class EcourtsIndiaEvidenceMixin(
                 advocate_keys=["respondentAdvocates", "respondentCounsels"],
             )
         )
+        records.extend(self._nclt_party_records(data))
         return records
 
     def _party_side_records(
@@ -250,7 +252,9 @@ class EcourtsIndiaEvidenceMixin(
         advocate_keys: list[str],
     ) -> list[dict[str, Any]]:
         source_key, raw_parties = self._first_present_with_key(data, party_keys)
-        advocates = self._string_list(self._first_present(data, advocate_keys))
+        advocates = self._clean_party_advocates(
+            self._string_list(self._first_present(data, advocate_keys))
+        )
         records: list[dict[str, Any]] = []
         items = raw_parties if isinstance(raw_parties, list) else ([raw_parties] if raw_parties else [])
         for index, item in enumerate(items):
@@ -268,7 +272,11 @@ class EcourtsIndiaEvidenceMixin(
                 {
                     **self._envelope(
                         f"courtCaseData.{source_key}[{index}]",
-                        raw_keys=(list(item.keys()) if isinstance(item, dict) else [source_key] if source_key else []),
+                        raw_keys=(
+                            list(item.keys())
+                            if isinstance(item, dict)
+                            else [source_key] if source_key else []
+                        ),
                     ),
                     "side": side,
                     "name": name,
@@ -295,6 +303,171 @@ class EcourtsIndiaEvidenceMixin(
             "accused": "accused",
             "defendants": "defendant",
         }.get(str(source_key or ""), side)
+
+    def _nclt_party_records(self, data: dict[str, Any]) -> list[dict[str, Any]]:
+        raw = data.get("ncltPartyDetails")
+        if not self._meaningful(raw):
+            return []
+        records: list[dict[str, Any]] = []
+        for index, item, source_ref in self._nclt_party_items(data, raw):
+            if not isinstance(item, dict):
+                continue
+            name = self._string(
+                self._first_present(
+                    item,
+                    [
+                        "name",
+                        "partyName",
+                        "party_name",
+                        "party",
+                        "companyName",
+                        "company_name",
+                        "value",
+                    ],
+                )
+            )
+            if not name or self._is_generic_court_value(name):
+                continue
+            role = self._string(
+                self._first_present(
+                    item,
+                    [
+                        "role",
+                        "partyRole",
+                        "party_role",
+                        "partyType",
+                        "party_type",
+                        "type",
+                        "displayRole",
+                    ],
+                )
+            )
+            side = self._nclt_party_side(role)
+            advocates = self._nclt_party_advocates(item)
+            records.append(
+                {
+                    **self._envelope(
+                        source_ref,
+                        raw_keys=list(item.keys()),
+                    ),
+                    "side": side,
+                    "name": name,
+                    "role": role,
+                    "display_role": role or side,
+                    "source_party_key": "ncltPartyDetails",
+                    "source_record_key": self._string(item.get("partyKey") or item.get("key")) or str(index),
+                    "serial": self._string(
+                        self._first_present(
+                            item,
+                            ["serial", "serialNo", "serial_no", "srNo", "sr_no", "number", "partyNo"],
+                        )
+                    ),
+                    "advocates": advocates,
+                    "source_value_excerpt": self._nclt_party_excerpt(name=name, role=role, advocates=advocates),
+                }
+            )
+        return records
+
+    def _nclt_party_items(
+        self,
+        data: dict[str, Any],
+        raw: Any,
+    ) -> list[tuple[int, Any, str]]:
+        source_ref = self._case_data_source_ref(data, "ncltPartyDetails")
+        if isinstance(raw, list):
+            return [
+                (index, item, self._case_data_source_ref(data, "ncltPartyDetails", index=index))
+                for index, item in enumerate(raw)
+                if self._meaningful(item)
+            ]
+        if not isinstance(raw, dict):
+            return []
+        if self._looks_like_party_record(raw):
+            return [(0, raw, source_ref)]
+        items: list[tuple[int, Any, str]] = []
+        for index, (key, item) in enumerate(raw.items()):
+            if not self._meaningful(item):
+                continue
+            child_ref = self._safe_source_child_ref(source_ref, key)
+            if isinstance(item, dict):
+                item = {**item, "key": key}
+            items.append((index, item, child_ref))
+        return items
+
+    def _safe_source_child_ref(self, source_ref: str, key: Any) -> str:
+        key_text = self._string(key)
+        if key_text and re.match(r"^[A-Za-z0-9_]+$", key_text):
+            return f"{source_ref}.{key_text}"
+        return source_ref
+
+    def _looks_like_party_record(self, item: dict[str, Any]) -> bool:
+        return any(
+            key in item
+            for key in (
+                "name",
+                "partyName",
+                "party_name",
+                "party",
+                "companyName",
+                "company_name",
+                "partyType",
+                "party_type",
+                "type",
+            )
+        )
+
+    def _nclt_party_side(self, role: str | None) -> str:
+        value = (role or "").strip().lower()
+        if re.match(r"^p\d*$", value) or any(
+            marker in value for marker in ("petitioner", "applicant", "appellant")
+        ):
+            return "petitioner"
+        if re.match(r"^r\d*$", value) or any(marker in value for marker in ("respondent", "defendant")):
+            return "respondent"
+        return "party"
+
+    def _nclt_party_advocates(self, item: dict[str, Any]) -> list[str]:
+        raw = self._first_present(
+            item,
+            [
+                "advocates",
+                "advocate",
+                "advocateName",
+                "advocateNames",
+                "advocate_name",
+                "counsel",
+                "counsels",
+            ],
+        )
+        values = raw if isinstance(raw, list) else ([raw] if raw else [])
+        advocates: list[str] = []
+        for value in values:
+            if isinstance(value, dict):
+                name = self._string(
+                    self._first_present(value, ["name", "advocateName", "advocate_name", "title", "value"])
+                )
+            else:
+                name = self._string(value)
+            if name and not self._is_generic_court_value(name):
+                advocates.append(name)
+        return self._clean_party_advocates(advocates)
+
+    def _clean_party_advocates(self, advocates: list[str]) -> list[str]:
+        return list(
+            dict.fromkeys(
+                advocate
+                for advocate in advocates
+                if advocate and not self._is_generic_court_value(advocate)
+            )
+        )
+
+    def _nclt_party_excerpt(self, *, name: str, role: str | None, advocates: list[str]) -> str:
+        parts = [f"name: {name}"]
+        if role:
+            parts.append(f"role: {role}")
+        if advocates:
+            parts.append("advocates: " + ", ".join(advocates[:3]))
+        return " | ".join(parts)
 
     def _provision_reference(self, text: str | None) -> str | None:
         if not text:

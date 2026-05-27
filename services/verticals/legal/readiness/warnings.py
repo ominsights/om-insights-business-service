@@ -39,7 +39,7 @@ class LegalReadinessWarningsMixin:
         lifecycle_state = self._case_lifecycle_state(matter)
         terminal_lifecycle = lifecycle_state in {"disposed", "abated", "transferred"}
         if not matter.get("next_date") and not terminal_lifecycle:
-            warnings.append("Matter has no next hearing date.")
+            warnings.append("Matter has no next listed date.")
         elif matter.get("next_date") and terminal_lifecycle:
             warnings.append(
                 "Case is marked disposed but court data still reports a listed date. "
@@ -106,10 +106,16 @@ class LegalReadinessWarningsMixin:
 
         if has_compliance_signal(text):
             if next_date_text:
-                warnings.append(
-                    f"Compliance listing on {next_date_text}. Verify the court direction, proof filed, "
-                    "and documents before the date."
-                )
+                if self._is_past_readiness_date(next_date):
+                    warnings.append(
+                        f"Court provider still reports an old compliance listed date ({next_date_text}). Verify the "
+                        "latest cause list or registry update, court direction, proof filed, and documents."
+                    )
+                else:
+                    warnings.append(
+                        f"Compliance listing on {next_date_text}. Verify the court direction, proof filed, "
+                        "and documents before the date."
+                    )
             else:
                 warnings.append(
                     "Court record shows compliance stage. Verify the direction and proof even though "
@@ -117,10 +123,16 @@ class LegalReadinessWarningsMixin:
                 )
         if has_part_heard_signal(text):
             if next_date_text:
-                warnings.append(
-                    f"Part-heard matter listed on {next_date_text}. Prepare continuation from the last "
-                    "argument or hearing point."
-                )
+                if self._is_past_readiness_date(next_date):
+                    warnings.append(
+                        f"Court provider still reports an old part-heard listed date ({next_date_text}). Verify the "
+                        "latest cause list or registry update before preparation."
+                    )
+                else:
+                    warnings.append(
+                        f"Part-heard matter listed on {next_date_text}. Prepare continuation from the last "
+                        "argument or hearing point."
+                    )
             else:
                 warnings.append(
                     "Part-heard matter has no next listing. Monitor the cause list and prepare immediately."
@@ -148,6 +160,9 @@ class LegalReadinessWarningsMixin:
                 "review restoration or set-aside steps urgently."
             )
         return warnings
+
+    def _is_past_readiness_date(self, value: date | None) -> bool:
+        return bool(value and value < datetime.now(timezone.utc).date())
 
     def _latest_timeline_event_with_signal(
         self,

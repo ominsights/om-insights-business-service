@@ -37,7 +37,7 @@ def matter_ai_summary_enrichment_ce_payload(
     query = (
         "Enrich the completed Legal matter summary only from new source evidence. "
         "Retrieval focus: risks, duties, deadlines, obligations, missing documents, admissions, "
-        "source removals, limitation, next hearing preparation. Preserve existing precedents and core facts. "
+        "source removals, limitation, listed-date preparation. Preserve existing precedents and core facts. "
         "Use the matter source temporal context: future dates are upcoming listings, not hearings already held. "
         f"Existing key issues: {key_issue_text}"
     )

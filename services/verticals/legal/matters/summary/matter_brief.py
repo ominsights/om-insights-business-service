@@ -95,6 +95,7 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                     "next_listed_timeline_event": self._next_listed_dict(timeline_events),
                     "latest_recorded_timeline_event": self._latest_dict(timeline_events),
                     "latest_order": self._latest_dict(orders),
+                    "application_posture": self._application_posture(normalized_payload),
                 },
                 max_value_chars=500,
             ),
@@ -175,6 +176,7 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                 "change_signals_total": len(self._list_or_empty(normalized_payload.get("change_signals"))),
                 "applications_total": len(self._list_or_empty(normalized_payload.get("applications"))),
                 "process_events_total": len(self._list_or_empty(normalized_payload.get("process_events"))),
+                "registry_status_total": len(self._list_or_empty(normalized_payload.get("registry_status"))),
                 "registry_defects_total": len(self._list_or_empty(normalized_payload.get("registry_defects"))),
                 "connected_matters_total": len(self._list_or_empty(normalized_payload.get("connected_matters"))),
                 "lower_court_context_total": len(self._list_or_empty(normalized_payload.get("lower_court_context"))),
@@ -291,6 +293,7 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
             ("provider_evidence", "cause_list_entries", False, True),
             ("provider_evidence", "applications", False, True),
             ("provider_evidence", "process_events", False, True),
+            ("provider_evidence", "registry_status", False, True),
             ("provider_evidence", "registry_defects", False, True),
             ("provider_evidence", "connected_matters", False, True),
             ("provider_evidence", "lower_court_context", False, True),
@@ -412,7 +415,21 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
             "applications": self._compact_items(
                 normalized_payload.get("applications"),
                 limit=8,
-                fields=("ia_number", "particular", "classification", "filed_by", "filing_date", "status", "remark"),
+                fields=(
+                    "ia_number",
+                    "particular",
+                    "classification",
+                    "filed_by",
+                    "filing_date",
+                    "filing_number",
+                    "registration_date",
+                    "status",
+                    "respondent",
+                    "action_type",
+                    "bench_location",
+                    "remark",
+                    "source_ref",
+                ),
             ),
             "process_events": self._compact_items(
                 normalized_payload.get("process_events"),
@@ -434,6 +451,17 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                 limit=6,
                 fields=("family", "record", "source_text", "source_ref"),
             ),
+            "registry_status": self._compact_items(
+                normalized_payload.get("registry_status"),
+                limit=6,
+                fields=(
+                    "registry_status_type",
+                    "value",
+                    "status_date",
+                    "source_text",
+                    "source_ref",
+                ),
+            ),
             "criminal_context": self._compact_dict(
                 self._dict_or_empty(normalized_payload.get("criminal_context")),
                 max_value_chars=260,
@@ -441,7 +469,15 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
             "connected_matters": self._compact_items(
                 normalized_payload.get("connected_matters"),
                 limit=6,
-                fields=("relationship", "case_number", "record", "source_ref"),
+                fields=(
+                    "relationship",
+                    "case_number",
+                    "filing_number",
+                    "case_type",
+                    "cnr_number",
+                    "record",
+                    "source_ref",
+                ),
             ),
             "lower_court_context": self._compact_items(
                 normalized_payload.get("lower_court_context"),
@@ -503,6 +539,69 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
             "normalized_at": normalized_payload.get("normalized_at"),
         }
         return {key: value for key, value in compact.items() if value not in (None, "", [], {})}
+
+    def _application_posture(self, normalized_payload: dict[str, Any]) -> dict[str, Any]:
+        """Summarize application posture so IA-heavy matters are not reduced to dates."""
+        applications = [item for item in self._list_or_empty(normalized_payload.get("applications")) if isinstance(item, dict)]
+        if not applications:
+            return {}
+        pending = [item for item in applications if self._is_pending_application(item)]
+        latest_pending = self._latest_application(pending)
+        latest_any = self._latest_application(applications)
+        latest = latest_pending or latest_any
+        return self._compact_dict(
+            {
+                "applications_total": len(applications),
+                "pending_applications_total": len(pending),
+                "latest_pending_or_recent_application": latest,
+                "lawyer_check": (
+                    "For IA-heavy tribunal matters, verify latest IA papers and registry status before "
+                    "treating the listed date as the only preparation signal."
+                ),
+            },
+            max_value_chars=420,
+        )
+
+    def _is_pending_application(self, item: dict[str, Any]) -> bool:
+        status = str(item.get("status") or "").strip().lower()
+        action = str(item.get("action_type") or "").strip().lower()
+        terminal_markers = ("disposed", "dismissed", "allowed", "rejected", "closed")
+        if any(marker in status for marker in terminal_markers):
+            return False
+        if any(marker in action for marker in terminal_markers):
+            return False
+        return "pending" in status or not status
+
+    def _latest_application(self, applications: list[dict[str, Any]]) -> dict[str, Any]:
+        dated: list[tuple[date, int, dict[str, Any]]] = []
+        undated: list[tuple[int, dict[str, Any]]] = []
+        for index, item in enumerate(applications):
+            parsed = self._parse_date_value(item.get("registration_date")) or self._parse_date_value(
+                item.get("filing_date")
+            )
+            if parsed:
+                dated.append((parsed, index, item))
+            else:
+                undated.append((index, item))
+        selected = max(dated, key=lambda candidate: (candidate[0], candidate[1]))[2] if dated else (
+            undated[-1][1] if undated else {}
+        )
+        return self._compact_dict(
+            {
+                "ia_number": selected.get("ia_number"),
+                "particular": selected.get("particular"),
+                "filed_by": selected.get("filed_by"),
+                "filing_date": selected.get("filing_date"),
+                "registration_date": selected.get("registration_date"),
+                "status": selected.get("status"),
+                "respondent": selected.get("respondent"),
+                "action_type": selected.get("action_type"),
+                "bench_location": selected.get("bench_location"),
+                "remark": selected.get("remark"),
+                "source_ref": selected.get("source_ref"),
+            },
+            max_value_chars=260,
+        )
 
     def _compact_source_ref_guide(self, normalized_payload: dict[str, Any]) -> dict[str, Any]:
         """Expose exact provider refs so downstream LLMs cite checkable sources.
@@ -722,6 +821,7 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
             ("provider_evidence", "cause_list_entries"),
             ("provider_evidence", "applications"),
             ("provider_evidence", "process_events"),
+            ("provider_evidence", "registry_status"),
             ("provider_evidence", "registry_defects"),
             ("provider_evidence", "connected_matters"),
             ("provider_evidence", "lower_court_context"),

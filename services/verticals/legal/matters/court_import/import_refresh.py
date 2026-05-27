@@ -15,6 +15,8 @@ class LegalMatterImportRefreshMixin:
         matter_id: str,
     ):
         self._ensure_matter_editable(business_id, matter_id)
+        current_matter = self.repository.find_by_id(business_id, matter_id)
+        current_matter = dict(current_matter) if current_matter else None
         result = await self.sync_service.check_for_updates(
             business_id=business_id,
             matter_id=matter_id,
@@ -34,6 +36,17 @@ class LegalMatterImportRefreshMixin:
                 project_id=project_id,
             )
         enriched_matter = self._enrich_matter_for_detail(business_id, matter_id)
+        self._record_active_matter_transition(
+            business_id=business_id,
+            matter_id=matter_id,
+            before=current_matter,
+            after=enriched_matter,
+            source="vertical_legal_matter_provider_sync",
+        )
+        self._repair_active_matter_count(
+            business_id=business_id,
+            source="vertical_legal_matter_provider_sync",
+        )
         if enriched_matter and hasattr(result, "model_copy"):
             result = result.__class__.model_validate(
                 {

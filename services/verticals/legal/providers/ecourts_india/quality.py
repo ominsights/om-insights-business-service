@@ -147,6 +147,87 @@ class EcourtsIndiaQualityMixin:
                     source_ref="courtCaseData",
                 )
             )
+        raw_last_hearing = self._string(
+            self._first_present(
+                data,
+                ["lastHearingDate", "last_hearing_date", "lastBusinessDate", "last_business_date"],
+            )
+        )
+        raw_next_listing = self._string(
+            self._first_present(data, ["nextDate", "next_date", "dateNextList", "nextHearingDate"])
+        )
+        raw_last_date = self._parse_provider_date(raw_last_hearing)
+        raw_next_date = self._parse_provider_date(raw_next_listing)
+        if raw_last_date and raw_last_date.date() > datetime.now(timezone.utc).date():
+            checks.append(
+                self._quality_check(
+                    check_id="future_last_hearing_date",
+                    status="warning",
+                    severity="high",
+                    message=(
+                        "Provider lastHearingDate is in the future. It was not treated as a completed hearing."
+                    ),
+                    source_ref="courtCaseData.lastHearingDate",
+                    field="last_hearing_date",
+                    actual=raw_last_hearing,
+                )
+            )
+        if raw_next_date and raw_next_listing and self._is_terminal_next_date(data, raw_next_listing):
+            checks.append(
+                self._quality_check(
+                    check_id="terminal_next_date_not_listing",
+                    status="warning",
+                    severity="high",
+                    message=(
+                        "Provider nextHearingDate matches or predates the terminal case date. "
+                        "It was treated as a disposal/closure date, not a current listed date."
+                    ),
+                    source_ref="courtCaseData.nextHearingDate",
+                    field="next_date",
+                    actual=raw_next_listing,
+                )
+            )
+        latest_completed = self._latest_completed_hearing_date_for_listing_validation(data)
+        if (
+            raw_next_date
+            and latest_completed
+            and raw_next_date.date() <= latest_completed.date()
+            and not (raw_next_listing and self._is_terminal_next_date(data, raw_next_listing))
+        ):
+            checks.append(
+                self._quality_check(
+                    check_id="stale_next_date_before_latest_hearing",
+                    status="warning",
+                    severity="high",
+                    message=(
+                        "Provider nextHearingDate is not newer than the latest completed hearing. "
+                        "It was not treated as the matter's current listed date."
+                    ),
+                    source_ref="courtCaseData.nextHearingDate",
+                    field="next_date",
+                    actual=raw_next_listing,
+                )
+            )
+        elif (
+            raw_last_date
+            and raw_next_date
+            and raw_last_date.date() == raw_next_date.date()
+            and not self._has_hearing_history_source(data)
+        ):
+            checks.append(
+                self._quality_check(
+                    check_id="ambiguous_last_hearing_equals_listing",
+                    status="warning",
+                    severity="medium",
+                    message=(
+                        "Provider lastHearingDate equals nextHearingDate without hearing history. "
+                        "It was treated as an ambiguous listed/order date, not an independent completed hearing."
+                    ),
+                    source_ref="courtCaseData.lastHearingDate",
+                    field="last_hearing_date",
+                    actual=raw_last_hearing,
+                )
+            )
         modified_at = getattr(matter, "provider_data_modified_at", None)
         if (
             data.get("entityInfo")

@@ -109,6 +109,14 @@ class LegalMatterAISummaryRepository:
                     business_id=business_id,
                     summary_id=existing["summary_id"],
                     generated_by=generated_by,
+                    source_snapshot_id=source_snapshot_id,
+                    source_normalized_hash=source_normalized_hash,
+                    generation_mode=generation_mode,
+                    summary_input_hash=input_hash,
+                    base_summary_id=base_summary_id,
+                    source_delta_hash=source_delta_hash,
+                    source_manifest=source_manifest,
+                    refresh_reason=refresh_reason,
                 )
                 return reset or existing, False
             return existing, False
@@ -234,6 +242,14 @@ class LegalMatterAISummaryRepository:
         business_id: str,
         summary_id: str,
         generated_by: str | None = None,
+        source_snapshot_id: str | None = None,
+        source_normalized_hash: str | None = None,
+        generation_mode: str | None = None,
+        summary_input_hash: str | None = None,
+        base_summary_id: str | None = None,
+        source_delta_hash: str | None = None,
+        source_manifest: dict[str, Any] | None = None,
+        refresh_reason: str | None = None,
     ) -> dict[str, Any] | None:
         self._ensure_indexes()
         now = _now()
@@ -252,6 +268,17 @@ class LegalMatterAISummaryRepository:
             "source_signal_hints": {},
             "updated_at": now,
         }
+        optional_updates = {
+            "source_snapshot_id": source_snapshot_id,
+            "source_normalized_hash": source_normalized_hash,
+            "generation_mode": generation_mode,
+            "summary_input_hash": summary_input_hash,
+            "base_summary_id": base_summary_id,
+            "source_delta_hash": source_delta_hash,
+            "source_manifest": source_manifest,
+            "refresh_reason": refresh_reason,
+        }
+        update.update({key: value for key, value in optional_updates.items() if value is not None})
         if generated_by is not None:
             update["generated_by"] = generated_by
         doc = self.collection.find_one_and_update(

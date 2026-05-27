@@ -72,32 +72,33 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
             matter_id=matter_id,
             snapshot_id=snapshot_id,
         )
-        manifest_source_hash = (
-            str(existing_court_source.get("source_hash"))
-            if generation_mode == "court_refresh" and existing_court_source and existing_court_source.get("source_hash")
-            else source_hash
+        existing_court_metadata = (
+            existing_court_source.get("metadata")
+            if isinstance(existing_court_source, dict) and isinstance(existing_court_source.get("metadata"), dict)
+            else {}
+        )
+        court_source_metadata = {**existing_court_metadata, "refresh_reason": refresh_reason}
+        court_source_title = (
+            str(existing_court_source.get("title"))
+            if generation_mode == "court_refresh" and existing_court_source and existing_court_source.get("title")
+            else ("Court refresh snapshot" if generation_mode == "court_refresh" else "Court import snapshot")
         )
         source_manifest = self._initial_source_manifest(
             snapshot_id=snapshot_id,
-            source_hash=manifest_source_hash,
+            source_hash=source_hash,
             matter=matter,
-            title=(
-                str(existing_court_source.get("title"))
-                if generation_mode == "court_refresh" and existing_court_source and existing_court_source.get("title")
-                else ("Court refresh snapshot" if generation_mode == "court_refresh" else "Court import snapshot")
-            ),
+            title=court_source_title,
+            court_source_metadata=court_source_metadata,
         )
-        if self.matter_source_ledger_repository and not (
-            generation_mode == "court_refresh" and existing_court_source
-        ):
+        if self.matter_source_ledger_repository:
             self.matter_source_ledger_repository.upsert_entry(
                 business_id=business_id,
                 matter_id=matter_id,
                 source_type="court_snapshot",
                 source_id=snapshot_id,
-                source_hash=manifest_source_hash,
-                title="Court refresh snapshot" if generation_mode == "court_refresh" else "Court import snapshot",
-                metadata={"refresh_reason": refresh_reason},
+                source_hash=source_hash,
+                title=court_source_title,
+                metadata=court_source_metadata,
             )
         self.matter_ai_summary_repository.mark_stale_for_matter(
             business_id=business_id,
@@ -189,6 +190,7 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
         source_hash: str,
         matter: dict[str, Any] | None = None,
         title: str = "Court import snapshot",
+        court_source_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         notes = str((matter or {}).get("notes") or "").strip()
         note_items = []
@@ -203,15 +205,29 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
                     "title": "Matter notes",
                 }
             )
+        court_metadata = court_source_metadata if isinstance(court_source_metadata, dict) else {}
+        court_snapshot = {
+            "source_id": snapshot_id,
+            "source_hash": source_hash,
+            "linked_at": None,
+            "updated_at": None,
+            "source_role": None,
+            "title": title,
+        }
+        summary_signals = court_metadata.get("summary_relevant_signals")
+        if isinstance(summary_signals, list):
+            court_snapshot["summary_relevant_signal_keys"] = [
+                str(signal.get("resolution_key") or signal.get("change_id") or "")
+                for signal in summary_signals
+                if isinstance(signal, dict) and (signal.get("resolution_key") or signal.get("change_id"))
+            ]
+            court_snapshot["summary_relevant_signal_count"] = len(summary_signals)
+        if court_metadata.get("refresh_reason") == "court_refresh":
+            court_snapshot["refresh_reason"] = "court_refresh"
+            if "summary_delta_eligible" in court_metadata:
+                court_snapshot["summary_delta_eligible"] = bool(court_metadata.get("summary_delta_eligible"))
         return {
-            "court_snapshot": {
-                "source_id": snapshot_id,
-                "source_hash": source_hash,
-                "linked_at": None,
-                "updated_at": None,
-                "source_role": None,
-                "title": title,
-            },
+            "court_snapshot": court_snapshot,
             "documents": [],
             "notes": note_items,
         }

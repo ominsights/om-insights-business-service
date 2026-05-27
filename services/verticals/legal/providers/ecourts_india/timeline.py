@@ -79,6 +79,7 @@ class EcourtsIndiaTimelineMixin:
             compact_index = compact_pair[0] if compact_pair else None
             compact = compact_pair[1] if compact_pair else None
             event = self._timeline_from_hearing_pair(
+                data=data,
                 rich=item,
                 compact=compact,
                 index=index,
@@ -97,6 +98,7 @@ class EcourtsIndiaTimelineMixin:
             if event_date and event_date in rich_dates:
                 continue
             event = self._timeline_from_hearing_pair(
+                data=data,
                 rich=None,
                 compact=item,
                 index=index,
@@ -112,6 +114,7 @@ class EcourtsIndiaTimelineMixin:
     def _timeline_from_hearing_pair(
         self,
         *,
+        data: dict[str, Any],
         rich: dict[str, Any] | None,
         compact: dict[str, Any] | None,
         index: int,
@@ -232,6 +235,7 @@ class EcourtsIndiaTimelineMixin:
         source_raw_paths = self._timeline_raw_paths(
             rich=rich,
             compact=compact,
+            data=data,
             rich_source_key=rich_source_key,
             compact_source_key=compact_source_key,
             index=index,
@@ -263,6 +267,7 @@ class EcourtsIndiaTimelineMixin:
         *,
         rich: dict[str, Any] | None,
         compact: dict[str, Any] | None,
+        data: dict[str, Any],
         rich_source_key: str | None,
         compact_source_key: str | None,
         index: int,
@@ -270,9 +275,13 @@ class EcourtsIndiaTimelineMixin:
     ) -> list[str]:
         paths: list[str] = []
         if rich is not None and rich_source_key:
-            paths.append(self._source_raw_path(f"courtCaseData.{rich_source_key}[{index}]"))
+            paths.append(self._source_raw_path(self._case_data_source_ref(data, rich_source_key, index=index)))
         if compact is not None and compact_source_key:
-            paths.append(self._source_raw_path(f"courtCaseData.{compact_source_key}[{compact_index or 0}]"))
+            paths.append(
+                self._source_raw_path(
+                    self._case_data_source_ref(data, compact_source_key, index=compact_index or 0)
+                )
+            )
         return [path for path in dict.fromkeys(paths) if path]
 
     def _attach_orders_to_timeline(

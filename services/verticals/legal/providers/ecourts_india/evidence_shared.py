@@ -13,6 +13,7 @@ from typing import Any
 
 from models.verticals.legal import LegalProviderTrustState
 from services.verticals.legal.providers.ecourts_india.source_index import (
+    CASE_DATA_RAW_BLOCKS,
     SOURCE_INDEX_KEY,
 )
 
@@ -27,6 +28,7 @@ NORMALIZED_EVIDENCE_KEYS: tuple[str, ...] = (
     "process_events",
     "notices",
     "filed_documents",
+    "registry_status",
     "registry_defects",
     "criminal_context",
     "connected_matters",
@@ -96,7 +98,7 @@ class EcourtsIndiaEvidenceSharedMixin:
             return None
         if source_ref == "raw_payload":
             return "$"
-        if source_ref == "courtCaseData" or source_ref.startswith("courtCaseData."):
+        if source_ref == "courtCaseData" or source_ref.startswith(CASE_DATA_RAW_BLOCKS):
             return f"$.data.{source_ref}"
         if source_ref.startswith(("files.", "entityInfo.", "descriptions.")):
             return f"$.data.{source_ref}"
@@ -120,8 +122,8 @@ class EcourtsIndiaEvidenceSharedMixin:
 
     def _record_source_ref(self, data: dict[str, Any], source_key: str, index: int) -> str:
         if isinstance(data.get(source_key), list):
-            return f"courtCaseData.{source_key}[{index}]"
-        return f"courtCaseData.{source_key}"
+            return self._case_data_source_ref(data, source_key, index=index)
+        return self._case_data_source_ref(data, source_key)
 
     def _first_present_with_key(self, data: dict[str, Any], keys: list[str]) -> tuple[str | None, Any]:
         for key in keys:

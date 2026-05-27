@@ -566,6 +566,16 @@ class FakeMatterRepository:
         ]
         return matters, len(matters)
 
+    def count_active_matters_by_statuses(self, business_id: str, statuses: list[str] | tuple[str, ...]) -> int:
+        status_set = {str(status).lower() for status in statuses}
+        return sum(
+            1
+            for matter in self.matters.values()
+            if matter["business_id"] == business_id
+            and matter["is_active"]
+            and str(matter.get("status") or "").lower() in status_set
+        )
+
     def create(self, business_id: str, payload: dict):
         now = datetime.now(timezone.utc)
         matter_id = str(uuid4())
@@ -1406,10 +1416,15 @@ class FakeReadinessRepository:
 class FakeResourceCounter:
     def __init__(self):
         self.deltas = []
+        self.repairs = []
 
     def record_delta(self, **kwargs):
         self.deltas.append(kwargs)
         return len(self.deltas)
+
+    def repair_count(self, **kwargs):
+        self.repairs.append(kwargs)
+        return kwargs["count"]
 
 
 class FakeProjectService:
@@ -1673,6 +1688,14 @@ class FakeMatterAISummaryRepository:
                     business_id=business_id,
                     summary_id=existing["summary_id"],
                     generated_by=generated_by,
+                    source_snapshot_id=source_snapshot_id,
+                    source_normalized_hash=source_normalized_hash,
+                    generation_mode=generation_mode,
+                    summary_input_hash=input_hash,
+                    base_summary_id=base_summary_id,
+                    source_delta_hash=source_delta_hash,
+                    source_manifest=source_manifest,
+                    refresh_reason=refresh_reason,
                 ), False
             return existing, False
         now = datetime.now(timezone.utc)
@@ -1721,26 +1744,50 @@ class FakeMatterAISummaryRepository:
         self.rows.append(row)
         return dict(row), True
 
-    def reset_failed_to_pending(self, *, business_id: str, summary_id: str, generated_by: str | None = None):
+    def reset_failed_to_pending(
+        self,
+        *,
+        business_id: str,
+        summary_id: str,
+        generated_by: str | None = None,
+        source_snapshot_id: str | None = None,
+        source_normalized_hash: str | None = None,
+        generation_mode: str | None = None,
+        summary_input_hash: str | None = None,
+        base_summary_id: str | None = None,
+        source_delta_hash: str | None = None,
+        source_manifest: dict | None = None,
+        refresh_reason: str | None = None,
+    ):
         row = self.find_by_id(business_id=business_id, summary_id=summary_id)
         if row and row["status"] == "failed":
-            row.update(
-                {
-                    "status": "pending",
-                    "failure_reason": None,
-                    "queued_at": None,
-                    "started_at": None,
-                    "completed_at": None,
-                    "summary_sections": {},
-                    "research_results": {},
-                    "warnings": [],
-                    "model_metadata": {},
-                    "change_log": [],
-                    "patch_history": [],
-                    "source_signal_hints": {},
-                    "updated_at": datetime.now(timezone.utc),
-                }
-            )
+            update = {
+                "status": "pending",
+                "failure_reason": None,
+                "queued_at": None,
+                "started_at": None,
+                "completed_at": None,
+                "summary_sections": {},
+                "research_results": {},
+                "warnings": [],
+                "model_metadata": {},
+                "change_log": [],
+                "patch_history": [],
+                "source_signal_hints": {},
+                "updated_at": datetime.now(timezone.utc),
+            }
+            optional_updates = {
+                "source_snapshot_id": source_snapshot_id,
+                "source_normalized_hash": source_normalized_hash,
+                "generation_mode": generation_mode,
+                "summary_input_hash": summary_input_hash,
+                "base_summary_id": base_summary_id,
+                "source_delta_hash": source_delta_hash,
+                "source_manifest": source_manifest,
+                "refresh_reason": refresh_reason,
+            }
+            update.update({key: value for key, value in optional_updates.items() if value is not None})
+            row.update(update)
             if generated_by is not None:
                 row["generated_by"] = generated_by
             self._replace(row)
@@ -2724,7 +2771,7 @@ def test_readiness_packet_does_not_count_missing_matter_fields_as_sources():
         section for section in packet["sections"] if section["section_key"] == "next_hearing_status"
     )
     assert next_hearing_section["source_refs"] == []
-    assert next_hearing_section["warnings"] == ["No next hearing date is available."]
+    assert next_hearing_section["warnings"] == ["No next listed date is available."]
     court_sync_section = next(
         section for section in packet["sections"] if section["section_key"] == "court_sync_status"
     )
@@ -2755,7 +2802,7 @@ def test_readiness_warnings_are_lifecycle_and_overdue_aware():
         disposed["matter_id"],
         generated_by="user-1",
     )
-    assert "Matter has no next hearing date." not in disposed_packet["warnings"]
+    assert "Matter has no next listed date." not in disposed_packet["warnings"]
 
     stale_active = service.create_matter(
         "business-1",
@@ -3843,6 +3890,80 @@ async def test_refresh_disposed_provider_record_without_listing_clears_stale_nex
 
 
 @pytest.mark.asyncio
+async def test_provider_sync_to_disposed_releases_active_matter_capacity():
+    counter = FakeResourceCounter()
+    (
+        service,
+        _import_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service(resource_counter_service=counter)
+
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Active matter later disposed",
+            status="active",
+            court_name="APHC",
+            client_name="Alpha",
+            cnr_number="APHC010571632023",
+            next_date="2023-05-04",
+        ),
+    )
+
+    class DisposedNoListingRefreshProvider(FakeCourtProvider):
+        async def refresh_case(self, cnr_number: str, **kwargs):
+            now = datetime.now(timezone.utc)
+            return {
+                "matter": LegalMatterImportDraft(
+                    provider=LegalProviderSource.ecourts_india,
+                    provider_request_id="provider-refresh-disposed-counter",
+                    cnr_number=cnr_number,
+                    court_type="high_court",
+                    court_name="APHC",
+                    case_type="WP_C",
+                    case_number="WP 1/2023",
+                    status="DISPOSED",
+                    title="Alpha vs State",
+                    petitioners=["Alpha"],
+                    respondents=["State"],
+                    next_date=None,
+                    filing_date="2023-01-01",
+                    trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+                ),
+                "timeline_events": [],
+                "orders": [],
+                "change_signals": [],
+                "warnings": [],
+                "snapshot": LegalCourtImportSnapshot(
+                    provider=LegalProviderSource.ecourts_india,
+                    provider_request_id="provider-refresh-disposed-counter",
+                    request_kind="case_refresh",
+                    request_hash="hash-refresh-disposed-counter",
+                    normalized_payload={},
+                    raw_payload={"case": {"cnr": cnr_number, "status": "DISPOSED"}},
+                    warnings=[],
+                    created_at=now,
+                    stored=False,
+                ),
+            }
+
+    service.sync_service.court_data_provider = DisposedNoListingRefreshProvider()
+
+    refresh = await service.check_for_updates("business-1", matter["matter_id"])
+
+    assert refresh.matter.status == "disposed"
+    assert [delta["delta"] for delta in counter.deltas] == [1, -1]
+    assert counter.deltas[-1]["source"] == "vertical_legal_matter_provider_sync"
+    assert counter.deltas[-1]["metadata"] == {"matter_id": matter["matter_id"]}
+    assert counter.repairs[-1]["source"] == "vertical_legal_matter_provider_sync"
+    assert counter.repairs[-1]["resource"] == "active_matters"
+    assert counter.repairs[-1]["count"] == 0
+
+
+@pytest.mark.asyncio
 async def test_refresh_active_provider_missing_next_date_clears_stale_next_date():
     (
         service,
@@ -4520,6 +4641,80 @@ def test_timeline_diff_matches_generic_hearing_title_drift_without_date_only_fal
     hearing = next(row for row in timeline_repository.rows if row["event_type"] == "court_hearing")
     assert hearing["description"] == "Detailed business text"
     assert hearing["source_ref"] == "courtCaseData.businessOnDateEntries[0]"
+
+
+def test_timeline_diff_refreshes_provider_fields_for_same_hearing_when_payload_gets_richer():
+    (
+        service,
+        _import_repository,
+        timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    existing = timeline_repository.create_many(
+        business_id="business-1",
+        matter_id="matter-1",
+        snapshot_id="snapshot-old",
+        events=[
+            {
+                "event_type": "court_hearing",
+                "event_date": "2026-03-25",
+                "title": "Arguments",
+                "description": "Next: 2026-05-07",
+                "next_hearing_date": "2026-05-07",
+                "next_purpose": "Arguments",
+                "source_ref": "hearing_history:2026-03-25:e8d5f0a9ef7d:32",
+                "source_raw_path": "$.data.courtCaseData.historyOfCaseHearings[32]",
+                "source_raw_paths": ["$.data.courtCaseData.historyOfCaseHearings[32]"],
+                "source_raw_keys": ["businessOnDate", "hearingDate", "purposeOfListing"],
+                "linked_document_ids": ["lawyer-doc-1"],
+                "hearing_note": "Preserve lawyer note",
+                "confidence": 0.7,
+                "review_status": "unreviewed",
+                "trust_state": "ai_extracted_needs_review",
+            }
+        ],
+    )
+    fresh = [
+        LegalTimelineEventDraft(
+            provider=LegalProviderSource.ecourts_india,
+            event_type="court_hearing",
+            event_date="2026-03-25",
+            title="Arguments",
+            description="Next: 2026-05-07",
+            next_hearing_date="2026-05-07",
+            next_purpose="Further Consideration",
+            source_ref="hearing_history:2026-03-25:e8d5f0a9ef7d:32",
+            source_raw_path="$.data.tribunalCaseData.historyOfCaseHearings[32]",
+            source_raw_paths=["$.data.tribunalCaseData.historyOfCaseHearings[32]"],
+            source_raw_keys=[
+                "businessOnDate",
+                "hearingDate",
+                "purposeOfListing",
+                "courtNo",
+                "actionTaken",
+                "caseStatusAtHearing",
+                "nextPurpose",
+            ],
+            source_value_excerpt="Next: 2026-05-07",
+            importance="important",
+            context_reasons=["arguments_or_final_hearing"],
+            confidence=0.7,
+            trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+        )
+    ]
+
+    new_docs = service.sync_service._new_timeline_docs(existing, fresh)
+
+    assert new_docs == []
+    assert len(timeline_repository.rows) == 1
+    hearing = timeline_repository.rows[0]
+    assert hearing["next_purpose"] == "Further Consideration"
+    assert hearing["source_raw_path"] == "$.data.tribunalCaseData.historyOfCaseHearings[32]"
+    assert hearing["source_raw_keys"][-1] == "nextPurpose"
+    assert hearing["linked_document_ids"] == ["lawyer-doc-1"]
+    assert hearing["hearing_note"] == "Preserve lawyer note"
 
 
 def test_timeline_diff_does_not_semantic_match_ambiguous_generic_same_date():

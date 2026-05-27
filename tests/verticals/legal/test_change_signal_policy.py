@@ -125,3 +125,33 @@ def test_change_signal_sorting_prioritizes_materiality_over_recency() -> None:
     ordered = sort_change_signals([newer_medium, older_critical], today=date(2026, 5, 17))
 
     assert [signal["change_kind"] for signal in ordered] == ["new_order_records", "stage_changed"]
+
+
+def test_connected_matter_signal_does_not_treat_filing_number_as_review_date() -> None:
+    signal = LegalChangeSignalDraft(
+        provider=LegalProviderSource.ecourts_india,
+        change_kind="connected_matter_update",
+        title="Connected matter record found",
+        detected_at=datetime(2026, 5, 27, tzinfo=timezone.utc),
+        source_ref="tribunalCaseData.ncltParentCase",
+        new_value={
+            "records": [
+                {
+                    "relationship": "parent",
+                    "case_number": "C.P. (IB)/25/PB/2018",
+                    "record": {
+                        "filingNo": "0710102416272018",
+                        "caseNo": "C.P. (IB)/25/PB/2018",
+                        "filingDate": "2018-05-02",
+                        "status": "Pending",
+                    },
+                }
+            ]
+        },
+        trust_state=LegalProviderTrustState.provider_verified,
+    )
+
+    evaluated = evaluate_change_signal(signal, today=date(2026, 5, 27))
+
+    assert evaluated.review_by is None
+    assert evaluated.urgency == "informational"

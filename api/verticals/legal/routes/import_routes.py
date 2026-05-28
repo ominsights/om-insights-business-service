@@ -53,9 +53,32 @@ async def preview_import_from_cnr(
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
     if getattr(result, "status", None) in {
-        "refresh_requested",
-        "refresh_pending",
+        "refreshing",
+        "refresh_timeout",
         "not_found_after_refresh",
+        "provider_unavailable",
+    }:
+        response.status_code = status.HTTP_202_ACCEPTED
+    return {"success": True, "data": result.model_dump(mode="json")}
+
+
+@router.post("/matters/import-cnr/preview/{refresh_snapshot_id}")
+@api_handler()
+async def check_import_preview_refresh(
+    refresh_snapshot_id: str,
+    response: Response,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        result = await container.service.check_cnr_import_refresh(scope.business_id, refresh_snapshot_id)
+    except LegalProviderError as exc:
+        raise provider_http_exception(exc) from exc
+    if getattr(result, "status", None) in {
+        "refreshing",
+        "refresh_timeout",
+        "not_found_after_refresh",
+        "provider_unavailable",
     }:
         response.status_code = status.HTTP_202_ACCEPTED
     return {"success": True, "data": result.model_dump(mode="json")}

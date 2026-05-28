@@ -389,9 +389,8 @@ class LegalMatterImportConfirmMixin:
     def _ensure_import_snapshot_is_fresh(self, snapshot: dict[str, Any]) -> None:
         """Allow only importable Case Detail previews to become matters.
 
-        A provider Case Detail response is importable whether it came from the
-        provider's available cache or from a refresh fallback. Refresh-request
-        snapshots without Case Detail remain UI state only.
+        Import truth must come from Case Detail fetched after a refresh request.
+        Search/candidate and refresh-request snapshots remain UI state only.
         """
         if snapshot.get("request_kind") != "import_cnr_preview":
             raise LegalProviderError(
@@ -408,6 +407,16 @@ class LegalMatterImportConfirmMixin:
                 provider=snapshot.get("provider") or LegalProviderSource.ecourts_india.value,
                 status_code=409,
             )
+        provider_transport = normalized_payload.get("provider_transport") or {}
+        import_freshness = provider_transport.get("import_freshness") if isinstance(provider_transport, dict) else None
+        if import_freshness == "refreshed_case_detail":
+            return
+        raise LegalProviderError(
+            code="LEGAL_IMPORT_REFRESH_REQUIRED",
+            message="Refresh court data before importing this matter.",
+            provider=snapshot.get("provider") or LegalProviderSource.ecourts_india.value,
+            status_code=409,
+        )
 
     def _normalized_payload_from_snapshot(self, snapshot: dict[str, Any]) -> dict[str, Any]:
         """Apply the current normalizer to retained raw provider payloads.
@@ -417,12 +426,12 @@ class LegalMatterImportConfirmMixin:
         from becoming the source of truth during confirm/replay.
         """
         raw_payload = snapshot.get("raw_payload")
-        normalizer = getattr(self.court_data_provider, "normalize_cached_case_detail", None)
+        normalizer = getattr(self.court_data_provider, "normalize_retained_case_detail", None)
         if isinstance(raw_payload, dict) and callable(normalizer):
             try:
                 result = normalizer(
                     raw_payload,
-                    request_kind=str(snapshot.get("request_kind") or "cached_case_detail"),
+                    request_kind=str(snapshot.get("request_kind") or "retained_case_detail"),
                 )
                 obligations = self._candidate_obligations_for_orders(result.get("orders") or [])
                 return self._normalized_import_payload(result, obligations)

@@ -178,7 +178,12 @@ class LegalMatterSummaryTemporalGuard:
     def _past_source_listing_marked_upcoming(self, text: str, *, today: date) -> date | None:
         normalized = " ".join(text.split())
         lower = normalized.lower()
-        if any(marker in lower for marker in ("already past", "historical listed date", "provider-reported listed date")):
+        past_listing_markers = (
+            "already past",
+            "historical listed date",
+            "provider-reported listed date",
+        )
+        if any(marker in lower for marker in past_listing_markers):
             return None
         if not any(pattern.search(normalized) for pattern in _UNSAFE_OVERDUE_LISTING_PATTERNS):
             return None

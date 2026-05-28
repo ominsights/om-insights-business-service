@@ -30,6 +30,7 @@ from models.verticals.legal import (
     LegalHearingOutcomeResponse,
     LegalMatterDocumentLink,
     LegalMatterDocumentRole,
+    LegalMatterImportCandidate,
     LegalMatterImportConfirmResponse,
     LegalMatterImportDraft,
     LegalMatterImportPreviewResponse,

@@ -1,14 +1,13 @@
 """Legal provider sync diffing methods."""
 
-# ruff: noqa: F401,F403,F405
 from __future__ import annotations
 
+# ruff: noqa: F401,F403,F405
 from collections import Counter, defaultdict
 
 from services.verticals.legal.policies.change_signal_evaluator import evaluate_change_signal
 from services.verticals.legal.sync.dependencies import *
 from services.verticals.legal.sync.evidence_diff import evidence_change_signal_drafts
-
 
 PROVIDER_PLACEHOLDER_ALNUM_VALUES = {
     "NA",

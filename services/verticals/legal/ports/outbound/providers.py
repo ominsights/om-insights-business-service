@@ -90,6 +90,14 @@ class LegalCourtDataProvider(Protocol):
         include_raw: bool = False,
     ) -> dict[str, Any]: ...
 
+    async def fetch_case_detail_after_refresh(
+        self,
+        cnr_number: str,
+        *,
+        request_id: str,
+        include_raw: bool = False,
+    ) -> dict[str, Any]: ...
+
     async def request_case_refresh(
         self,
         cnr_number: str,
@@ -106,11 +114,11 @@ class LegalCourtDataProvider(Protocol):
         include_raw: bool = False,
     ) -> dict[str, Any]: ...
 
-    def normalize_cached_case_detail(
+    def normalize_retained_case_detail(
         self,
         raw: dict[str, Any],
         *,
-        request_kind: str = "cached_case_detail",
+        request_kind: str = "retained_case_detail",
     ) -> dict[str, Any]:
         """Normalize a retained provider payload without making a provider call."""
         ...

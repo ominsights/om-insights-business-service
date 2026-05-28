@@ -65,98 +65,167 @@ class LegalMatterImportRefreshMixin:
         cnr_number = payload.cnr_number.strip().upper()
         request_id = self._request_id(business_id, "import-preview")
         try:
-            result = await provider.fetch_case_by_cnr(
+            refresh_result = await provider.request_case_refresh(
                 cnr_number,
                 request_id=request_id,
                 include_raw=True,
             )
         except LegalProviderError as exc:
             log_provider_failure(
-                operation="legal_import_preview_provider_failed",
+                operation="legal_import_preview_refresh_request_failed",
                 business_id=business_id,
                 provider=LegalProviderSource.ecourts_india.value,
-                request_kind="import_cnr_preview",
+                request_kind="import_refresh_request",
                 request_id=request_id,
                 cnr_hash=stable_log_id(cnr_number),
                 error=exc,
             )
-            if exc.code != "LEGAL_PROVIDER_NOT_FOUND":
-                raise
-            if payload.refresh_if_missing:
-                try:
-                    refresh_result = await self._refresh_case_detail_for_import(
-                        provider=provider,
-                        cnr_number=cnr_number,
-                        request_id=request_id,
-                    )
-                except LegalProviderError as refresh_exc:
-                    log_provider_failure(
-                        operation="legal_import_preview_refresh_failed",
-                        business_id=business_id,
-                        provider=LegalProviderSource.ecourts_india.value,
-                        request_kind="import_cnr_preview_refresh",
-                        request_id=request_id,
-                        cnr_hash=stable_log_id(cnr_number),
-                        error=refresh_exc,
-                    )
-                    if refresh_exc.status_code == 202 or refresh_exc.code in {
-                        "LEGAL_PROVIDER_NOT_FOUND",
-                        "LEGAL_PROVIDER_REFRESH_PENDING",
-                    }:
-                        return self._cnr_import_refresh_pending(
-                            cnr_number=cnr_number,
-                            message="Court refresh was requested. Updated case detail is still being prepared.",
-                            warning_code=refresh_exc.code,
-                            warning_message=refresh_exc.message,
-                        )
-                    raise
-                if refresh_result.get("matter") is None:
-                    return self._store_cnr_import_refresh_result(
-                        business_id=business_id,
-                        cnr_number=cnr_number,
-                        request_id=request_id,
-                        refresh_result=refresh_result,
-                    )
-                return self._store_cnr_import_preview(
-                    business_id=business_id,
-                    cnr_number=cnr_number,
-                    request_id=request_id,
-                    result=refresh_result,
-                    refreshed=True,
-                )
-            return self._cnr_import_refresh_pending(
+            return self._cnr_import_terminal_refresh_status(
                 cnr_number=cnr_number,
-                message="Court record is still being refreshed. We will check again shortly.",
-                warning_code=exc.code,
-                warning_message=exc.message,
+                error=exc,
+            )
+
+        if refresh_result.get("matter") is not None:
+            return self._store_cnr_import_preview(
+                business_id=business_id,
+                cnr_number=cnr_number,
+                request_id=request_id,
+                result=refresh_result,
+                refresh_snapshot_id=None,
+            )
+        candidate = await self._search_cnr_import_candidate(
+            provider=provider,
+            cnr_number=cnr_number,
+            request_id=request_id,
+            business_id=business_id,
+        )
+        return self._store_cnr_import_refresh_request(
+            business_id=business_id,
+            cnr_number=cnr_number,
+            request_id=request_id,
+            refresh_result=refresh_result,
+            candidate=candidate,
+        )
+
+    async def check_cnr_import_refresh(
+        self,
+        business_id: str,
+        refresh_snapshot_id: str,
+    ) -> LegalMatterImportPreviewResponse | LegalMatterImportRefreshResponse:
+        refresh_snapshot = self.import_repository.find_by_id(business_id, refresh_snapshot_id)
+        if not refresh_snapshot or refresh_snapshot.get("request_kind") != "import_refresh_request":
+            raise LegalProviderError(
+                code="LEGAL_IMPORT_SNAPSHOT_NOT_FOUND",
+                message="The import refresh was not found or has expired",
+                provider=LegalProviderSource.ecourts_india.value,
+                status_code=404,
+            )
+
+        normalized = refresh_snapshot.get("normalized_payload") or {}
+        cnr_number = str(normalized.get("cnr_number") or "").strip().upper()
+        if not cnr_number:
+            raise LegalProviderError(
+                code="LEGAL_IMPORT_SNAPSHOT_NOT_READY",
+                message="Use a valid import refresh before checking this matter.",
+                provider=LegalProviderSource.ecourts_india.value,
+                status_code=409,
+            )
+
+        retry_after_seconds = self._bounded_retry_after(normalized.get("retry_after_seconds"))
+        max_wait_seconds = self._bounded_max_wait(normalized.get("max_wait_seconds"))
+        elapsed_seconds = self._refresh_elapsed_seconds(refresh_snapshot)
+        if elapsed_seconds < retry_after_seconds:
+            return self._cnr_import_refresh_response_from_snapshot(
+                snapshot=refresh_snapshot,
+                status="refreshing",
+                message="Checking latest court record. We will look again shortly.",
+            )
+
+        provider = self._court_provider()
+        request_id = self._request_id(business_id, "import-refresh-check")
+        try:
+            result = await provider.fetch_case_detail_after_refresh(
+                cnr_number,
+                request_id=request_id,
+                include_raw=True,
+            )
+        except LegalProviderError as exc:
+            log_provider_failure(
+                operation="legal_import_refresh_check_provider_failed",
+                business_id=business_id,
+                provider=LegalProviderSource.ecourts_india.value,
+                request_kind="import_refresh_check",
+                request_id=request_id,
+                cnr_hash=stable_log_id(cnr_number),
+                error=exc,
+            )
+            if exc.code == "LEGAL_PROVIDER_NOT_FOUND":
+                if elapsed_seconds >= max_wait_seconds:
+                    return self._cnr_import_refresh_response_from_snapshot(
+                        snapshot=refresh_snapshot,
+                        status="not_found_after_refresh",
+                        message="Fresh court lookup completed, but no case detail was returned for this CNR.",
+                        warning=exc,
+                    )
+                return self._cnr_import_refresh_response_from_snapshot(
+                    snapshot=refresh_snapshot,
+                    status="refreshing",
+                    message="Court refresh is still preparing the latest record.",
+                    warning=exc,
+                )
+            if exc.status_code == 202 or exc.code == "LEGAL_PROVIDER_REFRESH_PENDING":
+                if elapsed_seconds >= max_wait_seconds:
+                    return self._cnr_import_refresh_response_from_snapshot(
+                        snapshot=refresh_snapshot,
+                        status="refresh_timeout",
+                        message="Court refresh is taking longer than expected. Try checking again in a minute.",
+                        warning=exc,
+                    )
+                return self._cnr_import_refresh_response_from_snapshot(
+                    snapshot=refresh_snapshot,
+                    status="refreshing",
+                    message="Court refresh is still preparing the latest record.",
+                    warning=exc,
+                )
+            return self._cnr_import_terminal_refresh_status(
+                cnr_number=cnr_number,
+                error=exc,
+                refresh_snapshot=refresh_snapshot,
             )
         return self._store_cnr_import_preview(
             business_id=business_id,
             cnr_number=cnr_number,
             request_id=request_id,
             result=result,
-            refreshed=False,
+            refresh_snapshot_id=refresh_snapshot_id,
         )
 
-    async def _refresh_case_detail_for_import(
+    async def _search_cnr_import_candidate(
         self,
         *,
         provider: LegalCourtDataProvider,
         cnr_number: str,
         request_id: str,
-    ) -> dict[str, Any]:
-        refresh_case_detail = getattr(provider, "refresh_case_detail", None)
-        if callable(refresh_case_detail):
-            return await refresh_case_detail(
+        business_id: str,
+    ) -> LegalMatterImportCandidate | None:
+        try:
+            result = await provider.search_cases(
                 cnr_number,
-                request_id=request_id,
+                request_id=f"{request_id}-candidate",
                 include_raw=True,
             )
-        return await provider.refresh_case(
-            cnr_number,
-            request_id=request_id,
-            include_raw=True,
-        )
+        except LegalProviderError as exc:
+            log_provider_failure(
+                operation="legal_import_candidate_search_failed",
+                business_id=business_id,
+                provider=LegalProviderSource.ecourts_india.value,
+                request_kind="import_candidate_search",
+                request_id=request_id,
+                cnr_hash=stable_log_id(cnr_number),
+                error=exc,
+            )
+            return None
+        return self._candidate_from_search_results(cnr_number, result.get("results") or [])
 
     def _store_cnr_import_preview(
         self,
@@ -165,11 +234,13 @@ class LegalMatterImportRefreshMixin:
         cnr_number: str,
         request_id: str,
         result: dict[str, Any],
-        refreshed: bool,
+        refresh_snapshot_id: str | None,
     ) -> LegalMatterImportPreviewResponse:
         obligations = self._candidate_obligations_for_orders(result.get("orders") or [])
         provider_transport = dict(result.get("provider_transport") or {})
-        provider_transport["import_freshness"] = "refreshed_case_detail" if refreshed else "cached_case_detail"
+        provider_transport["import_freshness"] = "refreshed_case_detail"
+        if refresh_snapshot_id:
+            provider_transport["refresh_snapshot_id"] = refresh_snapshot_id
         result = {**result, "provider_transport": provider_transport}
         normalized_payload = self._normalized_import_payload(result, obligations)
         snapshot_model = result["snapshot"]
@@ -196,7 +267,7 @@ class LegalMatterImportRefreshMixin:
                 "order_count": len(result.get("orders") or []),
                 "obligation_candidate_count": len(obligations),
                 "change_signal_count": len(result.get("change_signals") or []),
-                "refreshed_case_detail": refreshed,
+                "refreshed_case_detail": True,
             },
         )
         matter = result["matter"].model_copy(update={"raw_snapshot_id": snapshot["snapshot_id"]})
@@ -234,60 +305,43 @@ class LegalMatterImportRefreshMixin:
             or {},
         )
 
-    async def _request_cnr_import_refresh(
-        self,
-        *,
-        business_id: str,
-        cnr_number: str,
-        provider: LegalCourtDataProvider,
-    ) -> LegalMatterImportRefreshResponse:
-        request_id = self._request_id(business_id, "import-refresh")
-        refresh_result = await provider.request_case_refresh(
-            cnr_number,
-            request_id=request_id,
-            include_raw=True,
-        )
-        return self._store_cnr_import_refresh_result(
-            business_id=business_id,
-            cnr_number=cnr_number,
-            request_id=request_id,
-            refresh_result=refresh_result,
-        )
-
-    def _store_cnr_import_refresh_result(
+    def _store_cnr_import_refresh_request(
         self,
         *,
         business_id: str,
         cnr_number: str,
         request_id: str,
         refresh_result: dict[str, Any],
+        candidate: LegalMatterImportCandidate | None,
     ) -> LegalMatterImportRefreshResponse:
         snapshot_model = refresh_result.get("snapshot")
-        status = str(refresh_result.get("status") or "refresh_requested")
         normalized_payload = {
-            "status": status,
+            "status": "refreshing",
             "cnr_number": cnr_number,
             "retry_after_seconds": self._bounded_retry_after(refresh_result.get("retry_after_seconds")),
+            "max_wait_seconds": CNR_IMPORT_REFRESH_MAX_WAIT_SECONDS,
         }
+        if candidate is not None:
+            normalized_payload["candidate"] = candidate.model_dump(mode="json")
         provider_transport = refresh_result.get("provider_transport")
         if isinstance(provider_transport, dict):
             normalized_payload["provider_transport"] = provider_transport
         snapshot = self.import_repository.create_snapshot(
             business_id=business_id,
             provider=LegalProviderSource.ecourts_india.value,
-            request_kind="import_cnr_refresh",
+            request_kind="import_refresh_request",
             provider_request_id=self._snapshot_value(snapshot_model, "provider_request_id"),
             request_hash=self._snapshot_value(snapshot_model, "request_hash"),
             raw_payload=self._snapshot_value(snapshot_model, "raw_payload"),
             normalized_payload=normalized_payload,
             warnings=[self._dump_model(warning) for warning in refresh_result.get("warnings") or []],
-            status=status,
+            status="refreshing",
         )
         log_provider_snapshot(
             operation="legal_import_refresh_request_snapshot_stored",
             business_id=business_id,
             provider=LegalProviderSource.ecourts_india.value,
-            request_kind="import_cnr_refresh",
+            request_kind="import_refresh_request",
             request_id=request_id,
             snapshot=snapshot,
             cnr_hash=stable_log_id(cnr_number),
@@ -296,10 +350,69 @@ class LegalMatterImportRefreshMixin:
                 "retry_after_seconds": normalized_payload["retry_after_seconds"],
             },
         )
-        message = (
-            "Court refresh completed, but the provider still did not return case detail."
-            if status == "not_found_after_refresh"
-            else "Court record is being refreshed. This usually takes 10-30 seconds."
+        return LegalMatterImportRefreshResponse(
+            status="refreshing",
+            cnr_number=cnr_number,
+            provider=LegalProviderSource.ecourts_india,
+            message="Checking latest court record. You can review the court match while we sync.",
+            checked_at=datetime.now(timezone.utc),
+            retry_after_seconds=normalized_payload["retry_after_seconds"],
+            max_wait_seconds=CNR_IMPORT_REFRESH_MAX_WAIT_SECONDS,
+            refresh_snapshot_id=snapshot["snapshot_id"],
+            candidate=candidate,
+            warnings=refresh_result.get("warnings") or [],
+        )
+
+    def _cnr_import_refresh_response_from_snapshot(
+        self,
+        *,
+        snapshot: dict[str, Any],
+        status: str,
+        message: str,
+        warning: LegalProviderError | None = None,
+    ) -> LegalMatterImportRefreshResponse:
+        normalized = snapshot.get("normalized_payload") or {}
+        candidate = self._candidate_from_payload(normalized.get("candidate"))
+        warnings = [self._dump_model(item) for item in snapshot.get("warnings") or []]
+        if warning is not None:
+            warnings.append(
+                LegalProviderWarning(
+                    code=warning.code,
+                    message=warning.message,
+                    field="cnr_number",
+                    trust_state=LegalProviderTrustState.cannot_determine,
+                )
+            )
+        return LegalMatterImportRefreshResponse(
+            status=status,
+            cnr_number=str(normalized.get("cnr_number") or "").strip().upper(),
+            provider=LegalProviderSource.ecourts_india,
+            message=message,
+            checked_at=datetime.now(timezone.utc),
+            retry_after_seconds=self._bounded_retry_after(normalized.get("retry_after_seconds")),
+            max_wait_seconds=self._bounded_max_wait(normalized.get("max_wait_seconds")),
+            refresh_snapshot_id=snapshot.get("snapshot_id"),
+            candidate=candidate,
+            warnings=warnings,
+        )
+
+    def _cnr_import_terminal_refresh_status(
+        self,
+        *,
+        cnr_number: str,
+        error: LegalProviderError,
+        refresh_snapshot: dict[str, Any] | None = None,
+    ) -> LegalMatterImportRefreshResponse:
+        if error.code == "LEGAL_PROVIDER_NOT_FOUND":
+            status = "not_found_after_refresh"
+            message = "Fresh court lookup completed, but no case detail was returned for this CNR."
+        elif error.code in {"LEGAL_PROVIDER_TIMEOUT", "LEGAL_PROVIDER_UNAVAILABLE", "LEGAL_PROVIDER_RATE_LIMITED"}:
+            status = "provider_unavailable"
+            message = "Court data provider is unavailable. Try again shortly."
+        else:
+            raise error
+        candidate = self._candidate_from_payload(
+            (refresh_snapshot or {}).get("normalized_payload", {}).get("candidate")
         )
         return LegalMatterImportRefreshResponse(
             status=status,
@@ -307,34 +420,136 @@ class LegalMatterImportRefreshMixin:
             provider=LegalProviderSource.ecourts_india,
             message=message,
             checked_at=datetime.now(timezone.utc),
-            retry_after_seconds=normalized_payload["retry_after_seconds"],
-            max_wait_seconds=CNR_IMPORT_REFRESH_MAX_WAIT_SECONDS,
-            snapshot_id=snapshot["snapshot_id"],
-            warnings=refresh_result.get("warnings") or [],
-        )
-
-    def _cnr_import_refresh_pending(
-        self,
-        *,
-        cnr_number: str,
-        message: str,
-        warning_code: str,
-        warning_message: str,
-    ) -> LegalMatterImportRefreshResponse:
-        return LegalMatterImportRefreshResponse(
-            status="refresh_pending",
-            cnr_number=cnr_number,
-            provider=LegalProviderSource.ecourts_india,
-            message=message,
-            checked_at=datetime.now(timezone.utc),
             retry_after_seconds=CNR_IMPORT_REFRESH_RETRY_AFTER_SECONDS,
             max_wait_seconds=CNR_IMPORT_REFRESH_MAX_WAIT_SECONDS,
+            refresh_snapshot_id=(refresh_snapshot or {}).get("snapshot_id"),
+            candidate=candidate,
             warnings=[
                 LegalProviderWarning(
-                    code=warning_code,
-                    message=warning_message,
+                    code=error.code,
+                    message=error.message,
                     field="cnr_number",
                     trust_state=LegalProviderTrustState.cannot_determine,
                 )
             ],
         )
+
+    def _candidate_from_search_results(
+        self,
+        cnr_number: str,
+        results: list[Any],
+    ) -> LegalMatterImportCandidate | None:
+        if not results:
+            return None
+        preferred = None
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            item_cnr = self._candidate_text(self._first_present_value(item, ["cnr", "cnrNumber", "cino"]))
+            if item_cnr and item_cnr.strip().upper() == cnr_number:
+                preferred = item
+                break
+            if preferred is None:
+                preferred = item
+        if not isinstance(preferred, dict):
+            return None
+        petitioners = self._candidate_string_list(
+            self._first_present_value(preferred, ["petitioners", "petitioner", "appellants"])
+        )
+        respondents = self._candidate_string_list(
+            self._first_present_value(preferred, ["respondents", "respondent"])
+        )
+        title = self._candidate_text(self._first_present_value(preferred, ["caseTitle", "title"]))
+        if not title and (petitioners or respondents):
+            petitioner_name = petitioners[0] if petitioners else "Petitioner"
+            respondent_name = respondents[0] if respondents else "Respondent"
+            title = f"{petitioner_name} vs {respondent_name}"
+        return LegalMatterImportCandidate(
+            cnr_number=self._candidate_text(self._first_present_value(preferred, ["cnr", "cnrNumber", "cino"])),
+            title=self._candidate_clip(title, 240),
+            court_name=self._candidate_clip(
+                self._candidate_text(self._first_present_value(preferred, ["courtName", "court", "establishmentName"])),
+                240,
+            ),
+            court_code=self._candidate_clip(
+                self._candidate_text(self._first_present_value(preferred, ["courtCode", "court_code"])),
+                80,
+            ),
+            case_type=self._candidate_clip(
+                self._candidate_text(self._first_present_value(preferred, ["caseType", "type", "caseTypeRaw"])),
+                120,
+            ),
+            case_number=self._candidate_clip(
+                self._candidate_text(
+                    self._first_present_value(preferred, ["caseNumber", "caseNo", "registrationNumber"])
+                ),
+                120,
+            ),
+            status=self._candidate_clip(
+                self._candidate_text(
+                    self._first_present_value(preferred, ["caseStatus", "case_status", "statusOfCase", "status"])
+                ),
+                120,
+            ),
+            next_hearing_date=self._candidate_clip(
+                self._candidate_text(
+                    self._first_present_value(preferred, ["nextHearingDate", "nextDate", "next_date", "dateNextList"])
+                ),
+                80,
+            ),
+            filing_date=self._candidate_clip(
+                self._candidate_text(self._first_present_value(preferred, ["filingDate", "filing_date"])),
+                80,
+            ),
+            registration_number=self._candidate_clip(
+                self._candidate_text(self._first_present_value(preferred, ["registrationNumber", "regNo"])),
+                120,
+            ),
+            petitioners=petitioners,
+            respondents=respondents,
+            judges=self._candidate_string_list(self._first_present_value(preferred, ["judges", "judge", "bench"])),
+        )
+
+    def _candidate_from_payload(self, value: Any) -> LegalMatterImportCandidate | None:
+        if isinstance(value, LegalMatterImportCandidate):
+            return value
+        if isinstance(value, dict):
+            return LegalMatterImportCandidate.model_validate(value)
+        return None
+
+    def _refresh_elapsed_seconds(self, snapshot: dict[str, Any]) -> int:
+        created_at = snapshot.get("created_at")
+        if not isinstance(created_at, datetime):
+            return CNR_IMPORT_REFRESH_MAX_WAIT_SECONDS
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        return max(0, int((datetime.now(timezone.utc) - created_at).total_seconds()))
+
+    def _bounded_max_wait(self, value: Any) -> int:
+        try:
+            seconds = int(value)
+        except (TypeError, ValueError):
+            seconds = CNR_IMPORT_REFRESH_MAX_WAIT_SECONDS
+        return max(10, min(seconds, 120))
+
+    def _first_present_value(self, data: dict[str, Any], keys: list[str]) -> Any:
+        for key in keys:
+            if key in data and data[key] not in (None, "", [], {}):
+                return data[key]
+        return None
+
+    def _candidate_text(self, value: Any) -> str | None:
+        if value in (None, "", [], {}):
+            return None
+        return str(value).strip() or None
+
+    def _candidate_clip(self, value: str | None, limit: int) -> str | None:
+        if value is None:
+            return None
+        return value[:limit].strip() or value[:limit]
+
+    def _candidate_string_list(self, value: Any) -> list[str]:
+        if isinstance(value, list):
+            return [str(item).strip() for item in value if str(item or "").strip()]
+        text = self._candidate_text(value)
+        return [text] if text else []

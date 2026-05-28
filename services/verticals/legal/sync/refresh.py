@@ -11,9 +11,6 @@ from services.verticals.legal.matters.source_context.court_signal_summary import
     highest_signal_severity,
     summary_relevant_court_signals,
 )
-from services.verticals.legal.providers.ecourts_india.evidence_shared import (
-    NORMALIZED_EVIDENCE_KEYS,
-)
 from services.verticals.legal.sync.dependencies import *
 
 
@@ -111,7 +108,7 @@ class LegalMatterSyncRefreshMixin:
                 ),
             )
 
-        if result.get("matter") is None:
+        if result.get("court_record_facts") is None:
             return await self._store_refresh_request_result(
                 business_id=business_id,
                 matter_id=matter_id,
@@ -121,7 +118,7 @@ class LegalMatterSyncRefreshMixin:
                 refresh_result=result,
             )
 
-        fresh_matter = result["matter"]
+        fresh_facts = result["court_record_facts"]
         warnings = result.get("warnings") or []
         orders = result.get("orders") or []
         timeline_events = result.get("timeline_events") or []
@@ -131,7 +128,7 @@ class LegalMatterSyncRefreshMixin:
             matter=matter,
         )
         normalized_payload = {
-            "matter": self._dump_model(fresh_matter),
+            "court_record_facts": self._dump_model(fresh_facts),
             "timeline_events": [self._timeline_doc(event) for event in timeline_events],
             "orders": [self._dump_model(order) for order in orders],
             "obligation_candidates": [
@@ -139,10 +136,6 @@ class LegalMatterSyncRefreshMixin:
             ],
             "change_signals": [],
         }
-        for key in NORMALIZED_EVIDENCE_KEYS:
-            value = result.get(key)
-            if value not in (None, [], {}):
-                normalized_payload[key] = value
 
         snapshot_model = result["snapshot"]
         snapshot = self.import_repository.create_snapshot(
@@ -153,6 +146,9 @@ class LegalMatterSyncRefreshMixin:
             request_hash=self._snapshot_value(snapshot_model, "request_hash"),
             raw_payload=self._snapshot_value(snapshot_model, "raw_payload"),
             normalized_payload=normalized_payload,
+            provider_transport=result.get("provider_transport") or {},
+            quality=result.get("quality") or {},
+            source_index=result.get("source_index") or {},
             warnings=[self._dump_model(warning) for warning in warnings],
         )
         snapshot_id = snapshot["snapshot_id"]
@@ -187,11 +183,11 @@ class LegalMatterSyncRefreshMixin:
             snapshot_id=snapshot_id,
             actions=new_obligation_docs,
         )
-        fresh_status = self._matter_status_from_import(fresh_matter.status)
+        fresh_status = self._matter_status_from_import(fresh_facts.case_status)
         lifecycle_matter = {
             **matter,
             "status": fresh_status or matter.get("status"),
-            "next_date": self._safe_date(fresh_matter.next_date),
+            "next_date": self._safe_date(fresh_facts.next_date),
         }
         lifecycle = build_case_lifecycle_signal(
             lifecycle_matter,
@@ -201,7 +197,7 @@ class LegalMatterSyncRefreshMixin:
 
         change_docs = self._change_signal_docs(
             matter=matter,
-            fresh_matter=fresh_matter,
+            fresh_facts=fresh_facts,
             provider_status=fresh_status,
             created_timeline_count=len(created_timeline),
             created_obligation_count=len(created_obligations),
@@ -223,7 +219,7 @@ class LegalMatterSyncRefreshMixin:
         )
 
         provider_state = self._provider_state_update(
-            fresh_matter,
+            fresh_facts,
             provider_status=fresh_status,
         )
         provider_state = self._protect_lawyer_owned_party_fields(
@@ -234,7 +230,7 @@ class LegalMatterSyncRefreshMixin:
         provider_state = self._clear_stale_provider_placeholders(
             matter,
             provider_state,
-            fresh_matter,
+            fresh_facts,
         )
         matter_state_changed = self._matter_state_changed(matter, provider_state)
         material_matter_state_changed = self._material_matter_state_changed(matter, provider_state)
@@ -479,8 +475,6 @@ class LegalMatterSyncRefreshMixin:
             "retry_after_seconds": retry_after_seconds,
         }
         provider_transport = refresh_result.get("provider_transport")
-        if isinstance(provider_transport, dict):
-            normalized_payload["provider_transport"] = provider_transport
         refresh_warnings = [self._dump_model(item) for item in refresh_result.get("warnings") or []]
         if warning:
             refresh_warnings.append(
@@ -500,6 +494,7 @@ class LegalMatterSyncRefreshMixin:
             request_hash=self._snapshot_value(snapshot_model, "request_hash"),
             raw_payload=self._snapshot_value(snapshot_model, "raw_payload"),
             normalized_payload=normalized_payload,
+            provider_transport=provider_transport if isinstance(provider_transport, dict) else {},
             warnings=refresh_warnings,
             status=status,
         )

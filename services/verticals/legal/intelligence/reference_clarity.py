@@ -399,9 +399,13 @@ class LegalCourtReferenceClarityBuilder:
         matter: dict[str, Any],
         normalized_payload: dict[str, Any],
     ) -> list[LegalReferenceResolution]:
-        source_matter = normalized_payload.get("matter") if isinstance(normalized_payload.get("matter"), dict) else {}
+        source_matter = (
+            normalized_payload.get("court_record_facts")
+            if isinstance(normalized_payload.get("court_record_facts"), dict)
+            else {}
+        )
         case_type = self._first_text({**source_matter, **matter}, ("case_type",))
-        case_type_full = self._first_text({**source_matter, **matter}, ("case_type_full",))
+        case_type_full = self._first_text({**source_matter, **matter}, ("case_type_full", "case_type_label"))
         if not case_type and not case_type_full:
             return []
         raw = case_type_full or case_type
@@ -466,7 +470,11 @@ class LegalCourtReferenceClarityBuilder:
         matter: dict[str, Any],
         normalized_payload: dict[str, Any],
     ) -> list[tuple[str, str, list[dict[str, Any] | str]]]:
-        source_matter = normalized_payload.get("matter") if isinstance(normalized_payload.get("matter"), dict) else {}
+        source_matter = (
+            normalized_payload.get("court_record_facts")
+            if isinstance(normalized_payload.get("court_record_facts"), dict)
+            else {}
+        )
         entries: list[tuple[str, str, list[dict[str, Any] | str]]] = []
         for field in ("case_type", "case_type_full", "status", "court_stage", "current_purpose", "last_business_text"):
             self._append_entry(entries, f"matter.{field}", matter.get(field) or source_matter.get(field), [])

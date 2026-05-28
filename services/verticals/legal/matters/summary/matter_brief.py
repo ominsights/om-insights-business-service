@@ -30,7 +30,7 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
         normalized provider snapshot fills gaps and provides imported artifacts.
         The `source_limits` block keeps truncation observable to CE and logs.
         """
-        source_matter = normalized_payload.get("matter") if isinstance(normalized_payload, dict) else {}
+        source_matter = normalized_payload.get("court_record_facts") if isinstance(normalized_payload, dict) else {}
         source_matter = source_matter if isinstance(source_matter, dict) else {}
         timeline_events = self._timeline_events_with_temporal_context(
             self._list_or_empty(normalized_payload.get("timeline_events"))
@@ -47,14 +47,14 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                     "court_name": matter.get("court_name") or source_matter.get("court_name"),
                     "court_type": matter.get("court_type") or source_matter.get("court_type"),
                     "case_type": matter.get("case_type") or source_matter.get("case_type"),
-                    "case_type_full": matter.get("case_type_full") or source_matter.get("case_type_full"),
+                    "case_type_full": matter.get("case_type_full") or source_matter.get("case_type_label"),
                     "case_number": matter.get("case_number") or source_matter.get("case_number"),
                     "filing_number": matter.get("filing_number") or source_matter.get("filing_number"),
                     "registration_number": matter.get("registration_number")
                     or source_matter.get("registration_number"),
-                    "status": matter.get("status") or source_matter.get("status"),
-                    "court_stage": matter.get("court_stage") or source_matter.get("stage"),
-                    "current_purpose": matter.get("current_purpose") or source_matter.get("current_purpose"),
+                    "status": matter.get("status") or source_matter.get("case_status"),
+                    "court_stage": matter.get("court_stage"),
+                    "current_purpose": matter.get("current_purpose"),
                     "client_role": matter.get("client_role"),
                     "client_name": matter.get("client_name"),
                     "opponent_name": matter.get("opponent_name"),
@@ -63,33 +63,32 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                     "advocates": matter.get("advocates") or source_matter.get("advocates"),
                     "respondent_advocates": matter.get("respondent_advocates")
                     or source_matter.get("respondent_advocates"),
-                    "acts_sections": matter.get("acts_sections") or source_matter.get("acts_sections"),
+                    "acts_sections": matter.get("acts_sections"),
                     "next_date": next_date,
                     "filing_date": matter.get("filing_date") or source_matter.get("filing_date"),
                     "registration_date": matter.get("registration_date") or source_matter.get("registration_date"),
                     "decision_date": matter.get("decision_date") or source_matter.get("decision_date"),
                     "first_hearing_date": matter.get("first_hearing_date") or source_matter.get("first_hearing_date"),
                     "last_hearing_date": last_hearing_date,
-                    "last_business_text": matter.get("last_business_text") or source_matter.get("last_business_text"),
-                    "provider_data_modified_at": matter.get("provider_data_modified_at")
-                    or source_matter.get("provider_data_modified_at"),
-                    "case_duration_days": matter.get("case_duration_days") or source_matter.get("case_duration_days"),
-                    "hearing_count": matter.get("hearing_count") or source_matter.get("hearing_count"),
-                    "order_count": matter.get("order_count") or source_matter.get("order_count"),
+                    "last_business_text": matter.get("last_business_text"),
+                    "provider_data_modified_at": matter.get("provider_data_modified_at"),
+                    "case_duration_days": matter.get("case_duration_days"),
+                    "hearing_count": matter.get("hearing_count"),
+                    "order_count": matter.get("order_count"),
                     "judges": matter.get("judges") or source_matter.get("judges"),
-                    "district": matter.get("district") or source_matter.get("district"),
-                    "state": matter.get("state") or source_matter.get("state"),
+                    "district": matter.get("district"),
+                    "state": matter.get("state"),
                 },
                 max_value_chars=700,
             ),
             "procedural_posture": self._compact_dict(
                 {
-                    "status": matter.get("status") or source_matter.get("status"),
-                    "stage": matter.get("court_stage") or source_matter.get("stage"),
-                    "current_purpose": matter.get("current_purpose") or source_matter.get("current_purpose"),
+                    "status": matter.get("status") or source_matter.get("case_status"),
+                    "stage": matter.get("court_stage"),
+                    "current_purpose": matter.get("current_purpose"),
                     "next_date": next_date,
                     "last_hearing_date": last_hearing_date,
-                    "last_business_text": matter.get("last_business_text") or source_matter.get("last_business_text"),
+                    "last_business_text": matter.get("last_business_text"),
                     "as_of_date": self._today_utc_date().isoformat(),
                     "last_completed_timeline_event": self._latest_completed_dict(timeline_events),
                     "next_listed_timeline_event": self._next_listed_dict(timeline_events),

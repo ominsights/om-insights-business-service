@@ -60,14 +60,17 @@ class LegalCourtImportRepository:
         normalized_payload: dict[str, Any],
         warnings: list[dict[str, Any]],
         status: str = "previewed",
+        provider_transport: dict[str, Any] | None = None,
+        quality: dict[str, Any] | None = None,
+        source_index: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         self._ensure_indexes()
 
         now = datetime.now(timezone.utc)
         snapshot_id = str(uuid4())
         expires_at = now + timedelta(days=self.RETENTION_DAYS)
-        normalized_payload = self._with_source_index_snapshot_metadata(
-            normalized_payload,
+        source_index = self._with_source_index_snapshot_metadata(
+            source_index or {},
             snapshot_id=snapshot_id,
             retained_until=expires_at,
             raw_payload_retained=raw_payload is not None,
@@ -83,7 +86,9 @@ class LegalCourtImportRepository:
             "request_hash": request_hash,
             "raw_payload": raw_payload,
             "normalized_payload": normalized_payload,
-            "source_index": normalized_payload.get("source_index") or {},
+            "provider_transport": provider_transport or {},
+            "quality": quality or {},
+            "source_index": source_index,
             "warnings": warnings,
             "status": status,
             "redacted": True,
@@ -185,16 +190,14 @@ class LegalCourtImportRepository:
 
     def _with_source_index_snapshot_metadata(
         self,
-        normalized_payload: dict[str, Any],
+        source_index: dict[str, Any],
         *,
         snapshot_id: str,
         retained_until: datetime,
         raw_payload_retained: bool,
     ) -> dict[str, Any]:
-        payload = dict(normalized_payload or {})
-        source_index = payload.get("source_index")
         if not isinstance(source_index, dict):
-            return payload
+            return {}
         retained_until_value = retained_until.isoformat()
         next_index: dict[str, Any] = {}
         for source_ref, entry in source_index.items():
@@ -206,8 +209,7 @@ class LegalCourtImportRepository:
                 "retained_until": retained_until_value,
                 "raw_payload_retained": raw_payload_retained,
             }
-        payload["source_index"] = next_index
-        return payload
+        return next_index
 
     def _is_expired(self, doc: dict[str, Any]) -> bool:
         expires_at = doc.get("expires_at")

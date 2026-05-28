@@ -13,7 +13,6 @@ from urllib.parse import parse_qs, urljoin, urlparse
 from models.verticals.legal import (
     LegalChangeSignalDraft,
     LegalCourtOrderDraft,
-    LegalMatterImportDraft,
     LegalProviderTrustState,
 )
 from services.verticals.legal.policies.provider_identity import (
@@ -173,7 +172,7 @@ class EcourtsIndiaOrderMixin:
 
     def _change_signals(
         self,
-        matter: LegalMatterImportDraft,
+        matter: Any,
         orders: list[LegalCourtOrderDraft],
     ) -> list[LegalChangeSignalDraft]:
         # Baseline import facts belong in matter/timeline/order state, not in

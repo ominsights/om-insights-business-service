@@ -21,39 +21,28 @@ class EcourtsIndiaSourceIndexMixin:
 
     _SOURCE_EXCERPT_LIMIT = 500
 
-    _MATTER_SOURCE_ALIASES: dict[str, tuple[str, ...]] = {
+    _COURT_RECORD_FACT_SOURCE_ALIASES: dict[str, tuple[str, ...]] = {
         "cnr_number": ("cnr", "cnrNumber", "cino"),
         "court_name": ("courtName", "court", "establishmentName"),
+        "court_code": ("courtCode", "court_code", "cnrCourtCode"),
         "case_type": ("caseType", "type"),
-        "case_type_full": ("caseTypeSub", "caseTypeDescription"),
-        "case_number": ("caseNumber", "caseNo", "registrationNumber"),
+        "case_type_label": ("descriptions.enumLookup.caseType",),
+        "case_number": ("caseNumber", "caseNo"),
         "filing_number": ("filingNumber", "filingNo"),
         "registration_number": ("registrationNumber", "regNo"),
-        "status": ("caseStatus", "statusOfCase", "courtStatus"),
-        "stage": ("stageOfCase", "stageOfCaseRaw", "stage"),
-        "current_purpose": ("purpose", "purposeOfListing", "nextPurpose"),
+        "case_status": ("caseStatus", "statusOfCase", "courtStatus"),
+        "case_status_label": ("descriptions.enumLookup.caseStatus",),
         "next_date": ("nextDate", "next_date", "dateNextList", "nextHearingDate"),
         "filing_date": ("filingDate", "filing_date"),
         "registration_date": ("registrationDate", "registration_date"),
         "decision_date": ("decisionDate", "decision_date", "disposalDate"),
         "first_hearing_date": ("firstHearingDate", "first_hearing_date"),
-        "last_hearing_date": ("lastHearingDate", "last_hearing_date", "lastBusinessDate", "last_business_date"),
-        "last_business_text": ("businessOnDateEntries", "businessDetails"),
-        "disposal_type": ("disposalTypeRaw", "disposalType", "natureOfDisposal"),
-        "contested_status": ("contestedStatus",),
-        "case_duration_days": ("caseDurationDays",),
-        "filing_to_first_hearing_days": ("filingToFirstHearingDays",),
-        "hearing_count": ("hearingCount",),
-        "order_count": ("orderCount", "interimOrderCount", "judgmentCount"),
-        "district": ("district", "districtName"),
-        "state": ("state", "stateName"),
-        "judges": ("judges", "judge", "bench"),
+        "last_hearing_date": ("lastHearingDate", "last_hearing_date"),
+        "judges": ("judges",),
         "petitioners": ("petitioners", "petitioner", "appellants"),
         "respondents": ("respondents", "respondent"),
-        "advocates": ("advocates", "advocate", "counsels", "petitionerAdvocates"),
-        "respondent_advocates": ("respondentAdvocates", "respondentCounsels"),
-        "acts_sections": ("acts", "actsSections", "actsAndSections", "sections"),
-        "provider_data_modified_at": ("entityInfo.dateModified",),
+        "advocates": ("petitionerAdvocates",),
+        "title": ("petitioners", "respondents", "cnr"),
     }
 
     def _source_index(
@@ -113,11 +102,11 @@ class EcourtsIndiaSourceIndexMixin:
         context: dict[str, Any],
     ) -> list[dict[str, Any]]:
         entries: list[dict[str, Any]] = []
-        for field, aliases in self._MATTER_SOURCE_ALIASES.items():
+        for field, aliases in self._COURT_RECORD_FACT_SOURCE_ALIASES.items():
             value = getattr(matter, field, None)
             if value in (None, "", [], {}):
                 continue
-            if field in {"stage", "current_purpose", "next_date", "last_hearing_date"}:
+            if field in {"next_date", "last_hearing_date", "court_name", "case_number"}:
                 source_key, raw_value = self._derived_matter_raw_value(data, field)
                 if source_key is None:
                     source_key, raw_value = self._matter_raw_value(data, aliases)
@@ -130,8 +119,8 @@ class EcourtsIndiaSourceIndexMixin:
             raw_path = self._matter_raw_path(source_key)
             entries.append(
                 self._source_entry(
-                    source_ref=f"matter:{field}",
-                    source_type="matter_field",
+                    source_ref=f"court_record_facts:{field}",
+                    source_type="court_record_fact",
                     raw_paths=[raw_path],
                     raw_keys=[source_key],
                     raw_value_excerpt=self._source_excerpt(raw_value if raw_value not in (None, "", [], {}) else value),
@@ -262,6 +251,8 @@ class EcourtsIndiaSourceIndexMixin:
         return None, None
 
     def _matter_raw_path(self, source_key: str) -> str:
+        if source_key.startswith("descriptions."):
+            return "$.data." + source_key
         if source_key.startswith("entityInfo."):
             return "$.data." + source_key
         if source_key == "courtCaseData" or source_key.startswith("courtCaseData."):

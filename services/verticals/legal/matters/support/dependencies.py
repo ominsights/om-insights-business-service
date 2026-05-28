@@ -18,11 +18,13 @@ from models.verticals.legal import (
     AIReadinessSectionCandidate,
     AugmentLegalReadinessRequest,
     ConfirmLegalMatterImportRequest,
+    CourtType,
     CreateLegalMatterRequest,
     ExtractLegalObligationsRequest,
     ImportLegalMatterPreviewRequest,
     LegalConfidenceLabel,
     LegalCourtOrderDraft,
+    LegalCourtRecordFacts,
     LegalDashboardCoverageGaps,
     LegalDashboardMatterSummary,
     LegalDashboardObligationSummary,
@@ -32,7 +34,6 @@ from models.verticals.legal import (
     LegalMatterDocumentRole,
     LegalMatterImportCandidate,
     LegalMatterImportConfirmResponse,
-    LegalMatterImportDraft,
     LegalMatterImportPreviewResponse,
     LegalMatterImportRefreshResponse,
     LegalMatterSourceSnapshotResponse,
@@ -78,9 +79,6 @@ from services.verticals.legal.matters.ai_extraction.validator import (
 from services.verticals.legal.policies.case_lifecycle import build_case_lifecycle_signal
 from services.verticals.legal.policies.change_signal_policy import (
     reviewable_change_signals_for_matter,
-)
-from services.verticals.legal.policies.court_practitioner_signals import (
-    status_text_as_proceeding_stage,
 )
 from services.verticals.legal.policies.matter_status_policy import (
     counts_against_active_matter_limit,

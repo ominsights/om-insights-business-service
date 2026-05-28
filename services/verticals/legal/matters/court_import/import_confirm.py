@@ -4,10 +4,6 @@
 from __future__ import annotations
 
 from services.verticals.legal.matters.support.dependencies import *
-from services.verticals.legal.providers.ecourts_india.evidence_shared import (
-    NORMALIZED_EVIDENCE_KEYS,
-)
-
 
 class LegalMatterImportConfirmMixin:
     """Internal workflow slice mixed into the Legal service facade."""
@@ -75,8 +71,8 @@ class LegalMatterImportConfirmMixin:
 
         self._ensure_import_snapshot_is_fresh(snapshot)
         normalized = self._normalized_payload_from_snapshot(snapshot)
-        matter_draft = LegalMatterImportDraft.model_validate(normalized.get("matter") or {})
-        matter_payload = payload.matter or self._matter_payload_from_import(matter_draft)
+        court_record_facts = LegalCourtRecordFacts.model_validate(normalized.get("court_record_facts") or {})
+        matter_payload = payload.matter or self._matter_payload_from_import(court_record_facts)
         if payload.client_role and not payload.matter:
             matter_payload = matter_payload.model_copy(update={"client_role": payload.client_role})
         if matter_payload.cnr_number:
@@ -250,9 +246,9 @@ class LegalMatterImportConfirmMixin:
             "raw_snapshot_id": snapshot.get("snapshot_id"),
             "retained_until": snapshot.get("expires_at"),
             "source_refs": self.readiness_service.source_refs_from_snapshot(snapshot, matter),
-            "source_index": self._redact_snapshot_value(
-                snapshot.get("source_index") or (snapshot.get("normalized_payload") or {}).get("source_index") or {}
-            ),
+            "source_index": self._redact_snapshot_value(snapshot.get("source_index") or {}),
+            "provider_transport": self._redact_snapshot_value(snapshot.get("provider_transport") or {}),
+            "quality": self._redact_snapshot_value(snapshot.get("quality") or {}),
             "raw_payload": (None if expired else self._redact_snapshot_value(snapshot.get("raw_payload"))),
             "normalized_payload": (
                 {} if expired else self._redact_snapshot_value(snapshot.get("normalized_payload")) or {}
@@ -368,7 +364,7 @@ class LegalMatterImportConfirmMixin:
         obligations: list[LegalObligationCandidateDraft],
     ) -> dict[str, Any]:
         payload = {
-            "matter": result["matter"].model_dump(mode="json"),
+            "court_record_facts": result["court_record_facts"].model_dump(mode="json"),
             "timeline_events": [
                 self._drop_provider_only_fields(event.model_dump(mode="json"))
                 for event in result.get("timeline_events") or []
@@ -380,10 +376,6 @@ class LegalMatterImportConfirmMixin:
                 for signal in result.get("change_signals") or []
             ],
         }
-        for key in NORMALIZED_EVIDENCE_KEYS:
-            value = result.get(key)
-            if value not in (None, [], {}):
-                payload[key] = value
         return payload
 
     def _ensure_import_snapshot_is_fresh(self, snapshot: dict[str, Any]) -> None:
@@ -400,14 +392,14 @@ class LegalMatterImportConfirmMixin:
                 status_code=409,
             )
         normalized_payload = snapshot.get("normalized_payload") or {}
-        if not isinstance(normalized_payload.get("matter"), dict):
+        if not isinstance(normalized_payload.get("court_record_facts"), dict):
             raise LegalProviderError(
                 code="LEGAL_IMPORT_SNAPSHOT_NOT_READY",
                 message="Use a ready import preview before confirming this matter.",
                 provider=snapshot.get("provider") or LegalProviderSource.ecourts_india.value,
                 status_code=409,
             )
-        provider_transport = normalized_payload.get("provider_transport") or {}
+        provider_transport = snapshot.get("provider_transport") or {}
         import_freshness = provider_transport.get("import_freshness") if isinstance(provider_transport, dict) else None
         if import_freshness == "refreshed_case_detail":
             return
@@ -446,65 +438,62 @@ class LegalMatterImportConfirmMixin:
                 )
         return snapshot.get("normalized_payload") or {}
 
-    def _matter_payload_from_import(self, draft: LegalMatterImportDraft) -> CreateLegalMatterRequest:
-        petitioner = draft.petitioners[0] if draft.petitioners else "Client"
-        respondent = draft.respondents[0] if draft.respondents else None
-        status = self._matter_status_from_import(draft.status)
-        status_stage = status_text_as_proceeding_stage(draft.status)
-        court_stage = draft.stage or status_stage
-        current_purpose = draft.current_purpose or draft.stage or status_stage
+    def _matter_payload_from_import(self, facts: LegalCourtRecordFacts) -> CreateLegalMatterRequest:
+        petitioner = facts.petitioners[0] if facts.petitioners else "Client"
+        respondent = facts.respondents[0] if facts.respondents else None
+        status = self._matter_status_from_import(facts.case_status)
         return CreateLegalMatterRequest(
-            title=self._clip(draft.title or self._fallback_title(draft), 240),
+            title=self._clip(facts.title or self._fallback_title(facts), 240),
             matter_type="litigation",
             status=status,
-            court_type=draft.court_type,
-            court_name=self._clip(draft.court_name or "Court not available", 240),
-            case_type=draft.case_type,
-            case_type_full=draft.case_type_full,
-            case_number=draft.case_number or draft.registration_number,
-            cnr_number=draft.cnr_number,
-            filing_number=draft.filing_number,
-            registration_number=draft.registration_number,
-            court_stage=court_stage,
-            current_purpose=current_purpose,
+            court_type=CourtType.other,
+            court_name=self._clip(facts.court_name or facts.court_code or "Court", 240),
+            case_type=facts.case_type or None,
+            case_type_full=facts.case_type_label,
+            case_number=facts.case_number,
+            cnr_number=facts.cnr_number,
+            filing_number=facts.filing_number or None,
+            registration_number=facts.registration_number,
+            court_stage=None,
+            current_purpose=None,
             client_name=self._clip(petitioner, 200),
             client_role="petitioner",
             opponent_name=self._clip(respondent, 200) if respondent else None,
-            petitioners=draft.petitioners,
-            respondents=draft.respondents,
-            advocates=draft.advocates,
-            respondent_advocates=draft.respondent_advocates,
-            acts_sections=draft.acts_sections,
-            next_date=self._safe_date(draft.next_date),
-            filing_date=self._safe_date(draft.filing_date),
-            registration_date=self._safe_date(draft.registration_date),
-            decision_date=self._safe_date(draft.decision_date),
-            first_hearing_date=self._safe_date(draft.first_hearing_date),
-            last_hearing_date=self._safe_date(draft.last_hearing_date),
-            last_business_text=draft.last_business_text,
-            provider_data_modified_at=draft.provider_data_modified_at,
+            petitioners=facts.petitioners,
+            respondents=facts.respondents,
+            advocates=facts.advocates,
+            respondent_advocates=[],
+            acts_sections=[],
+            next_date=self._safe_date(facts.next_date),
+            filing_date=self._safe_date(facts.filing_date),
+            registration_date=self._safe_date(facts.registration_date),
+            decision_date=self._safe_date(facts.decision_date),
+            first_hearing_date=self._safe_date(facts.first_hearing_date),
+            last_hearing_date=self._safe_date(facts.last_hearing_date),
+            last_business_text=None,
+            provider_data_modified_at=None,
             limitation_date=None,
             linked_project_id=None,
             linked_document_ids=[],
-            practice_area=draft.case_type,
+            practice_area=facts.case_type or None,
             notes="Imported from court data. Review all imported fields before relying on them.",
             tags=["imported", "ecourts"],
-            case_duration_days=draft.case_duration_days,
-            hearing_count=draft.hearing_count,
-            order_count=draft.order_count,
-            district=draft.district,
-            state=draft.state,
-            judges=draft.judges,
+            case_duration_days=None,
+            hearing_count=None,
+            order_count=None,
+            district=None,
+            state=None,
+            judges=facts.judges,
         )
 
     def _matter_status_from_import(self, status: str | None) -> str:
         return normalize_court_status(status)
 
-    def _fallback_title(self, draft: LegalMatterImportDraft) -> str:
-        if draft.petitioners and draft.respondents:
-            return f"{draft.petitioners[0]} vs {draft.respondents[0]}"
-        if draft.cnr_number:
-            return f"Matter {draft.cnr_number}"
+    def _fallback_title(self, facts: LegalCourtRecordFacts) -> str:
+        if facts.petitioners and facts.respondents:
+            return f"{facts.petitioners[0]} vs {facts.respondents[0]}"
+        if facts.cnr_number:
+            return f"Matter {facts.cnr_number}"
         return "Imported legal matter"
 
     def _safe_date(self, value: str | None) -> str | None:

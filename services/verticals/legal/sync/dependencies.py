@@ -8,9 +8,9 @@ from typing import Any
 
 from models.verticals.legal import (
     LegalChangeSignalDraft,
+    LegalCourtRecordFacts,
     LegalCourtOrderDraft,
     LegalMatterCheckUpdatesResponse,
-    LegalMatterImportDraft,
     LegalObligationCandidateDraft,
     LegalOrderPdfStatus,
     LegalProviderSource,
@@ -28,9 +28,6 @@ from repositories.verticals.legal import (
 )
 from services.verticals.legal.errors import LegalProviderError
 from services.verticals.legal.policies.case_lifecycle import build_case_lifecycle_signal
-from services.verticals.legal.policies.court_practitioner_signals import (
-    status_text_as_proceeding_stage,
-)
 from services.verticals.legal.ports.outbound import LegalCourtDataProvider
 from services.verticals.legal.providers.observability import (
     log_provider_failure,

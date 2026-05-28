@@ -118,7 +118,7 @@ class LegalCourtPayloadClassifier:
         )
 
     def _examined_texts(self, *, matter: dict[str, Any], normalized_payload: dict[str, Any]) -> list[tuple[str, str]]:
-        source_matter = normalized_payload.get("matter") if isinstance(normalized_payload, dict) else {}
+        source_matter = normalized_payload.get("court_record_facts") if isinstance(normalized_payload, dict) else {}
         source_matter = source_matter if isinstance(source_matter, dict) else {}
         result: list[tuple[str, str]] = []
         for field in (

@@ -285,7 +285,7 @@ class LegalMatterSyncDiffingMixin:
         self,
         *,
         matter: dict[str, Any],
-        fresh_matter: LegalMatterImportDraft,
+        fresh_facts: LegalCourtRecordFacts,
         provider_status: str | None,
         created_timeline_count: int,
         created_obligation_count: int,
@@ -301,10 +301,8 @@ class LegalMatterSyncDiffingMixin:
     ) -> list[dict[str, Any]]:
         detected_at = datetime.now(timezone.utc)
         candidates: list[LegalChangeSignalDraft] = []
-        fresh_status = provider_status or self._matter_status_from_import(fresh_matter.status)
-        fresh_stage = self._fresh_court_stage(fresh_matter)
-        fresh_purpose = self._fresh_current_purpose(fresh_matter)
-        provider_next_date = self._safe_date(fresh_matter.next_date)
+        fresh_status = provider_status or self._matter_status_from_import(fresh_facts.case_status)
+        provider_next_date = self._safe_date(fresh_facts.next_date)
         # Don't compare court lifecycle facts against local workspace lifecycle
         # states; that creates trust-breaking "status changed" signals.
         stored_status = matter.get("status")
@@ -353,46 +351,15 @@ class LegalMatterSyncDiffingMixin:
             )
         self._append_field_change(
             candidates,
-            change_kind="stage_changed",
-            title="Case stage changed",
-            field_label="case stage",
-            previous_value=matter.get("court_stage"),
-            new_value=fresh_stage,
-            detected_at=detected_at,
-            source_ref=f"refresh:{snapshot_id}:stage",
-        )
-        if self._normalized_text(fresh_purpose) != self._normalized_text(fresh_stage):
-            self._append_field_change(
-                candidates,
-                change_kind="purpose_changed",
-                title="Hearing purpose changed",
-                field_label="hearing purpose",
-                previous_value=matter.get("current_purpose"),
-                new_value=fresh_purpose,
-                detected_at=detected_at,
-                source_ref=f"refresh:{snapshot_id}:purpose",
-            )
-        self._append_field_change(
-            candidates,
             change_kind="last_hearing_changed",
             title="Last hearing updated",
             field_label="last hearing date",
             previous_value=matter.get("last_hearing_date"),
-            new_value=self._safe_date(fresh_matter.last_hearing_date),
+            new_value=self._safe_date(fresh_facts.last_hearing_date),
             detected_at=detected_at,
             source_ref=f"refresh:{snapshot_id}:last-hearing",
         )
-        self._append_field_change(
-            candidates,
-            change_kind="last_business_changed",
-            title="Court business updated",
-            field_label="latest court business",
-            previous_value=matter.get("last_business_text"),
-            new_value=fresh_matter.last_business_text,
-            detected_at=detected_at,
-            source_ref=f"refresh:{snapshot_id}:last-business",
-        )
-        if self._list_changed(matter.get("judges"), fresh_matter.judges):
+        if self._list_changed(matter.get("judges"), fresh_facts.judges):
             candidates.append(
                 LegalChangeSignalDraft(
                     provider=LegalProviderSource.ecourts_india,
@@ -403,7 +370,7 @@ class LegalMatterSyncDiffingMixin:
                     source_type="provider",
                     source_ref=f"refresh:{snapshot_id}:bench",
                     previous_value=matter.get("judges") or [],
-                    new_value=fresh_matter.judges,
+                    new_value=fresh_facts.judges,
                     trust_state=LegalProviderTrustState.provider_verified,
                 )
             )
@@ -488,47 +455,33 @@ class LegalMatterSyncDiffingMixin:
 
     def _provider_state_update(
         self,
-        fresh_matter: LegalMatterImportDraft,
+        fresh_facts: LegalCourtRecordFacts,
         *,
         provider_status: str | None = None,
     ) -> dict[str, Any]:
-        status = provider_status or self._matter_status_from_import(fresh_matter.status)
+        status = provider_status or self._matter_status_from_import(fresh_facts.case_status)
         updates: dict[str, Any] = {}
         if status:
             updates["status"] = status
-        provider_next_date = self._safe_date(fresh_matter.next_date)
-        if provider_next_date or fresh_matter.next_date is None:
+        provider_next_date = self._safe_date(fresh_facts.next_date)
+        if provider_next_date or fresh_facts.next_date is None:
             updates["next_date"] = provider_next_date
             updates["next_date_source"] = LegalProviderSource.ecourts_india.value
-        fresh_stage = self._fresh_court_stage(fresh_matter)
-        fresh_purpose = self._fresh_current_purpose(fresh_matter)
         optional_fields = {
-            "court_type": fresh_matter.court_type,
-            "court_name": fresh_matter.court_name,
-            "case_type": fresh_matter.case_type,
-            "case_type_full": fresh_matter.case_type_full,
-            "case_number": fresh_matter.case_number,
-            "filing_number": fresh_matter.filing_number,
-            "registration_number": fresh_matter.registration_number,
-            "court_stage": fresh_stage,
-            "current_purpose": fresh_purpose,
-            "last_hearing_date": self._safe_date(fresh_matter.last_hearing_date),
-            "last_business_text": fresh_matter.last_business_text,
-            "provider_data_modified_at": fresh_matter.provider_data_modified_at,
-            "registration_date": self._safe_date(fresh_matter.registration_date),
-            "decision_date": self._safe_date(fresh_matter.decision_date),
-            "first_hearing_date": self._safe_date(fresh_matter.first_hearing_date),
-            "case_duration_days": fresh_matter.case_duration_days,
-            "hearing_count": fresh_matter.hearing_count,
-            "order_count": fresh_matter.order_count,
-            "district": fresh_matter.district,
-            "state": fresh_matter.state,
-            "petitioners": fresh_matter.petitioners,
-            "respondents": fresh_matter.respondents,
-            "judges": fresh_matter.judges,
-            "advocates": fresh_matter.advocates,
-            "respondent_advocates": fresh_matter.respondent_advocates,
-            "acts_sections": fresh_matter.acts_sections,
+            "court_name": fresh_facts.court_name,
+            "case_type": fresh_facts.case_type or None,
+            "case_type_full": fresh_facts.case_type_label,
+            "case_number": fresh_facts.case_number,
+            "filing_number": fresh_facts.filing_number or None,
+            "registration_number": fresh_facts.registration_number,
+            "last_hearing_date": self._safe_date(fresh_facts.last_hearing_date),
+            "registration_date": self._safe_date(fresh_facts.registration_date),
+            "decision_date": self._safe_date(fresh_facts.decision_date),
+            "first_hearing_date": self._safe_date(fresh_facts.first_hearing_date),
+            "petitioners": fresh_facts.petitioners,
+            "respondents": fresh_facts.respondents,
+            "judges": fresh_facts.judges,
+            "advocates": fresh_facts.advocates,
         }
         for key, value in optional_fields.items():
             if value not in (None, "", []):
@@ -539,23 +492,17 @@ class LegalMatterSyncDiffingMixin:
         self,
         matter: dict[str, Any],
         provider_state: dict[str, Any],
-        fresh_matter: LegalMatterImportDraft,
+        fresh_facts: LegalCourtRecordFacts,
     ) -> dict[str, Any]:
         """Clear old placeholder-only provider fields after normalization drops them."""
         cleaned = dict(provider_state)
-        for key in ("advocates", "respondent_advocates"):
+        for key in ("advocates",):
             if key in cleaned:
                 continue
-            fresh_values = getattr(fresh_matter, key, None)
+            fresh_values = getattr(fresh_facts, key, None)
             if fresh_values == [] and self._provider_placeholder_sequence(matter.get(key)):
                 cleaned[key] = []
         return cleaned
-
-    def _fresh_court_stage(self, fresh_matter: LegalMatterImportDraft) -> str | None:
-        return fresh_matter.stage or status_text_as_proceeding_stage(fresh_matter.status)
-
-    def _fresh_current_purpose(self, fresh_matter: LegalMatterImportDraft) -> str | None:
-        return fresh_matter.current_purpose or self._fresh_court_stage(fresh_matter)
 
     def _matter_state_changed(self, matter: dict[str, Any], provider_state: dict[str, Any]) -> bool:
         if "status" in provider_state:
@@ -568,17 +515,13 @@ class LegalMatterSyncDiffingMixin:
         ):
             return True
         for key in (
-            "court_type",
             "court_name",
             "case_type",
             "case_type_full",
             "case_number",
             "filing_number",
             "registration_number",
-            "court_stage",
-            "current_purpose",
             "last_hearing_date",
-            "last_business_text",
         ):
             if key in provider_state and self._normalized_text(matter.get(key)) != self._normalized_text(
                 provider_state.get(key)
@@ -607,7 +550,7 @@ class LegalMatterSyncDiffingMixin:
             provider_state.get("next_date") or ""
         ):
             return True
-        for key in ("court_stage", "current_purpose", "last_hearing_date", "last_business_text"):
+        for key in ("last_hearing_date",):
             if key in provider_state and self._normalized_text(matter.get(key)) != self._normalized_text(
                 provider_state.get(key)
             ):
@@ -624,7 +567,7 @@ class LegalMatterSyncDiffingMixin:
     ) -> dict[str, Any]:
         """Skip provider party updates after a lawyer has edited party names."""
         protected_state = dict(provider_state)
-        previous_matter = (previous_normalized_payload or {}).get("matter")
+        previous_matter = (previous_normalized_payload or {}).get("court_record_facts")
         if not isinstance(previous_matter, dict):
             previous_matter = {}
 

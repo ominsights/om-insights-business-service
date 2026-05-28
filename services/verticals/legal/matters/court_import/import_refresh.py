@@ -85,7 +85,7 @@ class LegalMatterImportRefreshMixin:
                 error=exc,
             )
 
-        if refresh_result.get("matter") is not None:
+        if refresh_result.get("court_record_facts") is not None:
             return self._store_cnr_import_preview(
                 business_id=business_id,
                 cnr_number=cnr_number,
@@ -252,6 +252,9 @@ class LegalMatterImportRefreshMixin:
             request_hash=snapshot_model.request_hash,
             raw_payload=snapshot_model.raw_payload,
             normalized_payload=normalized_payload,
+            provider_transport=provider_transport,
+            quality=result.get("quality") or {},
+            source_index=result.get("source_index") or {},
             warnings=[warning.model_dump(mode="json") for warning in result.get("warnings") or []],
         )
         log_provider_snapshot(
@@ -270,39 +273,20 @@ class LegalMatterImportRefreshMixin:
                 "refreshed_case_detail": True,
             },
         )
-        matter = result["matter"].model_copy(update={"raw_snapshot_id": snapshot["snapshot_id"]})
+        court_record_facts = result["court_record_facts"].model_copy(
+            update={"raw_snapshot_id": snapshot["snapshot_id"]}
+        )
         return LegalMatterImportPreviewResponse(
             snapshot_id=snapshot["snapshot_id"],
             snapshot_expires_at=snapshot["expires_at"],
             provider=LegalProviderSource.ecourts_india,
-            matter=matter,
+            checked_at=snapshot["created_at"],
+            court_record_facts=court_record_facts,
             timeline_events=result.get("timeline_events") or [],
             orders=result.get("orders") or [],
             obligation_candidates=obligations,
             change_signals=result.get("change_signals") or [],
             warnings=result.get("warnings") or [],
-            court_context=result.get("court_context") or {},
-            alternate_identifiers=result.get("alternate_identifiers") or [],
-            legal_provisions=result.get("legal_provisions") or [],
-            parties=result.get("parties") or [],
-            procedural_signals=result.get("procedural_signals") or [],
-            monetary_direction_hints=result.get("monetary_direction_hints") or [],
-            applications=result.get("applications") or [],
-            process_events=result.get("process_events") or [],
-            notices=result.get("notices") or [],
-            filed_documents=result.get("filed_documents") or [],
-            registry_defects=result.get("registry_defects") or [],
-            criminal_context=result.get("criminal_context") or {},
-            connected_matters=result.get("connected_matters") or [],
-            lower_court_context=result.get("lower_court_context") or [],
-            caveats=result.get("caveats") or [],
-            cause_list_entries=result.get("cause_list_entries") or [],
-            provider_analysis=result.get("provider_analysis") or {},
-            provider_transport=result.get("provider_transport") or {},
-            quality=result.get("quality") or {},
-            source_index=(snapshot.get("normalized_payload") or {}).get("source_index")
-            or result.get("source_index")
-            or {},
         )
 
     def _store_cnr_import_refresh_request(
@@ -324,8 +308,6 @@ class LegalMatterImportRefreshMixin:
         if candidate is not None:
             normalized_payload["candidate"] = candidate.model_dump(mode="json")
         provider_transport = refresh_result.get("provider_transport")
-        if isinstance(provider_transport, dict):
-            normalized_payload["provider_transport"] = provider_transport
         snapshot = self.import_repository.create_snapshot(
             business_id=business_id,
             provider=LegalProviderSource.ecourts_india.value,
@@ -334,6 +316,7 @@ class LegalMatterImportRefreshMixin:
             request_hash=self._snapshot_value(snapshot_model, "request_hash"),
             raw_payload=self._snapshot_value(snapshot_model, "raw_payload"),
             normalized_payload=normalized_payload,
+            provider_transport=provider_transport if isinstance(provider_transport, dict) else {},
             warnings=[self._dump_model(warning) for warning in refresh_result.get("warnings") or []],
             status="refreshing",
         )

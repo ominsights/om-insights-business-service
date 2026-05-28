@@ -109,10 +109,14 @@ class LegalMatterCurrentStatusProjector:
         return " ".join(parts).strip()
 
     def _status_text_from_snapshot(self, *, matter: dict[str, Any], normalized_payload: dict[str, Any]) -> str:
-        source_matter = normalized_payload.get("matter") if isinstance(normalized_payload.get("matter"), dict) else {}
+        source_matter = (
+            normalized_payload.get("court_record_facts")
+            if isinstance(normalized_payload.get("court_record_facts"), dict)
+            else {}
+        )
         facts = {**source_matter, **(matter if isinstance(matter, dict) else {})}
         parts: list[str] = []
-        status = self._text(facts.get("status") or facts.get("court_status"))
+        status = self._text(facts.get("status") or facts.get("case_status") or facts.get("court_status"))
         if status:
             parts.append(f"Current court status: {status}.")
         last_hearing = self._text(facts.get("last_hearing_date"))

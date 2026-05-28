@@ -27,7 +27,7 @@ from models.verticals.legal import (
     ImportLegalMatterPreviewRequest,
     LegalCourtImportSnapshot,
     LegalCourtOrderDraft,
-    LegalMatterImportDraft,
+    LegalCourtRecordFacts,
     LegalProviderSource,
     LegalProviderTrustState,
     LegalProviderWarning,
@@ -67,6 +67,36 @@ def _normalized_action_text(value) -> str:
     return re.sub(r"\s+", " ", str(value or "").strip().lower())
 
 
+def _fake_court_record_facts(
+    *,
+    cnr_number: str = "DLHC010001232026",
+    case_status: str = "PENDING",
+    next_date: str | None = "10/05/2026",
+    title: str = "Alpha vs Beta",
+) -> LegalCourtRecordFacts:
+    return LegalCourtRecordFacts(
+        cnr_number=cnr_number,
+        case_status=case_status,
+        case_status_label=case_status.title(),
+        petitioners=["Alpha"],
+        respondents=["Beta"],
+        case_type="Writ Petition",
+        case_type_label="Writ Petition",
+        court_name="Delhi High Court",
+        court_code="DLHC01",
+        filing_number="Filing 1/2026",
+        registration_date="2026-01-02",
+        registration_number="WP 1/2026",
+        case_number="WP 1/2026",
+        filing_date="2026-01-01",
+        next_date=next_date,
+        advocates=[],
+        judges=[],
+        title=title,
+        trust_state=LegalProviderTrustState.provider_verified,
+    )
+
+
 def test_provider_excerpt_fields_trim_before_validation():
     long_text = "Court order text. " * 120
 
@@ -93,7 +123,7 @@ def test_provider_excerpt_fields_trim_before_validation():
 
 def test_court_snapshot_hash_ignores_sync_freshness_metadata_but_not_court_facts():
     base_payload = {
-        "matter": {
+        "court_record_facts": {
             "matter_id": "matter-1",
             "title": "Alpha v Beta",
             "status": "active",
@@ -128,8 +158,8 @@ def test_court_snapshot_hash_ignores_sync_freshness_metadata_but_not_court_facts
     }
     refreshed_payload = {
         **base_payload,
-        "matter": {
-            **base_payload["matter"],
+        "court_record_facts": {
+            **base_payload["court_record_facts"],
             "provider_data_modified_at": datetime(2026, 5, 26, 14, 21, tzinfo=timezone.utc),
             "last_synced_at": datetime(2026, 5, 26, 14, 22, tzinfo=timezone.utc),
             "last_refresh_snapshot_id": "snap-b",
@@ -156,8 +186,8 @@ def test_court_snapshot_hash_ignores_sync_freshness_metadata_but_not_court_facts
     }
     changed_fact_payload = {
         **refreshed_payload,
-        "matter": {
-            **refreshed_payload["matter"],
+        "court_record_facts": {
+            **refreshed_payload["court_record_facts"],
             "next_date": "2026-07-01",
         },
     }
@@ -175,22 +205,12 @@ class FakeCourtProvider:
 
     async def fetch_case_by_cnr(self, cnr_number: str, **kwargs):
         now = datetime.now(timezone.utc)
+        court_record_facts = _fake_court_record_facts(
+            cnr_number=cnr_number,
+            next_date="04/05/2026",
+        )
         return {
-            "matter": LegalMatterImportDraft(
-                provider=LegalProviderSource.ecourts_india,
-                provider_request_id="provider-req-1",
-                cnr_number=cnr_number,
-                court_type="high_court",
-                court_name="Delhi High Court",
-                case_type="Writ Petition",
-                case_number="WP 1/2026",
-                title="Alpha vs Beta",
-                petitioners=["Alpha"],
-                respondents=["Beta"],
-                next_date="04/05/2026",
-                filing_date="2026-01-01",
-                trust_state=LegalProviderTrustState.ai_extracted_needs_review,
-            ),
+            "court_record_facts": court_record_facts,
             "timeline_events": [
                 LegalTimelineEventDraft(
                     provider=LegalProviderSource.ecourts_india,
@@ -235,22 +255,12 @@ class FakeCourtProvider:
     async def refresh_case(self, cnr_number: str, **kwargs):
         now = datetime.now(timezone.utc)
         self.refreshed = True
+        court_record_facts = _fake_court_record_facts(
+            cnr_number=cnr_number,
+            next_date="10/05/2026",
+        )
         return {
-            "matter": LegalMatterImportDraft(
-                provider=LegalProviderSource.ecourts_india,
-                provider_request_id="provider-refresh-1",
-                cnr_number=cnr_number,
-                court_type="high_court",
-                court_name="Delhi High Court",
-                case_type="Writ Petition",
-                case_number="WP 1/2026",
-                title="Alpha vs Beta",
-                petitioners=["Alpha"],
-                respondents=["Beta"],
-                next_date="10/05/2026",
-                filing_date="2026-01-01",
-                trust_state=LegalProviderTrustState.ai_extracted_needs_review,
-            ),
+            "court_record_facts": court_record_facts,
             "timeline_events": [
                 LegalTimelineEventDraft(
                     provider=LegalProviderSource.ecourts_india,
@@ -346,23 +356,14 @@ class FakeCourtProvider:
 
     def normalize_retained_case_detail(self, raw: dict, *, request_kind: str = "retained_case_detail"):
         cnr_number = (raw.get("case") or {}).get("cnr") or "DLHC010001232026"
+        next_date = (raw.get("case") or {}).get("next") or "04/05/2026"
         now = datetime.now(timezone.utc)
+        court_record_facts = _fake_court_record_facts(
+            cnr_number=cnr_number,
+            next_date=next_date,
+        )
         return {
-            "matter": LegalMatterImportDraft(
-                provider=LegalProviderSource.ecourts_india,
-                provider_request_id="provider-req-1",
-                cnr_number=cnr_number,
-                court_type="high_court",
-                court_name="Delhi High Court",
-                case_type="Writ Petition",
-                case_number="WP 1/2026",
-                title="Alpha vs Beta",
-                petitioners=["Alpha"],
-                respondents=["Beta"],
-                next_date="04/05/2026",
-                filing_date="2026-01-01",
-                trust_state=LegalProviderTrustState.ai_extracted_needs_review,
-            ),
+            "court_record_facts": court_record_facts,
             "timeline_events": [
                 LegalTimelineEventDraft(
                     provider=LegalProviderSource.ecourts_india,
@@ -3033,26 +3034,28 @@ def test_readiness_warnings_include_practitioner_court_states():
     assert not any("Ex-parte event recorded" in warning for warning in restored_packet["warnings"])
 
 
-def test_import_payload_preserves_proceeding_status_as_stage_when_provider_has_no_stage():
+def test_import_payload_does_not_invent_stage_from_case_status():
     service, *_ = build_service()
     payload = service._matter_payload_from_import(
-        LegalMatterImportDraft(
-            provider=LegalProviderSource.ecourts_india,
-            status="ADJOURNED SINE DIE",
-            court_type="high_court",
-            court_name="High Court",
-            case_type="WP",
-            case_number="WP 1/2026",
-            title="Alpha vs Beta",
+        LegalCourtRecordFacts(
+            cnr_number="DLHC010001232026",
+            case_status="ADJOURNED SINE DIE",
             petitioners=["Alpha"],
             respondents=["Beta"],
+            case_type="WP",
+            court_name="High Court",
+            court_code="DLHC01",
+            filing_number="Filing 1/2026",
+            registration_date="2026-01-02",
+            case_number="WP 1/2026",
+            title="Alpha vs Beta",
             trust_state=LegalProviderTrustState.provider_verified,
         )
     )
 
     assert payload.status == "active"
-    assert payload.court_stage == "ADJOURNED SINE DIE"
-    assert payload.current_purpose == "ADJOURNED SINE DIE"
+    assert payload.court_stage is None
+    assert payload.current_purpose is None
 
 
 @pytest.mark.asyncio
@@ -3220,9 +3223,9 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     snapshot = import_repository.snapshots[preview.snapshot_id]
     assert preview.snapshot_id
     assert snapshot["raw_payload"] == {"case": {"cnr": "DLHC010001232026", "next": "10/05/2026"}}
-    assert snapshot["normalized_payload"]["provider_transport"]["import_freshness"] == "refreshed_case_detail"
+    assert snapshot["provider_transport"]["import_freshness"] == "refreshed_case_detail"
     snapshot["raw_payload"]["secret_token"] = "hidden"
-    assert snapshot["normalized_payload"]["matter"]["cnr_number"] == "DLHC010001232026"
+    assert snapshot["normalized_payload"]["court_record_facts"]["cnr_number"] == "DLHC010001232026"
     assert len(preview.obligation_candidates) == 1
 
     confirmed = service.confirm_import_from_snapshot(
@@ -3259,6 +3262,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
         "uploaded_document",
         "obligation",
         "authority",
+        "court_record_fact",
     }
 
     assert {source["source_type"] for source in source_snapshot.source_refs} <= allowed_source_types
@@ -3756,7 +3760,6 @@ async def test_matter_ai_summary_worker_rejects_unsupported_legal_specificity_be
         ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
     )
     snapshot = import_repository.snapshots[preview.snapshot_id]
-    snapshot["normalized_payload"]["matter"]["current_purpose"] = "CALL WITH IAS"
     snapshot["normalized_payload"]["orders"][0]["text_available"] = True
     snapshot["normalized_payload"]["orders"][0]["text_excerpt"] = (
         "The matter was called with IAs. No relief type or CPC order is visible."
@@ -3799,7 +3802,7 @@ async def test_matter_ai_summary_worker_rejects_unsupported_legal_specificity_be
 
 
 @pytest.mark.asyncio
-async def test_refresh_disposed_provider_record_preserves_reported_next_listing():
+async def test_refresh_disposed_provider_record_withholds_terminal_next_listing():
     (
         service,
         _import_repository,
@@ -3825,21 +3828,11 @@ async def test_refresh_disposed_provider_record_preserves_reported_next_listing(
         async def refresh_case(self, cnr_number: str, **kwargs):
             now = datetime.now(timezone.utc)
             return {
-                "matter": LegalMatterImportDraft(
-                    provider=LegalProviderSource.ecourts_india,
-                    provider_request_id="provider-refresh-disposed",
+                "court_record_facts": _fake_court_record_facts(
                     cnr_number=cnr_number,
-                    court_type="high_court",
-                    court_name="APHC",
-                    case_type="WP_C",
-                    case_number="WP 1/2023",
-                    status="DISPOSED",
+                    case_status="DISPOSED",
+                    next_date=None,
                     title="Alpha vs State",
-                    petitioners=["Alpha"],
-                    respondents=["State"],
-                    next_date="2023-05-04",
-                    filing_date="2023-01-01",
-                    trust_state=LegalProviderTrustState.ai_extracted_needs_review,
                 ),
                 "timeline_events": [],
                 "orders": [],
@@ -3864,13 +3857,13 @@ async def test_refresh_disposed_provider_record_preserves_reported_next_listing(
 
     assert refresh.status == "changes_found"
     assert refresh.matter.status == "disposed"
-    assert refresh.matter.next_date == "2023-05-04"
+    assert refresh.matter.next_date is None
     assert refresh.matter.next_date_source == LegalProviderSource.ecourts_india.value
     signals = change_signal_repository.list_by_matter(
         business_id="business-1",
         matter_id=matter["matter_id"],
     )
-    assert [signal["change_kind"] for signal in signals] == ["status_changed"]
+    assert [signal["change_kind"] for signal in signals] == ["next_date_cleared", "status_changed"]
 
 
 @pytest.mark.asyncio
@@ -3900,21 +3893,11 @@ async def test_refresh_disposed_provider_record_without_listing_clears_stale_nex
         async def refresh_case(self, cnr_number: str, **kwargs):
             now = datetime.now(timezone.utc)
             return {
-                "matter": LegalMatterImportDraft(
-                    provider=LegalProviderSource.ecourts_india,
-                    provider_request_id="provider-refresh-disposed-no-listing",
+                "court_record_facts": _fake_court_record_facts(
                     cnr_number=cnr_number,
-                    court_type="high_court",
-                    court_name="APHC",
-                    case_type="WP_C",
-                    case_number="WP 1/2023",
-                    status="DISPOSED",
-                    title="Alpha vs State",
-                    petitioners=["Alpha"],
-                    respondents=["State"],
+                    case_status="DISPOSED",
                     next_date=None,
-                    filing_date="2023-01-01",
-                    trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+                    title="Alpha vs State",
                 ),
                 "timeline_events": [],
                 "orders": [],
@@ -3979,21 +3962,11 @@ async def test_provider_sync_to_disposed_releases_active_matter_capacity():
         async def refresh_case(self, cnr_number: str, **kwargs):
             now = datetime.now(timezone.utc)
             return {
-                "matter": LegalMatterImportDraft(
-                    provider=LegalProviderSource.ecourts_india,
-                    provider_request_id="provider-refresh-disposed-counter",
+                "court_record_facts": _fake_court_record_facts(
                     cnr_number=cnr_number,
-                    court_type="high_court",
-                    court_name="APHC",
-                    case_type="WP_C",
-                    case_number="WP 1/2023",
-                    status="DISPOSED",
-                    title="Alpha vs State",
-                    petitioners=["Alpha"],
-                    respondents=["State"],
+                    case_status="DISPOSED",
                     next_date=None,
-                    filing_date="2023-01-01",
-                    trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+                    title="Alpha vs State",
                 ),
                 "timeline_events": [],
                 "orders": [],
@@ -4044,7 +4017,7 @@ async def test_refresh_active_provider_missing_next_date_clears_stale_next_date(
             court_name="APHC",
             client_name="Alpha",
             cnr_number="APHC010571632023",
-            next_date="2026-05-20",
+            next_date="2026-06-20",
         ),
     )
 
@@ -4060,23 +4033,11 @@ async def test_refresh_active_provider_missing_next_date_clears_stale_next_date(
                 )
             ]
             return {
-                "matter": LegalMatterImportDraft(
-                    provider=LegalProviderSource.ecourts_india,
-                    provider_request_id="provider-refresh-no-next-date",
+                "court_record_facts": _fake_court_record_facts(
                     cnr_number=cnr_number,
-                    court_type="high_court",
-                    court_name="APHC",
-                    case_type="WP_C",
-                    case_number="WP 1/2023",
-                    status="ACTIVE",
-                    stage="For Orders",
-                    current_purpose="For Orders",
-                    title="Alpha vs State",
-                    petitioners=["Alpha"],
-                    respondents=["State"],
+                    case_status="ACTIVE",
                     next_date=None,
-                    filing_date="2023-01-01",
-                    trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+                    title="Alpha vs State",
                 ),
                 "timeline_events": [],
                 "orders": [],
@@ -4337,7 +4298,7 @@ async def test_refresh_status_alias_and_provider_warnings_do_not_create_review_u
             court_name="APHC",
             client_name="Alpha",
             cnr_number="APHC010571632023",
-            next_date="2026-05-20",
+            next_date="2026-06-20",
         ),
     )
     service.repository.matters[matter["matter_id"]]["status"] = "listed"
@@ -4354,21 +4315,11 @@ async def test_refresh_status_alias_and_provider_warnings_do_not_create_review_u
                 )
             ]
             return {
-                "matter": LegalMatterImportDraft(
-                    provider=LegalProviderSource.ecourts_india,
-                    provider_request_id="provider-refresh-warning-only",
+                "court_record_facts": _fake_court_record_facts(
                     cnr_number=cnr_number,
-                    court_type="high_court",
-                    court_name="APHC",
-                    case_type="WP_C",
-                    case_number="WP 1/2023",
-                    status="ACTIVE",
+                    case_status="ACTIVE",
+                    next_date="2026-06-20",
                     title="Alpha vs State",
-                    petitioners=["Alpha"],
-                    respondents=["State"],
-                    next_date="2026-05-20",
-                    filing_date="2023-01-01",
-                    trust_state=LegalProviderTrustState.ai_extracted_needs_review,
                 ),
                 "timeline_events": [],
                 "orders": [],
@@ -4496,20 +4447,10 @@ async def test_refresh_enriches_existing_timeline_with_rich_business_text_withou
         async def refresh_case(self, cnr_number: str, **kwargs):
             now = datetime.now(timezone.utc)
             return {
-                "matter": LegalMatterImportDraft(
-                    provider=LegalProviderSource.ecourts_india,
-                    provider_request_id="provider-refresh-rich",
+                "court_record_facts": _fake_court_record_facts(
                     cnr_number=cnr_number,
-                    court_type="district_court",
-                    court_name="District Court",
-                    case_type="AS",
-                    case_number="AS 1/2016",
-                    status="PENDING",
-                    title="Alpha vs Beta",
-                    petitioners=["Alpha"],
-                    respondents=["Beta"],
-                    next_date="2023-03-21",
-                    trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+                    case_status="PENDING",
+                    next_date=None,
                 ),
                 "timeline_events": [
                     LegalTimelineEventDraft(
@@ -4905,16 +4846,15 @@ def test_evidence_family_diff_creates_prioritized_source_cited_change_signal():
         _change_signal_repository,
         _readiness_repository,
     ) = build_service()
-    fresh_matter = LegalMatterImportDraft(
-        provider=LegalProviderSource.ecourts_india,
-        status="PENDING",
+    fresh_facts = _fake_court_record_facts(
+        case_status="PENDING",
         cnr_number="APGU000054682016",
         next_date="2026-05-20",
     )
 
     docs = service.sync_service._change_signal_docs(
         matter={"status": "active", "next_date": "2026-05-20"},
-        fresh_matter=fresh_matter,
+        fresh_facts=fresh_facts,
         provider_status="active",
         created_timeline_count=0,
         created_obligation_count=0,
@@ -4953,10 +4893,10 @@ def test_evidence_family_diff_uses_resolution_key_to_avoid_repeat_review_signal(
         _change_signal_repository,
         _readiness_repository,
     ) = build_service()
-    fresh_matter = LegalMatterImportDraft(
-        provider=LegalProviderSource.ecourts_india,
-        status="PENDING",
+    fresh_facts = _fake_court_record_facts(
+        case_status="PENDING",
         cnr_number="APGU000054682016",
+        next_date=None,
     )
     previous_payload = {"registry_defects": []}
     fresh_payload = {
@@ -4970,7 +4910,7 @@ def test_evidence_family_diff_uses_resolution_key_to_avoid_repeat_review_signal(
     }
     first_docs = service.sync_service._change_signal_docs(
         matter={"status": "active"},
-        fresh_matter=fresh_matter,
+        fresh_facts=fresh_facts,
         provider_status="active",
         created_timeline_count=0,
         created_obligation_count=0,
@@ -4983,7 +4923,7 @@ def test_evidence_family_diff_uses_resolution_key_to_avoid_repeat_review_signal(
 
     second_docs = service.sync_service._change_signal_docs(
         matter={"status": "active"},
-        fresh_matter=fresh_matter,
+        fresh_facts=fresh_facts,
         provider_status="active",
         created_timeline_count=0,
         created_obligation_count=0,
@@ -5759,20 +5699,9 @@ async def test_check_updates_dispatches_newly_available_existing_order_pdf():
     async def refresh_case(cnr_number: str, **kwargs):
         now = datetime.now(timezone.utc)
         return {
-            "matter": LegalMatterImportDraft(
-                provider=LegalProviderSource.ecourts_india,
-                provider_request_id="provider-refresh-pdf-1",
+            "court_record_facts": _fake_court_record_facts(
                 cnr_number=cnr_number,
-                court_type="high_court",
-                court_name="Delhi High Court",
-                case_type="Writ Petition",
-                case_number="WP 1/2026",
-                title="Alpha vs Beta",
-                petitioners=["Alpha"],
-                respondents=["Beta"],
-                next_date="2026-05-04",
-                filing_date="2026-01-01",
-                trust_state=LegalProviderTrustState.ai_extracted_needs_review,
+                next_date="10/05/2026",
             ),
             "timeline_events": [],
             "orders": [
@@ -5997,10 +5926,10 @@ async def test_import_preview_uses_refreshed_case_detail_for_ready_preview():
     assert provider.refresh_request_count == 1
     assert provider.refreshed is True
     assert provider.search_count == 0
-    assert preview.matter.next_date == "10/05/2026"
+    assert preview.court_record_facts.next_date == "10/05/2026"
     snapshot = import_repository.snapshots[preview.snapshot_id]
     assert snapshot["status"] == "previewed"
-    assert snapshot["normalized_payload"]["provider_transport"]["import_freshness"] == "refreshed_case_detail"
+    assert snapshot["provider_transport"]["import_freshness"] == "refreshed_case_detail"
 
 
 @pytest.mark.asyncio
@@ -6024,10 +5953,10 @@ async def test_import_preview_uses_refresh_detail_when_case_detail_is_missing():
     assert preview.status == "ready"
     assert provider.refresh_request_count == 1
     assert provider.refreshed is True
-    assert preview.matter.next_date == "10/05/2026"
+    assert preview.court_record_facts.next_date == "10/05/2026"
     snapshot = import_repository.snapshots[preview.snapshot_id]
     assert snapshot["status"] == "previewed"
-    assert snapshot["normalized_payload"]["provider_transport"]["import_freshness"] == "refreshed_case_detail"
+    assert snapshot["provider_transport"]["import_freshness"] == "refreshed_case_detail"
 
 
 @pytest.mark.asyncio
@@ -6111,10 +6040,12 @@ async def test_confirm_rejects_missing_or_unknown_import_freshness(provider_tran
         include_raw=True,
     )
     normalized_payload = {
-        "matter": retained_result["matter"].model_dump(mode="json"),
+        "court_record_facts": retained_result["court_record_facts"].model_dump(mode="json"),
     }
     if provider_transport is not None:
-        normalized_payload["provider_transport"] = provider_transport
+        snapshot_provider_transport = provider_transport
+    else:
+        snapshot_provider_transport = None
     snapshot = import_repository.create_snapshot(
         business_id="business-1",
         provider=LegalProviderSource.ecourts_india.value,
@@ -6123,6 +6054,7 @@ async def test_confirm_rejects_missing_or_unknown_import_freshness(provider_tran
         request_hash="hash-unknown-freshness-1",
         raw_payload={"case": {"cnr": "DLHC010001232026"}},
         normalized_payload=normalized_payload,
+        provider_transport=snapshot_provider_transport,
         warnings=[],
     )
 
@@ -6252,9 +6184,9 @@ async def test_confirm_rejects_non_refreshed_case_detail_preview():
         request_hash="hash-stale-1",
         raw_payload={"case": {"cnr": "DLHC010001232026"}},
         normalized_payload={
-            "matter": stale_result["matter"].model_dump(mode="json"),
-            "provider_transport": {"import_freshness": "retained_case_detail"},
+            "court_record_facts": stale_result["court_record_facts"].model_dump(mode="json"),
         },
+        provider_transport={"import_freshness": "retained_case_detail"},
         warnings=[],
     )
 

@@ -94,7 +94,7 @@ class EcourtsIndiaCourtDataProvider:
             request_id=request_id,
             include_raw=include_raw,
         )
-        if result.get("matter") is not None:
+        if result.get("court_record_facts") is not None:
             return result
         raise LegalProviderError(
             code="LEGAL_PROVIDER_REFRESH_PENDING",

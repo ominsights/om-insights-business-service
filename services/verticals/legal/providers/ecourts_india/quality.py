@@ -172,7 +172,7 @@ class EcourtsIndiaQualityMixin:
                     actual=raw_last_hearing,
                 )
             )
-        if raw_next_date and raw_next_listing and self._is_terminal_next_date(data, raw_next_listing):
+        if raw_next_date and raw_next_listing and self._next_date_matches_terminal_date(data, raw_next_listing):
             checks.append(
                 self._quality_check(
                     check_id="terminal_next_date_not_listing",
@@ -192,7 +192,7 @@ class EcourtsIndiaQualityMixin:
             raw_next_date
             and latest_completed
             and raw_next_date.date() <= latest_completed.date()
-            and not (raw_next_listing and self._is_terminal_next_date(data, raw_next_listing))
+            and not (raw_next_listing and self._next_date_matches_terminal_date(data, raw_next_listing))
         ):
             checks.append(
                 self._quality_check(

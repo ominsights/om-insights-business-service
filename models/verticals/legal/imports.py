@@ -13,7 +13,6 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from models.verticals.legal.enums import (
-    CourtType,
     LegalOrderPdfStatus,
     LegalProviderSource,
     LegalProviderTrustState,
@@ -31,61 +30,36 @@ from models.verticals.legal.validators import (
 )
 
 
-class LegalMatterImportDraft(BaseModel):
+class LegalCourtRecordFacts(BaseModel):
+    """Trusted eCourts facts safe for lawyer-facing UI and matter persistence."""
+
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
 
-    provider: LegalProviderSource
-    provider_request_id: str | None = Field(default=None, max_length=160)
-    cnr_number: str | None = Field(default=None, max_length=80)
-    court_type: CourtType = CourtType.other
-    court_name: str | None = Field(default=None, max_length=240)
-    case_type: str | None = Field(default=None, max_length=160)
-    case_type_full: str | None = Field(
-        default=None,
-        max_length=300,
-        description="Full case type with statute reference, e.g. 'CODE OF CIVIL PROCEDURE, 1908 (HB) - 96'",
-    )
-    case_number: str | None = Field(default=None, max_length=120)
-    filing_number: str | None = Field(default=None, max_length=120)
-    registration_number: str | None = Field(default=None, max_length=120)
-    status: str | None = Field(default=None, max_length=120)
-    stage: str | None = Field(default=None, max_length=180)
-    current_purpose: str | None = Field(default=None, max_length=180)
-    title: str | None = Field(default=None, max_length=300)
+    cnr_number: str = Field(default="", max_length=80)
+    case_status: str = Field(default="", max_length=120)
+    case_status_label: str | None = Field(default=None, max_length=160)
     petitioners: list[str] = Field(default_factory=list)
     respondents: list[str] = Field(default_factory=list)
-    advocates: list[str] = Field(default_factory=list)
-    respondent_advocates: list[str] = Field(default_factory=list, description="Opponent's counsel names")
-    acts_sections: list[str] = Field(default_factory=list)
-    next_date: str | None = Field(default=None, max_length=40)
+    case_type: str = Field(default="", max_length=160)
+    case_type_label: str | None = Field(default=None, max_length=300)
+    court_name: str | None = Field(default=None, max_length=240)
+    court_code: str = Field(default="", max_length=80)
+    filing_number: str = Field(default="", max_length=120)
+    registration_date: str = Field(default="", max_length=40)
+    registration_number: str | None = Field(default=None, max_length=120)
+    case_number: str | None = Field(default=None, max_length=120)
     filing_date: str | None = Field(default=None, max_length=40)
-    registration_date: str | None = Field(default=None, max_length=40)
-    decision_date: str | None = Field(default=None, max_length=40, description="Date of final decision/disposal")
     first_hearing_date: str | None = Field(default=None, max_length=40)
     last_hearing_date: str | None = Field(default=None, max_length=40)
-    last_business_text: str | None = Field(default=None, max_length=2000)
-    provider_data_modified_at: datetime | None = None
-    # Rich metadata from provider
-    disposal_type: str | None = Field(
-        default=None,
-        max_length=200,
-        description="How the case was disposed, e.g. 'DISMISSED FOR DEFAULT'",
-    )
-    contested_status: str | None = Field(default=None, max_length=80, description="CONTESTED or UNCONTESTED")
-    case_duration_days: int | None = Field(default=None, ge=0, description="Total days from filing to disposal")
-    filing_to_first_hearing_days: int | None = Field(
-        default=None,
-        ge=0,
-        description="Days between filing and first hearing when provider supplies it",
-    )
-    hearing_count: int | None = Field(default=None, ge=0, description="Total number of hearings")
-    order_count: int | None = Field(default=None, ge=0)
-    district: str | None = Field(default=None, max_length=120)
-    state: str | None = Field(default=None, max_length=80)
-    judges: list[str] = Field(default_factory=list, description="Current/last presiding judge(s)")
+    decision_date: str | None = Field(default=None, max_length=40)
+    next_date: str | None = Field(default=None, max_length=40)
+    advocates: list[str] = Field(default_factory=list)
+    judges: list[str] = Field(default_factory=list)
+    title: str | None = Field(default=None, max_length=300)
+    # Import workflow metadata, not court-reported facts.
     source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
     raw_snapshot_id: str | None = Field(default=None, max_length=120)
-    trust_state: LegalProviderTrustState = LegalProviderTrustState.ai_extracted_needs_review
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.provider_verified
 
 
 class LegalTimelineEventDraft(BaseModel):
@@ -319,32 +293,13 @@ class LegalMatterImportPreviewResponse(BaseModel):
     snapshot_id: str
     snapshot_expires_at: datetime
     provider: LegalProviderSource
-    matter: LegalMatterImportDraft
+    checked_at: datetime
+    court_record_facts: LegalCourtRecordFacts
     timeline_events: list[LegalTimelineEventDraft] = Field(default_factory=list)
     orders: list[LegalCourtOrderDraft] = Field(default_factory=list)
     obligation_candidates: list[LegalObligationCandidateDraft] = Field(default_factory=list)
     change_signals: list[LegalChangeSignalDraft] = Field(default_factory=list)
     warnings: list[LegalProviderWarning] = Field(default_factory=list)
-    court_context: dict[str, Any] = Field(default_factory=dict)
-    alternate_identifiers: list[dict[str, Any]] = Field(default_factory=list)
-    legal_provisions: list[dict[str, Any]] = Field(default_factory=list)
-    parties: list[dict[str, Any]] = Field(default_factory=list)
-    procedural_signals: list[dict[str, Any]] = Field(default_factory=list)
-    monetary_direction_hints: list[dict[str, Any]] = Field(default_factory=list)
-    applications: list[dict[str, Any]] = Field(default_factory=list)
-    process_events: list[dict[str, Any]] = Field(default_factory=list)
-    notices: list[dict[str, Any]] = Field(default_factory=list)
-    filed_documents: list[dict[str, Any]] = Field(default_factory=list)
-    registry_defects: list[dict[str, Any]] = Field(default_factory=list)
-    criminal_context: dict[str, Any] = Field(default_factory=dict)
-    connected_matters: list[dict[str, Any]] = Field(default_factory=list)
-    lower_court_context: list[dict[str, Any]] = Field(default_factory=list)
-    caveats: list[dict[str, Any]] = Field(default_factory=list)
-    cause_list_entries: list[dict[str, Any]] = Field(default_factory=list)
-    provider_analysis: dict[str, Any] = Field(default_factory=dict)
-    provider_transport: dict[str, Any] = Field(default_factory=dict)
-    quality: dict[str, Any] = Field(default_factory=dict)
-    source_index: dict[str, Any] = Field(default_factory=dict)
 
 
 class LegalMatterImportRefreshResponse(BaseModel):
@@ -393,5 +348,7 @@ class LegalMatterSourceSnapshotResponse(BaseModel):
     warnings: list[LegalProviderWarning] = Field(default_factory=list)
     source_refs: list[dict[str, Any]] = Field(default_factory=list)
     source_index: dict[str, Any] = Field(default_factory=dict)
+    provider_transport: dict[str, Any] = Field(default_factory=dict)
+    quality: dict[str, Any] = Field(default_factory=dict)
     normalized_payload: dict[str, Any] = Field(default_factory=dict)
     raw_payload: dict[str, Any] | list[Any] | None = None

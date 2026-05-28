@@ -1,14 +1,13 @@
 """eCourts case-detail normalization.
 
-This module converts provider JSON into Legal domain draft models, source
+This module converts provider JSON into trusted court-record facts, source
 evidence families, quality diagnostics, and import snapshots. It intentionally
 has no HTTP client, token handling, queue logic, UI logic, or CE/LLM calls.
 
 Mental model:
 
-1. Flatten the provider response into `courtCaseData` plus known sidecar blocks
-   such as `entityInfo`, `files`, `descriptions`, and provider AI.
-2. Extract the stable matter identity/status/date/party fields.
+1. Expose `courtCaseData` plus known sidecar blocks without broad merging.
+2. Extract the small trusted `court_record_facts` contract.
 3. Merge timeline and order records through dedicated mixins.
 4. Assemble source-linked evidence families and quality diagnostics.
 5. Build a compact `source_index` for raw-path/excerpt provenance.
@@ -28,24 +27,22 @@ from typing import Any
 from models.verticals.legal import (
     CourtType,
     LegalCourtImportSnapshot,
-    LegalMatterImportDraft,
     LegalProviderSource,
     LegalProviderTrustState,
     LegalProviderWarning,
     is_disposed_court_status,
 )
 from services.verticals.legal.errors import LegalProviderError
-from services.verticals.legal.policies.court_practitioner_signals import (
-    status_text_as_proceeding_stage,
-)
 from services.verticals.legal.providers.redaction import redact_secret_values
 
+from .court_record_facts import EcourtsIndiaCourtRecordFactsMixin
+from .date_policy import EcourtsIndiaDatePolicyMixin
 from .evidence import EcourtsIndiaEvidenceMixin
+from .normalized_payload import EcourtsIndiaNormalizedPayloadMixin
 from .orders import EcourtsIndiaOrderMixin
+from .payload_view import EcourtsIndiaPayloadViewMixin
 from .quality import EcourtsIndiaQualityMixin
 from .source_index import (
-    CASE_DATA_RAW_BLOCKS,
-    CASE_DATA_SOURCE_MAP_KEY,
     SOURCE_INDEX_KEY,
     EcourtsIndiaSourceIndexMixin,
 )
@@ -91,6 +88,10 @@ PROVIDER_TRANSPORT_STATUS_VALUES = {
 
 
 class EcourtsIndiaCaseNormalizer(
+    EcourtsIndiaPayloadViewMixin,
+    EcourtsIndiaDatePolicyMixin,
+    EcourtsIndiaCourtRecordFactsMixin,
+    EcourtsIndiaNormalizedPayloadMixin,
     EcourtsIndiaSourceIndexMixin,
     EcourtsIndiaEvidenceMixin,
     EcourtsIndiaQualityMixin,
@@ -176,86 +177,19 @@ class EcourtsIndiaCaseNormalizer(
         )
         if is_disposed:
             warnings = [warning for warning in warnings if warning.field != "next_date"]
-        status_stage = status_text_as_proceeding_stage(status_text)
-        latest_hearing_purpose = self._latest_hearing_purpose(data)
-        court_stage = self._court_stage(data) or latest_hearing_purpose or status_stage
-        current_purpose = self._current_purpose(data) or latest_hearing_purpose or court_stage
-        case_type = self._string(self._first_present(data, ["caseType", "type"]))
-        case_type_full = self._string(
-            self._first_present(data, ["caseTypeSub", "caseTypeDescription"])
-        ) or self._enum_description(data, "caseType", case_type)
-        court_code = self._string(self._first_present(data, ["courtCode", "court_code", "cnrCourtCode"]))
-        court_name = self._specific_court_value(
-            {
-                "courtName": self._first_present(data, ["courtName", "court", "establishmentName"]),
-                "courtCodeLabel": self._enum_description(data, "courtCode", court_code),
-            },
-            ["courtName", "courtCodeLabel"],
-        )
-        matter = LegalMatterImportDraft(
-            provider=self.PROVIDER,
-            provider_request_id=self._provider_request_id(raw),
-            cnr_number=self._string(self._first_present(data, ["cnr", "cnrNumber", "cino"])),
-            court_type=self._court_type(data),
-            court_name=court_name,
-            case_type=case_type,
-            case_type_full=case_type_full,
-            case_number=self._string(self._first_present(data, ["caseNumber", "caseNo", "registrationNumber"])),
-            filing_number=self._string(self._first_present(data, ["filingNumber", "filingNo"])),
-            registration_number=self._string(self._first_present(data, ["registrationNumber", "regNo"])),
-            status=status_text,
-            stage=court_stage,
-            current_purpose=current_purpose,
-            title=self._case_title(data),
-            petitioners=self._string_list(self._first_present(data, ["petitioners", "petitioner", "appellants"])),
-            respondents=self._string_list(self._first_present(data, ["respondents", "respondent"])),
-            advocates=self._court_value_string_list(
-                self._first_present(
-                    data,
-                    ["advocates", "advocate", "counsels", "petitionerAdvocates"],
-                )
-            ),
-            respondent_advocates=self._court_value_string_list(
-                self._first_present(data, ["respondentAdvocates", "respondentCounsels"])
-            ),
-            acts_sections=self._string_list(
-                self._first_present(data, ["acts", "actsSections", "actsAndSections", "sections"])
-            ),
-            next_date=self._next_date(data),
-            filing_date=self._string(self._first_present(data, ["filingDate", "filing_date"])),
-            registration_date=self._string(self._first_present(data, ["registrationDate", "registration_date"])),
-            decision_date=self._string(self._first_present(data, ["decisionDate", "decision_date", "disposalDate"])),
-            first_hearing_date=self._string(self._first_present(data, ["firstHearingDate", "first_hearing_date"])),
-            last_hearing_date=self._last_hearing_date(data),
-            last_business_text=self._last_business_text(data),
-            provider_data_modified_at=self._provider_data_modified_at(data),
-            disposal_type=self._string(
-                self._first_present(data, ["disposalTypeRaw", "disposalType", "natureOfDisposal"])
-            ),
-            contested_status=self._string(self._first_present(data, ["contestedStatus"])),
-            case_duration_days=self._positive_int(data.get("caseDurationDays")),
-            filing_to_first_hearing_days=self._positive_int(data.get("filingToFirstHearingDays")),
-            hearing_count=self._non_negative_int(data.get("hearingCount")),
-            order_count=self._non_negative_int(
-                data.get("orderCount") or ((data.get("interimOrderCount") or 0) + (data.get("judgmentCount") or 0))
-            ),
-            district=self._string(self._first_present(data, ["district", "districtName"])),
-            state=self._string(self._first_present(data, ["state", "stateName"])),
-            judges=self._string_list(self._first_present(data, ["judges", "judge", "bench"])),
-            source_warnings=warnings,
-            trust_state=(
-                LegalProviderTrustState.ai_extracted_needs_review
-                if not warnings
-                else LegalProviderTrustState.cannot_determine
-            ),
+        court_record_facts = self._court_record_facts(
+            raw=raw,
+            data=data,
+            status_text=status_text,
+            warnings=warnings,
         )
         orders = self._orders(data)
         timeline = self._timeline_with_order_events(self._timeline_events(data), orders)
-        change_signals = self._change_signals(matter, orders)
+        change_signals = self._change_signals(court_record_facts, orders)
         evidence = self._evidence_families(
             raw=raw,
             data=data,
-            matter=matter,
+            matter=court_record_facts,
             timeline=timeline,
             orders=orders,
             base_warnings=warnings,
@@ -263,7 +197,7 @@ class EcourtsIndiaCaseNormalizer(
         source_index = self._source_index(
             raw=raw,
             data=data,
-            matter=matter,
+            matter=court_record_facts,
             timeline=timeline,
             orders=orders,
             evidence=evidence,
@@ -271,17 +205,15 @@ class EcourtsIndiaCaseNormalizer(
             include_raw=include_raw,
             checked_at=checked_at,
         )
-        normalized = {
-            "matter": matter.model_dump(mode="json"),
-            **evidence,
-            SOURCE_INDEX_KEY: source_index,
-            "timeline_events": [event.model_dump(mode="json") for event in timeline],
-            "orders": [order.model_dump(mode="json") for order in orders],
-            "obligation_candidates": [],
-            "change_signals": [signal.model_dump(mode="json") for signal in change_signals],
-        }
+        normalized = self._lean_normalized_payload(
+            court_record_facts=court_record_facts,
+            timeline=timeline,
+            orders=orders,
+            obligation_candidates=[],
+            change_signals=change_signals,
+        )
         return {
-            "matter": matter,
+            "court_record_facts": court_record_facts,
             **evidence,
             SOURCE_INDEX_KEY: source_index,
             "timeline_events": timeline,
@@ -329,72 +261,6 @@ class EcourtsIndiaCaseNormalizer(
         payload = dict(normalized)
         payload.pop(SOURCE_INDEX_KEY, None)
         return payload
-
-    def _response_data(self, raw: Any) -> dict[str, Any]:
-        if not isinstance(raw, dict):
-            return {"items": raw}
-        data = raw.get("data", raw)
-        if isinstance(data, dict) and isinstance(data.get("courtCaseData"), dict):
-            merged, source_map = self._merged_case_data_blocks(data)
-            for key in ("entityInfo", "files", "descriptions", "caseAiAnalysis"):
-                if key in data:
-                    merged[key] = data[key]
-            merged[CASE_DATA_SOURCE_MAP_KEY] = source_map
-            return merged
-        return data if isinstance(data, dict) else {"items": data}
-
-    def _merged_case_data_blocks(self, data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
-        """Merge sibling provider case blocks without losing raw provenance.
-
-        eCourtsIndia sometimes returns a generic ``courtCaseData`` block and a
-        richer court-family block such as ``tribunalCaseData``. The richer block
-        may carry the same fields plus hearing action, counts, bench/location,
-        and NCLT-specific metadata. The normalized view should use the richest
-        source for each field while source-index paths still point to the raw
-        provider block that supplied it.
-        """
-        merged: dict[str, Any] = {}
-        source_map: dict[str, str] = {}
-        for block_key in self._case_data_block_keys(data):
-            block = data.get(block_key)
-            if not isinstance(block, dict):
-                continue
-            for key, value in block.items():
-                if not self._meaningful(value):
-                    continue
-                if key not in merged or self._prefer_case_data_value(value, merged.get(key)):
-                    merged[key] = value
-                    source_map[key] = block_key
-        return merged, source_map
-
-    def _case_data_block_keys(self, data: dict[str, Any]) -> list[str]:
-        keys: list[str] = []
-        if isinstance(data.get("courtCaseData"), dict):
-            keys.append("courtCaseData")
-        for key, value in data.items():
-            if key == "courtCaseData" or not isinstance(value, dict):
-                continue
-            if key in CASE_DATA_RAW_BLOCKS or key.endswith("CaseData"):
-                keys.append(key)
-        return keys
-
-    def _prefer_case_data_value(self, candidate: Any, current: Any) -> bool:
-        if not self._meaningful(candidate):
-            return False
-        if not self._meaningful(current):
-            return True
-        if candidate == current:
-            return False
-        return self._case_data_richness(candidate) > self._case_data_richness(current)
-
-    def _case_data_richness(self, value: Any) -> int:
-        if not self._meaningful(value):
-            return 0
-        if isinstance(value, dict):
-            return 2 + sum(self._case_data_richness(item) for item in value.values())
-        if isinstance(value, list):
-            return len(value) + sum(self._case_data_richness(item) for item in value[:50])
-        return 1
 
     def _is_refresh_ack(self, data: dict[str, Any]) -> bool:
         status = (self._string(data.get("status")) or "").upper()
@@ -459,102 +325,6 @@ class EcourtsIndiaCaseNormalizer(
         if generic_status and not self._is_provider_transport_status(generic_status):
             return generic_status
         return None
-
-    def _court_stage(self, data: dict[str, Any]) -> str | None:
-        """Return the most useful current stage without trusting generic aliases.
-
-        eCourts payloads often include both ``stageOfCase`` and
-        ``stageOfCaseRaw``. Some courts populate the canonical field well;
-        others send generic values like UNKNOWN while the raw/purpose fields
-        contain the actual listing stage. Prefer the most specific non-garbage
-        value instead of a fixed alias order.
-        """
-        return self._specific_court_value(
-            data,
-            [
-                "stage",
-                "caseStage",
-                "stageOfCase",
-                "stageOfCaseRaw",
-                "purpose",
-                "nextPurpose",
-            ],
-        )
-
-    def _current_purpose(self, data: dict[str, Any]) -> str | None:
-        return self._specific_court_value(
-            data,
-            [
-                "purpose",
-                "nextPurpose",
-                "stageOfCaseRaw",
-                "stageOfCase",
-                "caseStage",
-                "stage",
-            ],
-        )
-
-    def _latest_hearing_purpose(self, data: dict[str, Any]) -> str | None:
-        latest = self._latest_hearing_history_entry(data)
-        if not latest:
-            return None
-        _, item = latest
-        return self._specific_court_value(
-            item,
-            [
-                "purposeOfListing",
-                "purpose_of_listing",
-                "purpose_of_hearing",
-                "purpose",
-                "nextPurpose",
-                "next_purpose",
-                "stage",
-                "caseStage",
-                "stageOfCase",
-                "stageOfCaseRaw",
-                "status",
-            ],
-        )
-
-    def _last_hearing_date(self, data: dict[str, Any]) -> str | None:
-        selected = self._selected_last_hearing_date_source(data)
-        if not selected:
-            return None
-        _, value = selected
-        return value
-
-    def _selected_last_hearing_date_source(self, data: dict[str, Any]) -> tuple[str, str] | None:
-        explicit_key, explicit = self._first_non_generic_value_with_key(
-            data,
-            ["lastHearingDate", "last_hearing_date", "lastBusinessDate", "last_business_date"],
-        )
-        if explicit_key and explicit and self._is_reliable_last_hearing_date(data, explicit):
-            return self._case_data_source_ref(data, explicit_key), explicit
-
-        latest = self._latest_hearing_history_entry(data)
-        if not latest:
-            return None
-        event_date, _ = latest
-        parsed = self._parse_provider_date(event_date)
-        if parsed and parsed.date() > datetime.now(timezone.utc).date():
-            return None
-        return self._derived_hearing_history_date_source(data, "last_hearing_date")
-
-    def _is_reliable_last_hearing_date(self, data: dict[str, Any], value: str) -> bool:
-        parsed = self._parse_provider_date(value)
-        if parsed is None:
-            return True
-        parsed_date = parsed.date()
-        if parsed_date > datetime.now(timezone.utc).date():
-            return False
-
-        next_listing = self._string(
-            self._first_present(data, ["nextDate", "next_date", "dateNextList", "nextHearingDate"])
-        )
-        next_date = self._parse_provider_date(next_listing)
-        if next_date and parsed_date == next_date.date() and not self._has_hearing_history_source(data):
-            return False
-        return True
 
     def _has_hearing_history_source(self, data: dict[str, Any]) -> bool:
         for key in (
@@ -632,112 +402,27 @@ class EcourtsIndiaCaseNormalizer(
         return latest[1], latest[2], latest[3], latest[4]
 
     def _derived_matter_raw_value(self, data: dict[str, Any], field: str) -> tuple[str | None, Any]:
-        if field in {"stage", "current_purpose"}:
-            top_level_keys = (
-                [
-                    "stage",
-                    "caseStage",
-                    "stageOfCase",
-                    "stageOfCaseRaw",
-                    "purpose",
-                    "nextPurpose",
-                ]
-                if field == "stage"
-                else [
-                    "purpose",
-                    "nextPurpose",
-                    "stageOfCaseRaw",
-                    "stageOfCase",
-                    "caseStage",
-                    "stage",
-                ]
-            )
-            top_level_selection = self._specific_court_value_with_key(data, top_level_keys)
-            if top_level_selection:
-                alias, value = top_level_selection
-                return self._case_data_source_ref(data, alias), value
-
-            latest = self._latest_hearing_history_source(data)
-            if latest is None:
-                return None, None
-            _, item, source_key, index = latest
-            aliases = (
-                "purposeOfListing",
-                "purpose_of_listing",
-                "purpose_of_hearing",
-                "purpose",
-                "nextPurpose",
-                "next_purpose",
-                "stage",
-                "caseStage",
-                "stageOfCase",
-                "stageOfCaseRaw",
-                "status",
-            )
-            selection = self._specific_court_value_with_key(item, list(aliases))
-            if selection:
-                alias, value = selection
-                return f"{self._case_data_source_ref(data, source_key, index=index)}.{alias}", value
-        elif field == "last_hearing_date":
+        if field == "last_hearing_date":
             selection = self._selected_last_hearing_date_source(data)
             return selection if selection else (None, None)
-        elif field == "next_date":
-            selection = self._selected_next_date_source(data)
+        if field == "next_date":
+            selection = self._trusted_next_date_source(data)
             return selection if selection else (None, None)
-        else:
-            return None, None
+        if field == "court_name":
+            source_ref, value = self._first_case_block_value_with_source(
+                data,
+                ["courtCaseData", "tribunalCaseData"],
+                ["courtName", "court", "establishmentName"],
+            )
+            return (source_ref, value) if source_ref else (None, None)
+        if field == "case_number":
+            source_ref, value = self._first_case_block_value_with_source(
+                data,
+                ["courtCaseData", "tribunalCaseData"],
+                ["caseNumber", "caseNo"],
+            )
+            return (source_ref, value) if source_ref else (None, None)
         return None, None
-
-    def _next_date(self, data: dict[str, Any]) -> str | None:
-        selected = self._selected_next_date_source(data)
-        if not selected:
-            return None
-        _, value = selected
-        return value
-
-    def _selected_next_date_source(self, data: dict[str, Any]) -> tuple[str, str] | None:
-        explicit_key, explicit = self._first_non_generic_value_with_key(
-            data,
-            ["nextDate", "next_date", "dateNextList", "nextHearingDate"],
-        )
-        if explicit_key and explicit and self._is_reliable_next_date(data, explicit):
-            return self._case_data_source_ref(data, explicit_key), explicit
-
-        latest = self._latest_hearing_next_date_source(data)
-        if latest and self._is_reliable_next_date(data, latest[1]):
-            return latest
-        return None
-
-    def _is_reliable_next_date(self, data: dict[str, Any], value: str) -> bool:
-        parsed = self._parse_provider_date(value)
-        if parsed is None:
-            return True
-        if self._is_terminal_next_date(data, value):
-            return False
-        latest_completed = self._latest_completed_hearing_date_for_listing_validation(data)
-        if latest_completed and parsed.date() <= latest_completed.date():
-            return False
-        return True
-
-    def _is_terminal_next_date(self, data: dict[str, Any], value: str) -> bool:
-        parsed = self._parse_provider_date(value)
-        terminal = self._terminal_case_date(data)
-        return bool(parsed and terminal and parsed.date() <= terminal.date())
-
-    def _terminal_case_date(self, data: dict[str, Any]) -> datetime | None:
-        if not is_disposed_court_status(self._court_status_text(data)):
-            return None
-        terminal_date = self._parse_provider_date(
-            self._string(self._first_present(data, ["decisionDate", "decision_date", "disposalDate"]))
-        )
-        if terminal_date:
-            return terminal_date
-        selected_last = self._selected_last_hearing_date_source(data)
-        if selected_last:
-            parsed_last = self._parse_provider_date(selected_last[1])
-            if parsed_last:
-                return parsed_last
-        return self._latest_order_date_for_terminal_case(data)
 
     def _latest_order_date_for_terminal_case(self, data: dict[str, Any]) -> datetime | None:
         candidates: list[datetime] = []
@@ -777,72 +462,6 @@ class EcourtsIndiaCaseNormalizer(
                 if parsed:
                     candidates.append(parsed)
         return max(candidates) if candidates else None
-
-    def _latest_completed_hearing_date_for_listing_validation(self, data: dict[str, Any]) -> datetime | None:
-        candidates: list[datetime] = []
-        terminal_date = self._terminal_case_date(data)
-        if terminal_date:
-            candidates.append(terminal_date)
-        selected_last = self._selected_last_hearing_date_source(data)
-        if selected_last:
-            parsed = self._parse_provider_date(selected_last[1])
-            if parsed:
-                candidates.append(parsed)
-        latest_history = self._latest_hearing_history_source(data)
-        if latest_history:
-            parsed = self._parse_provider_date(latest_history[0])
-            if parsed:
-                candidates.append(parsed)
-        return max(candidates) if candidates else None
-
-    def _latest_hearing_next_date_source(self, data: dict[str, Any]) -> tuple[str, str] | None:
-        latest = self._latest_hearing_history_source(data)
-        if latest is None:
-            return None
-        event_date, item, source_key, index = latest
-        event_parsed = self._parse_provider_date(event_date)
-        for alias in (
-            "nextHearingDate",
-            "next_hearing_date",
-            "nextDate",
-            "next_date",
-            "dateNextList",
-            "hearingDate",
-            "hearing_date",
-        ):
-            value = self._string(item.get(alias))
-            if not self._meaningful(value):
-                continue
-            value_parsed = self._parse_provider_date(value)
-            if event_parsed and value_parsed and value_parsed.date() <= event_parsed.date():
-                continue
-            return f"{self._case_data_source_ref(data, source_key, index=index)}.{alias}", value
-        return None
-
-    def _derived_hearing_history_date_source(
-        self,
-        data: dict[str, Any],
-        field: str,
-    ) -> tuple[str, str] | None:
-        if field != "last_hearing_date":
-            return None
-        latest = self._latest_hearing_history_source(data)
-        if latest is None:
-            return None
-        _, item, source_key, index = latest
-        for alias in (
-            "businessOnDate",
-            "business_on_date",
-            "businessDate",
-            "business_date",
-            "date",
-            "hearingDate",
-            "hearing_date",
-        ):
-            value = self._string(item.get(alias))
-            if self._meaningful(value):
-                return f"{self._case_data_source_ref(data, source_key, index=index)}.{alias}", value
-        return None
 
     def _specific_court_value(self, data: dict[str, Any], keys: list[str]) -> str | None:
         selection = self._specific_court_value_with_key(data, keys)

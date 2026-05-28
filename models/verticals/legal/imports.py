@@ -56,6 +56,7 @@ class LegalCourtRecordFacts(BaseModel):
     advocates: list[str] = Field(default_factory=list)
     judges: list[str] = Field(default_factory=list)
     title: str | None = Field(default=None, max_length=300)
+    # Import workflow metadata, not court-reported facts.
     source_warnings: list[LegalProviderWarning] = Field(default_factory=list)
     raw_snapshot_id: str | None = Field(default=None, max_length=120)
     trust_state: LegalProviderTrustState = LegalProviderTrustState.provider_verified

@@ -446,6 +446,7 @@ class LegalMatterImportConfirmMixin:
             title=self._clip(facts.title or self._fallback_title(facts), 240),
             matter_type="litigation",
             status=status,
+            # eCourts payloads do not provide a reliable hierarchy yet.
             court_type=CourtType.other,
             court_name=self._clip(facts.court_name or facts.court_code or "Court", 240),
             case_type=facts.case_type or None,

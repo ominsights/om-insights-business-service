@@ -470,6 +470,7 @@ class LegalMatterSyncDiffingMixin:
         optional_fields = {
             "court_name": fresh_facts.court_name,
             "case_type": fresh_facts.case_type or None,
+            # Legacy matter field name; semantically the enum lookup label.
             "case_type_full": fresh_facts.case_type_label,
             "case_number": fresh_facts.case_number,
             "filing_number": fresh_facts.filing_number or None,

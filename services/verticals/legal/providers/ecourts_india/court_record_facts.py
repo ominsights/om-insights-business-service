@@ -1,4 +1,11 @@
-"""Trusted court-record facts for eCourts Case Detail."""
+"""Trusted court-record facts for eCourts Case Detail.
+
+This file is the product trust gate for provider fields. It promotes only the
+small set of court facts that survived corpus review and have predictable source
+paths across the eCourts/NCLT-style payloads we have seen. Wider provider data
+is still retained through raw payloads and evidence families; it just does not
+become top-line UI or persisted matter state from here.
+"""
 
 from __future__ import annotations
 
@@ -53,6 +60,9 @@ class EcourtsIndiaCourtRecordFactsMixin:
         return facts
 
     def _trusted_court_name(self, data: dict[str, Any], court_code: str) -> str | None:
+        # Court identity is allowed one targeted fallback: tribunal blocks and
+        # provider enum labels. This replaces the old broad "richest block wins"
+        # merge that could accidentally promote unrelated sibling-block values.
         enum_name = self._enum_description(data, "courtCode", court_code)
         source_ref, value = self._first_case_block_value_with_source(
             data,
@@ -72,6 +82,8 @@ class EcourtsIndiaCourtRecordFactsMixin:
         return bool(compact and len(compact) <= 12 and compact.upper() == compact)
 
     def _trusted_case_number(self, data: dict[str, Any]) -> str | None:
+        # Do not fall back to registration number. A missing case number is safer
+        # than showing a different court identifier as if it were the case number.
         _, value = self._first_case_block_value_with_source(
             data,
             ["courtCaseData", "tribunalCaseData"],

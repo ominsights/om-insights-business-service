@@ -1,4 +1,10 @@
-"""Legal matter provider import preview and refresh methods."""
+"""Legal matter provider import preview and refresh methods.
+
+The import preview is progressive, but not permissive: search may show a
+candidate so the lawyer can recognize the case, while only refreshed Case Detail
+can produce a saveable preview. This file owns that refresh-first workflow and
+keeps candidate snapshots separate from importable preview snapshots.
+"""
 
 # ruff: noqa: F401,F403,F405
 from __future__ import annotations
@@ -61,6 +67,8 @@ class LegalMatterImportRefreshMixin:
         business_id: str,
         payload: ImportLegalMatterPreviewRequest,
     ) -> LegalMatterImportPreviewResponse | LegalMatterImportRefreshResponse:
+        # Always start with provider refresh. There is intentionally no
+        # cache-first or refresh-if-missing path for import.
         provider = self._court_provider()
         cnr_number = payload.cnr_number.strip().upper()
         request_id = self._request_id(business_id, "import-preview")
@@ -93,6 +101,8 @@ class LegalMatterImportRefreshMixin:
                 result=refresh_result,
                 refresh_snapshot_id=None,
             )
+        # Search is display-only and runs only when refresh is asynchronous.
+        # It must never be normalized into a Legal matter.
         candidate = await self._search_cnr_import_candidate(
             provider=provider,
             cnr_number=cnr_number,
@@ -112,6 +122,8 @@ class LegalMatterImportRefreshMixin:
         business_id: str,
         refresh_snapshot_id: str,
     ) -> LegalMatterImportPreviewResponse | LegalMatterImportRefreshResponse:
+        # Continue the same refresh request. Starting another scrape here would
+        # add provider load and make the UI's "Check now" semantics misleading.
         refresh_snapshot = self.import_repository.find_by_id(business_id, refresh_snapshot_id)
         if not refresh_snapshot or refresh_snapshot.get("request_kind") != "import_refresh_request":
             raise LegalProviderError(

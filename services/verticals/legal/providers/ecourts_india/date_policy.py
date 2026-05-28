@@ -1,4 +1,10 @@
-"""Date trust gates for eCourts Case Detail normalization."""
+"""Date trust gates for eCourts Case Detail normalization.
+
+eCourts date fields are the easiest place to damage trust: terminal dates often
+look like next hearing dates, and provider caches may retain old listings. This
+module decides which dates may enter `court_record_facts`; rejected dates remain
+available in raw/evidence layers but are withheld from top-line UI.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +12,6 @@ from datetime import datetime, timezone
 from typing import Any
 
 from models.verticals.legal import is_disposed_court_status
-
 
 ACTIVE_LISTING_STATUSES = {
     "PENDING",
@@ -35,6 +40,9 @@ class EcourtsIndiaDatePolicyMixin:
         return self._case_data_source_ref(data, source_key), value
 
     def _is_trusted_next_date(self, data: dict[str, Any], value: str) -> bool:
+        # The next-date rule is deliberately fail-closed. If status, terminal
+        # date, calendar position, or completed-hearing evidence contradicts the
+        # listing, the UI gets no next date instead of a confident stale one.
         parsed = self._parse_provider_date(value)
         if parsed is None:
             return False
@@ -96,6 +104,8 @@ class EcourtsIndiaDatePolicyMixin:
         return self._case_data_source_ref(data, explicit_key), explicit
 
     def _latest_completed_hearing_date_for_listing_validation(self, data: dict[str, Any]) -> datetime | None:
+        # Hearing history is negative evidence only: it can reject an unsafe
+        # next_date, but it must not fabricate a displayed last/next hearing.
         candidates: list[datetime] = []
         terminal_date = self._terminal_case_date_for_gate(data)
         if terminal_date:

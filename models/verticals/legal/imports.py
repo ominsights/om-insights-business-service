@@ -19,7 +19,7 @@ from models.verticals.legal.enums import (
     LegalTimelineImportance,
     normalize_cnr_number,
 )
-from models.verticals.legal.matter import ClientRole, CreateLegalMatterRequest, LegalMatterResponse
+from models.verticals.legal.matter import ClientRole, LegalMatterResponse
 from models.verticals.legal.providers import LegalProviderWarning
 from models.verticals.legal.validators import (
     _normalize_document_ids,
@@ -31,7 +31,13 @@ from models.verticals.legal.validators import (
 
 
 class LegalCourtRecordFacts(BaseModel):
-    """Trusted eCourts facts safe for lawyer-facing UI and matter persistence."""
+    """Lean eCourts truth contract for UI display, import, and sync.
+
+    This model is intentionally smaller than the provider payload. A field belongs
+    here only when the normalizer has a source-backed, court-consistent rule for
+    it. Ambiguous provider material stays in raw/evidence layers where AI and QA
+    can inspect it without turning it into a lawyer-facing fact.
+    """
 
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
 
@@ -273,17 +279,10 @@ class LegalMatterImportCandidate(BaseModel):
 
 
 class ConfirmLegalMatterImportRequest(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     snapshot_id: str = Field(min_length=1, max_length=120)
-    matter: CreateLegalMatterRequest | None = None
-    client_role: ClientRole | None = None
-
-    @model_validator(mode="after")
-    def _require_client_role_for_auto_confirm(self):
-        if self.matter is None and self.client_role is None:
-            raise ValueError("client_role is required when confirming an imported matter")
-        return self
+    client_role: ClientRole
 
 
 class LegalMatterImportPreviewResponse(BaseModel):

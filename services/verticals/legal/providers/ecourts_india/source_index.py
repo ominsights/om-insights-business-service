@@ -21,6 +21,9 @@ class EcourtsIndiaSourceIndexMixin:
 
     _SOURCE_EXCERPT_LIMIT = 500
 
+    # These aliases document provenance for already-promoted facts. They are not
+    # a permission list for adding more UI fields; promotion rules live in the
+    # fact/date modules and must stay stricter than raw-path discovery.
     _COURT_RECORD_FACT_SOURCE_ALIASES: dict[str, tuple[str, ...]] = {
         "cnr_number": ("cnr", "cnrNumber", "cino"),
         "court_name": ("courtName", "court", "establishmentName"),

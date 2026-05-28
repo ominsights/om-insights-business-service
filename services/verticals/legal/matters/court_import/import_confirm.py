@@ -1,9 +1,16 @@
-"""Legal matter import confirmation and snapshot normalization methods."""
+"""Legal matter import confirmation and snapshot normalization methods.
+
+Confirm is the final trust boundary in the CNR import flow. It accepts only a
+ready import snapshot backed by refreshed Case Detail, then derives the persisted
+matter from `court_record_facts`. The caller may choose the represented side,
+but may not send a custom matter payload that overrides provider facts.
+"""
 
 # ruff: noqa: F401,F403,F405
 from __future__ import annotations
 
 from services.verticals.legal.matters.support.dependencies import *
+
 
 class LegalMatterImportConfirmMixin:
     """Internal workflow slice mixed into the Legal service facade."""
@@ -72,9 +79,8 @@ class LegalMatterImportConfirmMixin:
         self._ensure_import_snapshot_is_fresh(snapshot)
         normalized = self._normalized_payload_from_snapshot(snapshot)
         court_record_facts = LegalCourtRecordFacts.model_validate(normalized.get("court_record_facts") or {})
-        matter_payload = payload.matter or self._matter_payload_from_import(court_record_facts)
-        if payload.client_role and not payload.matter:
-            matter_payload = matter_payload.model_copy(update={"client_role": payload.client_role})
+        matter_payload = self._matter_payload_from_import(court_record_facts)
+        matter_payload = matter_payload.model_copy(update={"client_role": payload.client_role})
         if matter_payload.cnr_number:
             duplicate = self.repository.find_active_by_cnr(business_id, matter_payload.cnr_number)
             if duplicate:

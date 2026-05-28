@@ -9,6 +9,14 @@ Pattern reinforcement rule for future agents:
 when more real CNR payloads arrive, first analyze the raw payload corpus and add
 new stable identity rules here. Only after a field or family is proven across
 enough courts should the normalizer promote it into `court_record_facts`.
+
+Scalability rule:
+this file is allowed to be dense because source-view behavior must be reviewed
+as one trust boundary. If it grows past about 1,000 lines or a second provider
+needs the same pattern, split it into a `source_view/` package with
+`builder.py`, `canonicalize.py`, and one extractor module per family group.
+Do not add a new raw family without a stable identity key and a corpus-shaped
+test that proves hash stability against provider noise.
 """
 
 from __future__ import annotations
@@ -23,27 +31,10 @@ from urllib.parse import urlparse
 from models.verticals.legal import is_disposed_court_status
 from models.verticals.legal.fingerprints import stable_hash
 
+from .source_view_rules import KNOWN_COURT_CASE_DATA_KEYS, TRANSPORT_KEYS
+
 SOURCE_VIEW_VERSION = "ecourts_case_detail_source_view_v1"
 PROVIDER = "ecourts_india"
-
-_TRANSPORT_KEYS = {
-    "apiResponseTime",
-    "cacheAge",
-    "cachedAt",
-    "checkedAt",
-    "createdAt",
-    "dateModified",
-    "downloadUrl",
-    "expiresAt",
-    "fetchedAt",
-    "generatedAt",
-    "providerRequestId",
-    "requestHash",
-    "requestId",
-    "scrapedAt",
-    "updatedAt",
-    "url",
-}
 
 
 @dataclass(frozen=True)
@@ -150,6 +141,7 @@ class EcourtsIndiaSourceViewBuilder:
             raw_prefix="data.courtCaseData",
         )
         self._add_criminal_context(families, data)
+        self._add_unmapped_provider_blocks(families, data)
 
         families = {family: records for family, records in sorted(families.items()) if records}
         view = {
@@ -163,12 +155,19 @@ class EcourtsIndiaSourceViewBuilder:
                 "view_version": view["view_version"],
                 "provider": view["provider"],
                 "cnr_number": view["cnr_number"],
-                "families": view["families"],
+                "families": self._semantic_hash_families(families),
             }
         )
         return view
 
     def raw_payload_hash(self, raw_payload: dict[str, Any] | list[Any] | None) -> str | None:
+        """Return a canonical raw hash after removing transport-only noise.
+
+        This is intentionally not a byte-for-byte provider response hash.
+        Import/refresh diffing cares about source meaning, not request ids,
+        scrape timestamps, or presigned URL query parameters.
+        """
+
         if raw_payload is None:
             return None
         return stable_hash(self._canonical_value(raw_payload))
@@ -390,6 +389,41 @@ class EcourtsIndiaSourceViewBuilder:
             summary={key: values.get(key) for key in ("firNumber", "firNo", "firYear", "policeStation")},
         )
 
+    def _add_unmapped_provider_blocks(
+        self,
+        families: dict[str, dict[str, dict[str, Any]]],
+        data: dict[str, Any],
+    ) -> None:
+        """Track new complex provider blocks as QA candidates, not user signals.
+
+        The corpus will never cover every Indian court shape before launch.
+        This family gives future agents a breadcrumb when a court starts sending
+        a new list/dict block. Scalars are intentionally ignored here because
+        broad scalar diffing would recreate the trust gap Problem 2 removed.
+        """
+
+        for source_key, raw_value in sorted(data.items()):
+            if source_key in KNOWN_COURT_CASE_DATA_KEYS or source_key in TRANSPORT_KEYS:
+                continue
+            if not isinstance(raw_value, (dict, list)):
+                continue
+            canonical_value = self._canonical_value(raw_value)
+            if canonical_value in (None, "", [], {}):
+                continue
+            values = {
+                "_source_key": source_key,
+                "value": canonical_value,
+            }
+            self._store_record(
+                families,
+                family="unmapped_provider_blocks",
+                identity_key=f"unmapped:{self._slug(source_key)}",
+                source_ref=f"courtCaseData.{source_key}",
+                raw_paths=[f"data.courtCaseData.{source_key}"],
+                values=values,
+                summary={"source_key": source_key},
+            )
+
     def _court_name_fact(
         self,
         data: dict[str, Any],
@@ -569,10 +603,30 @@ class EcourtsIndiaSourceViewBuilder:
             "content_hash": content_hash,
         }
         family_records = families.setdefault(family, {})
+        collision_key = f"{identity_key}:{content_hash[:12]}"
+        existing_collision = family_records.get(collision_key)
+        if existing_collision:
+            existing_collision["source_refs"] = sorted(
+                set(existing_collision.get("source_refs") or []) | {source_ref}
+            )
+            existing_collision["raw_paths"] = sorted(set(existing_collision.get("raw_paths") or []) | set(raw_paths))
+            return
         existing = family_records.get(identity_key)
         if existing:
-            existing["source_refs"] = sorted(set(existing.get("source_refs") or []) | {source_ref})
-            existing["raw_paths"] = sorted(set(existing.get("raw_paths") or []) | set(raw_paths))
+            if existing.get("content_hash") == content_hash:
+                existing["source_refs"] = sorted(set(existing.get("source_refs") or []) | {source_ref})
+                existing["raw_paths"] = sorted(set(existing.get("raw_paths") or []) | set(raw_paths))
+                return
+            # Same identity with different content can happen in messy court
+            # arrays, especially duplicated IA/order rows. Preserve both rows
+            # with a deterministic suffix instead of silently discarding the
+            # later record or depending on array position.
+            existing_key = f"{identity_key}:{str(existing.get('content_hash') or '')[:12]}"
+            existing["identity_key"] = existing_key
+            family_records[existing_key] = existing
+            family_records.pop(identity_key, None)
+            record["identity_key"] = collision_key
+            family_records[collision_key] = record
             return
         family_records[identity_key] = record
 
@@ -677,6 +731,9 @@ class EcourtsIndiaSourceViewBuilder:
             if caveat_id:
                 return f"caveat:{caveat_id}"
             return f"caveat:{source_hash}"
+        if family == "unmapped_provider_blocks":
+            source_key = self._slug(values.get("_source_key"))
+            return f"unmapped:{source_key}" if source_key else f"unmapped:{source_hash}"
         return f"{family}:{source_hash}"
 
     def _summary_values(self, family: str, values: dict[str, Any]) -> dict[str, Any]:
@@ -695,8 +752,26 @@ class EcourtsIndiaSourceViewBuilder:
             "cause_list_entries": ("listingDate", "courtNo", "listingNo", "judge"),
             "caveats": ("caveatId", "caveatNumber", "date", "party"),
             "criminal_context": ("firNumber", "firNo", "firYear", "policeStation"),
+            "unmapped_provider_blocks": ("_source_key",),
         }.get(family, ())
         return {key: values.get(key) for key in wanted if values.get(key) not in (None, "", [], {})}
+
+    def _semantic_hash_families(self, families: dict[str, dict[str, dict[str, Any]]]) -> dict[str, dict[str, str]]:
+        """Hash only semantic record identity/content, not trace metadata.
+
+        `source_ref` and `raw_paths` are valuable for debugging, but they often
+        include array indexes. If those feed the source-view hash, simple array
+        reordering forces a false "changed source view" even when every record
+        has the same stable identity and content.
+        """
+
+        return {
+            family: {
+                identity_key: str(record.get("content_hash") or stable_hash(record.get("values") or {}))
+                for identity_key, record in sorted(records.items())
+            }
+            for family, records in sorted(families.items())
+        }
 
     def _case_data(self, raw_payload: dict[str, Any] | list[Any] | None) -> dict[str, Any]:
         payload = self._payload_dict(raw_payload)
@@ -734,7 +809,7 @@ class EcourtsIndiaSourceViewBuilder:
         if isinstance(value, dict):
             result: dict[str, Any] = {}
             for key, item in sorted(value.items()):
-                if key in _TRANSPORT_KEYS:
+                if key in TRANSPORT_KEYS:
                     continue
                 canonical_item = self._canonical_value(item)
                 if canonical_item in (None, "", [], {}):

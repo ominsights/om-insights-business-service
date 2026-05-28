@@ -81,6 +81,102 @@ def test_source_view_hash_ignores_key_order_transport_noise_and_url_query_churn(
     assert builder.build(raw)["source_view_hash"] == builder.build(reordered)["source_view_hash"]
 
 
+def test_source_view_hash_ignores_array_order_when_identity_and_content_are_stable():
+    builder = EcourtsIndiaSourceViewBuilder()
+    raw = _raw_case(
+        interimOrders=[
+            {
+                "orderDate": "2026-05-20",
+                "description": "Order A",
+                "orderUrl": "https://files.example/court/orders/ORD-A.pdf?token=one",
+            },
+            {
+                "orderDate": "2026-05-21",
+                "description": "Order B",
+                "orderUrl": "https://files.example/court/orders/ORD-B.pdf?token=one",
+            },
+        ]
+    )
+    reordered = _raw_case(
+        interimOrders=[
+            {
+                "description": "Order B",
+                "orderUrl": "https://files.example/court/orders/ORD-B.pdf?token=two",
+                "orderDate": "2026-05-21",
+            },
+            {
+                "description": "Order A",
+                "orderUrl": "https://files.example/court/orders/ORD-A.pdf?token=two",
+                "orderDate": "2026-05-20",
+            },
+        ]
+    )
+
+    assert builder.build(raw)["source_view_hash"] == builder.build(reordered)["source_view_hash"]
+
+
+def test_source_view_preserves_duplicate_identity_records_with_different_content():
+    builder = EcourtsIndiaSourceViewBuilder()
+    raw = _raw_case(
+        interlocutoryApplications=[
+            {"regNo": "IA-1-2026", "status": "Pending", "remark": "Filed"},
+            {"regNo": "IA-1-2026", "status": "Disposed", "remark": "Allowed"},
+        ]
+    )
+    reversed_raw = _raw_case(
+        interlocutoryApplications=[
+            {"regNo": "IA-1-2026", "status": "Disposed", "remark": "Allowed"},
+            {"regNo": "IA-1-2026", "status": "Pending", "remark": "Filed"},
+        ]
+    )
+    view = builder.build(raw)
+    reversed_view = builder.build(reversed_raw)
+
+    assert view["source_view_hash"] == reversed_view["source_view_hash"]
+
+    application_keys = set(view["families"]["applications"])
+
+    assert "application:ia-1-2026" not in application_keys
+    assert len([key for key in application_keys if key.startswith("application:ia-1-2026")]) == 2
+
+
+def test_source_view_keeps_single_identity_record_unsuffixed_when_no_collision():
+    view = EcourtsIndiaSourceViewBuilder().build(
+        _raw_case(
+            interlocutoryApplications=[
+                {"regNo": "IA-1-2026", "status": "Pending", "remark": "Filed"},
+            ]
+        )
+    )
+
+    application_keys = set(view["families"]["applications"])
+
+    assert "application:ia-1-2026" in application_keys
+
+
+def test_source_view_tracks_unmapped_complex_blocks_as_qa_candidates_only():
+    builder = EcourtsIndiaSourceViewBuilder()
+    previous = builder.build(_raw_case())
+    fresh = builder.build(
+        _raw_case(
+            newCourtSpecificBlock=[
+                {"slot": "A", "remark": "Court-specific value"},
+            ]
+        )
+    )
+
+    deltas = diff_source_views(previous, fresh)
+    unmapped = [delta for delta in deltas if delta.family == "unmapped_provider_blocks"]
+
+    assert unmapped
+    assert all(delta.materiality == "qa_pattern_candidate" for delta in unmapped)
+    assert change_signal_drafts_from_source_deltas(
+        unmapped,
+        detected_at=datetime(2026, 5, 28, tzinfo=timezone.utc),
+        snapshot_id="fresh",
+    ) == []
+
+
 def test_source_view_identity_keys_match_fixed_family_rules():
     view = EcourtsIndiaSourceViewBuilder().build(_raw_case())
 

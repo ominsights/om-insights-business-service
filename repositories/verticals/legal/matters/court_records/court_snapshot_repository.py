@@ -208,11 +208,13 @@ class LegalCourtSnapshotRepository:
         keep_snapshot_ids: set[str] | list[str] | tuple[str, ...] | None = None,
         keep_latest_full: int = 2,
     ) -> int:
-        """Drop raw blobs for older active snapshots while keeping hashes and summaries.
+        """Drop raw blobs beyond the bounded active-matter evidence window.
 
-        The current diff baseline and the immediately previous full snapshot are
-        enough for v1 refresh diffing. Older snapshots remain useful as an audit
-        trail through their hashes, summary counts, and durable change signals.
+        Keep at most `keep_latest_full` full raw payloads in total, counting
+        explicitly protected snapshot ids first. For normal refresh this means
+        the new baseline and the previous baseline tell the whole diff story;
+        older snapshots remain auditable through hashes, summaries, and durable
+        change signals without carrying large raw blobs forever.
         """
 
         self._ensure_indexes()
@@ -227,14 +229,15 @@ class LegalCourtSnapshotRepository:
             },
             {"snapshot_id": 1},
         ).sort([("created_at", -1)])
-        seen_full = 0
+        kept_full = set()
         compact_ids: list[str] = []
         for doc in cursor:
             snapshot_id = str(doc.get("snapshot_id") or "")
             if snapshot_id in keep_ids:
+                kept_full.add(snapshot_id)
                 continue
-            seen_full += 1
-            if seen_full <= max(keep_latest_full, 0):
+            if len(kept_full) < max(keep_latest_full, 0):
+                kept_full.add(snapshot_id)
                 continue
             compact_ids.append(snapshot_id)
         if not compact_ids:

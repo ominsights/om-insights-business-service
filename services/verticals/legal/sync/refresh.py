@@ -302,6 +302,9 @@ class LegalMatterSyncRefreshMixin:
         self.snapshot_repository.compact_active_matter_snapshots(
             business_id=business_id,
             matter_id=matter_id,
+            # Keep the fresh baseline and the previous diff base as the only
+            # full raw payloads needed for the next refresh story. Older court
+            # snapshots keep hashes/summaries/signals, not bulky raw blobs.
             keep_snapshot_ids={snapshot_id, str(diff_base_snapshot_id or "")},
             keep_latest_full=2,
         )

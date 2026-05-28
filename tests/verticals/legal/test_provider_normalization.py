@@ -8,7 +8,6 @@ from adapters.verticals.legal.ecourts_india import (
     EcourtsIndiaCourtDataAdapter as RawEcourtsIndiaCourtDataAdapter,
 )
 from models.verticals.legal import (
-    LegalProviderSource,
     LegalTimelineEventResponse,
     is_disposed_court_status,
     normalize_court_status,
@@ -1159,3 +1158,34 @@ def test_ecourts_json_accepts_array_payloads_for_court_structure():
     payload = adapter._json_or_error(response, request_id="test-request", method="GET")
 
     assert payload == [{"state": "Andhra Pradesh"}]
+
+
+@pytest.mark.asyncio
+async def test_ecourts_court_structure_uses_partner_endpoint_and_auth(monkeypatch):
+    adapter = _raw_ecourts_adapter(LegalVerticalSettings(ecourts_india_api_token="token"))
+    calls: list[dict] = []
+
+    async def fake_get(path, *, request_id, params=None, auth_required=True):
+        calls.append(
+            {
+                "path": path,
+                "request_id": request_id,
+                "params": params,
+                "auth_required": auth_required,
+            }
+        )
+        return [{"state": "DL", "stateName": "Delhi"}]
+
+    monkeypatch.setattr(adapter, "_get", fake_get)
+
+    payload = await adapter.fetch_court_structure_raw(request_id="req-court-structure")
+
+    assert payload == [{"state": "DL", "stateName": "Delhi"}]
+    assert calls == [
+        {
+            "path": "/api/partner/causelist/court-structure/states",
+            "request_id": "req-court-structure",
+            "params": None,
+            "auth_required": True,
+        }
+    ]

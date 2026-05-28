@@ -93,11 +93,10 @@ class EcourtsIndiaCourtDataAdapter:
         *,
         request_id: str,
     ) -> dict[str, Any] | list[Any]:
-        """Fetch raw public court-structure payload."""
+        """Fetch raw court-structure metadata through the current partner path."""
         return await self._get(
-            "/api/CauseList/court-structure/states",
+            "/api/partner/causelist/court-structure/states",
             request_id=request_id,
-            auth_required=False,
         )
 
     async def _get(

@@ -255,7 +255,7 @@ class LegalCourtImportSnapshot(BaseModel):
 class ImportLegalMatterPreviewRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    cnr_number: str = Field(min_length=8, max_length=32)
+    cnr_number: str = Field(min_length=16, max_length=16)
 
     _normalize_cnr_number = field_validator("cnr_number", mode="before")(normalize_cnr_number)
 

@@ -299,11 +299,11 @@ async def setup_indexes():
     await legal_matters.create_index([("business_id", 1), ("cnr_number", 1), ("is_active", 1)])
     await legal_matters.create_index([("business_id", 1), ("is_active", 1), ("last_synced_at", 1)])
 
-    legal_imports = db["vertical_legal_court_imports"]
-    await legal_imports.create_index("snapshot_id", unique=True)
-    await legal_imports.create_index([("business_id", 1), ("created_at", -1)])
-    await legal_imports.create_index([("business_id", 1), ("matter_id", 1)])
-    await legal_imports.create_index([("expires_at", 1)], name="expires_at_1")
+    legal_snapshots = db["vertical_legal_court_snapshots"]
+    await legal_snapshots.create_index("snapshot_id", unique=True)
+    await legal_snapshots.create_index([("business_id", 1), ("created_at", -1)])
+    await legal_snapshots.create_index([("business_id", 1), ("matter_id", 1)])
+    await legal_snapshots.create_index([("expires_at", 1)], name="expires_at_1", expireAfterSeconds=0)
 
     legal_timeline = db["vertical_legal_matter_timeline"]
     await legal_timeline.create_index("event_id", unique=True)

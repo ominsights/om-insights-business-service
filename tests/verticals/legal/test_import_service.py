@@ -26,9 +26,9 @@ from models.verticals.legal import (
     CreateLegalMatterRequest,
     ExtractLegalObligationsRequest,
     ImportLegalMatterPreviewRequest,
-    LegalCourtImportSnapshot,
     LegalCourtOrderDraft,
     LegalCourtRecordFacts,
+    LegalCourtSnapshot,
     LegalProviderSource,
     LegalProviderTrustState,
     LegalProviderWarning,
@@ -60,6 +60,7 @@ from services.verticals.legal.matters.support.facade_dependencies import (
     LegalMatterRepositories,
 )
 from services.verticals.legal.order_pdf_service import LegalOrderPdfDownloadService
+from services.verticals.legal.sync.source_diff import LegalCourtSourceDelta
 
 BASELINE_SIGNAL_KINDS = {"next_date_seen", "orders_seen", "provider_warnings"}
 
@@ -252,7 +253,7 @@ class FakeCourtProvider:
             ],
             "change_signals": [],
             "warnings": [],
-            "snapshot": LegalCourtImportSnapshot(
+            "snapshot": LegalCourtSnapshot(
                 provider=LegalProviderSource.ecourts_india,
                 provider_request_id="provider-req-1",
                 request_kind="case_by_cnr",
@@ -302,7 +303,7 @@ class FakeCourtProvider:
             ],
             "change_signals": [],
             "warnings": [],
-            "snapshot": LegalCourtImportSnapshot(
+            "snapshot": LegalCourtSnapshot(
                 provider=LegalProviderSource.ecourts_india,
                 provider_request_id="provider-refresh-1",
                 request_kind="case_refresh",
@@ -331,7 +332,7 @@ class FakeCourtProvider:
             "cnr_number": cnr_number,
             "retry_after_seconds": 10,
             "warnings": [],
-            "snapshot": LegalCourtImportSnapshot(
+            "snapshot": LegalCourtSnapshot(
                 provider=LegalProviderSource.ecourts_india,
                 provider_request_id="provider-refresh-request-1",
                 request_kind="case_refresh_request",
@@ -409,7 +410,7 @@ class FakeCourtProvider:
             ],
             "change_signals": [],
             "warnings": [],
-            "snapshot": LegalCourtImportSnapshot(
+            "snapshot": LegalCourtSnapshot(
                 provider=LegalProviderSource.ecourts_india,
                 provider_request_id="provider-req-1",
                 request_kind=request_kind,
@@ -502,21 +503,33 @@ class RetainedCaseDetailButRefreshPendingProvider(FakeCourtProvider):
         )
 
 
-class FakeImportRepository:
+class FakeSnapshotRepository:
+    RETENTION_EPHEMERAL_PREVIEW = "ephemeral_preview"
+    RETENTION_ACTIVE_SOURCE = "active_matter_source"
+    RETENTION_COMPACTED_SOURCE = "compacted_matter_source"
+    RETENTION_DELETED_TOMBSTONE = "deleted_matter_tombstone"
+
     def __init__(self):
         self.snapshots = {}
 
     def create_snapshot(self, **kwargs):
         now = datetime.now(timezone.utc)
-        snapshot_id = str(uuid4())
+        snapshot_id = kwargs.pop("snapshot_id", None) or str(uuid4())
+        matter_id = kwargs.pop("matter_id", None)
+        retention_state = kwargs.pop("retention_state", None) or (
+            "active_matter_source" if matter_id else "ephemeral_preview"
+        )
+        expires_at = None if retention_state == "active_matter_source" else now + timedelta(days=90)
         snapshot = {
             "snapshot_id": snapshot_id,
             "business_id": kwargs["business_id"],
-            "matter_id": None,
+            "matter_id": matter_id,
             "status": "previewed",
-            "expires_at": now + timedelta(days=90),
+            "expires_at": expires_at,
             "created_at": now,
             "updated_at": now,
+            "retention_state": retention_state,
+            "compacted_at": None,
             **kwargs,
         }
         self.snapshots[snapshot_id] = snapshot
@@ -534,6 +547,8 @@ class FakeImportRepository:
             return None
         snapshot["matter_id"] = matter_id
         snapshot["status"] = "confirmed"
+        snapshot["retention_state"] = "active_matter_source"
+        snapshot["expires_at"] = None
         return snapshot
 
     def soft_delete_by_matter(self, business_id: str, matter_id: str):
@@ -558,6 +573,38 @@ class FakeImportRepository:
         for snapshot_id in matching:
             self.snapshots.pop(snapshot_id, None)
         return len(matching)
+
+    def compact_active_matter_snapshots(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        keep_snapshot_ids=None,
+        keep_latest_full=2,
+    ):
+        keep_ids = {str(item) for item in (keep_snapshot_ids or []) if str(item or "").strip()}
+        active = [
+            snapshot
+            for snapshot in self.snapshots.values()
+            if snapshot["business_id"] == business_id
+            and snapshot.get("matter_id") == matter_id
+            and snapshot.get("retention_state") == "active_matter_source"
+            and snapshot.get("raw_payload") is not None
+        ]
+        active.sort(key=lambda item: item.get("created_at"), reverse=True)
+        seen = 0
+        compacted = 0
+        for snapshot in active:
+            if snapshot["snapshot_id"] in keep_ids:
+                continue
+            seen += 1
+            if seen <= keep_latest_full:
+                continue
+            snapshot["raw_payload"] = None
+            snapshot["retention_state"] = "compacted_matter_source"
+            snapshot["compacted_at"] = datetime.now(timezone.utc)
+            compacted += 1
+        return compacted
 
 
 class FakeMatterRepository:
@@ -702,7 +749,11 @@ class FakeMatterRepository:
             "imported_at": now,
             "last_synced_at": now,
             "sync_status": "imported",
-            "last_refresh_snapshot_id": None,
+            "last_refresh_snapshot_id": snapshot_id,
+            "last_diffed_court_snapshot_id": snapshot_id,
+            "last_court_source_diff_at": now,
+            "last_court_source_diff_count": 0,
+            "last_material_court_source_diff_count": 0,
             "trust_state": "ai_extracted_needs_review",
             "pending_summary_delta_count": 0,
             "last_summary_enrichment_at": None,
@@ -767,6 +818,9 @@ class FakeMatterRepository:
         snapshot_id: str | None = None,
         provider_state: dict | None = None,
         successful: bool = True,
+        diff_base_snapshot_id: str | None = None,
+        source_diff_count: int | None = None,
+        material_source_diff_count: int | None = None,
     ):
         matter = self.find_by_id(business_id, matter_id)
         if not matter:
@@ -777,6 +831,15 @@ class FakeMatterRepository:
             matter["last_sync_failed_at"] = datetime.now(timezone.utc)
         matter["sync_status"] = sync_status
         matter["last_refresh_snapshot_id"] = snapshot_id
+        if successful and snapshot_id:
+            matter["last_diffed_court_snapshot_id"] = snapshot_id
+        if diff_base_snapshot_id:
+            matter["last_court_source_diff_base_snapshot_id"] = diff_base_snapshot_id
+        if source_diff_count is not None:
+            matter["last_court_source_diff_count"] = source_diff_count
+            matter["last_court_source_diff_at"] = datetime.now(timezone.utc)
+        if material_source_diff_count is not None:
+            matter["last_material_court_source_diff_count"] = material_source_diff_count
         if provider_state:
             matter.update(provider_state)
         matter["updated_at"] = datetime.now(timezone.utc)
@@ -2320,7 +2383,7 @@ class UnavailableContextEngineAdapter:
 
 def build_service(resource_counter_service=None):
     matter_repository = FakeMatterRepository()
-    import_repository = FakeImportRepository()
+    snapshot_repository = FakeSnapshotRepository()
     timeline_repository = FakeWorkflowRepository("event_id")
     action_repository = FakeWorkflowRepository("action_id")
     change_signal_repository = FakeWorkflowRepository("change_id")
@@ -2335,7 +2398,7 @@ def build_service(resource_counter_service=None):
         LegalMatterDependencies(
             repositories=LegalMatterRepositories(
                 matter=matter_repository,
-                imports=import_repository,
+                snapshots=snapshot_repository,
                 timeline=timeline_repository,
                 actions=action_repository,
                 change_signals=change_signal_repository,
@@ -2363,7 +2426,7 @@ def build_service(resource_counter_service=None):
     )
     return (
         service,
-        import_repository,
+        snapshot_repository,
         timeline_repository,
         action_repository,
         change_signal_repository,
@@ -2374,7 +2437,7 @@ def build_service(resource_counter_service=None):
 def test_build_matter_record_ask_context_is_capped_prompt_visible_and_source_scoped():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         timeline_repository,
         action_repository,
         _change_signal_repository,
@@ -2458,7 +2521,7 @@ def test_build_matter_record_ask_context_is_capped_prompt_visible_and_source_sco
 def test_build_matter_record_ask_context_allows_read_only_plan_locked_matter():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -2486,7 +2549,7 @@ def test_inactive_and_disposed_matter_create_do_not_consume_active_counter():
     counter = FakeResourceCounter()
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -2533,7 +2596,7 @@ def test_inactive_and_disposed_matter_create_do_not_consume_active_counter():
 def test_inactive_over_limit_matter_is_read_only_but_deletable():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -2570,7 +2633,7 @@ def test_inactive_over_limit_matter_is_read_only_but_deletable():
 async def test_inactive_over_limit_matter_cannot_run_provider_refresh():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -2598,7 +2661,7 @@ async def test_inactive_over_limit_matter_cannot_run_provider_refresh():
 def test_dashboard_summary_separates_stale_listings_from_overdue_obligations():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         action_repository,
         _change_signal_repository,
@@ -2732,7 +2795,7 @@ def test_dashboard_summary_separates_stale_listings_from_overdue_obligations():
 def test_dashboard_summary_includes_matters_beyond_first_page():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         action_repository,
         _change_signal_repository,
@@ -2788,7 +2851,7 @@ def test_dashboard_summary_includes_matters_beyond_first_page():
 async def test_check_updates_returns_no_cnr_status_without_throwing():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -2815,7 +2878,7 @@ async def test_check_updates_returns_no_cnr_status_without_throwing():
 def test_readiness_packet_does_not_count_missing_matter_fields_as_sources():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -2857,7 +2920,7 @@ def test_readiness_packet_does_not_count_missing_matter_fields_as_sources():
 def test_readiness_warnings_are_lifecycle_and_overdue_aware():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         timeline_repository,
         action_repository,
         _change_signal_repository,
@@ -2938,7 +3001,7 @@ def test_readiness_warnings_are_lifecycle_and_overdue_aware():
 def test_readiness_warnings_include_practitioner_court_states():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -3075,7 +3138,7 @@ def test_import_payload_does_not_invent_stage_from_case_status():
 async def test_check_updates_marks_provider_unavailable_without_throwing():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -3106,7 +3169,7 @@ async def test_check_updates_marks_provider_unavailable_without_throwing():
 async def test_check_updates_records_refresh_requested_when_detail_not_ready():
     (
         service,
-        import_repository,
+        snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -3134,7 +3197,7 @@ async def test_check_updates_records_refresh_requested_when_detail_not_ready():
     assert result.changed is False
     assert result.snapshot_id is not None
     assert result.matter.sync_status == "refresh_requested"
-    snapshots = list(import_repository.snapshots.values())
+    snapshots = list(snapshot_repository.snapshots.values())
     refresh_snapshot = next(snapshot for snapshot in snapshots if snapshot["request_kind"] == "case_refresh_request")
     assert refresh_snapshot["status"] == "refresh_requested"
     assert refresh_snapshot["normalized_payload"]["status"] == "refresh_requested"
@@ -3144,7 +3207,7 @@ async def test_check_updates_records_refresh_requested_when_detail_not_ready():
 async def test_prepare_readiness_packet_returns_phase_3_ready_contract():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -3220,7 +3283,7 @@ async def test_prepare_readiness_packet_returns_phase_3_ready_contract():
 async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_rows():
     (
         service,
-        import_repository,
+        snapshot_repository,
         timeline_repository,
         action_repository,
         change_signal_repository,
@@ -3233,7 +3296,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     )
     assert service.court_data_provider.order_text_fetch_count == 0
 
-    snapshot = import_repository.snapshots[preview.snapshot_id]
+    snapshot = snapshot_repository.snapshots[preview.snapshot_id]
     assert preview.snapshot_id
     assert snapshot["raw_payload"] == {"case": {"cnr": "DLHC010001232026", "next": "10/05/2026"}}
     assert snapshot["provider_transport"]["import_freshness"] == "refreshed_case_detail"
@@ -3256,7 +3319,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert confirmed.timeline_count == 1
     assert confirmed.obligation_count == 1
     assert confirmed.change_signal_count == 0
-    assert import_repository.snapshots[preview.snapshot_id]["matter_id"] == confirmed.matter_id
+    assert snapshot_repository.snapshots[preview.snapshot_id]["matter_id"] == confirmed.matter_id
     assert timeline_repository.rows[0]["source_snapshot_id"] == preview.snapshot_id
     assert timeline_repository.rows[0]["title"] == "Arguments from retained raw"
     assert timeline_repository.rows[0]["source_order_ids"] == ["order-1"]
@@ -3539,25 +3602,25 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
 
     refresh = await service.check_for_updates("business-1", confirmed.matter_id)
 
-    assert refresh.status == "changes_found"
+    assert refresh.status == "no_changes"
     assert service.court_data_provider.order_text_fetch_count == 0
-    assert refresh.changed is True
+    assert refresh.changed is False
     assert refresh.snapshot_id
     assert refresh.created_timeline_count == 1
     assert refresh.created_obligation_count == 1
-    assert refresh.created_change_signal_count >= 1
-    assert refresh.matter.sync_status == "changes_found"
+    assert refresh.created_change_signal_count == 0
+    assert refresh.matter.sync_status == "no_changes"
     assert refresh.matter.last_refresh_snapshot_id == refresh.snapshot_id
     assert refresh.matter.next_date == "2026-05-10"
     assert refresh.matter.next_date_source == LegalProviderSource.ecourts_india.value
-    assert {
-        signal["trust_state"]
+    assert [
+        signal
         for signal in change_signal_repository.list_by_matter(
             business_id="business-1",
             matter_id=confirmed.matter_id,
         )
         if signal.get("source_snapshot_id") == refresh.snapshot_id and signal.get("change_kind") != "provider_warnings"
-    } == {"provider_verified"}
+    ] == []
 
     packet = service.prepare_readiness_packet(
         "business-1",
@@ -3574,7 +3637,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert {source["source_type"] for source in packet["source_list"]} <= allowed_source_types
     assert {source["source_type"] for source in packet["source_map"]} <= allowed_source_types
 
-    assert "change_signal" in {source["source_type"] for source in packet["source_list"]}
+    assert "change_signal" not in {source["source_type"] for source in packet["source_list"]}
     assert all(section["source_refs"] for section in packet["sections"] if section["items"])
     assert readiness_repository.find_latest("business-1", confirmed.matter_id)["packet_id"] == packet["packet_id"]
     open_section = next(section for section in packet["sections"] if section["section_key"] == "open_obligations")
@@ -3591,7 +3654,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert service.delete_matter("business-1", confirmed.matter_id) is True
     assert service.get_matter("business-1", confirmed.matter_id) is None
     assert service.repository.find_by_import_snapshot("business-1", preview.snapshot_id) is None
-    assert preview.snapshot_id not in import_repository.snapshots
+    assert preview.snapshot_id not in snapshot_repository.snapshots
     assert not timeline_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
     assert not action_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
     assert not change_signal_repository.list_by_matter(business_id="business-1", matter_id=confirmed.matter_id)
@@ -3601,7 +3664,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
 async def test_import_confirm_queues_matter_ai_summary_when_worker_queue_is_configured():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -3637,7 +3700,7 @@ async def test_import_confirm_queues_matter_ai_summary_when_worker_queue_is_conf
 async def test_import_confirm_marks_matter_ai_summary_failed_in_strict_runtime_without_queue():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -3664,7 +3727,7 @@ async def test_import_confirm_marks_matter_ai_summary_failed_in_strict_runtime_w
 async def test_matter_ai_summary_worker_builds_matter_brief_and_stores_completed_summary():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -3742,7 +3805,7 @@ async def test_matter_ai_summary_worker_builds_matter_brief_and_stores_completed
 async def test_matter_ai_summary_worker_rejects_unsupported_legal_specificity_before_persistence():
     (
         service,
-        import_repository,
+        snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -3772,7 +3835,7 @@ async def test_matter_ai_summary_worker_rejects_unsupported_legal_specificity_be
         "business-1",
         ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
     )
-    snapshot = import_repository.snapshots[preview.snapshot_id]
+    snapshot = snapshot_repository.snapshots[preview.snapshot_id]
     snapshot["normalized_payload"]["orders"][0]["text_available"] = True
     snapshot["normalized_payload"]["orders"][0]["text_excerpt"] = (
         "The matter was called with IAs. No relief type or CPC order is visible."
@@ -3818,7 +3881,7 @@ async def test_matter_ai_summary_worker_rejects_unsupported_legal_specificity_be
 async def test_refresh_disposed_provider_record_withholds_terminal_next_listing():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         change_signal_repository,
@@ -3851,7 +3914,7 @@ async def test_refresh_disposed_provider_record_withholds_terminal_next_listing(
                 "orders": [],
                 "change_signals": [],
                 "warnings": [],
-                "snapshot": LegalCourtImportSnapshot(
+                "snapshot": LegalCourtSnapshot(
                     provider=LegalProviderSource.ecourts_india,
                     provider_request_id="provider-refresh-disposed",
                     request_kind="case_refresh",
@@ -3868,7 +3931,7 @@ async def test_refresh_disposed_provider_record_withholds_terminal_next_listing(
 
     refresh = await service.check_for_updates("business-1", matter["matter_id"])
 
-    assert refresh.status == "changes_found"
+    assert refresh.status == "no_changes"
     assert refresh.matter.status == "disposed"
     assert refresh.matter.next_date is None
     assert refresh.matter.next_date_source == LegalProviderSource.ecourts_india.value
@@ -3876,14 +3939,15 @@ async def test_refresh_disposed_provider_record_withholds_terminal_next_listing(
         business_id="business-1",
         matter_id=matter["matter_id"],
     )
-    assert [signal["change_kind"] for signal in signals] == ["next_date_cleared", "status_changed"]
+    assert signals == []
+    assert refresh.refresh_summary.headline == "Fresh court record checked. Baseline was reset."
 
 
 @pytest.mark.asyncio
 async def test_refresh_disposed_provider_record_without_listing_clears_stale_next_date():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         change_signal_repository,
@@ -3916,7 +3980,7 @@ async def test_refresh_disposed_provider_record_without_listing_clears_stale_nex
                 "orders": [],
                 "change_signals": [],
                 "warnings": [],
-                "snapshot": LegalCourtImportSnapshot(
+                "snapshot": LegalCourtSnapshot(
                     provider=LegalProviderSource.ecourts_india,
                     provider_request_id="provider-refresh-disposed-no-listing",
                     request_kind="case_refresh",
@@ -3933,7 +3997,7 @@ async def test_refresh_disposed_provider_record_without_listing_clears_stale_nex
 
     refresh = await service.check_for_updates("business-1", matter["matter_id"])
 
-    assert refresh.status == "changes_found"
+    assert refresh.status == "no_changes"
     assert refresh.matter.status == "disposed"
     assert refresh.matter.next_date is None
     signal_kinds = [
@@ -3943,8 +4007,8 @@ async def test_refresh_disposed_provider_record_without_listing_clears_stale_nex
             matter_id=matter["matter_id"],
         )
     ]
-    assert "status_changed" in signal_kinds
-    assert "next_date_cleared" in signal_kinds
+    assert signal_kinds == []
+    assert refresh.refresh_summary.headline == "Fresh court record checked. Baseline was reset."
 
 
 @pytest.mark.asyncio
@@ -3952,7 +4016,7 @@ async def test_provider_sync_to_disposed_releases_active_matter_capacity():
     counter = FakeResourceCounter()
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -3985,7 +4049,7 @@ async def test_provider_sync_to_disposed_releases_active_matter_capacity():
                 "orders": [],
                 "change_signals": [],
                 "warnings": [],
-                "snapshot": LegalCourtImportSnapshot(
+                "snapshot": LegalCourtSnapshot(
                     provider=LegalProviderSource.ecourts_india,
                     provider_request_id="provider-refresh-disposed-counter",
                     request_kind="case_refresh",
@@ -4015,7 +4079,7 @@ async def test_provider_sync_to_disposed_releases_active_matter_capacity():
 async def test_refresh_active_provider_missing_next_date_clears_stale_next_date():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         change_signal_repository,
@@ -4056,7 +4120,7 @@ async def test_refresh_active_provider_missing_next_date_clears_stale_next_date(
                 "orders": [],
                 "change_signals": [],
                 "warnings": warnings,
-                "snapshot": LegalCourtImportSnapshot(
+                "snapshot": LegalCourtSnapshot(
                     provider=LegalProviderSource.ecourts_india,
                     provider_request_id="provider-refresh-no-next-date",
                     request_kind="case_refresh",
@@ -4073,7 +4137,7 @@ async def test_refresh_active_provider_missing_next_date_clears_stale_next_date(
 
     refresh = await service.check_for_updates("business-1", matter["matter_id"])
 
-    assert refresh.status == "changes_found"
+    assert refresh.status == "no_changes"
     assert refresh.matter.status == "active"
     assert refresh.matter.next_date is None
     assert refresh.matter.next_date_source == LegalProviderSource.ecourts_india.value
@@ -4082,15 +4146,15 @@ async def test_refresh_active_provider_missing_next_date_clears_stale_next_date(
         matter_id=matter["matter_id"],
     )
     signal_kinds = [signal["change_kind"] for signal in signals]
-    assert "next_date_cleared" in signal_kinds
-    assert "next_date_changed" not in signal_kinds
+    assert signal_kinds == []
+    assert refresh.refresh_summary.headline == "Fresh court record checked. Baseline was reset."
 
 
 @pytest.mark.asyncio
 async def test_refresh_current_provider_status_wins_over_old_disposal_evidence():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         timeline_repository,
         action_repository,
         change_signal_repository,
@@ -4163,7 +4227,7 @@ async def test_refresh_current_provider_status_wins_over_old_disposal_evidence()
 def test_readiness_context_carries_source_backed_case_lifecycle():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         timeline_repository,
         action_repository,
         _change_signal_repository,
@@ -4231,7 +4295,7 @@ def test_readiness_context_carries_source_backed_case_lifecycle():
 def test_mutating_matter_responses_return_fresh_case_lifecycle():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -4261,7 +4325,7 @@ def test_mutating_matter_responses_return_fresh_case_lifecycle():
 def test_hearing_note_response_refreshes_lifecycle_without_reload():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -4296,7 +4360,7 @@ def test_hearing_note_response_refreshes_lifecycle_without_reload():
 async def test_refresh_status_alias_and_provider_warnings_do_not_create_review_updates():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         change_signal_repository,
@@ -4338,7 +4402,7 @@ async def test_refresh_status_alias_and_provider_warnings_do_not_create_review_u
                 "orders": [],
                 "change_signals": [],
                 "warnings": warnings,
-                "snapshot": LegalCourtImportSnapshot(
+                "snapshot": LegalCourtSnapshot(
                     provider=LegalProviderSource.ecourts_india,
                     provider_request_id="provider-refresh-warning-only",
                     request_kind="case_refresh",
@@ -4420,7 +4484,7 @@ async def test_refresh_status_alias_and_provider_warnings_do_not_create_review_u
 async def test_refresh_enriches_existing_timeline_with_rich_business_text_without_duplicate():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -4483,7 +4547,7 @@ async def test_refresh_enriches_existing_timeline_with_rich_business_text_withou
                 "orders": [],
                 "change_signals": [],
                 "warnings": [],
-                "snapshot": LegalCourtImportSnapshot(
+                "snapshot": LegalCourtSnapshot(
                     provider=LegalProviderSource.ecourts_india,
                     provider_request_id="provider-refresh-rich",
                     request_kind="case_refresh",
@@ -4511,7 +4575,7 @@ async def test_refresh_enriches_existing_timeline_with_rich_business_text_withou
 def test_timeline_diff_does_not_date_match_when_multiple_rows_share_date():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -4560,7 +4624,7 @@ def test_timeline_diff_does_not_date_match_when_multiple_rows_share_date():
 def test_timeline_diff_does_not_date_match_single_same_day_different_event_type():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -4605,7 +4669,7 @@ def test_timeline_diff_does_not_date_match_single_same_day_different_event_type(
 def test_timeline_diff_matches_generic_hearing_title_drift_without_date_only_fallback():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -4662,7 +4726,7 @@ def test_timeline_diff_matches_generic_hearing_title_drift_without_date_only_fal
 def test_timeline_diff_refreshes_provider_fields_for_same_hearing_when_payload_gets_richer():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -4736,7 +4800,7 @@ def test_timeline_diff_refreshes_provider_fields_for_same_hearing_when_payload_g
 def test_timeline_diff_does_not_semantic_match_ambiguous_generic_same_date():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -4794,7 +4858,7 @@ def test_timeline_diff_does_not_semantic_match_ambiguous_generic_same_date():
 def test_timeline_diff_uses_unique_description_identity_for_same_date_generic_rows():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -4850,106 +4914,208 @@ def test_timeline_diff_uses_unique_description_identity_for_same_date_generic_ro
     assert afternoon["next_hearing_date"] == "2026-05-20"
 
 
-def test_evidence_family_diff_creates_prioritized_source_cited_change_signal():
+def test_source_delta_diff_creates_source_cited_change_signal():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
         _readiness_repository,
     ) = build_service()
-    fresh_facts = _fake_court_record_facts(
-        case_status="PENDING",
-        cnr_number="APGU000054682016",
-        next_date="2026-05-20",
-    )
-
     docs = service.sync_service._change_signal_docs(
         matter={"status": "active", "next_date": "2026-05-20"},
-        fresh_facts=fresh_facts,
-        provider_status="active",
-        created_timeline_count=0,
-        created_obligation_count=0,
-        warnings=[],
         snapshot_id="snapshot-ia-1",
         existing_signals=[],
-        previous_normalized_payload={"applications": []},
-        fresh_normalized_payload={
-            "applications": [
-                {
-                    "source_ref": "courtCaseData.interlocutoryApplications[0]",
-                    "source_refs": ["courtCaseData.interlocutoryApplications[0]"],
-                    "ia_number": "IA/1/2026",
-                    "particular": "Bail application",
-                    "classification": "bail_or_warrant",
-                    "status": "Pending",
-                }
-            ]
-        },
+        source_deltas=[
+            LegalCourtSourceDelta(
+                family="applications",
+                change_type="added",
+                identity_key="application:ia-1-2026",
+                source_ref="courtCaseData.interlocutoryApplications[0]",
+                source_refs=["courtCaseData.interlocutoryApplications[0]"],
+                changed_fields=["regNo", "status"],
+                previous_value=None,
+                new_value={"regNo": "IA/1/2026", "status": "Pending"},
+                materiality="review_signal",
+                signal_kind="new_application_records",
+                reason_codes=["applications_record_added"],
+                content_hash="hash-ia-1",
+            )
+        ],
     )
 
     assert len(docs) == 1
     assert docs[0]["change_kind"] == "new_application_records"
-    assert docs[0]["severity"] == "critical"
-    assert "application_bail_or_warrant" in docs[0]["reason_codes"]
+    assert docs[0]["severity"] == "high"
+    assert "applications_record_added" in docs[0]["reason_codes"]
     assert docs[0]["source_refs"] == ["courtCaseData.interlocutoryApplications[0]"]
     assert docs[0]["resolution_key"].startswith("new_application_records:")
 
 
-def test_evidence_family_diff_uses_resolution_key_to_avoid_repeat_review_signal():
+def test_source_delta_diff_uses_resolution_key_to_avoid_repeat_review_signal():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
         _readiness_repository,
     ) = build_service()
-    fresh_facts = _fake_court_record_facts(
-        case_status="PENDING",
-        cnr_number="APGU000054682016",
-        next_date=None,
-    )
-    previous_payload = {"registry_defects": []}
-    fresh_payload = {
-        "registry_defects": [
-            {
-                "source_ref": "courtCaseData.officeReports[0]",
-                "source_text": "Registry defects raised",
-                "record": {"status": "Defect pending"},
-            }
-        ]
-    }
+    source_deltas = [
+        LegalCourtSourceDelta(
+            family="registry_defects",
+            change_type="added",
+            identity_key="registry_defect:defect-pending",
+            source_ref="courtCaseData.officeReports[0]",
+            source_refs=["courtCaseData.officeReports[0]"],
+            changed_fields=["status"],
+            previous_value=None,
+            new_value={"status": "Defect pending"},
+            materiality="review_signal",
+            signal_kind="registry_defect_update",
+            reason_codes=["registry_defects_record_added"],
+            content_hash="hash-registry-1",
+        )
+    ]
     first_docs = service.sync_service._change_signal_docs(
         matter={"status": "active"},
-        fresh_facts=fresh_facts,
-        provider_status="active",
-        created_timeline_count=0,
-        created_obligation_count=0,
-        warnings=[],
         snapshot_id="snapshot-registry-1",
         existing_signals=[],
-        previous_normalized_payload=previous_payload,
-        fresh_normalized_payload=fresh_payload,
+        source_deltas=source_deltas,
     )
 
     second_docs = service.sync_service._change_signal_docs(
         matter={"status": "active"},
-        fresh_facts=fresh_facts,
-        provider_status="active",
-        created_timeline_count=0,
-        created_obligation_count=0,
-        warnings=[],
         snapshot_id="snapshot-registry-2",
         existing_signals=[{**first_docs[0], "is_new_since_last_review": True}],
-        previous_normalized_payload=previous_payload,
-        fresh_normalized_payload=fresh_payload,
+        source_deltas=source_deltas,
     )
 
     assert len(first_docs) == 1
     assert first_docs[0]["change_kind"] == "registry_defect_update"
     assert second_docs == []
+
+
+@pytest.mark.asyncio
+async def test_check_updates_uses_raw_baseline_for_review_signals():
+    (
+        service,
+        snapshot_repository,
+        _timeline_repository,
+        _action_repository,
+        change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    cnr_number = "APGU000054682016"
+    baseline_raw = {
+        "data": {
+            "courtCaseData": {
+                "cnr": cnr_number,
+                "caseStatus": "PENDING",
+                "petitioners": ["Alpha"],
+                "respondents": ["Beta"],
+                "caseType": "CS",
+                "cnrCourtCode": "APGU1E",
+                "filingNumber": "F-1",
+                "registrationNumber": "R-1",
+                "registrationDate": "2026-01-01",
+                "nextHearingDate": "2026-06-15",
+                "historyOfCaseHearings": [
+                    {"businessOnDate": "2026-05-20", "purposeOfListing": "Arguments", "judge": "Judge A"}
+                ],
+            }
+        }
+    }
+    baseline_facts = _fake_court_record_facts(cnr_number=cnr_number, next_date="2026-06-15")
+    baseline_snapshot = snapshot_repository.create_snapshot(
+        business_id="business-1",
+        provider=LegalProviderSource.ecourts_india.value,
+        request_kind="import_cnr_preview",
+        provider_request_id="provider-import",
+        request_hash="hash-import",
+        raw_payload=baseline_raw,
+        normalized_payload={"court_record_facts": baseline_facts.model_dump(mode="json")},
+        warnings=[],
+    )
+    matter_payload = service._matter_payload_from_import(baseline_facts).model_dump(mode="json")
+    matter = service.repository.create_from_import(
+        "business-1",
+        matter_payload,
+        snapshot_id=baseline_snapshot["snapshot_id"],
+        provider=LegalProviderSource.ecourts_india.value,
+    )
+    snapshot_repository.mark_confirmed("business-1", baseline_snapshot["snapshot_id"], matter["matter_id"])
+
+    class RawDiffProvider(FakeCourtProvider):
+        async def refresh_case(self, cnr_number: str, **kwargs):
+            now = datetime.now(timezone.utc)
+            fresh_raw = {
+                "data": {
+                    "courtCaseData": {
+                        "cnr": cnr_number,
+                        "caseStatus": "PENDING",
+                        "petitioners": ["Alpha"],
+                        "respondents": ["Beta"],
+                        "caseType": "CS",
+                        "cnrCourtCode": "APGU1E",
+                        "filingNumber": "F-1",
+                        "registrationNumber": "R-1",
+                        "registrationDate": "2026-01-01",
+                        "nextHearingDate": "2026-07-10",
+                        "historyOfCaseHearings": [
+                            {
+                                "businessOnDate": "2026-05-20",
+                                "purposeOfListing": "Arguments",
+                                "judge": "Judge A",
+                            },
+                            {
+                                "businessOnDate": "2026-06-15",
+                                "purposeOfListing": "Orders",
+                                "judge": "Judge B",
+                            },
+                        ],
+                        "interlocutoryApplications": [
+                            {"regNo": "IA-1-2026", "filingDate": "2026-06-01", "status": "Pending"}
+                        ],
+                    }
+                }
+            }
+            return {
+                "court_record_facts": _fake_court_record_facts(cnr_number=cnr_number, next_date="2026-07-10"),
+                "timeline_events": [],
+                "orders": [],
+                "change_signals": [],
+                "warnings": [],
+                "snapshot": LegalCourtSnapshot(
+                    provider=LegalProviderSource.ecourts_india,
+                    provider_request_id="provider-refresh-raw-diff",
+                    request_kind="case_refresh",
+                    request_hash="hash-refresh-raw-diff",
+                    normalized_payload={},
+                    raw_payload=fresh_raw,
+                    warnings=[],
+                    created_at=now,
+                    stored=False,
+                ),
+            }
+
+    service.sync_service.court_data_provider = RawDiffProvider()
+
+    refresh = await service.check_for_updates("business-1", matter["matter_id"])
+    signal_kinds = {
+        signal["change_kind"]
+        for signal in change_signal_repository.list_by_matter(
+            business_id="business-1",
+            matter_id=matter["matter_id"],
+        )
+    }
+
+    assert refresh.status == "changes_found"
+    assert refresh.changed is True
+    assert refresh.refresh_summary.headline == "1 new hearing, 1 IA/application update, next date moved to 10 Jul."
+    assert signal_kinds >= {"next_date_changed", "new_timeline_events", "new_application_records"}
+    assert service.repository.matters[matter["matter_id"]]["last_diffed_court_snapshot_id"] == refresh.snapshot_id
 
 
 def test_order_pdf_dispatch_claims_download_before_thread_start(monkeypatch):
@@ -5606,7 +5772,7 @@ def test_order_pdf_concurrent_local_upload_rechecks_project_docs_before_duplicat
 async def test_confirm_import_creates_matter_project_and_dispatches_order_pdf_download():
     (
         service,
-        import_repository,
+        snapshot_repository,
         _timeline_repository,
         action_repository,
         _change_signal_repository,
@@ -5617,7 +5783,7 @@ async def test_confirm_import_creates_matter_project_and_dispatches_order_pdf_do
         "business-1",
         ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
     )
-    snapshot = import_repository.snapshots[preview.snapshot_id]
+    snapshot = snapshot_repository.snapshots[preview.snapshot_id]
     snapshot["raw_payload"]["case"]["order_url"] = "https://provider.example/order-1.pdf"
 
     confirmed = service.confirm_import_from_snapshot(
@@ -5653,7 +5819,7 @@ async def test_confirm_import_creates_matter_project_and_dispatches_order_pdf_do
 async def test_reimport_after_delete_creates_fresh_project():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -5691,7 +5857,7 @@ async def test_reimport_after_delete_creates_fresh_project():
 async def test_check_updates_dispatches_newly_available_existing_order_pdf():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         action_repository,
         change_signal_repository,
@@ -5702,7 +5868,7 @@ async def test_check_updates_dispatches_newly_available_existing_order_pdf():
         "business-1",
         ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
     )
-    service.import_repository.snapshots[preview.snapshot_id]["raw_payload"]["case"]["no_order_filename"] = True
+    service.snapshot_repository.snapshots[preview.snapshot_id]["raw_payload"]["case"]["no_order_filename"] = True
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
         ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
@@ -5731,7 +5897,7 @@ async def test_check_updates_dispatches_newly_available_existing_order_pdf():
             ],
             "change_signals": [],
             "warnings": [],
-            "snapshot": LegalCourtImportSnapshot(
+            "snapshot": LegalCourtSnapshot(
                 provider=LegalProviderSource.ecourts_india,
                 provider_request_id="provider-refresh-pdf-1",
                 request_kind="case_refresh",
@@ -5754,10 +5920,9 @@ async def test_check_updates_dispatches_newly_available_existing_order_pdf():
 
     refresh = await service.check_for_updates("business-1", confirmed.matter_id)
 
-    assert refresh.status == "changes_found"
+    assert refresh.status == "no_changes"
     assert refresh.created_obligation_count == 0
-    assert refresh.created_change_signal_count == 1
-    assert change_signal_repository.rows[-1]["change_kind"] == "new_order_pdf_available"
+    assert refresh.created_change_signal_count == 0
     assert service.order_pdf_service.dispatches[-1]["orders"][0]["order_url"] == (
         "https://provider.example/order-1.pdf"
     )
@@ -5767,7 +5932,7 @@ async def test_check_updates_dispatches_newly_available_existing_order_pdf():
 async def test_link_timeline_document_updates_event_and_matter_document_role():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -5843,7 +6008,7 @@ async def test_link_timeline_document_updates_event_and_matter_document_role():
 def test_noop_matter_source_updates_do_not_touch_ledger_timestamps():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -5890,7 +6055,7 @@ def test_noop_matter_source_updates_do_not_touch_ledger_timestamps():
 async def test_import_preview_requests_provider_refresh_when_valid_cnr_is_missing():
     (
         service,
-        import_repository,
+        snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -5911,7 +6076,7 @@ async def test_import_preview_requests_provider_refresh_when_valid_cnr_is_missin
     assert result.candidate is not None
     assert result.candidate.cnr_number == "APGU000054682016"
     assert provider.search_count == 1
-    snapshot = import_repository.snapshots[result.refresh_snapshot_id]
+    snapshot = snapshot_repository.snapshots[result.refresh_snapshot_id]
     assert snapshot["status"] == "refreshing"
     assert snapshot["request_kind"] == "import_refresh_request"
     assert snapshot["normalized_payload"]["cnr_number"] == "APGU000054682016"
@@ -5921,7 +6086,7 @@ async def test_import_preview_requests_provider_refresh_when_valid_cnr_is_missin
 async def test_import_preview_uses_refreshed_case_detail_for_ready_preview():
     (
         service,
-        import_repository,
+        snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -5940,7 +6105,7 @@ async def test_import_preview_uses_refreshed_case_detail_for_ready_preview():
     assert provider.refreshed is True
     assert provider.search_count == 0
     assert preview.court_record_facts.next_date == "10/05/2026"
-    snapshot = import_repository.snapshots[preview.snapshot_id]
+    snapshot = snapshot_repository.snapshots[preview.snapshot_id]
     assert snapshot["status"] == "previewed"
     assert snapshot["provider_transport"]["import_freshness"] == "refreshed_case_detail"
 
@@ -5949,7 +6114,7 @@ async def test_import_preview_uses_refreshed_case_detail_for_ready_preview():
 async def test_import_preview_uses_refresh_detail_when_case_detail_is_missing():
     (
         service,
-        import_repository,
+        snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -5967,7 +6132,7 @@ async def test_import_preview_uses_refresh_detail_when_case_detail_is_missing():
     assert provider.refresh_request_count == 1
     assert provider.refreshed is True
     assert preview.court_record_facts.next_date == "10/05/2026"
-    snapshot = import_repository.snapshots[preview.snapshot_id]
+    snapshot = snapshot_repository.snapshots[preview.snapshot_id]
     assert snapshot["status"] == "previewed"
     assert snapshot["provider_transport"]["import_freshness"] == "refreshed_case_detail"
 
@@ -5987,7 +6152,7 @@ def test_confirm_import_request_rejects_custom_matter_payload():
 async def test_import_preview_returns_refreshing_without_stale_import_snapshot():
     (
         service,
-        import_repository,
+        snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -6002,7 +6167,7 @@ async def test_import_preview_returns_refreshing_without_stale_import_snapshot()
 
     assert result.status == "refreshing"
     assert result.refresh_snapshot_id
-    snapshot = import_repository.snapshots[result.refresh_snapshot_id]
+    snapshot = snapshot_repository.snapshots[result.refresh_snapshot_id]
     assert snapshot["status"] == "refreshing"
     assert snapshot["request_kind"] == "import_refresh_request"
     assert snapshot["normalized_payload"]["status"] == "refreshing"
@@ -6013,7 +6178,7 @@ async def test_import_preview_returns_refreshing_without_stale_import_snapshot()
 async def test_confirm_rejects_refresh_request_snapshot_without_case_detail():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -6051,7 +6216,7 @@ async def test_confirm_rejects_refresh_request_snapshot_without_case_detail():
 async def test_confirm_rejects_missing_or_unknown_import_freshness(provider_transport):
     (
         service,
-        import_repository,
+        snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -6070,7 +6235,7 @@ async def test_confirm_rejects_missing_or_unknown_import_freshness(provider_tran
         snapshot_provider_transport = provider_transport
     else:
         snapshot_provider_transport = None
-    snapshot = import_repository.create_snapshot(
+    snapshot = snapshot_repository.create_snapshot(
         business_id="business-1",
         provider=LegalProviderSource.ecourts_india.value,
         request_kind="import_cnr_preview",
@@ -6098,7 +6263,7 @@ async def test_confirm_rejects_missing_or_unknown_import_freshness(provider_tran
 async def test_import_preview_poll_returns_pending_without_retriggering_refresh():
     (
         service,
-        import_repository,
+        snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -6116,7 +6281,7 @@ async def test_import_preview_poll_returns_pending_without_retriggering_refresh(
     assert result.cnr_number == "APGU000054682016"
     assert provider.refresh_request_count == 1
     assert result.refresh_snapshot_id
-    import_repository.snapshots[result.refresh_snapshot_id]["created_at"] -= timedelta(seconds=11)
+    snapshot_repository.snapshots[result.refresh_snapshot_id]["created_at"] -= timedelta(seconds=11)
 
     checked = await service.check_cnr_import_refresh("business-1", result.refresh_snapshot_id)
 
@@ -6128,7 +6293,7 @@ async def test_import_preview_poll_returns_pending_without_retriggering_refresh(
 async def test_import_preview_check_does_not_use_retained_case_detail_after_refresh_pending():
     (
         service,
-        import_repository,
+        snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -6143,7 +6308,7 @@ async def test_import_preview_check_does_not_use_retained_case_detail_after_refr
     )
     assert result.status == "refreshing"
     assert result.refresh_snapshot_id
-    import_repository.snapshots[result.refresh_snapshot_id]["created_at"] -= timedelta(seconds=11)
+    snapshot_repository.snapshots[result.refresh_snapshot_id]["created_at"] -= timedelta(seconds=11)
 
     checked = await service.check_cnr_import_refresh("business-1", result.refresh_snapshot_id)
 
@@ -6152,7 +6317,7 @@ async def test_import_preview_check_does_not_use_retained_case_detail_after_refr
     assert provider.refresh_request_count == 1
     assert all(
         snapshot["request_kind"] != "import_cnr_preview"
-        for snapshot in import_repository.snapshots.values()
+        for snapshot in snapshot_repository.snapshots.values()
     )
 
 
@@ -6160,7 +6325,7 @@ async def test_import_preview_check_does_not_use_retained_case_detail_after_refr
 async def test_import_preview_check_returns_not_found_after_refresh_window():
     (
         service,
-        import_repository,
+        snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -6175,7 +6340,7 @@ async def test_import_preview_check_returns_not_found_after_refresh_window():
     )
     assert result.status == "refreshing"
     assert result.refresh_snapshot_id
-    import_repository.snapshots[result.refresh_snapshot_id]["created_at"] -= timedelta(seconds=31)
+    snapshot_repository.snapshots[result.refresh_snapshot_id]["created_at"] -= timedelta(seconds=31)
 
     checked = await service.check_cnr_import_refresh("business-1", result.refresh_snapshot_id)
 
@@ -6188,7 +6353,7 @@ async def test_import_preview_check_returns_not_found_after_refresh_window():
 async def test_confirm_rejects_non_refreshed_case_detail_preview():
     (
         service,
-        import_repository,
+        snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -6200,7 +6365,7 @@ async def test_confirm_rejects_non_refreshed_case_detail_preview():
         request_id="stale-import-test",
         include_raw=True,
     )
-    stale_snapshot = import_repository.create_snapshot(
+    stale_snapshot = snapshot_repository.create_snapshot(
         business_id="business-1",
         provider=LegalProviderSource.ecourts_india.value,
         request_kind="import_cnr_preview",
@@ -6230,7 +6395,7 @@ async def test_confirm_rejects_non_refreshed_case_detail_preview():
 async def test_pre_ce_provenance_defaults_and_review_lifecycle():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         timeline_repository,
         action_repository,
         _change_signal_repository,
@@ -6523,7 +6688,7 @@ def test_legal_order_extraction_query_includes_bounded_timeline_and_role_guidanc
 def test_matter_document_scope_and_token_budget_are_plan_aware():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -6565,7 +6730,7 @@ def test_matter_document_scope_and_token_budget_are_plan_aware():
 def test_readiness_packet_degrades_to_deterministic_when_ce_unavailable():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -6606,7 +6771,7 @@ def test_readiness_packet_degrades_to_deterministic_when_ce_unavailable():
 def test_extract_obligations_from_order_persists_validated_candidates_with_locked_state():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         action_repository,
         _change_signal_repository,
@@ -6668,7 +6833,7 @@ def test_extract_obligations_from_order_persists_validated_candidates_with_locke
 def test_extract_obligations_truncates_lawyer_action_at_word_boundary():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         action_repository,
         _change_signal_repository,
@@ -6735,7 +6900,7 @@ def test_extract_obligations_truncates_lawyer_action_at_word_boundary():
 def test_extract_obligations_fails_closed_on_embedded_json_response():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         action_repository,
         _change_signal_repository,
@@ -6780,7 +6945,7 @@ def test_extract_obligations_fails_closed_on_embedded_json_response():
 def test_extract_obligations_returns_failed_run_when_context_engine_unavailable():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         action_repository,
         _change_signal_repository,
@@ -6819,7 +6984,7 @@ def test_extract_obligations_returns_failed_run_when_context_engine_unavailable(
 def test_extract_obligations_blocks_unprocessed_order_documents():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -6853,7 +7018,7 @@ def test_extract_obligations_blocks_unprocessed_order_documents():
 def test_extract_obligations_auto_retries_failed_auto_idempotency_key():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         action_repository,
         _change_signal_repository,
@@ -6920,7 +7085,7 @@ def test_extract_obligations_auto_retries_failed_auto_idempotency_key():
 def test_extract_obligations_rejects_missing_or_out_of_run_source_documents():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         action_repository,
         _change_signal_repository,
@@ -6981,7 +7146,7 @@ def test_extract_obligations_rejects_missing_or_out_of_run_source_documents():
 def test_extract_obligations_rejects_llm_non_obligation_candidates():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         action_repository,
         _change_signal_repository,
@@ -7035,7 +7200,7 @@ def test_extract_obligations_rejects_llm_non_obligation_candidates():
 def test_ai_extraction_run_idempotency_supersedes_only_unreviewed_ai_candidates():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         action_repository,
         _change_signal_repository,
@@ -7257,7 +7422,7 @@ def test_matter_readiness_context_caps_each_list_field(field, limit, items):
 def test_readiness_packet_surfaces_coverage_line_and_unanalyzed_sources():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         timeline_repository,
         _action_repository,
         _change_signal_repository,
@@ -7349,7 +7514,7 @@ def test_timeline_highlights_balance_human_context_and_recent_critical_events():
 def test_readiness_augmentation_progressively_merges_sourced_ai_sections():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         timeline_repository,
         action_repository,
         _change_signal_repository,
@@ -7470,7 +7635,7 @@ def test_readiness_augmentation_progressively_merges_sourced_ai_sections():
 def test_readiness_augmentation_rejects_out_of_scope_ai_section_sources():
     (
         service,
-        _import_repository,
+        _snapshot_repository,
         _timeline_repository,
         _action_repository,
         _change_signal_repository,

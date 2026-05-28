@@ -124,7 +124,7 @@ class LegalMatterImportRefreshMixin:
     ) -> LegalMatterImportPreviewResponse | LegalMatterImportRefreshResponse:
         # Continue the same refresh request. Starting another scrape here would
         # add provider load and make the UI's "Check now" semantics misleading.
-        refresh_snapshot = self.import_repository.find_by_id(business_id, refresh_snapshot_id)
+        refresh_snapshot = self.snapshot_repository.find_by_id(business_id, refresh_snapshot_id)
         if not refresh_snapshot or refresh_snapshot.get("request_kind") != "import_refresh_request":
             raise LegalProviderError(
                 code="LEGAL_IMPORT_SNAPSHOT_NOT_FOUND",
@@ -256,17 +256,23 @@ class LegalMatterImportRefreshMixin:
         result = {**result, "provider_transport": provider_transport}
         normalized_payload = self._normalized_import_payload(result, obligations)
         snapshot_model = result["snapshot"]
-        snapshot = self.import_repository.create_snapshot(
+        raw_payload = snapshot_model.raw_payload
+        source_view_builder = EcourtsIndiaSourceViewBuilder()
+        source_view = source_view_builder.build(raw_payload)
+        snapshot = self.snapshot_repository.create_snapshot(
             business_id=business_id,
             provider=LegalProviderSource.ecourts_india.value,
             request_kind="import_cnr_preview",
             provider_request_id=snapshot_model.provider_request_id,
             request_hash=snapshot_model.request_hash,
-            raw_payload=snapshot_model.raw_payload,
+            raw_payload=raw_payload,
             normalized_payload=normalized_payload,
             provider_transport=provider_transport,
             quality=result.get("quality") or {},
             source_index=result.get("source_index") or {},
+            raw_payload_hash=source_view_builder.raw_payload_hash(raw_payload),
+            source_view_version=source_view["view_version"],
+            source_view_hash=source_view["source_view_hash"],
             warnings=[warning.model_dump(mode="json") for warning in result.get("warnings") or []],
         )
         log_provider_snapshot(
@@ -320,15 +326,21 @@ class LegalMatterImportRefreshMixin:
         if candidate is not None:
             normalized_payload["candidate"] = candidate.model_dump(mode="json")
         provider_transport = refresh_result.get("provider_transport")
-        snapshot = self.import_repository.create_snapshot(
+        raw_payload = self._snapshot_value(snapshot_model, "raw_payload")
+        source_view_builder = EcourtsIndiaSourceViewBuilder()
+        source_view = source_view_builder.build(raw_payload)
+        snapshot = self.snapshot_repository.create_snapshot(
             business_id=business_id,
             provider=LegalProviderSource.ecourts_india.value,
             request_kind="import_refresh_request",
             provider_request_id=self._snapshot_value(snapshot_model, "provider_request_id"),
             request_hash=self._snapshot_value(snapshot_model, "request_hash"),
-            raw_payload=self._snapshot_value(snapshot_model, "raw_payload"),
+            raw_payload=raw_payload,
             normalized_payload=normalized_payload,
             provider_transport=provider_transport if isinstance(provider_transport, dict) else {},
+            raw_payload_hash=source_view_builder.raw_payload_hash(raw_payload),
+            source_view_version=source_view["view_version"],
+            source_view_hash=source_view["source_view_hash"],
             warnings=[self._dump_model(warning) for warning in refresh_result.get("warnings") or []],
             status="refreshing",
         )

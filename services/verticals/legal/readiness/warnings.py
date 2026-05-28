@@ -81,7 +81,7 @@ class LegalReadinessWarningsMixin:
         if overdue_obligation:
             warnings.append(f"Overdue verified obligation: {self._short_text(overdue_obligation.get('description'))}")
         if matter.get("import_snapshot_id") and not snapshot:
-            warnings.append("Matter import snapshot metadata could not be read.")
+            warnings.append("Matter court source snapshot metadata could not be read.")
         if snapshot and self.is_snapshot_expired(snapshot):
             warnings.append("Matter source snapshot retention has expired.")
         if source_coverage and source_coverage.get("latest_hearing_missing_source"):

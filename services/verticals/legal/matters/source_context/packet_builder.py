@@ -131,7 +131,7 @@ class MatterSourcePacketBuilder:
                         or matter.get("last_refresh_snapshot_id")
                         or source_id
                     ),
-                    "title": "Court import snapshot",
+                    "title": "Court source snapshot",
                     "linked_at": matter.get("imported_at") or matter.get("created_at"),
                     "updated_at": matter.get("last_synced_at") or matter.get("updated_at"),
                     "metadata": {"provider": matter.get("import_provider")},

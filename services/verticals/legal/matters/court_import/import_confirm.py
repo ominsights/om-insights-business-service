@@ -67,7 +67,7 @@ class LegalMatterImportConfirmMixin:
                 ),
             )
 
-        snapshot = self.import_repository.find_by_id(business_id, payload.snapshot_id)
+        snapshot = self.snapshot_repository.find_by_id(business_id, payload.snapshot_id)
         if not snapshot:
             raise LegalProviderError(
                 code="LEGAL_IMPORT_SNAPSHOT_NOT_FOUND",
@@ -123,7 +123,7 @@ class LegalMatterImportConfirmMixin:
                 delta=1,
                 source="vertical_legal_matter_import",
             )
-        self.import_repository.mark_confirmed(business_id, payload.snapshot_id, matter_id)
+        self.snapshot_repository.mark_confirmed(business_id, payload.snapshot_id, matter_id)
         timeline = self.timeline_repository.create_many(
             business_id=business_id,
             matter_id=matter_id,
@@ -176,7 +176,7 @@ class LegalMatterImportConfirmMixin:
         project_id = self._ensure_matter_project(business_id=business_id, matter=matter)
         if project_id and matter.get("linked_project_id") != project_id:
             matter = self.repository.find_by_id(business_id, matter["matter_id"]) or matter
-        self.import_repository.mark_confirmed(business_id, snapshot_id, matter["matter_id"])
+        self.snapshot_repository.mark_confirmed(business_id, snapshot_id, matter["matter_id"])
         self._dispatch_order_pdf_downloads_from_snapshot(
             business_id=business_id,
             matter_id=matter["matter_id"],
@@ -237,7 +237,7 @@ class LegalMatterImportConfirmMixin:
                 status_code=404,
             )
 
-        snapshot = self.import_repository.find_by_id(business_id, snapshot_id, include_expired=True)
+        snapshot = self.snapshot_repository.find_by_id(business_id, snapshot_id, include_expired=True)
         if not snapshot or snapshot.get("matter_id") not in {None, matter_id}:
             raise LegalProviderError(
                 code="LEGAL_IMPORT_SNAPSHOT_NOT_FOUND",
@@ -282,7 +282,7 @@ class LegalMatterImportConfirmMixin:
     ) -> None:
         if not project_id:
             return
-        snapshot = self.import_repository.find_by_id(
+        snapshot = self.snapshot_repository.find_by_id(
             business_id,
             snapshot_id,
             include_expired=True,
@@ -320,7 +320,7 @@ class LegalMatterImportConfirmMixin:
         snapshot_id: str,
         generated_by: str | None,
     ) -> None:
-        snapshot = self.import_repository.find_by_id(
+        snapshot = self.snapshot_repository.find_by_id(
             business_id,
             snapshot_id,
             include_expired=True,
@@ -435,7 +435,7 @@ class LegalMatterImportConfirmMixin:
                 return self._normalized_import_payload(result, obligations)
             except Exception as exc:
                 logger.warning(
-                    "Stored legal import snapshot re-normalization failed; using stored normalized payload",
+                    "Stored legal court source snapshot re-normalization failed; using stored normalized payload",
                     component="LegalMatterService",
                     operation="renormalize_import_snapshot",
                     business_id=snapshot.get("business_id"),

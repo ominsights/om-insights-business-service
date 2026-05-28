@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from models.verticals.legal.fingerprints import (
     stable_hash,
-    stable_normalized_payload_hash,
 )
 from services.verticals.legal.matters.source_context.court_signal_summary import (
     highest_signal_severity,
@@ -123,10 +122,13 @@ class LegalMatterSyncRefreshMixin:
         orders = result.get("orders") or []
         timeline_events = result.get("timeline_events") or []
         obligation_candidates = self._candidate_obligations_for_orders(orders)
-        previous_normalized_payload = self._previous_normalized_payload(
+        baseline_snapshot = self._diff_base_snapshot(
             business_id=business_id,
             matter=matter,
         )
+        baseline_normalized_payload = (baseline_snapshot or {}).get("normalized_payload")
+        if not isinstance(baseline_normalized_payload, dict):
+            baseline_normalized_payload = {}
         normalized_payload = {
             "court_record_facts": self._dump_model(fresh_facts),
             "timeline_events": [self._timeline_doc(event) for event in timeline_events],
@@ -138,17 +140,47 @@ class LegalMatterSyncRefreshMixin:
         }
 
         snapshot_model = result["snapshot"]
-        snapshot = self.import_repository.create_snapshot(
+        raw_payload = self._snapshot_value(snapshot_model, "raw_payload")
+        source_view_builder = EcourtsIndiaSourceViewBuilder()
+        fresh_source_view = source_view_builder.build(raw_payload)
+        fresh_source_view_hash = fresh_source_view["source_view_hash"]
+        # Problem 3 trust rule: review signals come from raw-source deltas,
+        # not fresh normalized fields compared with the stored matter row. If
+        # the raw baseline is missing, reset the baseline quietly and do not
+        # pretend we know what changed.
+        diff_base_snapshot_id = (baseline_snapshot or {}).get("snapshot_id")
+        baseline_raw_payload = (baseline_snapshot or {}).get("raw_payload") if baseline_snapshot else None
+        baseline_reset = baseline_raw_payload is None
+        source_deltas = []
+        if baseline_raw_payload is not None:
+            baseline_source_view = source_view_builder.build(baseline_raw_payload)
+            if baseline_source_view.get("source_view_hash") != fresh_source_view_hash:
+                source_deltas = diff_source_views(baseline_source_view, fresh_source_view)
+        fresh_snapshot_id = str(uuid4())
+        diff_summary = source_diff_summary(
+            source_deltas,
+            baseline_reset=baseline_reset,
+            diff_base_snapshot_id=diff_base_snapshot_id,
+            fresh_snapshot_id=fresh_snapshot_id,
+        )
+        snapshot = self.snapshot_repository.create_snapshot(
             business_id=business_id,
+            matter_id=matter_id,
             provider=LegalProviderSource.ecourts_india.value,
             request_kind="case_refresh",
             provider_request_id=self._snapshot_value(snapshot_model, "provider_request_id"),
             request_hash=self._snapshot_value(snapshot_model, "request_hash"),
-            raw_payload=self._snapshot_value(snapshot_model, "raw_payload"),
+            raw_payload=raw_payload,
             normalized_payload=normalized_payload,
             provider_transport=result.get("provider_transport") or {},
             quality=result.get("quality") or {},
             source_index=result.get("source_index") or {},
+            raw_payload_hash=source_view_builder.raw_payload_hash(raw_payload),
+            source_view_version=fresh_source_view["view_version"],
+            source_view_hash=fresh_source_view_hash,
+            source_diff_summary=diff_summary,
+            retention_state=self.snapshot_repository.RETENTION_ACTIVE_SOURCE,
+            snapshot_id=fresh_snapshot_id,
             warnings=[self._dump_model(warning) for warning in warnings],
         )
         snapshot_id = snapshot["snapshot_id"]
@@ -165,9 +197,6 @@ class LegalMatterSyncRefreshMixin:
             business_id=business_id,
             matter_id=matter_id,
         )
-        new_pdf_available_refs = self._new_pdf_available_refs(existing_obligations, orders)
-        new_pdf_available_count = len(new_pdf_available_refs)
-
         new_timeline_docs = self._new_timeline_docs(existing_timeline, timeline_events)
         created_timeline = self.timeline_repository.create_many(
             business_id=business_id,
@@ -197,19 +226,9 @@ class LegalMatterSyncRefreshMixin:
 
         change_docs = self._change_signal_docs(
             matter=matter,
-            fresh_facts=fresh_facts,
-            provider_status=fresh_status,
-            created_timeline_count=len(created_timeline),
-            created_obligation_count=len(created_obligations),
-            warnings=warnings,
             snapshot_id=snapshot_id,
             existing_signals=existing_signals,
-            new_pdf_available_count=new_pdf_available_count,
-            created_timeline_refs=self._source_refs_from_docs(created_timeline),
-            created_obligation_refs=self._source_refs_from_docs(created_obligations),
-            new_pdf_available_refs=new_pdf_available_refs,
-            previous_normalized_payload=previous_normalized_payload,
-            fresh_normalized_payload=normalized_payload,
+            source_deltas=source_deltas,
         )
         created_signals = self.change_signal_repository.create_many(
             business_id=business_id,
@@ -225,7 +244,7 @@ class LegalMatterSyncRefreshMixin:
         provider_state = self._protect_lawyer_owned_party_fields(
             matter,
             provider_state,
-            previous_normalized_payload,
+            baseline_normalized_payload,
         )
         provider_state = self._clear_stale_provider_placeholders(
             matter,
@@ -234,14 +253,15 @@ class LegalMatterSyncRefreshMixin:
         )
         matter_state_changed = self._matter_state_changed(matter, provider_state)
         material_matter_state_changed = self._material_matter_state_changed(matter, provider_state)
-        changed = bool(created_timeline or created_obligations or created_signals or material_matter_state_changed)
+        changed = bool(created_signals)
         summary_relevant_signals = summary_relevant_court_signals(created_signals)
         summary_delta_eligible = bool(material_matter_state_changed or summary_relevant_signals)
         self._record_refresh_source_ledger(
             business_id=business_id,
             matter_id=matter_id,
             snapshot_id=snapshot_id,
-            normalized_payload=normalized_payload,
+            source_view_hash=fresh_source_view_hash,
+            source_diff_summary=diff_summary,
             summary_relevant_signals=summary_relevant_signals,
             refresh_changed=changed,
             matter_state_changed=matter_state_changed,
@@ -254,6 +274,9 @@ class LegalMatterSyncRefreshMixin:
             sync_status="changes_found" if changed else "no_changes",
             snapshot_id=snapshot_id,
             provider_state=provider_state,
+            diff_base_snapshot_id=diff_base_snapshot_id,
+            source_diff_count=diff_summary["source_diff_count"],
+            material_source_diff_count=diff_summary["material_source_diff_count"],
         )
         if updated_matter:
             updated_matter["case_lifecycle"] = lifecycle.model_dump(mode="json")
@@ -268,6 +291,20 @@ class LegalMatterSyncRefreshMixin:
                 status="has_delta",
             )
         checked_at = datetime.now(timezone.utc)
+        refresh_summary = build_refresh_summary(
+            deltas=source_deltas,
+            last_checked=matter.get("last_synced_at") if isinstance(matter.get("last_synced_at"), datetime) else None,
+            fresh_as_of=checked_at,
+            diff_base_snapshot_id=diff_base_snapshot_id,
+            fresh_snapshot_id=snapshot_id,
+            baseline_reset=baseline_reset,
+        )
+        self.snapshot_repository.compact_active_matter_snapshots(
+            business_id=business_id,
+            matter_id=matter_id,
+            keep_snapshot_ids={snapshot_id, str(diff_base_snapshot_id or "")},
+            keep_latest_full=2,
+        )
         log_provider_snapshot(
             operation="legal_refresh_snapshot_stored",
             business_id=business_id,
@@ -284,13 +321,15 @@ class LegalMatterSyncRefreshMixin:
                 "created_timeline_count": len(created_timeline),
                 "created_obligation_count": len(created_obligations),
                 "created_change_signal_count": len(created_signals),
+                "source_diff_count": diff_summary["source_diff_count"],
+                "material_source_diff_count": diff_summary["material_source_diff_count"],
                 "changed": changed,
             },
         )
 
         return LegalMatterCheckUpdatesResponse(
             status="changes_found" if changed else "no_changes",
-            message=("New court activity was detected." if changed else "No new court activity found."),
+            message=refresh_summary.headline,
             checked_at=checked_at,
             matter=updated_matter or matter,
             snapshot_id=snapshot_id,
@@ -298,6 +337,12 @@ class LegalMatterSyncRefreshMixin:
             created_obligation_count=len(created_obligations),
             created_change_signal_count=len(created_signals),
             changed=changed,
+            source_diff_count=diff_summary["source_diff_count"],
+            material_source_diff_count=diff_summary["material_source_diff_count"],
+            quiet_source_diff_count=diff_summary["quiet_source_diff_count"],
+            noise_filtered_count=diff_summary["noise_filtered_count"],
+            diff_base_snapshot_id=diff_base_snapshot_id,
+            refresh_summary=refresh_summary,
             warnings=warnings,
         )
 
@@ -307,7 +352,8 @@ class LegalMatterSyncRefreshMixin:
         business_id: str,
         matter_id: str,
         snapshot_id: str,
-        normalized_payload: dict[str, Any],
+        source_view_hash: str | None,
+        source_diff_summary: dict[str, Any],
         summary_relevant_signals: list[dict[str, Any]],
         refresh_changed: bool,
         matter_state_changed: bool,
@@ -332,6 +378,7 @@ class LegalMatterSyncRefreshMixin:
             "refresh_changed": bool(refresh_changed),
             "matter_state_changed": bool(matter_state_changed),
             "summary_delta_eligible": bool(summary_delta_eligible),
+            **source_diff_summary,
         }
         signal_keys = sorted(
             {
@@ -340,13 +387,12 @@ class LegalMatterSyncRefreshMixin:
                 if signal.get("resolution_key") or signal.get("change_id")
             }
         )
-        normalized_payload_hash = stable_normalized_payload_hash(normalized_payload)
         source_hash = (
-            normalized_payload_hash
+            source_view_hash
             if not signal_keys
             else stable_hash(
                 {
-                    "normalized_payload_hash": normalized_payload_hash,
+                    "source_view_hash": source_view_hash,
                     "summary_relevant_signal_keys": signal_keys,
                 }
             )
@@ -368,44 +414,24 @@ class LegalMatterSyncRefreshMixin:
                 active_source_ids=[snapshot_id],
             )
 
-    def _previous_normalized_payload(
+    def _diff_base_snapshot(
         self,
         *,
         business_id: str,
         matter: dict[str, Any],
-    ) -> dict[str, Any]:
-        for snapshot_key in ("last_refresh_snapshot_id", "import_snapshot_id"):
+    ) -> dict[str, Any] | None:
+        for snapshot_key in ("last_diffed_court_snapshot_id", "last_refresh_snapshot_id", "import_snapshot_id"):
             snapshot_id = matter.get(snapshot_key)
             if not snapshot_id:
                 continue
-            snapshot = self.import_repository.find_by_id(
+            snapshot = self.snapshot_repository.find_by_id(
                 business_id,
                 str(snapshot_id),
                 include_expired=True,
             )
-            normalized_payload = (snapshot or {}).get("normalized_payload")
-            if isinstance(normalized_payload, dict) and normalized_payload:
-                return normalized_payload
-        return {}
-
-    def _source_refs_from_docs(self, docs: list[dict[str, Any]]) -> list[str]:
-        refs: list[str] = []
-        seen: set[str] = set()
-        for doc in docs:
-            values = [
-                *(doc.get("source_refs") or []),
-                doc.get("source_ref"),
-                doc.get("source_order_id"),
-                doc.get("event_id"),
-                doc.get("action_id"),
-            ]
-            for value in values:
-                text = str(value or "").strip()
-                if not text or text in seen:
-                    continue
-                seen.add(text)
-                refs.append(text)
-        return refs[:20]
+            if snapshot:
+                return snapshot
+        return None
 
     async def _refresh_case_detail(
         self,
@@ -486,15 +512,23 @@ class LegalMatterSyncRefreshMixin:
                 }
             )
         request_kind = "case_refresh_not_found" if status == "not_found_after_refresh" else "case_refresh_request"
-        snapshot = self.import_repository.create_snapshot(
+        raw_payload = self._snapshot_value(snapshot_model, "raw_payload")
+        source_view_builder = EcourtsIndiaSourceViewBuilder()
+        source_view = source_view_builder.build(raw_payload)
+        snapshot = self.snapshot_repository.create_snapshot(
             business_id=business_id,
+            matter_id=matter_id,
             provider=LegalProviderSource.ecourts_india.value,
             request_kind=request_kind,
             provider_request_id=self._snapshot_value(snapshot_model, "provider_request_id"),
             request_hash=self._snapshot_value(snapshot_model, "request_hash"),
-            raw_payload=self._snapshot_value(snapshot_model, "raw_payload"),
+            raw_payload=raw_payload,
             normalized_payload=normalized_payload,
             provider_transport=provider_transport if isinstance(provider_transport, dict) else {},
+            raw_payload_hash=source_view_builder.raw_payload_hash(raw_payload),
+            source_view_version=source_view["view_version"],
+            source_view_hash=source_view["source_view_hash"],
+            retention_state=self.snapshot_repository.RETENTION_ACTIVE_SOURCE,
             warnings=refresh_warnings,
             status=status,
         )

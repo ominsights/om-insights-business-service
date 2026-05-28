@@ -112,7 +112,7 @@ class LegalMatterAISummaryQueueDispatchMixin(LegalMatterAISummaryHostContract):
         """Build the worker payload from persisted summary state.
 
         Only identifiers and source hashes cross the queue. The worker reloads
-        the matter and import snapshot before calling CE, which prevents stale
+        the matter and court source snapshot before calling CE, which prevents stale
         in-memory data from becoming the source of truth.
         """
         return {

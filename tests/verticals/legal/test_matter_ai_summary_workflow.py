@@ -1255,7 +1255,7 @@ def test_build_matter_ai_summary_brief_promotes_application_posture_for_ia_heavy
 def test_current_status_projector_includes_latest_pending_application_after_last_hearing():
     projector = LegalMatterCurrentStatusProjector()
     payload = {
-        "matter": {
+        "court_record_facts": {
             "status": "active",
             "current_purpose": "Further Consideration",
             "next_date": "2026-05-07",
@@ -1552,7 +1552,7 @@ def test_source_packet_ignores_historical_court_snapshots_for_delta():
         "source_type": "court_snapshot",
         "source_id": "snap-current",
         "source_hash": "hash-current",
-        "title": "Court import snapshot",
+        "title": "Court source snapshot",
         "linked_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
         "updated_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
     }
@@ -1560,7 +1560,7 @@ def test_source_packet_ignores_historical_court_snapshots_for_delta():
         "source_type": "court_snapshot",
         "source_id": "snap-old",
         "source_hash": "hash-old",
-        "title": "Previous court import snapshot",
+        "title": "Previous court source snapshot",
         "linked_at": datetime(2026, 5, 23, tzinfo=timezone.utc),
         "updated_at": datetime(2026, 5, 23, tzinfo=timezone.utc),
     }
@@ -1575,7 +1575,7 @@ def test_source_packet_ignores_historical_court_snapshots_for_delta():
                 "source_hash": "hash-current",
                 "linked_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
                 "updated_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
-                "title": "Court import snapshot",
+                "title": "Court source snapshot",
             },
             "documents": [],
             "notes": [],
@@ -1619,7 +1619,7 @@ def test_source_packet_ignores_same_hash_court_snapshot_refresh():
                 "source_hash": "same-court-hash",
                 "linked_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
                 "updated_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
-                "title": "Court import snapshot",
+                "title": "Court source snapshot",
             },
             "documents": [],
             "notes": [],
@@ -1671,7 +1671,7 @@ def test_source_packet_ignores_summary_ineligible_court_refresh_even_with_new_sn
                 "source_hash": "old-summary-hash",
                 "linked_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
                 "updated_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
-                "title": "Court import snapshot",
+                "title": "Court source snapshot",
             },
             "documents": [],
             "notes": [],
@@ -1729,7 +1729,7 @@ def test_source_packet_uses_source_ledger_court_snapshot_over_import_fallback():
                 "source_hash": "old-import-hash",
                 "linked_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
                 "updated_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
-                "title": "Court import snapshot",
+                "title": "Court source snapshot",
             },
             "documents": [],
             "notes": [],
@@ -1789,7 +1789,7 @@ def test_source_packet_treats_summary_eligible_court_refresh_as_delta():
                 "source_hash": "old-summary-hash",
                 "linked_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
                 "updated_at": datetime(2026, 5, 25, 17, 15, tzinfo=timezone.utc),
-                "title": "Court import snapshot",
+                "title": "Court source snapshot",
             },
             "documents": [],
             "notes": [],
@@ -1809,7 +1809,7 @@ def test_source_packet_treats_summary_eligible_court_refresh_as_delta():
 
 
 @pytest.mark.asyncio
-async def test_ecourts_refresh_writes_court_snapshot_source_ledger_with_signal_hints():
+async def test_ecourts_refresh_writes_court_snapshot_source_ledger_with_source_diff_metadata():
     service, *_ = build_service()
     preview = await service.preview_import_from_cnr(
         "business-1",
@@ -1830,13 +1830,10 @@ async def test_ecourts_refresh_writes_court_snapshot_source_ledger_with_signal_h
         item for item in entries if item["source_type"] == "court_snapshot" and item["source_id"] == refresh.snapshot_id
     )
 
-    assert refresh.changed is True
-    assert refresh_entry["metadata"]["summary_relevant_signal_count"] >= 1
-    assert refresh_entry["metadata"]["highest_signal_severity"] in {"critical", "high", "medium"}
-    assert all(
-        signal["severity"] in {"critical", "high", "medium"}
-        for signal in refresh_entry["metadata"]["summary_relevant_signals"]
-    )
+    assert refresh.changed is False
+    assert refresh_entry["metadata"]["summary_relevant_signal_count"] == 0
+    assert refresh_entry["metadata"]["source_diff_count"] == 0
+    assert refresh_entry["metadata"]["review_signal_count"] == 0
 
 
 def test_initial_summary_manifest_baselines_existing_notes_for_no_delta_refresh():
@@ -1916,7 +1913,7 @@ def test_repeated_enrichment_refresh_for_same_note_delta_replays_pending_row():
 
 
 def test_court_refresh_summary_reuses_signal_ledger_metadata_for_manifest():
-    service, import_repository, *_ = build_service()
+    service, snapshot_repository, *_ = build_service()
     transport = FakeMatterAISummaryTransport()
     service.settings = LegalVerticalSettings(
         matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
@@ -1929,7 +1926,7 @@ def test_court_refresh_summary_reuses_signal_ledger_metadata_for_manifest():
     base_summary = _completed_base_summary(service, matter["matter_id"])
     normalized_payload = _normalized_payload("DLHC010001232026", title="Alpha v Beta refreshed")
     expected_source_hash = service.matter_ai_summary_repository.normalized_hash(normalized_payload)
-    snapshot = import_repository.create_snapshot(
+    snapshot = snapshot_repository.create_snapshot(
         business_id="business-1",
         provider="ecourts_india",
         request_kind="case_refresh",
@@ -2004,7 +2001,7 @@ def test_court_refresh_summary_reuses_signal_ledger_metadata_for_manifest():
 
 
 def test_court_refresh_summary_completion_clears_matter_delta_state():
-    service, import_repository, *_ = build_service()
+    service, snapshot_repository, *_ = build_service()
     transport = FakeMatterAISummaryTransport()
     service.context_engine_adapter = _InvalidThenSummaryContextEngineAdapter()
     service.settings = LegalVerticalSettings(
@@ -2018,7 +2015,7 @@ def test_court_refresh_summary_completion_clears_matter_delta_state():
     )
     _completed_base_summary(service, matter["matter_id"])
     normalized_payload = _normalized_payload("DLHC010001232026", title="Alpha v Beta refreshed")
-    snapshot = import_repository.create_snapshot(
+    snapshot = snapshot_repository.create_snapshot(
         business_id="business-1",
         provider="ecourts_india",
         request_kind="case_refresh",

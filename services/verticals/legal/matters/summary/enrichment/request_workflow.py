@@ -366,7 +366,7 @@ class LegalMatterAISummaryEnrichmentRequestWorkflowMixin(LegalMatterAISummaryHos
         matter_id = matter["matter_id"]
         snapshot_id = self._latest_court_snapshot_id(matter=matter, source_delta=source_delta)
         snapshot = (
-            self.import_repository.find_by_id(business_id, snapshot_id, include_expired=True)
+            self.snapshot_repository.find_by_id(business_id, snapshot_id, include_expired=True)
             if snapshot_id
             else None
         )
@@ -441,7 +441,7 @@ class LegalMatterAISummaryEnrichmentRequestWorkflowMixin(LegalMatterAISummaryHos
         )
         snapshot_id = self._initial_summary_retry_snapshot_id(matter=matter, latest_run=latest_run)
         snapshot = (
-            self.import_repository.find_by_id(business_id, snapshot_id, include_expired=True)
+            self.snapshot_repository.find_by_id(business_id, snapshot_id, include_expired=True)
             if snapshot_id
             else None
         )
@@ -500,7 +500,7 @@ class LegalMatterAISummaryEnrichmentRequestWorkflowMixin(LegalMatterAISummaryHos
         snapshot_id = self._initial_summary_retry_snapshot_id(matter=matter, latest_run=latest_run)
         if not snapshot_id:
             return False
-        snapshot = self.import_repository.find_by_id(business_id, snapshot_id, include_expired=True)
+        snapshot = self.snapshot_repository.find_by_id(business_id, snapshot_id, include_expired=True)
         return bool(self._normalized_payload_from_snapshot(snapshot or {}))
 
     def _initial_summary_retry_snapshot_id(

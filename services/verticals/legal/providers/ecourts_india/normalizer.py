@@ -1,7 +1,7 @@
 """eCourts case-detail normalization.
 
 This module converts provider JSON into trusted court-record facts, source
-evidence families, quality diagnostics, and import snapshots. It intentionally
+evidence families, quality diagnostics, and court source snapshots. It intentionally
 has no HTTP client, token handling, queue logic, UI logic, or CE/LLM calls.
 
 Mental model:
@@ -46,7 +46,7 @@ from typing import Any
 
 from models.verticals.legal import (
     CourtType,
-    LegalCourtImportSnapshot,
+    LegalCourtSnapshot,
     LegalProviderSource,
     LegalProviderTrustState,
     LegalProviderWarning,
@@ -140,7 +140,7 @@ class EcourtsIndiaCaseNormalizer(
     def is_refresh_ack(self, data: dict[str, Any]) -> bool:
         return self._is_refresh_ack(data)
 
-    def snapshot(self, **kwargs: Any) -> LegalCourtImportSnapshot:
+    def snapshot(self, **kwargs: Any) -> LegalCourtSnapshot:
         return self._snapshot(**kwargs)
 
     def warnings_for_missing(self, *args: Any, **kwargs: Any) -> list[LegalProviderWarning]:
@@ -262,8 +262,8 @@ class EcourtsIndiaCaseNormalizer(
         warnings: list[LegalProviderWarning],
         source_index: dict[str, Any] | None = None,
         created_at: datetime | None = None,
-    ) -> LegalCourtImportSnapshot:
-        return LegalCourtImportSnapshot(
+    ) -> LegalCourtSnapshot:
+        return LegalCourtSnapshot(
             provider=self.PROVIDER,
             provider_request_id=self._provider_request_id(raw),
             request_kind=request_kind,

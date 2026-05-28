@@ -147,14 +147,14 @@ def test_matter_intelligence_sources_infer_manifest_source_types_and_dedupe_docu
             ]
         },
         {
-            "court_snapshot": {"source_id": "snapshot-1", "title": "Court import snapshot"},
+            "court_snapshot": {"source_id": "snapshot-1", "title": "Court source snapshot"},
             "documents": [{"source_id": "doc-1", "title": "Plaint"}],
             "notes": [{"source_id": "matter-1:notes", "title": "Matter notes"}],
         },
     )
 
     by_label = {source.label: source for source in sources}
-    assert by_label["Court import snapshot"].type == "court_snapshot"
+    assert by_label["Court source snapshot"].type == "court_snapshot"
     assert by_label["Plaint"].type == "uploaded_document"
     assert by_label["Matter notes"].type == "lawyer_note"
     assert [source.source_id for source in sources].count("doc-1") == 1

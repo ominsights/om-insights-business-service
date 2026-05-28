@@ -15,7 +15,7 @@ from typing import Any
 from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
-    LegalCourtImportRepository,
+    LegalCourtSnapshotRepository,
     LegalIntelligenceRepository,
     LegalMatterAISummaryRepository,
     LegalMatterRepository,
@@ -45,7 +45,7 @@ class LegalMatterRepositories:
     """Repositories owned or consumed by Legal matter workflows."""
 
     matter: LegalMatterRepository
-    imports: LegalCourtImportRepository
+    snapshots: LegalCourtSnapshotRepository
     timeline: LegalTimelineRepository
     actions: LegalActionLedgerRepository
     change_signals: LegalChangeSignalRepository

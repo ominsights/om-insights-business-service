@@ -15,7 +15,6 @@ CORE_FACT_SIGNAL_KINDS = {
     "court_changed",
     "criminal_context_update",
     "filed_document_update",
-    "last_business_changed",
     "last_hearing_changed",
     "legal_provisions_changed",
     "lower_court_context_update",
@@ -23,6 +22,7 @@ CORE_FACT_SIGNAL_KINDS = {
     "new_order_pdf_available",
     "new_order_records",
     "new_timeline_events",
+    "order_content_changed",
     "next_date_changed",
     "next_date_cleared",
     "notice_update",
@@ -30,7 +30,6 @@ CORE_FACT_SIGNAL_KINDS = {
     "process_service_update",
     "purpose_changed",
     "registry_defect_update",
-    "stage_changed",
     "status_changed",
 }
 RESEARCH_SUGGESTION_KINDS = {

@@ -54,10 +54,10 @@ class LegalMatterService(
         repositories = dependencies.repositories
         collaborators = dependencies.collaborators
 
-        # Preserve the existing attribute names consumed by focused workflow
-        # mixins while making constructor wiring explicit and grouped.
+        # Keep focused workflow mixins on explicit repository attributes while
+        # grouping constructor wiring through one dependency bundle.
         self.repository = repositories.matter
-        self.import_repository = repositories.imports
+        self.snapshot_repository = repositories.snapshots
         self.timeline_repository = repositories.timeline
         self.action_repository = repositories.actions
         self.change_signal_repository = repositories.change_signals
@@ -80,7 +80,7 @@ class LegalMatterService(
         self.extraction_validator = collaborators.extraction_validator or LegalAIExtractionValidator()
         self.readiness_service = collaborators.readiness or LegalReadinessService(
             repositories.matter,
-            repositories.imports,
+            repositories.snapshots,
             repositories.timeline,
             repositories.actions,
             repositories.change_signals,
@@ -89,7 +89,7 @@ class LegalMatterService(
         )
         self.sync_service = collaborators.sync or LegalMatterSyncService(
             repositories.matter,
-            repositories.imports,
+            repositories.snapshots,
             repositories.timeline,
             repositories.actions,
             repositories.change_signals,

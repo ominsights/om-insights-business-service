@@ -1,7 +1,7 @@
 """Source-index construction for normalized eCourts evidence.
 
-The source index is the lean provenance layer for Legal imports. It stays
-embedded in existing import snapshots and points normalized facts back to raw
+The source index is the lean provenance layer for Legal court records. It stays
+embedded in court source snapshots and points normalized facts back to raw
 provider paths and bounded excerpts. It is intentionally not a separate
 collection until query volume, retention policy, or audit workflow requires it.
 """

@@ -179,41 +179,6 @@ class LegalMatterSyncMappingMixin:
     def _signal_duplicate_key(self, change_kind: Any, new_value: Any) -> str:
         return f"{change_kind}:{new_value!r}"
 
-    def _new_pdf_available_count(
-        self,
-        existing_obligations: list[dict[str, Any]],
-        orders: list[LegalCourtOrderDraft],
-    ) -> int:
-        return len(self._new_pdf_available_refs(existing_obligations, orders))
-
-    def _new_pdf_available_refs(
-        self,
-        existing_obligations: list[dict[str, Any]],
-        orders: list[LegalCourtOrderDraft],
-    ) -> list[str]:
-        existing_by_order_id = {
-            str(obligation.get("source_order_id")): obligation
-            for obligation in existing_obligations
-            if obligation.get("source_order_id")
-        }
-        refs: list[str] = []
-        for order in orders:
-            order_id = order.order_id or order.source_ref
-            if not order_id or not order.order_url:
-                continue
-            existing = existing_by_order_id.get(str(order_id))
-            if not existing or existing.get("source_order_document_id"):
-                continue
-            status = existing.get("source_order_pdf_status")
-            if status in {
-                None,
-                "",
-                LegalOrderPdfStatus.unavailable.value,
-                LegalOrderPdfStatus.failed.value,
-            }:
-                refs.append(str(order_id))
-        return self._dedupe_identity_values(refs)
-
     def _safe_date(self, value: str | None) -> str | None:
         if not value:
             return None

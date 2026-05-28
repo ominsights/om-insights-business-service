@@ -15,7 +15,7 @@ from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalAIExtractionRunRepository,
     LegalChangeSignalRepository,
-    LegalCourtImportRepository,
+    LegalCourtSnapshotRepository,
     LegalIntelligenceRepository,
     LegalMatterAISummaryRepository,
     LegalMatterRepository,
@@ -56,8 +56,8 @@ class LegalVerticalContainer:
         return LegalMatterRepository(self._core.mongodb)
 
     @cached_property
-    def import_repository(self) -> LegalCourtImportRepository:
-        return LegalCourtImportRepository(self._core.mongodb)
+    def snapshot_repository(self) -> LegalCourtSnapshotRepository:
+        return LegalCourtSnapshotRepository(self._core.mongodb)
 
     @cached_property
     def timeline_repository(self) -> LegalTimelineRepository:
@@ -124,7 +124,7 @@ class LegalVerticalContainer:
     def readiness_service(self) -> LegalReadinessService:
         return LegalReadinessService(
             self.repository,
-            self.import_repository,
+            self.snapshot_repository,
             self.timeline_repository,
             self.action_repository,
             self.change_signal_repository,
@@ -136,7 +136,7 @@ class LegalVerticalContainer:
     def sync_service(self) -> LegalMatterSyncService:
         return LegalMatterSyncService(
             self.repository,
-            self.import_repository,
+            self.snapshot_repository,
             self.timeline_repository,
             self.action_repository,
             self.change_signal_repository,
@@ -162,7 +162,7 @@ class LegalVerticalContainer:
             LegalMatterDependencies(
                 repositories=LegalMatterRepositories(
                     matter=self.repository,
-                    imports=self.import_repository,
+                    snapshots=self.snapshot_repository,
                     timeline=self.timeline_repository,
                     actions=self.action_repository,
                     change_signals=self.change_signal_repository,

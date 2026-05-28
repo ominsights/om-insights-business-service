@@ -132,6 +132,11 @@ class LegalMatterRepository(
             "imported_at": now,
             "last_synced_at": now,
             "sync_status": "imported",
+            "last_refresh_snapshot_id": snapshot_id,
+            "last_diffed_court_snapshot_id": snapshot_id,
+            "last_court_source_diff_at": now,
+            "last_court_source_diff_count": 0,
+            "last_material_court_source_diff_count": 0,
             "trust_state": "ai_extracted_needs_review",
             "pending_summary_delta_count": 0,
             "last_summary_enrichment_at": None,
@@ -354,6 +359,9 @@ class LegalMatterRepository(
         snapshot_id: str | None = None,
         provider_state: dict[str, Any] | None = None,
         successful: bool = True,
+        diff_base_snapshot_id: str | None = None,
+        source_diff_count: int | None = None,
+        material_source_diff_count: int | None = None,
     ) -> dict[str, Any] | None:
         self._ensure_indexes()
 
@@ -368,6 +376,15 @@ class LegalMatterRepository(
             updates["last_sync_failed_at"] = now
         if snapshot_id:
             updates["last_refresh_snapshot_id"] = snapshot_id
+            if successful:
+                updates["last_diffed_court_snapshot_id"] = snapshot_id
+        if source_diff_count is not None:
+            updates["last_court_source_diff_at"] = now
+            updates["last_court_source_diff_count"] = max(int(source_diff_count or 0), 0)
+        if material_source_diff_count is not None:
+            updates["last_material_court_source_diff_count"] = max(int(material_source_diff_count or 0), 0)
+        if diff_base_snapshot_id:
+            updates["last_court_source_diff_base_snapshot_id"] = diff_base_snapshot_id
         if provider_state:
             allowed_provider_fields = {
                 "status",

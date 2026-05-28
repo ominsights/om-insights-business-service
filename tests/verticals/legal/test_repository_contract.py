@@ -154,8 +154,8 @@ def test_court_snapshot_compaction_keeps_current_and_previous_full_raw_snapshots
     compacted = repository.compact_active_matter_snapshots(
         business_id="business-1",
         matter_id="matter-1",
-        keep_snapshot_ids={"snapshot-4"},
-        keep_latest_full=1,
+        keep_snapshot_ids={"snapshot-4", "snapshot-3"},
+        keep_latest_full=2,
     )
 
     assert compacted == 2

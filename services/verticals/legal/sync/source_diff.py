@@ -4,6 +4,12 @@ The old sync path compared fresh normalized data against the stored matter row,
 which made change detection lossy and sensitive to normalizer policy changes.
 This module compares canonical source views built from raw Case Detail payloads
 and then classifies only lawyer-relevant deltas into change signals.
+
+Future-agent rule:
+add new lawyer-visible signals only after the corresponding `source_view.py`
+family has a stable identity key. Unknown or unstable families should stay
+`qa_pattern_candidate`; the refresh summary and Angular UI must never expose raw
+diff noise as if it were court activity.
 """
 
 from __future__ import annotations

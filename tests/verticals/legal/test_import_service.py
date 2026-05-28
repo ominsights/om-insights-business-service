@@ -592,13 +592,14 @@ class FakeSnapshotRepository:
             and snapshot.get("raw_payload") is not None
         ]
         active.sort(key=lambda item: item.get("created_at"), reverse=True)
-        seen = 0
+        kept_full = set()
         compacted = 0
         for snapshot in active:
             if snapshot["snapshot_id"] in keep_ids:
+                kept_full.add(snapshot["snapshot_id"])
                 continue
-            seen += 1
-            if seen <= keep_latest_full:
+            if len(kept_full) < keep_latest_full:
+                kept_full.add(snapshot["snapshot_id"])
                 continue
             snapshot["raw_payload"] = None
             snapshot["retention_state"] = "compacted_matter_source"

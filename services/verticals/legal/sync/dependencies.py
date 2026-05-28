@@ -8,8 +8,8 @@ from typing import Any
 
 from models.verticals.legal import (
     LegalChangeSignalDraft,
-    LegalCourtRecordFacts,
     LegalCourtOrderDraft,
+    LegalCourtRecordFacts,
     LegalMatterCheckUpdatesResponse,
     LegalObligationCandidateDraft,
     LegalOrderPdfStatus,

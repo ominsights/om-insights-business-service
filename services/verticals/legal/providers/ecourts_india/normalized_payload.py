@@ -1,4 +1,10 @@
-"""Lean normalized snapshot assembly for eCourts Case Detail."""
+"""Lean normalized snapshot assembly for eCourts Case Detail.
+
+`normalized_payload` is what confirm/sync can replay as structured import truth.
+It intentionally excludes broad evidence, quality, source index, provider
+transport, and raw payload. Those stay as top-level snapshot/audit material so a
+future caller cannot mistake diagnostics for fields that should become a matter.
+"""
 
 from __future__ import annotations
 

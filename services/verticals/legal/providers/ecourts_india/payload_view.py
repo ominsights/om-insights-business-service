@@ -1,4 +1,11 @@
-"""Provider payload access for eCourts Case Detail responses."""
+"""Provider payload access for eCourts Case Detail responses.
+
+The provider can return `courtCaseData` plus sibling blocks such as
+`tribunalCaseData`, `files`, and `descriptions`. This view keeps courtCaseData
+as the primary block and attaches sidecars without merging every sibling value
+into one synthetic object. Field-specific modules may read targeted sidecars
+when a rule proves the fallback is safe.
+"""
 
 from __future__ import annotations
 
@@ -15,6 +22,8 @@ class EcourtsIndiaPayloadViewMixin:
             return {"items": raw}
         data = raw.get("data", raw)
         if isinstance(data, dict) and isinstance(data.get("courtCaseData"), dict):
+            # Keep provenance simple: courtCaseData owns normal field lookup;
+            # sidecar case blocks stay nested unless a trusted fact asks for one.
             court_case = dict(data["courtCaseData"])
             source_map = {key: "courtCaseData" for key in court_case}
             for key, value in data.items():

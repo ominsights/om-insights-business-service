@@ -279,7 +279,7 @@ class LegalMatterImportCandidate(BaseModel):
 
 
 class ConfirmLegalMatterImportRequest(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     snapshot_id: str = Field(min_length=1, max_length=120)
     client_role: ClientRole

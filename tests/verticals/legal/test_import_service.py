@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from adapters.context_engine_adapter import ContextEngineUnavailableError
 from adapters.verticals.legal.order_pdf_adapter import LegalOrderPdfTransportAdapter
@@ -5957,6 +5958,17 @@ async def test_import_preview_uses_refresh_detail_when_case_detail_is_missing():
     snapshot = import_repository.snapshots[preview.snapshot_id]
     assert snapshot["status"] == "previewed"
     assert snapshot["provider_transport"]["import_freshness"] == "refreshed_case_detail"
+
+
+def test_confirm_import_request_rejects_custom_matter_payload():
+    with pytest.raises(ValidationError) as exc:
+        ConfirmLegalMatterImportRequest(
+            snapshot_id="snapshot-1",
+            client_role="petitioner",
+            matter={"title": "Caller supplied title"},
+        )
+
+    assert "matter" in str(exc.value)
 
 
 @pytest.mark.asyncio

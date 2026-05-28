@@ -46,7 +46,6 @@ _BASE_SEVERITY_BY_KIND: dict[str, str] = {
     "process_service_update": "high",
     "registry_defect_update": "high",
     "cause_list_update": "high",
-    "purpose_changed": "medium",
     "bench_changed": "medium",
     "notice_update": "medium",
     "filed_document_update": "medium",
@@ -67,7 +66,6 @@ _ACTION_HINT_BY_KIND: dict[str, str] = {
     "order_content_changed": "Re-open the changed order source and check for updated directions or deadlines.",
     "new_order_pdf_available": "Read the newly available order PDF before relying on preparation notes.",
     "bench_changed": "Note the bench change before appearance or argument preparation.",
-    "purpose_changed": "Review the new listed purpose and align hearing preparation.",
     "new_application_records": "Review the new application or IA record and decide if it affects preparation.",
     "process_service_update": "Check the service/process status before the next listing.",
     "registry_defect_update": "Check registry or office-report status; defects can block listing or progress.",
@@ -85,7 +83,6 @@ _FIELD_CHANGE_KINDS = {
     "next_date_changed",
     "next_date_cleared",
     "status_changed",
-    "purpose_changed",
     "last_hearing_changed",
     "bench_changed",
 }
@@ -354,7 +351,6 @@ def _review_date_for_signal(signal: dict[str, Any], *, matter: dict[str, Any] | 
         "new_order_records",
         "new_order_pdf_available",
         "bench_changed",
-        "purpose_changed",
     }:
         matter_date = _first_date((matter or {}).get("next_date"))
         if matter_date:

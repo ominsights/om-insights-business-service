@@ -28,7 +28,6 @@ CORE_FACT_SIGNAL_KINDS = {
     "notice_update",
     "parties_changed",
     "process_service_update",
-    "purpose_changed",
     "registry_defect_update",
     "status_changed",
 }

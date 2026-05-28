@@ -303,6 +303,15 @@ async def setup_indexes():
     await legal_snapshots.create_index("snapshot_id", unique=True)
     await legal_snapshots.create_index([("business_id", 1), ("created_at", -1)])
     await legal_snapshots.create_index([("business_id", 1), ("matter_id", 1)])
+    await legal_snapshots.create_index(
+        [
+            ("business_id", 1),
+            ("matter_id", 1),
+            ("retention_state", 1),
+            ("is_active", 1),
+            ("created_at", -1),
+        ]
+    )
     await legal_snapshots.create_index([("expires_at", 1)], name="expires_at_1", expireAfterSeconds=0)
 
     legal_timeline = db["vertical_legal_matter_timeline"]

@@ -142,8 +142,7 @@ class LegalMatterSyncRefreshMixin:
         snapshot_model = result["snapshot"]
         raw_payload = self._snapshot_value(snapshot_model, "raw_payload")
         source_view_builder = EcourtsIndiaSourceViewBuilder()
-        fresh_source_view = source_view_builder.build(raw_payload)
-        fresh_source_view_hash = fresh_source_view["source_view_hash"]
+        fresh_raw_payload_hash = source_view_builder.raw_payload_hash(raw_payload)
         # Problem 3 trust rule: review signals come from raw-source deltas,
         # not fresh normalized fields compared with the stored matter row. If
         # the raw baseline is missing, reset the baseline quietly and do not
@@ -152,7 +151,23 @@ class LegalMatterSyncRefreshMixin:
         baseline_raw_payload = (baseline_snapshot or {}).get("raw_payload") if baseline_snapshot else None
         baseline_reset = baseline_raw_payload is None
         source_deltas = []
-        if baseline_raw_payload is not None:
+        source_view_version = source_view_builder.view_version
+        baseline_source_view_hash = (baseline_snapshot or {}).get("source_view_hash")
+        baseline_source_view_version = (baseline_snapshot or {}).get("source_view_version")
+        raw_payload_unchanged = (
+            baseline_raw_payload is not None
+            and bool(fresh_raw_payload_hash)
+            and fresh_raw_payload_hash == (baseline_snapshot or {}).get("raw_payload_hash")
+            and baseline_source_view_version == source_view_version
+            and bool(baseline_source_view_hash)
+        )
+        if raw_payload_unchanged:
+            fresh_source_view_hash = baseline_source_view_hash
+        else:
+            fresh_source_view = source_view_builder.build(raw_payload)
+            fresh_source_view_hash = fresh_source_view["source_view_hash"]
+            source_view_version = fresh_source_view["view_version"]
+        if baseline_raw_payload is not None and not raw_payload_unchanged:
             baseline_source_view = source_view_builder.build(baseline_raw_payload)
             if baseline_source_view.get("source_view_hash") != fresh_source_view_hash:
                 source_deltas = diff_source_views(baseline_source_view, fresh_source_view)
@@ -175,8 +190,8 @@ class LegalMatterSyncRefreshMixin:
             provider_transport=result.get("provider_transport") or {},
             quality=result.get("quality") or {},
             source_index=result.get("source_index") or {},
-            raw_payload_hash=source_view_builder.raw_payload_hash(raw_payload),
-            source_view_version=fresh_source_view["view_version"],
+            raw_payload_hash=fresh_raw_payload_hash,
+            source_view_version=source_view_version,
             source_view_hash=fresh_source_view_hash,
             source_diff_summary=diff_summary,
             retention_state=self.snapshot_repository.RETENTION_ACTIVE_SOURCE,

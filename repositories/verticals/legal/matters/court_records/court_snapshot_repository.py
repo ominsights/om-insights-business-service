@@ -48,6 +48,16 @@ class LegalCourtSnapshotRepository:
                 {"keys": [("snapshot_id", 1)], "unique": True},
                 {"keys": [("business_id", 1), ("created_at", -1)], "unique": False},
                 {"keys": [("business_id", 1), ("matter_id", 1)], "unique": False},
+                {
+                    "keys": [
+                        ("business_id", 1),
+                        ("matter_id", 1),
+                        ("retention_state", 1),
+                        ("is_active", 1),
+                        ("created_at", -1),
+                    ],
+                    "unique": False,
+                },
             ],
         )
         self._ensure_retention_metadata_index()

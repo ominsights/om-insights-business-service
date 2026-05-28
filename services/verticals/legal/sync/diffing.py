@@ -427,7 +427,14 @@ class LegalMatterSyncDiffingMixin:
         provider_state: dict[str, Any],
         baseline_normalized_payload: dict[str, Any] | None,
     ) -> dict[str, Any]:
-        """Skip provider party updates after a lawyer has edited party names."""
+        """Skip provider party updates after a lawyer has edited party names.
+
+        Bridge code: court-reported parties and workspace-edited display parties
+        should eventually be separate fields. Until that model split lands, this
+        guard prevents a refresh from overwriting a lawyer's manual party-name
+        correction just because the provider re-sent the old spelling.
+        """
+
         protected_state = dict(provider_state)
         previous_matter = (baseline_normalized_payload or {}).get("court_record_facts")
         if not isinstance(previous_matter, dict):

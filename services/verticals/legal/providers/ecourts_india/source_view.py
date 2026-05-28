@@ -33,7 +33,7 @@ from models.verticals.legal.fingerprints import stable_hash
 
 from .source_view_rules import KNOWN_COURT_CASE_DATA_KEYS, TRANSPORT_KEYS
 
-SOURCE_VIEW_VERSION = "ecourts_case_detail_source_view_v1"
+SOURCE_VIEW_VERSION = "ecourts_case_detail_source_view_v2"
 PROVIDER = "ecourts_india"
 
 

@@ -60,6 +60,7 @@ from services.verticals.legal.matters.support.facade_dependencies import (
     LegalMatterRepositories,
 )
 from services.verticals.legal.order_pdf_service import LegalOrderPdfDownloadService
+from services.verticals.legal.providers.ecourts_india.source_view import EcourtsIndiaSourceViewBuilder
 from services.verticals.legal.sync.source_diff import LegalCourtSourceDelta
 
 BASELINE_SIGNAL_KINDS = {"next_date_seen", "orders_seen", "provider_warnings"}
@@ -5117,6 +5118,93 @@ async def test_check_updates_uses_raw_baseline_for_review_signals():
     assert refresh.refresh_summary.headline == "1 new hearing, 1 IA/application update, next date moved to 10 Jul."
     assert signal_kinds >= {"next_date_changed", "new_timeline_events", "new_application_records"}
     assert service.repository.matters[matter["matter_id"]]["last_diffed_court_snapshot_id"] == refresh.snapshot_id
+
+
+@pytest.mark.asyncio
+async def test_check_updates_uses_raw_payload_hash_fast_path_for_unchanged_source(monkeypatch):
+    (
+        service,
+        snapshot_repository,
+        _timeline_repository,
+        _action_repository,
+        change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    cnr_number = "ABCD123456789012"
+    raw_payload = {
+        "data": {
+            "courtCaseData": {
+                "cnr": cnr_number,
+                "caseStatus": "PENDING",
+                "petitioners": ["Alpha"],
+                "respondents": ["Beta"],
+                "caseType": "CS",
+                "cnrCourtCode": "APGU1E",
+                "filingNumber": "F-1",
+                "registrationNumber": "R-1",
+                "registrationDate": "2026-01-01",
+                "nextHearingDate": "2026-06-15",
+            }
+        }
+    }
+    facts = _fake_court_record_facts(cnr_number=cnr_number, next_date="2026-06-15")
+    builder = EcourtsIndiaSourceViewBuilder()
+    source_view = builder.build(raw_payload)
+    baseline_snapshot = snapshot_repository.create_snapshot(
+        business_id="business-1",
+        provider=LegalProviderSource.ecourts_india.value,
+        request_kind="import_cnr_preview",
+        provider_request_id="provider-import",
+        request_hash="hash-import",
+        raw_payload=raw_payload,
+        normalized_payload={"court_record_facts": facts.model_dump(mode="json")},
+        raw_payload_hash=builder.raw_payload_hash(raw_payload),
+        source_view_version=source_view["view_version"],
+        source_view_hash=source_view["source_view_hash"],
+        warnings=[],
+    )
+    matter = service.repository.create_from_import(
+        "business-1",
+        service._matter_payload_from_import(facts).model_dump(mode="json"),
+        snapshot_id=baseline_snapshot["snapshot_id"],
+        provider=LegalProviderSource.ecourts_india.value,
+    )
+    snapshot_repository.mark_confirmed("business-1", baseline_snapshot["snapshot_id"], matter["matter_id"])
+
+    class SameRawProvider(FakeCourtProvider):
+        async def refresh_case(self, cnr_number: str, **kwargs):
+            now = datetime.now(timezone.utc)
+            return {
+                "court_record_facts": facts,
+                "timeline_events": [],
+                "orders": [],
+                "change_signals": [],
+                "warnings": [],
+                "snapshot": LegalCourtSnapshot(
+                    provider=LegalProviderSource.ecourts_india,
+                    provider_request_id="provider-refresh-same-raw",
+                    request_kind="case_refresh",
+                    request_hash="hash-refresh-same-raw",
+                    normalized_payload={},
+                    raw_payload=raw_payload,
+                    warnings=[],
+                    created_at=now,
+                    stored=False,
+                ),
+            }
+
+    def fail_build(self, payload):
+        raise AssertionError("source view build should be skipped when canonical raw payload hash is unchanged")
+
+    service.sync_service.court_data_provider = SameRawProvider()
+    monkeypatch.setattr(EcourtsIndiaSourceViewBuilder, "build", fail_build)
+
+    refresh = await service.check_for_updates("business-1", matter["matter_id"])
+
+    assert refresh.status == "no_changes"
+    assert refresh.source_diff_count == 0
+    assert refresh.changed is False
+    assert change_signal_repository.list_by_matter(business_id="business-1", matter_id=matter["matter_id"]) == []
 
 
 def test_order_pdf_dispatch_claims_download_before_thread_start(monkeypatch):

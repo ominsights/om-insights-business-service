@@ -7,6 +7,7 @@ using them in services, repositories, or UI contracts.
 
 from __future__ import annotations
 
+import re
 from enum import Enum
 from typing import Literal
 
@@ -62,6 +63,13 @@ _STAYED_KEYWORDS = (
     "stay",
 )
 
+# Provider docs call CNR a 16-character identifier. Their examples and our
+# corpus show a 6-character court establishment code: four letters plus two
+# alphanumeric bench/court characters, then a 6-digit case number and 4-digit
+# filing year.
+LEGAL_CNR_NUMBER_PATTERN = re.compile(r"^[A-Z]{4}[A-Z0-9]{2}\d{10}$")
+LEGAL_CNR_NUMBER_HELP = "CNR must be four letters, two court-code characters, then ten digits."
+
 
 def _normalized_status_text(status: str | None) -> str:
     return " ".join(str(status or "").replace("_", " ").replace("-", " ").strip().lower().split())
@@ -102,9 +110,13 @@ def _has_disposed_status(normalized: str) -> bool:
 
 
 def normalize_cnr_number(value: str | None) -> str | None:
-    """Normalize CNR values for duplicate detection and project idempotency."""
+    """Normalize and validate eCourts CNR values."""
     normalized = "".join(str(value or "").split()).upper()
-    return normalized or None
+    if not normalized:
+        return None
+    if not LEGAL_CNR_NUMBER_PATTERN.fullmatch(normalized):
+        raise ValueError(LEGAL_CNR_NUMBER_HELP)
+    return normalized
 
 
 class MatterType(str, Enum):

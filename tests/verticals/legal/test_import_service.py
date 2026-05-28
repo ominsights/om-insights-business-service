@@ -64,6 +64,18 @@ from services.verticals.legal.order_pdf_service import LegalOrderPdfDownloadServ
 BASELINE_SIGNAL_KINDS = {"next_date_seen", "orders_seen", "provider_warnings"}
 
 
+def test_import_preview_request_enforces_provider_cnr_shape():
+    request = ImportLegalMatterPreviewRequest(cnr_number=" apgu1e0015662025 ")
+
+    assert request.cnr_number == "APGU1E0015662025"
+
+    with pytest.raises(ValidationError):
+        ImportLegalMatterPreviewRequest(cnr_number="ABC1234567890123")
+
+    with pytest.raises(ValidationError):
+        ImportLegalMatterPreviewRequest(cnr_number="ABCD01001566202X")
+
+
 def _normalized_action_text(value) -> str:
     return re.sub(r"\s+", " ", str(value or "").strip().lower())
 
@@ -2572,7 +2584,7 @@ async def test_inactive_over_limit_matter_cannot_run_provider_refresh():
             status="inactive_over_limit",
             court_name="District Court",
             client_name="Alpha",
-            cnr_number="MH1234567890123",
+            cnr_number="MHDC010001232026",
         ),
     )
 

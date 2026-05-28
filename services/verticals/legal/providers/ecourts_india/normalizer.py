@@ -16,6 +16,26 @@ Mental model:
 The normalizer may preserve hints like "reply direction" or "costs mentioned",
 but it must not decide that a lawyer has a legal obligation. Obligation creation
 belongs to a later source-preserving AI/lawyer-review workflow after import.
+
+Pattern promotion loop for future real-user CNRs:
+
+1. Retain redacted raw payloads and group them by court family, status, case
+   type, and payload block shape.
+2. Measure a candidate field across the corpus: presence, value shape, date
+   semantics, conflict rate, and counterexamples. A single convincing CNR is not
+   enough to promote a field.
+3. Promote only fields that fail safely. Unknown shapes should produce null or
+   evidence-only records, never guessed UI facts.
+4. Put changes in the narrow owner:
+   - primary UI/matter fields -> `court_record_facts.py`
+   - date/listing gates -> `date_policy.py`
+   - raw block access or targeted sidecar fallback -> `payload_view.py`
+   - snapshot replay shape -> `normalized_payload.py`
+   - raw-path/excerpt provenance -> `source_index.py`
+   - AI/QA-only material -> `evidence.py` or quality diagnostics
+5. Add corpus-shaped tests in `test_ecourts_court_record_facts.py` or the closest
+   provider-normalization test. Tests must include the counterexample that kept
+   the rule strict.
 """
 
 from __future__ import annotations

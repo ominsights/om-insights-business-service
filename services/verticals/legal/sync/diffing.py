@@ -7,7 +7,6 @@ from collections import Counter, defaultdict
 
 from services.verticals.legal.policies.change_signal_evaluator import evaluate_change_signal
 from services.verticals.legal.sync.dependencies import *
-from services.verticals.legal.sync.evidence_diff import evidence_change_signal_drafts
 
 PROVIDER_PLACEHOLDER_ALNUM_VALUES = {
     "NA",
@@ -285,154 +284,16 @@ class LegalMatterSyncDiffingMixin:
         self,
         *,
         matter: dict[str, Any],
-        fresh_facts: LegalCourtRecordFacts,
-        provider_status: str | None,
-        created_timeline_count: int,
-        created_obligation_count: int,
-        warnings: list[LegalProviderWarning],
         snapshot_id: str,
         existing_signals: list[dict[str, Any]],
-        new_pdf_available_count: int = 0,
-        created_timeline_refs: list[str] | None = None,
-        created_obligation_refs: list[str] | None = None,
-        new_pdf_available_refs: list[str] | None = None,
-        previous_normalized_payload: dict[str, Any] | None = None,
-        fresh_normalized_payload: dict[str, Any] | None = None,
+        source_deltas: list[Any] | None = None,
     ) -> list[dict[str, Any]]:
         detected_at = datetime.now(timezone.utc)
-        candidates: list[LegalChangeSignalDraft] = []
-        fresh_status = provider_status or self._matter_status_from_import(fresh_facts.case_status)
-        provider_next_date = self._safe_date(fresh_facts.next_date)
-        # Don't compare court lifecycle facts against local workspace lifecycle
-        # states; that creates trust-breaking "status changed" signals.
-        stored_status = matter.get("status")
-        should_compare_status = stored_status != "inactive_over_limit"
-        comparable_stored_status = (
-            self._canonical_stored_status(stored_status) if should_compare_status else stored_status
-        )
-        self._append_field_change(
-            candidates,
-            change_kind="next_date_changed",
-            title="Listed date changed",
-            field_label="listed date",
-            previous_value=matter.get("next_date"),
-            new_value=provider_next_date,
+        candidates = change_signal_drafts_from_source_deltas(
+            source_deltas or [],
             detected_at=detected_at,
-            source_ref=f"refresh:{snapshot_id}:next_date",
+            snapshot_id=snapshot_id,
         )
-        if not provider_next_date and matter.get("next_date"):
-            candidates.append(
-                LegalChangeSignalDraft(
-                    provider=LegalProviderSource.ecourts_india,
-                    change_kind="next_date_cleared",
-                    title="Listed date not reported",
-                    description=(
-                        "Provider no longer reports a listed date. "
-                        "Refresh again before relying on preparation facts."
-                    ),
-                    detected_at=detected_at,
-                    source_type="provider",
-                    source_ref=f"refresh:{snapshot_id}:next_date",
-                    previous_value=matter.get("next_date"),
-                    new_value=None,
-                    trust_state=LegalProviderTrustState.provider_verified,
-                )
-            )
-        if should_compare_status:
-            self._append_field_change(
-                candidates,
-                change_kind="status_changed",
-                title="Case status changed",
-                field_label="case status",
-                previous_value=comparable_stored_status,
-                new_value=fresh_status,
-                detected_at=detected_at,
-                source_ref=f"refresh:{snapshot_id}:status",
-            )
-        self._append_field_change(
-            candidates,
-            change_kind="last_hearing_changed",
-            title="Last hearing updated",
-            field_label="last hearing date",
-            previous_value=matter.get("last_hearing_date"),
-            new_value=self._safe_date(fresh_facts.last_hearing_date),
-            detected_at=detected_at,
-            source_ref=f"refresh:{snapshot_id}:last-hearing",
-        )
-        if self._list_changed(matter.get("judges"), fresh_facts.judges):
-            candidates.append(
-                LegalChangeSignalDraft(
-                    provider=LegalProviderSource.ecourts_india,
-                    change_kind="bench_changed",
-                    title="Bench changed",
-                    description="Provider now reports a different judge or bench.",
-                    detected_at=detected_at,
-                    source_type="provider",
-                    source_ref=f"refresh:{snapshot_id}:bench",
-                    previous_value=matter.get("judges") or [],
-                    new_value=fresh_facts.judges,
-                    trust_state=LegalProviderTrustState.provider_verified,
-                )
-            )
-
-        if created_timeline_count:
-            candidates.append(
-                LegalChangeSignalDraft(
-                    provider=LegalProviderSource.ecourts_india,
-                    change_kind="new_timeline_events",
-                    title="New hearing history found",
-                    description=f"{created_timeline_count} new timeline event(s) were found in court data.",
-                    detected_at=detected_at,
-                    source_type="provider",
-                    source_ref=f"refresh:{snapshot_id}:timeline",
-                    source_refs=created_timeline_refs or [],
-                    previous_value=0,
-                    new_value=created_timeline_count,
-                    trust_state=LegalProviderTrustState.provider_verified,
-                )
-            )
-        if created_obligation_count:
-            candidates.append(
-                LegalChangeSignalDraft(
-                    provider=LegalProviderSource.ecourts_india,
-                    change_kind="new_order_records",
-                    title="New order records found",
-                    description=f"{created_obligation_count} new order review candidate(s) were created.",
-                    detected_at=detected_at,
-                    source_type="provider",
-                    source_ref=f"refresh:{snapshot_id}:orders",
-                    source_refs=created_obligation_refs or [],
-                    previous_value=0,
-                    new_value=created_obligation_count,
-                    trust_state=LegalProviderTrustState.provider_verified,
-                )
-            )
-        if new_pdf_available_count:
-            candidates.append(
-                LegalChangeSignalDraft(
-                    provider=LegalProviderSource.ecourts_india,
-                    change_kind="new_order_pdf_available",
-                    title="New order PDF available",
-                    description=(
-                        f"{new_pdf_available_count} existing order PDF link(s) are now available from court data."
-                    ),
-                    detected_at=detected_at,
-                    source_type="provider",
-                    source_ref=f"refresh:{snapshot_id}:order-pdfs",
-                    source_refs=new_pdf_available_refs or [],
-                    previous_value=0,
-                    new_value=new_pdf_available_count,
-                    trust_state=LegalProviderTrustState.provider_verified,
-                )
-            )
-        if fresh_normalized_payload:
-            candidates.extend(
-                evidence_change_signal_drafts(
-                    previous_payload=previous_normalized_payload,
-                    fresh_payload=fresh_normalized_payload,
-                    detected_at=detected_at,
-                )
-            )
 
         existing_keys = {
             signal.get("resolution_key")
@@ -564,11 +425,11 @@ class LegalMatterSyncDiffingMixin:
         self,
         matter: dict[str, Any],
         provider_state: dict[str, Any],
-        previous_normalized_payload: dict[str, Any] | None,
+        baseline_normalized_payload: dict[str, Any] | None,
     ) -> dict[str, Any]:
         """Skip provider party updates after a lawyer has edited party names."""
         protected_state = dict(provider_state)
-        previous_matter = (previous_normalized_payload or {}).get("court_record_facts")
+        previous_matter = (baseline_normalized_payload or {}).get("court_record_facts")
         if not isinstance(previous_matter, dict):
             previous_matter = {}
 
@@ -587,38 +448,6 @@ class LegalMatterSyncDiffingMixin:
         if not value:
             return ""
         return normalize_court_status(value)
-
-    def _append_field_change(
-        self,
-        candidates: list[LegalChangeSignalDraft],
-        *,
-        change_kind: str,
-        title: str,
-        field_label: str,
-        previous_value: Any,
-        new_value: Any,
-        detected_at: datetime,
-        source_ref: str,
-    ) -> None:
-        if not new_value or self._normalized_text(previous_value) == self._normalized_text(new_value):
-            return
-        candidates.append(
-            LegalChangeSignalDraft(
-                provider=LegalProviderSource.ecourts_india,
-                change_kind=change_kind,
-                title=title,
-                description=(
-                    f"Provider now reports {field_label} as {new_value}. "
-                    "Review before relying on refreshed matter facts."
-                ),
-                detected_at=detected_at,
-                source_type="provider",
-                source_ref=source_ref,
-                previous_value=previous_value,
-                new_value=new_value,
-                trust_state=LegalProviderTrustState.provider_verified,
-            )
-        )
 
     def _normalized_text(self, value: Any) -> str:
         if isinstance(value, datetime):

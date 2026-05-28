@@ -1,6 +1,6 @@
 """Structured logs for Legal provider workflows.
 
-Provider imports already persist redacted raw snapshots in MongoDB. Logs should
+Provider workflows already persist redacted raw snapshots in MongoDB. Logs should
 therefore carry lookup identifiers and safe counts, never raw court/provider
 payloads. This gives support enough to diagnose live Lambda issues without
 keeping debug-only HTTP endpoints in the public API.

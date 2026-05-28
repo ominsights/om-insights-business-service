@@ -236,7 +236,15 @@ class LegalChangeSignalDraft(BaseModel):
     _trim_unique_source_refs = field_validator("source_refs")(_trim_unique_string_list)
 
 
-class LegalCourtImportSnapshot(BaseModel):
+class LegalCourtSnapshot(BaseModel):
+    """Provider evidence snapshot for import and refresh workflows.
+
+    `normalized_payload` is deliberately lean and UI-safe. `raw_payload` is the
+    court source evidence used for future raw-vs-raw refresh diffing. Hash and
+    retention metadata let us keep active matter storage bounded without losing
+    the audit trail needed to understand what changed.
+    """
+
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
 
     provider: LegalProviderSource
@@ -246,6 +254,13 @@ class LegalCourtImportSnapshot(BaseModel):
     normalized_payload: dict[str, Any] = Field(default_factory=dict)
     source_index: dict[str, Any] = Field(default_factory=dict)
     raw_payload: dict[str, Any] | list[Any] | None = None
+    raw_payload_hash: str | None = None
+    source_view_version: str | None = None
+    source_view_hash: str | None = None
+    source_diff_summary: dict[str, Any] = Field(default_factory=dict)
+    retention_state: str | None = None
+    expires_at: datetime | None = None
+    compacted_at: datetime | None = None
     warnings: list[LegalProviderWarning] = Field(default_factory=list)
     created_at: datetime
     redacted: bool = True
@@ -341,7 +356,13 @@ class LegalMatterSourceSnapshotResponse(BaseModel):
     stored: bool = True
     created_at: datetime
     updated_at: datetime
-    expires_at: datetime
+    expires_at: datetime | None = None
+    raw_payload_hash: str | None = None
+    source_view_version: str | None = None
+    source_view_hash: str | None = None
+    source_diff_summary: dict[str, Any] = Field(default_factory=dict)
+    retention_state: str | None = None
+    compacted_at: datetime | None = None
     raw_snapshot_id: str | None = None
     retained_until: datetime | None = None
     warnings: list[LegalProviderWarning] = Field(default_factory=list)

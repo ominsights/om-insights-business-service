@@ -26,7 +26,7 @@ class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
     """Process queued matter-summary messages and persist terminal status.
 
     The worker is intentionally defensive: queue messages carry IDs, not trusted
-    business content. The current matter and import snapshot are reloaded from
+    business content. The current matter and court source snapshot are reloaded from
     repositories before CE is called.
     """
 
@@ -60,7 +60,7 @@ class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
                 failure_reason="Legal matter not found",
             )
         snapshot_id = str(summary.get("source_snapshot_id") or message.get("source_snapshot_id") or "").strip()
-        snapshot = self.import_repository.find_by_id(
+        snapshot = self.snapshot_repository.find_by_id(
             business_id,
             snapshot_id,
             include_expired=True,

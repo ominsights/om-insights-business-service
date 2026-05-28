@@ -81,7 +81,7 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
         court_source_title = (
             str(existing_court_source.get("title"))
             if generation_mode == "court_refresh" and existing_court_source and existing_court_source.get("title")
-            else ("Court refresh snapshot" if generation_mode == "court_refresh" else "Court import snapshot")
+            else ("Court refresh snapshot" if generation_mode == "court_refresh" else "Court source snapshot")
         )
         source_manifest = self._initial_source_manifest(
             snapshot_id=snapshot_id,
@@ -189,7 +189,7 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
         snapshot_id: str,
         source_hash: str,
         matter: dict[str, Any] | None = None,
-        title: str = "Court import snapshot",
+        title: str = "Court source snapshot",
         court_source_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         notes = str((matter or {}).get("notes") or "").strip()

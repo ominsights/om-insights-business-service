@@ -37,16 +37,15 @@ _BASE_SEVERITY_BY_KIND: dict[str, str] = {
     "next_date_changed": "critical",
     "next_date_cleared": "critical",
     "status_changed": "critical",
+    "order_content_changed": "critical",
     "new_order_records": "critical",
     "new_order_pdf_available": "critical",
-    "last_business_changed": "high",
     "last_hearing_changed": "high",
     "new_timeline_events": "high",
     "new_application_records": "high",
     "process_service_update": "high",
     "registry_defect_update": "high",
     "cause_list_update": "high",
-    "stage_changed": "medium",
     "purpose_changed": "medium",
     "bench_changed": "medium",
     "notice_update": "medium",
@@ -62,13 +61,12 @@ _ACTION_HINT_BY_KIND: dict[str, str] = {
     "next_date_changed": "Verify the new listing date and update hearing preparation.",
     "next_date_cleared": "Verify the listing status before relying on the old listed date.",
     "status_changed": "Review the lifecycle impact before treating the matter as unchanged.",
-    "last_business_changed": "Review the latest court business before preparing for the next listing.",
     "last_hearing_changed": "Check what happened at the latest hearing before the next appearance.",
     "new_timeline_events": "Review the new court activity and decide whether it changes preparation.",
     "new_order_records": "Open the new order source and check for directions, costs, or deadlines.",
+    "order_content_changed": "Re-open the changed order source and check for updated directions or deadlines.",
     "new_order_pdf_available": "Read the newly available order PDF before relying on preparation notes.",
     "bench_changed": "Note the bench change before appearance or argument preparation.",
-    "stage_changed": "Review the new procedural stage and adjust preparation if needed.",
     "purpose_changed": "Review the new listed purpose and align hearing preparation.",
     "new_application_records": "Review the new application or IA record and decide if it affects preparation.",
     "process_service_update": "Check the service/process status before the next listing.",
@@ -87,10 +85,8 @@ _FIELD_CHANGE_KINDS = {
     "next_date_changed",
     "next_date_cleared",
     "status_changed",
-    "stage_changed",
     "purpose_changed",
     "last_hearing_changed",
-    "last_business_changed",
     "bench_changed",
 }
 
@@ -333,7 +329,7 @@ def _severity_from_reasons(kind: str, reason_codes: list[str]) -> str:
         return "critical"
     if any(reason.startswith("application_") for reason in reasons):
         return "critical"
-    if "compliance_deadline_risk" in reasons and kind in {"last_business_changed", "new_timeline_events"}:
+    if "compliance_deadline_risk" in reasons and kind == "new_timeline_events":
         return "critical"
     if reasons.intersection({"registry_blocker", "service_or_warrant_risk"}):
         return "high"
@@ -353,13 +349,11 @@ def _review_date_for_signal(signal: dict[str, Any], *, matter: dict[str, Any] | 
         if review_by_date:
             return review_by_date
     if kind in {
-        "last_business_changed",
         "last_hearing_changed",
         "new_timeline_events",
         "new_order_records",
         "new_order_pdf_available",
         "bench_changed",
-        "stage_changed",
         "purpose_changed",
     }:
         matter_date = _first_date((matter or {}).get("next_date"))

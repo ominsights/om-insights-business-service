@@ -4,22 +4,20 @@ from typing import Any
 from models.verticals.legal import LegalMatterDocumentLink
 from repositories.verticals.legal import (
     LegalActionLedgerRepository,
-    LegalCourtImportRepository,
+    LegalCourtSnapshotRepository,
     LegalMatterRepository,
 )
 from repositories.verticals.legal.common import _dedupe_legacy_post_hearing_directions
 
 
-def test_court_import_repository_embeds_snapshot_metadata_in_source_index():
-    repository = LegalCourtImportRepository.__new__(LegalCourtImportRepository)
+def test_court_snapshot_repository_embeds_snapshot_metadata_in_source_index():
+    repository = LegalCourtSnapshotRepository.__new__(LegalCourtSnapshotRepository)
     retained_until = datetime(2026, 8, 15, tzinfo=timezone.utc)
     payload = {
-        "source_index": {
-            "matter:cnr_number": {
-                "source_ref": "matter:cnr_number",
-                "raw_path": "$.data.courtCaseData.cnr",
-                "raw_paths": ["$.data.courtCaseData.cnr"],
-            }
+        "matter:cnr_number": {
+            "source_ref": "matter:cnr_number",
+            "raw_path": "$.data.courtCaseData.cnr",
+            "raw_paths": ["$.data.courtCaseData.cnr"],
         }
     }
 
@@ -30,11 +28,141 @@ def test_court_import_repository_embeds_snapshot_metadata_in_source_index():
         raw_payload_retained=True,
     )
 
-    source = updated["source_index"]["matter:cnr_number"]
+    source = updated["matter:cnr_number"]
     assert source["snapshot_id"] == "snapshot-1"
     assert source["retained_until"] == retained_until.isoformat()
     assert source["raw_payload_retained"] is True
-    assert "snapshot_id" not in payload["source_index"]["matter:cnr_number"]
+    assert "snapshot_id" not in payload["matter:cnr_number"]
+
+
+class FakeCourtSnapshotCursor:
+    def __init__(self, docs: list[dict[str, Any]]):
+        self.docs = docs
+
+    def sort(self, sort_keys: list[tuple[str, int]]):
+        for key, direction in reversed(sort_keys):
+            self.docs.sort(key=lambda item: item.get(key), reverse=direction < 0)
+        return self
+
+    def __iter__(self):
+        return iter(self.docs)
+
+
+class FakeCourtSnapshotCollection:
+    def __init__(self, docs: list[dict[str, Any]]):
+        self.docs = docs
+        self.update_one_calls = 0
+
+    def find_one(self, query: dict[str, Any]):
+        return next((dict(doc) for doc in self.docs if self._matches(doc, query)), None)
+
+    def find(self, query: dict[str, Any], projection: dict[str, Any] | None = None):
+        return FakeCourtSnapshotCursor([dict(doc) for doc in self.docs if self._matches(doc, query)])
+
+    def update_one(self, query: dict[str, Any], update: dict[str, Any]):
+        self.update_one_calls += 1
+        for doc in self.docs:
+            if self._matches(doc, query):
+                doc.update(update.get("$set") or {})
+                return FakeUpdateResult(modified_count=1)
+        return FakeUpdateResult(modified_count=0)
+
+    def update_many(self, query: dict[str, Any], update: dict[str, Any]):
+        count = 0
+        for doc in self.docs:
+            if self._matches(doc, query):
+                doc.update(update.get("$set") or {})
+                count += 1
+        return FakeUpdateResult(modified_count=count)
+
+    def _matches(self, doc: dict[str, Any], query: dict[str, Any]) -> bool:
+        for key, value in query.items():
+            if key == "$or":
+                if not any(self._matches(doc, clause) for clause in value):
+                    return False
+                continue
+            actual = doc.get(key)
+            if isinstance(value, dict):
+                if "$exists" in value:
+                    exists = key in doc
+                    if bool(value["$exists"]) != exists:
+                        return False
+                    continue
+                if "$gt" in value:
+                    if actual is None or actual <= value["$gt"]:
+                        return False
+                    continue
+                if "$ne" in value:
+                    if actual == value["$ne"]:
+                        return False
+                    continue
+                if "$in" in value:
+                    if actual not in value["$in"]:
+                        return False
+                    continue
+            if actual != value:
+                return False
+        return True
+
+
+class FakeCourtSnapshotMongo:
+    auto_create_indexes = False
+
+    def __init__(self, collection: FakeCourtSnapshotCollection):
+        self.db = {LegalCourtSnapshotRepository.COLLECTION_NAME: collection}
+
+
+def test_court_snapshot_find_by_id_does_not_clear_expired_raw_payload():
+    expired_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    collection = FakeCourtSnapshotCollection(
+        [
+            {
+                "snapshot_id": "snapshot-1",
+                "business_id": "business-1",
+                "is_active": True,
+                "raw_payload": {"case": "raw"},
+                "expires_at": expired_at,
+            }
+        ]
+    )
+    repository = LegalCourtSnapshotRepository(FakeCourtSnapshotMongo(collection))
+
+    snapshot = repository.find_by_id("business-1", "snapshot-1", include_expired=True)
+
+    assert snapshot["raw_payload"] == {"case": "raw"}
+    assert collection.docs[0]["raw_payload"] == {"case": "raw"}
+    assert collection.update_one_calls == 0
+
+
+def test_court_snapshot_compaction_keeps_current_and_previous_full_raw_snapshots():
+    now = datetime(2026, 5, 28, tzinfo=timezone.utc)
+    docs = [
+        {
+            "snapshot_id": f"snapshot-{index}",
+            "business_id": "business-1",
+            "matter_id": "matter-1",
+            "is_active": True,
+            "raw_payload": {"index": index},
+            "retention_state": LegalCourtSnapshotRepository.RETENTION_ACTIVE_SOURCE,
+            "created_at": now.replace(day=20 + index),
+        }
+        for index in range(1, 5)
+    ]
+    collection = FakeCourtSnapshotCollection(docs)
+    repository = LegalCourtSnapshotRepository(FakeCourtSnapshotMongo(collection))
+
+    compacted = repository.compact_active_matter_snapshots(
+        business_id="business-1",
+        matter_id="matter-1",
+        keep_snapshot_ids={"snapshot-4"},
+        keep_latest_full=1,
+    )
+
+    assert compacted == 2
+    assert next(doc for doc in docs if doc["snapshot_id"] == "snapshot-4")["raw_payload"] == {"index": 4}
+    assert next(doc for doc in docs if doc["snapshot_id"] == "snapshot-3")["raw_payload"] == {"index": 3}
+    assert next(doc for doc in docs if doc["snapshot_id"] == "snapshot-2")["raw_payload"] is None
+    assert next(doc for doc in docs if doc["snapshot_id"] == "snapshot-1")["raw_payload"] is None
 
 
 class FakeLegalMatterCollection:

@@ -346,13 +346,13 @@ COLLECTION_OWNERSHIP: tuple[CollectionOwnership, ...] = (
     ),
     CollectionOwnership(
         BUSINESS_DB,
-        "vertical_legal_court_imports",
+        "vertical_legal_court_snapshots",
         "verticals.legal",
         "repositories.verticals.legal",
         ("verticals.legal",),
         ("verticals.legal",),
         "legal-service",
-        "Provider import snapshots and preview/confirm state.",
+        "Legal court source snapshots for import previews, refresh baselines, and raw diff evidence.",
     ),
     CollectionOwnership(
         BUSINESS_DB,

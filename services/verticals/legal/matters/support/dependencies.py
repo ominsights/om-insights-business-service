@@ -59,7 +59,7 @@ from models.verticals.legal import (
 from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
-    LegalCourtImportRepository,
+    LegalCourtSnapshotRepository,
     LegalMatterRepository,
     LegalReadinessPacketRepository,
     LegalTimelineRepository,
@@ -85,6 +85,7 @@ from services.verticals.legal.policies.matter_status_policy import (
 )
 from services.verticals.legal.ports import LegalDocumentMetadataPort, LegalProjectMetadataPort
 from services.verticals.legal.ports.outbound import LegalCourtDataProvider
+from services.verticals.legal.providers.ecourts_india.source_view import EcourtsIndiaSourceViewBuilder
 from services.verticals.legal.providers.observability import (
     log_provider_failure,
     log_provider_snapshot,

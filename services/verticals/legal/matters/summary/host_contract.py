@@ -26,7 +26,7 @@ from models.billing_entitlements.enums import PlanCode
 
 if TYPE_CHECKING:
     from repositories.verticals.legal import (
-        LegalCourtImportRepository,
+        LegalCourtSnapshotRepository,
         LegalMatterAISummaryRepository,
         LegalMatterRepository,
         MatterSourceLedgerRepository,
@@ -50,7 +50,7 @@ class LegalMatterAISummaryHostContract:
     settings: LegalVerticalSettings
     repository: LegalMatterRepository
     document_repository: LegalDocumentMetadataPort
-    import_repository: LegalCourtImportRepository
+    snapshot_repository: LegalCourtSnapshotRepository
     matter_ai_summary_repository: LegalMatterAISummaryRepository
     matter_source_ledger_repository: MatterSourceLedgerRepository | None
     context_engine_adapter: StructuredExtractionPort | None

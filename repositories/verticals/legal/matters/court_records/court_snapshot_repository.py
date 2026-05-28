@@ -1,4 +1,11 @@
-"""MongoDB repository for legal matters."""
+"""MongoDB repository for Legal court source snapshots.
+
+Snapshots are the durable provider evidence behind CNR import, court refresh,
+readiness source views, and AI context. They intentionally store raw court
+payloads separately from the lean `court_record_facts` projection so change
+detection can compare court source truth without being distorted by normalizer
+policy changes.
+"""
 
 from __future__ import annotations
 
@@ -10,11 +17,15 @@ from pymongo import ReturnDocument
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 
 
-class LegalCourtImportRepository:
-    """Persistence boundary for raw provider import snapshots."""
+class LegalCourtSnapshotRepository:
+    """Persistence boundary for bounded Legal court source snapshots."""
 
-    COLLECTION_NAME = "vertical_legal_court_imports"
+    COLLECTION_NAME = "vertical_legal_court_snapshots"
     RETENTION_DAYS = 90
+    RETENTION_EPHEMERAL_PREVIEW = "ephemeral_preview"
+    RETENTION_ACTIVE_SOURCE = "active_matter_source"
+    RETENTION_COMPACTED_SOURCE = "compacted_matter_source"
+    RETENTION_DELETED_TOMBSTONE = "deleted_matter_tombstone"
 
     def __init__(self, mongodb: MongoDBAdapter):
         self.mongodb = mongodb
@@ -59,16 +70,26 @@ class LegalCourtImportRepository:
         raw_payload: dict[str, Any] | list[Any] | None,
         normalized_payload: dict[str, Any],
         warnings: list[dict[str, Any]],
+        matter_id: str | None = None,
         status: str = "previewed",
         provider_transport: dict[str, Any] | None = None,
         quality: dict[str, Any] | None = None,
         source_index: dict[str, Any] | None = None,
+        raw_payload_hash: str | None = None,
+        source_view_version: str | None = None,
+        source_view_hash: str | None = None,
+        source_diff_summary: dict[str, Any] | None = None,
+        retention_state: str | None = None,
+        snapshot_id: str | None = None,
     ) -> dict[str, Any]:
         self._ensure_indexes()
 
         now = datetime.now(timezone.utc)
-        snapshot_id = str(uuid4())
-        expires_at = now + timedelta(days=self.RETENTION_DAYS)
+        snapshot_id = snapshot_id or str(uuid4())
+        retention_state = retention_state or (
+            self.RETENTION_ACTIVE_SOURCE if matter_id else self.RETENTION_EPHEMERAL_PREVIEW
+        )
+        expires_at = self._initial_expires_at(retention_state, now)
         source_index = self._with_source_index_snapshot_metadata(
             source_index or {},
             snapshot_id=snapshot_id,
@@ -79,18 +100,24 @@ class LegalCourtImportRepository:
             "_id": snapshot_id,
             "snapshot_id": snapshot_id,
             "business_id": business_id,
-            "matter_id": None,
+            "matter_id": matter_id,
             "provider": provider,
             "provider_request_id": provider_request_id,
             "request_kind": request_kind,
             "request_hash": request_hash,
             "raw_payload": raw_payload,
+            "raw_payload_hash": raw_payload_hash,
+            "source_view_version": source_view_version,
+            "source_view_hash": source_view_hash,
+            "source_diff_summary": source_diff_summary or {},
             "normalized_payload": normalized_payload,
             "provider_transport": provider_transport or {},
             "quality": quality or {},
             "source_index": source_index,
             "warnings": warnings,
             "status": status,
+            "retention_state": retention_state,
+            "compacted_at": None,
             "redacted": True,
             "stored": True,
             "is_active": True,
@@ -116,26 +143,11 @@ class LegalCourtImportRepository:
             "is_active": True,
         }
         if not include_expired:
-            query["expires_at"] = {"$gt": datetime.now(timezone.utc)}
+            query["$or"] = self._not_expired_clause()
 
         doc = self.collection.find_one(query)
         if not doc:
             return None
-        if include_expired and self._is_expired(doc) and doc.get("raw_payload") is not None:
-            self.collection.update_one(
-                {
-                    "business_id": business_id,
-                    "snapshot_id": snapshot_id,
-                    "is_active": True,
-                },
-                {
-                    "$set": {
-                        "raw_payload": None,
-                        "updated_at": datetime.now(timezone.utc),
-                    }
-                },
-            )
-            doc["raw_payload"] = None
         return self._to_public_doc(doc)
 
     def mark_confirmed(self, business_id: str, snapshot_id: str, matter_id: str) -> dict[str, Any] | None:
@@ -146,12 +158,15 @@ class LegalCourtImportRepository:
                 "business_id": business_id,
                 "snapshot_id": snapshot_id,
                 "is_active": True,
-                "expires_at": {"$gt": datetime.now(timezone.utc)},
+                "$or": self._not_expired_clause(),
             },
             {
                 "$set": {
                     "matter_id": matter_id,
                     "status": "confirmed",
+                    "retention_state": self.RETENTION_ACTIVE_SOURCE,
+                    "expires_at": None,
+                    "compacted_at": None,
                     "updated_at": datetime.now(timezone.utc),
                 }
             },
@@ -171,6 +186,8 @@ class LegalCourtImportRepository:
                 "$set": {
                     "is_active": False,
                     "status": "deleted",
+                    "retention_state": self.RETENTION_DELETED_TOMBSTONE,
+                    "expires_at": now + timedelta(days=self.RETENTION_DAYS),
                     "updated_at": now,
                     "deleted_at": now,
                 }
@@ -179,9 +196,67 @@ class LegalCourtImportRepository:
         return result.modified_count
 
     def hard_delete_by_matter(self, business_id: str, matter_id: str) -> int:
-        """Hard-delete all import snapshots for a matter."""
+        """Hard-delete all court source snapshots for a matter."""
         result = self.collection.delete_many({"business_id": business_id, "matter_id": matter_id})
         return result.deleted_count
+
+    def compact_active_matter_snapshots(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        keep_snapshot_ids: set[str] | list[str] | tuple[str, ...] | None = None,
+        keep_latest_full: int = 2,
+    ) -> int:
+        """Drop raw blobs for older active snapshots while keeping hashes and summaries.
+
+        The current diff baseline and the immediately previous full snapshot are
+        enough for v1 refresh diffing. Older snapshots remain useful as an audit
+        trail through their hashes, summary counts, and durable change signals.
+        """
+
+        self._ensure_indexes()
+        keep_ids = {str(item) for item in (keep_snapshot_ids or []) if str(item or "").strip()}
+        cursor = self.collection.find(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "is_active": True,
+                "raw_payload": {"$ne": None},
+                "retention_state": self.RETENTION_ACTIVE_SOURCE,
+            },
+            {"snapshot_id": 1},
+        ).sort([("created_at", -1)])
+        seen_full = 0
+        compact_ids: list[str] = []
+        for doc in cursor:
+            snapshot_id = str(doc.get("snapshot_id") or "")
+            if snapshot_id in keep_ids:
+                continue
+            seen_full += 1
+            if seen_full <= max(keep_latest_full, 0):
+                continue
+            compact_ids.append(snapshot_id)
+        if not compact_ids:
+            return 0
+        now = datetime.now(timezone.utc)
+        result = self.collection.update_many(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "snapshot_id": {"$in": compact_ids},
+                "is_active": True,
+            },
+            {
+                "$set": {
+                    "raw_payload": None,
+                    "retention_state": self.RETENTION_COMPACTED_SOURCE,
+                    "compacted_at": now,
+                    "updated_at": now,
+                }
+            },
+        )
+        return result.modified_count
 
     def _to_public_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
         response = dict(doc)
@@ -193,28 +268,34 @@ class LegalCourtImportRepository:
         source_index: dict[str, Any],
         *,
         snapshot_id: str,
-        retained_until: datetime,
+        retained_until: datetime | None,
         raw_payload_retained: bool,
     ) -> dict[str, Any]:
         if not isinstance(source_index, dict):
             return {}
-        retained_until_value = retained_until.isoformat()
+        retained_until_value = retained_until.isoformat() if retained_until else None
         next_index: dict[str, Any] = {}
         for source_ref, entry in source_index.items():
             if not isinstance(entry, dict):
                 continue
-            next_index[str(source_ref)] = {
+            metadata = {
                 **entry,
                 "snapshot_id": snapshot_id,
-                "retained_until": retained_until_value,
                 "raw_payload_retained": raw_payload_retained,
             }
+            if retained_until_value:
+                metadata["retained_until"] = retained_until_value
+            next_index[str(source_ref)] = metadata
         return next_index
 
-    def _is_expired(self, doc: dict[str, Any]) -> bool:
-        expires_at = doc.get("expires_at")
-        if not isinstance(expires_at, datetime):
-            return False
-        if expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=timezone.utc)
-        return expires_at <= datetime.now(timezone.utc)
+    def _initial_expires_at(self, retention_state: str, now: datetime) -> datetime | None:
+        if retention_state in {self.RETENTION_EPHEMERAL_PREVIEW, self.RETENTION_DELETED_TOMBSTONE}:
+            return now + timedelta(days=self.RETENTION_DAYS)
+        return None
+
+    def _not_expired_clause(self) -> list[dict[str, Any]]:
+        return [
+            {"expires_at": {"$exists": False}},
+            {"expires_at": None},
+            {"expires_at": {"$gt": datetime.now(timezone.utc)}},
+        ]

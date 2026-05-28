@@ -158,7 +158,7 @@ class LegalMatterLifecycleMixin:
         self.timeline_repository.hard_delete_by_matter(business_id, matter_id)
         self.action_repository.hard_delete_by_matter(business_id, matter_id)
         self.change_signal_repository.hard_delete_by_matter(business_id, matter_id)
-        self.import_repository.hard_delete_by_matter(business_id, matter_id)
+        self.snapshot_repository.hard_delete_by_matter(business_id, matter_id)
         self.readiness_repository.hard_delete_by_matter(business_id, matter_id)
         if self.matter_ai_summary_repository and hasattr(self.matter_ai_summary_repository, "hard_delete_by_matter"):
             self.matter_ai_summary_repository.hard_delete_by_matter(business_id, matter_id)

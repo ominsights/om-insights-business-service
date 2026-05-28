@@ -9,9 +9,9 @@ from repositories.verticals.legal.intelligence import LegalIntelligenceRepositor
 from repositories.verticals.legal.matters.ai_extraction import (
     LegalAIExtractionRunRepository,
 )
-from repositories.verticals.legal.matters.court_import import (
+from repositories.verticals.legal.matters.court_records import (
     LegalChangeSignalRepository,
-    LegalCourtImportRepository,
+    LegalCourtSnapshotRepository,
 )
 from repositories.verticals.legal.matters.lifecycle import LegalMatterRepository
 from repositories.verticals.legal.matters.source_ledger import MatterSourceLedgerRepository
@@ -26,7 +26,7 @@ __all__ = [
     "LegalAIExtractionRunRepository",
     "LegalActionLedgerRepository",
     "LegalChangeSignalRepository",
-    "LegalCourtImportRepository",
+    "LegalCourtSnapshotRepository",
     "LegalIntelligenceRepository",
     "LegalMatterRepository",
     "LegalMatterAISummaryRepository",

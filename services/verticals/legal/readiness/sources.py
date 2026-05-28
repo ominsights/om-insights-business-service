@@ -32,7 +32,7 @@ class LegalReadinessSourcesMixin:
         snapshot_id = matter.get("import_snapshot_id")
         if not snapshot_id:
             return None
-        snapshot = self.import_repository.find_by_id(
+        snapshot = self.snapshot_repository.find_by_id(
             business_id,
             snapshot_id,
             include_expired=True,

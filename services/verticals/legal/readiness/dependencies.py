@@ -21,7 +21,7 @@ from models.verticals.legal import (
 from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
-    LegalCourtImportRepository,
+    LegalCourtSnapshotRepository,
     LegalMatterRepository,
     LegalReadinessPacketRepository,
     LegalTimelineRepository,

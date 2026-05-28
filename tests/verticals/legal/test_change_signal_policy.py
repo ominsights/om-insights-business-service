@@ -81,14 +81,14 @@ def test_next_date_signal_is_critical_and_urgent() -> None:
     assert evaluated.resolution_key == 'next_date_changed:"2026-05-18"'
 
 
-def test_business_text_risk_hints_raise_materiality_without_creating_obligation() -> None:
+def test_timeline_text_risk_hints_raise_materiality_without_creating_obligation() -> None:
     signal = LegalChangeSignalDraft(
         provider=LegalProviderSource.ecourts_india,
-        change_kind="last_business_changed",
-        title="Court business updated",
+        change_kind="new_timeline_events",
+        title="Court activity updated",
         detected_at=datetime(2026, 5, 17, tzinfo=timezone.utc),
-        source_ref="refresh:snapshot-1:last-business",
-        previous_value="For reply",
+        source_ref="refresh:snapshot-1:timeline",
+        previous_value=None,
         new_value="Respondent called absent. Last opportunity to file reply within two weeks.",
         trust_state=LegalProviderTrustState.provider_verified,
     )
@@ -108,8 +108,8 @@ def test_business_text_risk_hints_raise_materiality_without_creating_obligation(
 
 def test_change_signal_sorting_prioritizes_materiality_over_recency() -> None:
     newer_medium = {
-        "change_kind": "stage_changed",
-        "title": "Stage changed",
+        "change_kind": "bench_changed",
+        "title": "Bench changed",
         "new_value": "Arguments",
         "detected_at": datetime(2026, 5, 18, tzinfo=timezone.utc),
         "is_new_since_last_review": True,
@@ -124,7 +124,7 @@ def test_change_signal_sorting_prioritizes_materiality_over_recency() -> None:
 
     ordered = sort_change_signals([newer_medium, older_critical], today=date(2026, 5, 17))
 
-    assert [signal["change_kind"] for signal in ordered] == ["new_order_records", "stage_changed"]
+    assert [signal["change_kind"] for signal in ordered] == ["new_order_records", "bench_changed"]
 
 
 def test_connected_matter_signal_does_not_treat_filing_number_as_review_date() -> None:

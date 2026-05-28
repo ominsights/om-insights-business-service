@@ -1,15 +1,15 @@
 """Legal matter repository workflows.
 
 Matter persistence is split by the same workflow mental model as the Legal
-matter services: lifecycle, court import, timeline, and AI extraction.
+matter services: lifecycle, court source records, timeline, and AI extraction.
 """
 
 from repositories.verticals.legal.matters.ai_extraction import (
     LegalAIExtractionRunRepository,
 )
-from repositories.verticals.legal.matters.court_import import (
+from repositories.verticals.legal.matters.court_records import (
     LegalChangeSignalRepository,
-    LegalCourtImportRepository,
+    LegalCourtSnapshotRepository,
 )
 from repositories.verticals.legal.matters.lifecycle import LegalMatterRepository
 from repositories.verticals.legal.matters.timeline import (
@@ -21,7 +21,7 @@ __all__ = [
     "LegalAIExtractionRunRepository",
     "LegalActionLedgerRepository",
     "LegalChangeSignalRepository",
-    "LegalCourtImportRepository",
+    "LegalCourtSnapshotRepository",
     "LegalMatterRepository",
     "LegalTimelineRepository",
 ]

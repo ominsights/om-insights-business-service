@@ -5,7 +5,7 @@ from __future__ import annotations
 from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
-    LegalCourtImportRepository,
+    LegalCourtSnapshotRepository,
     LegalMatterRepository,
     LegalTimelineRepository,
     MatterSourceLedgerRepository,
@@ -26,7 +26,7 @@ class LegalMatterSyncService(
     def __init__(
         self,
         matter_repository: LegalMatterRepository,
-        import_repository: LegalCourtImportRepository,
+        snapshot_repository: LegalCourtSnapshotRepository,
         timeline_repository: LegalTimelineRepository,
         action_repository: LegalActionLedgerRepository,
         change_signal_repository: LegalChangeSignalRepository,
@@ -34,7 +34,7 @@ class LegalMatterSyncService(
         matter_source_ledger_repository: MatterSourceLedgerRepository | None = None,
     ):
         self.matter_repository = matter_repository
-        self.import_repository = import_repository
+        self.snapshot_repository = snapshot_repository
         self.timeline_repository = timeline_repository
         self.action_repository = action_repository
         self.change_signal_repository = change_signal_repository

@@ -271,6 +271,11 @@ class LegalMatterResponse(BaseModel):
     last_synced_at: datetime | None = None
     last_sync_failed_at: datetime | None = None
     sync_status: str | None = None
+    last_diffed_court_snapshot_id: str | None = None
+    last_court_source_diff_base_snapshot_id: str | None = None
+    last_court_source_diff_at: datetime | None = None
+    last_court_source_diff_count: int = 0
+    last_material_court_source_diff_count: int = 0
     pending_summary_delta_count: int = 0
     last_summary_enrichment_at: datetime | None = None
     summary_delta_status: str = "clean"
@@ -311,6 +316,18 @@ class LinkLegalMatterDocumentsRequest(BaseModel):
         ]
 
 
+class LegalCourtRefreshSummary(BaseModel):
+    """Deterministic one-line result of a lawyer-triggered court refresh."""
+
+    headline: str = Field(min_length=1, max_length=240)
+    material_changes: int = 0
+    review_signal_count: int = 0
+    last_checked: datetime | None = None
+    fresh_as_of: datetime
+    diff_base_snapshot_id: str | None = None
+    fresh_snapshot_id: str | None = None
+
+
 class LegalMatterCheckUpdatesResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
@@ -323,4 +340,10 @@ class LegalMatterCheckUpdatesResponse(BaseModel):
     created_obligation_count: int = 0
     created_change_signal_count: int = 0
     changed: bool = False
+    source_diff_count: int = 0
+    material_source_diff_count: int = 0
+    quiet_source_diff_count: int = 0
+    noise_filtered_count: int = 0
+    diff_base_snapshot_id: str | None = None
+    refresh_summary: LegalCourtRefreshSummary | None = None
     warnings: list[LegalProviderWarning] = Field(default_factory=list)

@@ -174,11 +174,40 @@ class EcourtsIndiaCourtDataProvider:
             cnr_number,
             request_id=request_id,
         )
+        data = self._response_data(raw)
+        if not self._is_refresh_ack(data):
+            result = self._normalize_case_detail(
+                raw,
+                request_kind="case_refresh",
+                include_raw=include_raw,
+            )
+            result["refresh_status"] = "refreshed_case_detail"
+            return result
         return self._refresh_request_result(
             raw=raw,
             cnr_number=cnr_number,
             include_raw=include_raw,
         )
+
+    async def fetch_case_detail_after_refresh(
+        self,
+        cnr_number: str,
+        *,
+        request_id: str,
+        include_raw: bool = False,
+    ) -> dict[str, Any]:
+        """Fetch Case Detail after an import refresh request has been accepted."""
+        raw = await self._client.fetch_case_by_cnr_raw(
+            cnr_number,
+            request_id=request_id,
+        )
+        result = self._normalize_case_detail(
+            raw,
+            request_kind="case_refresh",
+            include_raw=include_raw,
+        )
+        result["refresh_status"] = "refreshed_case_detail"
+        return result
 
     def _refresh_request_result(
         self,
@@ -255,11 +284,11 @@ class EcourtsIndiaCourtDataProvider:
             "snapshot": normalized["snapshot"],
         }
 
-    def normalize_cached_case_detail(
+    def normalize_retained_case_detail(
         self,
         raw: dict[str, Any],
         *,
-        request_kind: str = "cached_case_detail",
+        request_kind: str = "retained_case_detail",
     ) -> dict[str, Any]:
         """Normalize a stored provider payload without making a provider call."""
         return self._normalize_case_detail(
@@ -326,7 +355,7 @@ class EcourtsIndiaCourtDataProvider:
         for attempt in range(self.REFRESH_POLL_ATTEMPTS):
             await asyncio.sleep(self.REFRESH_POLL_DELAY_SECONDS)
             try:
-                result = await self.fetch_case_by_cnr(
+                result = await self.fetch_case_detail_after_refresh(
                     cnr_number,
                     request_id=f"{request_id}-detail-{attempt + 1}",
                     include_raw=include_raw,
@@ -336,9 +365,6 @@ class EcourtsIndiaCourtDataProvider:
                     raise
                 last_error = exc
                 continue
-            snapshot = result.get("snapshot")
-            if snapshot and hasattr(snapshot, "model_copy"):
-                result["snapshot"] = snapshot.model_copy(update={"request_kind": "case_refresh"})
             return result
         if last_error:
             raise last_error

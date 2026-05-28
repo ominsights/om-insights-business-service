@@ -465,6 +465,54 @@ async def test_ecourts_refresh_case_fetches_detail_after_async_ack(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_ecourts_request_case_refresh_returns_ready_detail_when_post_includes_case(monkeypatch):
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+    calls: list[tuple[str, str | int]] = []
+
+    async def fake_request(
+        method: str,
+        path: str,
+        *,
+        request_id: str,
+        params: dict | None = None,
+        auth_required: bool = True,
+    ):
+        del params, auth_required
+        calls.append((method, path))
+        return {
+            "data": {
+                "courtCaseData": {
+                    "cnr": "APGU1E0015662025",
+                    "caseStatus": "PENDING",
+                    "stageOfCaseRaw": "CALL WITH IAS",
+                    "purpose": "CALL WITH IAS",
+                    "courtName": "PRL. JUNIOR CIVIL JUDGE COURT",
+                    "caseType": "OS",
+                    "caseNumber": "201700004592025",
+                    "petitioners": ["Jyothula Muralikrishna"],
+                    "respondents": ["Shaik Salam"],
+                    "nextHearingDate": "2026-06-22",
+                }
+            },
+            "meta": {"request_id": request_id},
+        }
+
+    monkeypatch.setattr(adapter._client, "_request", fake_request)
+
+    result = await adapter.request_case_refresh(
+        "APGU1E0015662025",
+        request_id="test-refresh",
+        include_raw=True,
+    )
+
+    assert calls == [("POST", "/api/partner/case/APGU1E0015662025/refresh")]
+    assert result["refresh_status"] == "refreshed_case_detail"
+    assert result["snapshot"].request_kind == "case_refresh"
+    assert result["matter"].cnr_number == "APGU1E0015662025"
+    assert result["matter"].next_date == "2026-06-22"
+
+
+@pytest.mark.asyncio
 async def test_ecourts_refresh_case_detail_returns_pending_when_detail_not_ready(
     monkeypatch,
 ):

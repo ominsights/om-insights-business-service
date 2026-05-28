@@ -276,16 +276,26 @@ class ImportLegalMatterPreviewRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     cnr_number: str = Field(min_length=8, max_length=32)
-    refresh_if_missing: bool = Field(
-        default=True,
-        description=(
-            "When true, providers that support refresh should fetch refreshed "
-            "Case Detail before returning an importable preview. False is used "
-            "for poll/check-only paths that must not re-trigger provider refresh."
-        ),
-    )
 
     _normalize_cnr_number = field_validator("cnr_number", mode="before")(normalize_cnr_number)
+
+
+class LegalMatterImportCandidate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    cnr_number: str | None = Field(default=None, max_length=32)
+    title: str | None = Field(default=None, max_length=240)
+    court_name: str | None = Field(default=None, max_length=240)
+    court_code: str | None = Field(default=None, max_length=80)
+    case_type: str | None = Field(default=None, max_length=120)
+    case_number: str | None = Field(default=None, max_length=120)
+    status: str | None = Field(default=None, max_length=120)
+    next_hearing_date: str | None = Field(default=None, max_length=80)
+    filing_date: str | None = Field(default=None, max_length=80)
+    registration_number: str | None = Field(default=None, max_length=120)
+    petitioners: list[str] = Field(default_factory=list)
+    respondents: list[str] = Field(default_factory=list)
+    judges: list[str] = Field(default_factory=list)
 
 
 class ConfirmLegalMatterImportRequest(BaseModel):
@@ -340,14 +350,15 @@ class LegalMatterImportPreviewResponse(BaseModel):
 class LegalMatterImportRefreshResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
-    status: Literal["refresh_requested", "refresh_pending", "not_found_after_refresh"]
+    status: Literal["refreshing", "refresh_timeout", "not_found_after_refresh", "provider_unavailable"]
     cnr_number: str
     provider: LegalProviderSource
     message: str = Field(min_length=1, max_length=300)
     checked_at: datetime
     retry_after_seconds: int = Field(default=10, ge=1, le=60)
     max_wait_seconds: int = Field(default=30, ge=10, le=120)
-    snapshot_id: str | None = None
+    refresh_snapshot_id: str | None = None
+    candidate: LegalMatterImportCandidate | None = None
     warnings: list[LegalProviderWarning] = Field(default_factory=list)
 
 

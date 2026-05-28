@@ -807,7 +807,10 @@ def test_temporal_guard_replaces_overdue_listing_described_as_upcoming():
         ),
         "current_status": "Next listing is 2026-05-07 for Arguments.",
         "lawyer_attention_points": [
-            "Review the latest hearing transcripts and orders from March 25, 2026, and prepare for the upcoming arguments on May 7, 2026.",
+            (
+                "Review the latest hearing transcripts and orders from March 25, 2026, "
+                "and prepare for the upcoming arguments on May 7, 2026."
+            ),
             {"detail": "Check whether pleadings are complete."},
         ],
     }

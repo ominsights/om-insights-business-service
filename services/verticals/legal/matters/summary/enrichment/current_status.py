@@ -247,7 +247,10 @@ class LegalMatterCurrentStatusProjector:
         latest_date = self._parse_date(registration_date) or self._parse_date(filing_date)
         last_hearing = self._parse_date(last_hearing_date)
         if latest_date and last_hearing and latest_date > last_hearing:
-            sentence += " This application activity is after the last completed hearing; verify IA papers and registry status before preparation."
+            sentence += (
+                " This application activity is after the last completed hearing; "
+                "verify IA papers and registry status before preparation."
+            )
         else:
             sentence += " Verify IA papers and registry status before naming relief."
         return sentence

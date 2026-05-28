@@ -542,7 +542,11 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
 
     def _application_posture(self, normalized_payload: dict[str, Any]) -> dict[str, Any]:
         """Summarize application posture so IA-heavy matters are not reduced to dates."""
-        applications = [item for item in self._list_or_empty(normalized_payload.get("applications")) if isinstance(item, dict)]
+        applications = [
+            item
+            for item in self._list_or_empty(normalized_payload.get("applications"))
+            if isinstance(item, dict)
+        ]
         if not applications:
             return {}
         pending = [item for item in applications if self._is_pending_application(item)]

@@ -135,9 +135,9 @@ def _normalize_snapshot(
     adapter: EcourtsIndiaCourtDataAdapter,
     snapshot: dict[str, Any],
 ) -> dict[str, Any]:
-    result = adapter.normalize_cached_case_detail(
+    result = adapter.normalize_retained_case_detail(
         snapshot["raw_payload"],
-        request_kind=str(snapshot.get("request_kind") or "cached_case_detail"),
+        request_kind=str(snapshot.get("request_kind") or "retained_case_detail"),
     )
     orders = [order.model_dump(mode="json") for order in result.get("orders") or []]
     return {

@@ -13,7 +13,6 @@ from typing import Any
 
 from models.verticals.legal import is_disposed_court_status
 
-
 ACTIVE_LISTING_STATUSES = {
     "PENDING",
     "PART_HEARD",

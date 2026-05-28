@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from services.verticals.legal.matters.support.dependencies import *
 
+
 class LegalMatterImportConfirmMixin:
     """Internal workflow slice mixed into the Legal service facade."""
 

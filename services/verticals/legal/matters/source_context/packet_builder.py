@@ -115,6 +115,17 @@ class MatterSourcePacketBuilder:
         )
         return capped_packet, source_manifest, source_delta, covered_manifest
 
+    def source_manifest_for_sources(self, sources: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+        """Build the durable manifest for sources that were already collected.
+
+        Source-recording paths already have current fingerprints in memory after
+        reconciling the ledger. Reusing this helper keeps the manifest shape
+        centralized without forcing another timeline, obligation, document, and
+        ledger collection just to refresh the brief-source counter.
+        """
+
+        return self._source_manifest(sources)
+
     def _reference_context(self, *, matter: dict[str, Any], source_delta: dict[str, Any]) -> dict[str, Any]:
         if not self.reference_context_builder:
             return {}

@@ -2118,6 +2118,57 @@ def test_linked_after_summary_document_queues_enrichment_for_delta_document_only
     )
 
 
+def test_source_recording_reuses_current_collection_for_delta_counter():
+    service, *_ = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    matter = service.repository.update(
+        "business-1",
+        matter["matter_id"],
+        {
+            "linked_document_ids": ["doc-1"],
+            "linked_document_links": [{"document_id": "doc-1", "role": "evidence"}],
+        },
+    )
+    _completed_base_summary(service, matter["matter_id"])
+
+    counts = {"timeline": 0, "actions": 0, "documents": 0, "ledger": 0}
+    original_timeline = service.timeline_repository.list_by_matter
+    original_actions = service.action_repository.list_by_matter
+    original_documents = service.document_repository.find_by_ids
+    original_ledger = service.matter_source_ledger_repository.list_for_matter
+
+    def counted_timeline(*args, **kwargs):
+        counts["timeline"] += 1
+        return original_timeline(*args, **kwargs)
+
+    def counted_actions(*args, **kwargs):
+        counts["actions"] += 1
+        return original_actions(*args, **kwargs)
+
+    def counted_documents(*args, **kwargs):
+        counts["documents"] += 1
+        return original_documents(*args, **kwargs)
+
+    def counted_ledger(*args, **kwargs):
+        counts["ledger"] += 1
+        return original_ledger(*args, **kwargs)
+
+    service.timeline_repository.list_by_matter = counted_timeline
+    service.action_repository.list_by_matter = counted_actions
+    service.document_repository.find_by_ids = counted_documents
+    service.matter_source_ledger_repository.list_for_matter = counted_ledger
+
+    service._record_current_matter_sources(business_id="business-1", matter=matter)
+
+    assert counts == {"timeline": 1, "actions": 1, "documents": 1, "ledger": 1}
+    stored = service.repository.find_by_id("business-1", matter["matter_id"])
+    assert stored["brief_source_status"] == "refresh_available"
+    assert stored["pending_brief_source_delta_count"] == 1
+
+
 def test_summary_status_reconciles_delta_and_updates_matter_counter():
     service, *_ = build_service()
     matter = service.create_matter(

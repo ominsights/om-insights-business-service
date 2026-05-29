@@ -10,9 +10,11 @@ code. Court snapshot ledger writes remain owned by the provider refresh path.
 from __future__ import annotations
 
 from services.verticals.legal.matters.source_context.collector import MatterSourceCollector
+from services.verticals.legal.matters.source_context.delta_classifier import MatterSourceDeltaClassifier
 from services.verticals.legal.matters.source_context.models import (
     REFRESH_RELEVANT_CHANGE_CLASSES,
 )
+from services.verticals.legal.matters.source_context.packet_builder import MatterSourcePacketBuilder
 from services.verticals.legal.matters.support.dependencies import *
 
 
@@ -73,7 +75,11 @@ class LegalMatterSourceRecordingMixin:
                     source_type=source_type,
                     active_source_ids=active_ids,
                 )
-        self._refresh_brief_source_delta_counter(business_id=business_id, matter=matter)
+        self._refresh_brief_source_delta_counter(
+            business_id=business_id,
+            matter=matter,
+            current_sources=sources,
+        )
 
     def _record_matter_document_sources(self, *, business_id: str, matter: dict[str, Any]) -> None:
         self._record_current_matter_sources(business_id=business_id, matter=matter)
@@ -210,7 +216,13 @@ class LegalMatterSourceRecordingMixin:
             if document_id
         ]
 
-    def _refresh_brief_source_delta_counter(self, *, business_id: str, matter: dict[str, Any]) -> None:
+    def _refresh_brief_source_delta_counter(
+        self,
+        *,
+        business_id: str,
+        matter: dict[str, Any],
+        current_sources: dict[str, list[dict[str, Any]]] | None = None,
+    ) -> None:
         if not self.matter_ai_summary_repository:
             return
         latest = self.matter_ai_summary_repository.find_latest_completed(
@@ -219,8 +231,16 @@ class LegalMatterSourceRecordingMixin:
         )
         if not latest:
             return
-        packet = self._build_matter_source_packet(business_id=business_id, matter=matter, base_summary=latest)
-        source_delta = packet.get("source_delta") or {}
+        if current_sources is None:
+            packet = self._build_matter_source_packet(business_id=business_id, matter=matter, base_summary=latest)
+            source_delta = packet.get("source_delta") or {}
+        else:
+            source_manifest = MatterSourcePacketBuilder().source_manifest_for_sources(current_sources)
+            source_delta = MatterSourceDeltaClassifier().classify(
+                base_summary=latest,
+                current_sources=current_sources,
+                source_manifest=source_manifest,
+            )
         self.repository.mark_brief_source_delta(
             business_id,
             matter["matter_id"],

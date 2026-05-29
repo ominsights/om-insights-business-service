@@ -176,6 +176,16 @@ class LegalVerticalSettings(BaseSettings):
             "LEGAL_INTELLIGENCE_FAITHFULNESS_JUDGE_ASYNC",
         ),
     )
+    # The faithfulness judge is observe-only and async. Keep its CE/tool envelope
+    # shorter than full brief generation so QA work cannot burn Lambda time when
+    # the judge provider is slow.
+    legal_intelligence_faithfulness_judge_timeout_seconds: int = Field(
+        default=30,
+        validation_alias=AliasChoices(
+            "legal_intelligence_faithfulness_judge_timeout_seconds",
+            "LEGAL_INTELLIGENCE_FAITHFULNESS_JUDGE_TIMEOUT_SECONDS",
+        ),
+    )
     legal_intelligence_rule_cache_ttl_seconds: int = Field(
         default=300,
         validation_alias=AliasChoices(

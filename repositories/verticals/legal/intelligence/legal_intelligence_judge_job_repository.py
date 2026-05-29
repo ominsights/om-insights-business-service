@@ -15,6 +15,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.logging import StructuredLogger
+from shared_layer.repositories import safe_create_index
 
 logger = StructuredLogger.get_logger("business-service.legal.intelligence")
 
@@ -45,11 +46,17 @@ class LegalIntelligenceJudgeJobRepository:
                 self.COLLECTION_NAME,
                 [
                     {"keys": [("job_id", 1)], "unique": True},
-                    {"keys": [("judge_dedupe_key", 1)], "unique": True},
                     {"keys": [("summary_id", 1), ("status", 1)], "unique": False},
                     {"keys": [("status", 1), ("queued_at", 1)], "unique": False},
                     {"keys": [("business_id", 1), ("matter_id", 1), ("queued_at", -1)], "unique": False},
                 ],
+            )
+            safe_create_index(
+                self.collection,
+                [("judge_dedupe_key", 1)],
+                name="idx_legal_intelligence_judge_jobs_active_dedupe",
+                unique=True,
+                partialFilterExpression={"judge_dedupe_key": {"$type": "string"}},
             )
         except Exception as exc:
             logger.warning(
@@ -76,7 +83,9 @@ class LegalIntelligenceJudgeJobRepository:
 
         self._ensure_indexes()
         dedupe_key = _active_dedupe_key(summary_id)
-        existing = self.collection.find_one({"judge_dedupe_key": dedupe_key})
+        existing = self.collection.find_one({"judge_dedupe_key": dedupe_key}) or self.collection.find_one(
+            {"summary_id": summary_id, "status": {"$nin": sorted(TERMINAL_NON_DEDUPE_STATUSES)}}
+        )
         if existing:
             return self._clean_doc(existing), False
         now = _now()
@@ -105,7 +114,9 @@ class LegalIntelligenceJudgeJobRepository:
         try:
             self.collection.insert_one(doc)
         except DuplicateKeyError:
-            replay = self.collection.find_one({"judge_dedupe_key": dedupe_key})
+            replay = self.collection.find_one({"judge_dedupe_key": dedupe_key}) or self.collection.find_one(
+                {"summary_id": summary_id, "status": {"$nin": sorted(TERMINAL_NON_DEDUPE_STATUSES)}}
+            )
             if replay:
                 return self._clean_doc(replay), False
             raise

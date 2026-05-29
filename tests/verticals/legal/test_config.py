@@ -157,6 +157,11 @@ def test_legal_settings_reads_legal_intelligence_flags(monkeypatch, tmp_path):
     assert settings.legal_intelligence_rule_cache_ttl_seconds == 42
 
 
+def test_legal_settings_rejects_non_positive_faithfulness_judge_timeout():
+    with pytest.raises(ValueError):
+        LegalVerticalSettings(LEGAL_INTELLIGENCE_FAITHFULNESS_JUDGE_TIMEOUT_SECONDS=0)
+
+
 def test_legal_pdf_timeout_accepts_explicit_legal_env_name():
     settings = LegalVerticalSettings(LEGAL_ORDER_PDF_CONVERSION_TIMEOUT_SECONDS=45)
 

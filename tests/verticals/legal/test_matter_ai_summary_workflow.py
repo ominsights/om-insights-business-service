@@ -283,7 +283,9 @@ def test_delta_aware_worker_queues_async_faithfulness_judge_after_completed_brie
     service, snapshot_repository, *_ = build_service()
     transport = FakeMatterAISummaryTransport()
     service.settings = LegalVerticalSettings(
-        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo",
+        matter_ai_summary_ce_timeout_seconds=90,
+        legal_intelligence_faithfulness_judge_timeout_seconds=17,
     )
     service.matter_ai_summary_transport = transport
     service.context_engine_adapter = _SummaryContextEngineAdapter(
@@ -340,6 +342,10 @@ def test_delta_aware_worker_queues_async_faithfulness_judge_after_completed_brie
 
     assert job["status"] == "completed"
     assert row["status"] == "completed"
+    judge_call = service.context_engine_adapter.calls[-1]["payload"]
+    assert judge_call["metadata"]["operation"] == "legal_case_intelligence_faithfulness_judge"
+    assert judge_call["metadata"]["execution_policy"]["tool_stage_deadline_seconds"] == 17
+    assert judge_call["metadata"]["execution_policy"]["tool_execution_timeout_seconds"] == 17
     assert row["model_metadata"]["legal_intelligence"]["judge_verdict"] == "minor_concerns"
     assert row["model_metadata"]["legal_intelligence"]["judge_finding_count"] == 1
     assert (

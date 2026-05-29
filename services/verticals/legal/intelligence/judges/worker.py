@@ -53,7 +53,7 @@ def run_faithfulness_judge_job(
         judge_packet=judge_packet,
         tier=ce_tier or PlanCode.FREE.value,
         token_budget=token_budget,
-        timeout_seconds=settings.matter_ai_summary_ce_timeout_seconds,
+        timeout_seconds=settings.legal_intelligence_faithfulness_judge_timeout_seconds,
     )
     try:
         ce_response = context_engine_adapter.extract_structured(payload, request_id=run_id)

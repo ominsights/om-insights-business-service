@@ -39,6 +39,7 @@ def _clear_legal_runtime_env(monkeypatch) -> None:
         "LEGAL_INTELLIGENCE_POST_VALIDATION_MODE",
         "LEGAL_INTELLIGENCE_FAITHFULNESS_JUDGE_ENABLED",
         "LEGAL_INTELLIGENCE_FAITHFULNESS_JUDGE_ASYNC",
+        "LEGAL_INTELLIGENCE_FAITHFULNESS_JUDGE_TIMEOUT_SECONDS",
         "LEGAL_INTELLIGENCE_RULE_CACHE_TTL_SECONDS",
     ]:
         monkeypatch.delenv(key, raising=False)
@@ -137,6 +138,7 @@ def test_legal_settings_reads_legal_intelligence_flags(monkeypatch, tmp_path):
     monkeypatch.setenv("LEGAL_INTELLIGENCE_POST_VALIDATION_MODE", "warn")
     monkeypatch.setenv("LEGAL_INTELLIGENCE_FAITHFULNESS_JUDGE_ENABLED", "false")
     monkeypatch.setenv("LEGAL_INTELLIGENCE_FAITHFULNESS_JUDGE_ASYNC", "false")
+    monkeypatch.setenv("LEGAL_INTELLIGENCE_FAITHFULNESS_JUDGE_TIMEOUT_SECONDS", "17")
     monkeypatch.setenv("LEGAL_INTELLIGENCE_RULE_CACHE_TTL_SECONDS", "42")
     legal_config_module.get_legal_settings.cache_clear()
 
@@ -151,6 +153,7 @@ def test_legal_settings_reads_legal_intelligence_flags(monkeypatch, tmp_path):
     assert settings.legal_intelligence_post_validation_mode == "warn"
     assert settings.legal_intelligence_faithfulness_judge_enabled is False
     assert settings.legal_intelligence_faithfulness_judge_async is False
+    assert settings.legal_intelligence_faithfulness_judge_timeout_seconds == 17
     assert settings.legal_intelligence_rule_cache_ttl_seconds == 42
 
 

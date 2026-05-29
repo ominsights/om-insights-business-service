@@ -106,15 +106,18 @@ class LegalVerticalSettings(BaseSettings):
             "LEGAL_MATTER_AI_SUMMARY_CE_SCHEMA_RETRY_ATTEMPTS",
         ),
     )
+    # Legal briefs are user-triggered after import/refresh, so the default cap
+    # should protect CE from pathological payloads without starving normal
+    # Indian matter context such as IAs, orders, notices, and source deltas.
     matter_ai_summary_intelligence_packet_max_chars: int = Field(
-        default=8000,
+        default=32000,
         validation_alias=AliasChoices(
             "matter_ai_summary_intelligence_packet_max_chars",
             "LEGAL_MATTER_AI_SUMMARY_INTELLIGENCE_PACKET_MAX_CHARS",
         ),
     )
     matter_ai_summary_source_packet_max_chars: int = Field(
-        default=14000,
+        default=50000,
         validation_alias=AliasChoices(
             "matter_ai_summary_source_packet_max_chars",
             "LEGAL_MATTER_AI_SUMMARY_SOURCE_PACKET_MAX_CHARS",

@@ -265,6 +265,62 @@ def test_delta_aware_worker_sends_previous_summary_delta_and_reuses_existing_res
     assert refresh["summary_id"] == completed["summary_id"]
 
 
+def test_delta_aware_packet_capping_preserves_previous_summary_anchor():
+    service, *_ = build_service()
+    service.settings = LegalVerticalSettings(matter_ai_summary_intelligence_packet_max_chars=4200)
+    matter = {
+        "matter_id": "matter-1",
+        "title": "Alpha v Beta",
+        "cnr_number": "DLHC010001232026",
+        "status": "PENDING",
+    }
+    normalized_payload = _normalized_payload("DLHC010001232026")
+    normalized_payload["applications"] = [
+        {
+            "ia_number": f"IA-{index}",
+            "particular": "Temporary injunction and related procedural narration " * 8,
+            "filed_by": "Alpha",
+            "source_ref": f"courtCaseData.interlocutoryApplications[{index}]",
+        }
+        for index in range(12)
+    ]
+    normalized_payload["filed_documents"] = [
+        {
+            "family": "filed_document",
+            "record": {"name": f"Document {index}", "description": "Registry filing metadata " * 12},
+            "source_ref": f"courtCaseData.filedDocuments[{index}]",
+        }
+        for index in range(12)
+    ]
+    previous_summary = {
+        "summary_id": "summary-base",
+        "completed_at": "2026-05-20T10:00:00Z",
+        "generation_mode": "initial",
+        "research_policy": "bounded_research",
+        "summary_sections": {
+            "case_overview": "Stable overview that should anchor the refreshed brief.",
+            "current_status": "Stable status.",
+        },
+    }
+
+    packet = service._build_matter_intelligence_packet(
+        matter=matter,
+        normalized_payload=normalized_payload,
+        generation_mode="delta_aware_refresh",
+        research_policy="reuse_existing",
+        source_context={
+            "source_delta": {"lawyer_notes": [{"change_type": "content_changed"}]},
+            "matter_source_packet": {"sources": [{"content": "source detail " * 80} for _ in range(8)]},
+        },
+        previous_summary=previous_summary,
+    )
+
+    assert packet["truncated"] is True
+    assert packet["previous_summary"]["summary_id"] == "summary-base"
+    assert packet["previous_summary"]["summary_sections"]
+    assert "previous_summary.summary_sections" not in packet.get("truncated_sections", [])
+
+
 def test_delta_aware_worker_with_research_runs_provider_research_before_summary():
     service, snapshot_repository, *_ = build_service()
     transport = FakeMatterAISummaryTransport()

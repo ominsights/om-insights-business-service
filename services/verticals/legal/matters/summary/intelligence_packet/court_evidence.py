@@ -4,6 +4,11 @@ This is intentionally broader than `court_record_facts`: the UI shows only
 trusted facts, while CE can use source-linked evidence families for analysis.
 The packet still stays curated and capped; raw provider JSON is not dumped into
 the prompt.
+
+When real CNRs expose a repeated useful raw family, add a compact source-linked
+family here with source refs and tests. Do not add broad alias fishing or raw
+payload passthrough: the Legal brief should be useful because it is curated, not
+because CE was asked to reason over inconsistent provider blobs.
 """
 
 from __future__ import annotations

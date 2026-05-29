@@ -257,6 +257,9 @@ def test_delta_aware_worker_sends_previous_summary_delta_and_reuses_existing_res
     assert service.repository.find_by_id("business-1", matter["matter_id"])["brief_source_status"] == "clean"
     call = service.context_engine_adapter.calls[-1]["payload"]
     assert call["active_tools"] == ["legal_case_intelligence_brief"]
+    assert "matter_intelligence_packet.generation_mode" in call["query"]
+    assert "source_context.source_delta" in call["query"]
+    assert "withheld or absent provider fields as unknown" in call["query"]
     packet = call["metadata"]["matter_intelligence_packet"]
     assert packet["generation_mode"] == "delta_aware_refresh"
     assert packet["research_policy"] == "reuse_existing"

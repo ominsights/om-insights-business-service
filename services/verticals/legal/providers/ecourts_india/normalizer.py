@@ -36,6 +36,11 @@ Pattern promotion loop for future real-user CNRs:
 5. Add corpus-shaped tests in `test_ecourts_court_record_facts.py` or the closest
    provider-normalization test. Tests must include the counterexample that kept
    the rule strict.
+
+Raw payloads are evidence memory, not a shortcut around curation. They power
+audit, source-view diffing, and future pattern learning. Do not dump raw Case
+Detail into UI or Legal brief prompts to "avoid missing something"; noisy raw
+court/provider data in a legal product is worse than an honest absent field.
 """
 
 from __future__ import annotations

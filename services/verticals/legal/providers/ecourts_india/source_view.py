@@ -23,6 +23,11 @@ future imports can teach us new raw families, stable identity keys, and false
 positive diff patterns. They cannot fix provider outages, stale provider scrape
 windows, missing court data, or cause-list freshness by themselves. Those need
 provider orchestration or a separately designed cause-list evidence surface.
+
+Prompt boundary:
+source-view discoveries should become deterministic extractors, identity rules,
+or curated evidence families before they reach CE. Never use "AI can inspect
+raw JSON" as a substitute for this source-view/normalizer learning loop.
 """
 
 from __future__ import annotations

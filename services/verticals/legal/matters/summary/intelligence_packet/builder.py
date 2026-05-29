@@ -3,6 +3,13 @@
 The builder assembles the CE-facing packet from trusted matter facts, curated
 court evidence, previous-summary context, source-ledger context, and optional
 research output. Specialized modules own evidence shaping and capping.
+
+Future pattern rule:
+if retained raw snapshots reveal useful provider fields, add them to the
+smallest curated owner (`court_record_facts` for UI/matter truth,
+`court_evidence` for source-linked AI context, or `source_context` for brief
+refresh relevance). Do not bypass this packet by embedding raw provider JSON in
+the prompt; absence is safer than noisy legal analysis.
 """
 
 from __future__ import annotations

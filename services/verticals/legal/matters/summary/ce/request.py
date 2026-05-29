@@ -4,6 +4,13 @@ This file is the outbound CE contract for the summary workflow. It translates a
 Legal matter intelligence packet into the structured-extraction payload CE expects. Business
 Service still owns the workflow state and source validation; CE owns prompt
 assembly, tool execution, and LLM orchestration.
+
+Prompt ownership rule:
+keep the BS query compact and mode-explicit. The durable prompt contract lives
+in the MCP `legal_case_intelligence_brief` tool, while BS supplies the source
+packet, generation mode, research policy, idempotency, and source hashes. If
+real briefs drift, first inspect the MCP tool prompt and whether the packet
+contains the source deltas needed to justify the change.
 """
 
 from __future__ import annotations
@@ -49,8 +56,10 @@ class LegalMatterAISummaryCERequestMixin(LegalMatterAISummaryHostContract):
             "project_id": matter.get("linked_project_id"),
             "query": (
                 "Generate a complete Legal matter intelligence brief from the provided packet. "
-                "For delta_aware_refresh, preserve the prior brief's mental model unless source deltas require "
-                "a change. Return a complete updated brief, not patch operations. "
+                "Use matter_intelligence_packet.generation_mode as the mode. "
+                "For delta_aware_refresh, compare source_context.source_delta with previous_summary and preserve "
+                "stable sections unless the delta materially changes them. Return a complete updated brief, "
+                "not patch operations. Treat withheld or absent provider fields as unknown, not adverse facts. "
                 f"Research policy: {research_policy}. {research_instruction}"
             ),
             "response_mode": "raw_json",

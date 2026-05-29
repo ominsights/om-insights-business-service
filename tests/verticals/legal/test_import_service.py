@@ -2799,7 +2799,7 @@ def test_dashboard_summary_separates_stale_listings_from_overdue_obligations():
     assert [item["title"] for item in summary["today"]] == ["Today matter"]
     assert [item["title"] for item in summary["this_week"]] == ["Tomorrow matter"]
     assert [item["title"] for item in summary["upcoming"]] == ["Tomorrow matter"]
-    assert summary["upcoming"][0]["hearing_purpose"] == "FOR COMPLIANCE"
+    assert summary["upcoming"][0]["hearing_purpose"] is None
     assert [item["title"] for item in summary["stale_listings"]] == ["Stale listing matter"]
     assert summary["stale_listing_count"] == 1
     assert summary["overdue_obligation_count"] == 1
@@ -3159,8 +3159,8 @@ def test_import_payload_does_not_invent_stage_from_case_status():
     )
 
     assert payload.status == "active"
-    assert payload.court_stage is None
-    assert payload.current_purpose is None
+    assert not hasattr(payload, "court_stage")
+    assert not hasattr(payload, "current_purpose")
 
 
 @pytest.mark.asyncio

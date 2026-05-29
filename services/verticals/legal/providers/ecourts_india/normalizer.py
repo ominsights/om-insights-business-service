@@ -543,56 +543,6 @@ class EcourtsIndiaCaseNormalizer(
         normalized = " ".join(str(value).strip().upper().replace("_", " ").split())
         return normalized in PROVIDER_TRANSPORT_STATUS_VALUES
 
-    def _last_business_text(self, data: dict[str, Any]) -> str | None:
-        latest = self._latest_business_entry(data)
-        if latest:
-            return self._limit_text(
-                self._first_present(
-                    latest,
-                    [
-                        "business",
-                        "businessText",
-                        "business_text",
-                        "proceeding",
-                        "proceedingText",
-                        "description",
-                        "remarks",
-                        "order",
-                        "orderText",
-                        "dailyOrder",
-                        "hearingOutcome",
-                    ],
-                ),
-                2000,
-            )
-        return None
-
-    def _latest_business_entry(self, data: dict[str, Any]) -> dict[str, Any] | None:
-        entries = self._first_list(
-            data,
-            [
-                "businessOnDateEntries",
-                "business_on_date_entries",
-                "businessOnDateDetails",
-                "business_on_date_details",
-                "businessDetails",
-                "dailyProceedings",
-                "proceedings",
-            ],
-        )
-        latest: tuple[str, dict[str, Any]] | None = None
-        for item in entries:
-            if not isinstance(item, dict):
-                continue
-            event_date = self._timeline_event_date(item, rich=True)
-            parsed = self._parse_provider_date(event_date)
-            if not event_date or not parsed:
-                continue
-            sort_key = parsed.date().isoformat()
-            if latest is None or sort_key > latest[0]:
-                latest = (sort_key, item)
-        return latest[1] if latest else None
-
     def _provider_data_modified_at(self, data: dict[str, Any]) -> datetime | None:
         entity_info = data.get("entityInfo")
         if not isinstance(entity_info, dict):

@@ -399,17 +399,11 @@ class LegalMatterRepository(
                 "case_number",
                 "filing_number",
                 "registration_number",
-                "court_stage",
-                "current_purpose",
                 "last_hearing_date",
-                "last_business_text",
                 "provider_data_modified_at",
                 "registration_date",
                 "decision_date",
                 "first_hearing_date",
-                "case_duration_days",
-                "hearing_count",
-                "order_count",
                 "district",
                 "state",
                 "petitioners",
@@ -417,7 +411,6 @@ class LegalMatterRepository(
                 "judges",
                 "advocates",
                 "respondent_advocates",
-                "acts_sections",
             }
             for key in allowed_provider_fields:
                 if key in provider_state:

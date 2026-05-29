@@ -49,11 +49,7 @@ class LegalMatterAISummaryCEResponseMixin(LegalMatterAISummaryHostContract):
         research_results = matter_ai_summary.get("research_results")
         if not isinstance(research_results, dict):
             artifact_outputs = payload.get("artifact_outputs")
-            artifact_research = (
-                artifact_outputs.get("research_results")
-                if isinstance(artifact_outputs, dict)
-                else None
-            )
+            artifact_research = artifact_outputs.get("research_results") if isinstance(artifact_outputs, dict) else None
             if isinstance(artifact_research, dict):
                 research_results = artifact_research
             elif isinstance(payload.get("research_results"), dict):
@@ -64,9 +60,7 @@ class LegalMatterAISummaryCEResponseMixin(LegalMatterAISummaryHostContract):
         if not isinstance(research_manifest, dict):
             artifact_outputs = payload.get("artifact_outputs")
             artifact_manifest = (
-                artifact_outputs.get("research_manifest")
-                if isinstance(artifact_outputs, dict)
-                else None
+                artifact_outputs.get("research_manifest") if isinstance(artifact_outputs, dict) else None
             )
             if isinstance(artifact_manifest, dict):
                 research_manifest = artifact_manifest
@@ -77,9 +71,7 @@ class LegalMatterAISummaryCEResponseMixin(LegalMatterAISummaryHostContract):
         brief_change_summary = matter_ai_summary.get("brief_change_summary")
         if not isinstance(brief_change_summary, dict):
             brief_change_summary = (
-                payload.get("brief_change_summary")
-                if isinstance(payload.get("brief_change_summary"), dict)
-                else {}
+                payload.get("brief_change_summary") if isinstance(payload.get("brief_change_summary"), dict) else {}
             )
         warnings = matter_ai_summary.get("warnings")
         if not isinstance(warnings, list):

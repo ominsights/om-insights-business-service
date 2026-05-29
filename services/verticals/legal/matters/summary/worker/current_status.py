@@ -164,8 +164,7 @@ class LegalMatterCurrentStatusProjector:
         if not signals:
             return ""
         labels = [
-            self._text(item.get("title") or item.get("change_kind") or item.get("description"))
-            for item in signals
+            self._text(item.get("title") or item.get("change_kind") or item.get("description")) for item in signals
         ]
         labels = [label for label in labels if label]
         if not labels:
@@ -188,11 +187,7 @@ class LegalMatterCurrentStatusProjector:
         return f"Next listing is {display_date}{purpose_text}."
 
     def _application_summary(self, normalized_payload: dict[str, Any], *, last_hearing_date: str) -> str:
-        applications = [
-            item
-            for item in normalized_payload.get("applications") or []
-            if isinstance(item, dict)
-        ]
+        applications = [item for item in normalized_payload.get("applications") or [] if isinstance(item, dict)]
         if not applications:
             return ""
         pending = [item for item in applications if self._is_pending_application(item)]

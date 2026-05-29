@@ -31,6 +31,18 @@ class _SummaryContextEngineAdapter:
         }
 
 
+class _CallbackContextEngineAdapter(_SummaryContextEngineAdapter):
+    def __init__(self, response: dict | list[dict] | None = None, *, after_call=None) -> None:
+        super().__init__(response)
+        self.after_call = after_call
+
+    def extract_structured(self, payload: dict, *, request_id: str | None = None):
+        result = super().extract_structured(payload, request_id=request_id)
+        if self.after_call:
+            self.after_call(payload=payload, request_id=request_id, call_count=len(self.calls))
+        return result
+
+
 class _TimeoutContextEngineAdapter:
     def __init__(self) -> None:
         self.calls: list[dict] = []
@@ -345,6 +357,138 @@ def test_delta_aware_worker_with_research_fails_when_research_provider_fails():
     assert len(service.context_engine_adapter.calls) == 1
 
 
+def test_delta_aware_worker_with_research_fails_when_research_returns_no_artifacts():
+    service, snapshot_repository, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    service.context_engine_adapter = _SummaryContextEngineAdapter({})
+    matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
+    _completed_base_summary(
+        service,
+        matter["matter_id"],
+        source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
+    )
+    service.update_matter(
+        "business-1",
+        matter["matter_id"],
+        UpdateLegalMatterRequest(notes="Changed note that merits new legal research."),
+    )
+    service.request_matter_intelligence_brief_refresh(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+        include_research=True,
+    )
+
+    failed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
+
+    assert failed["status"] == "failed"
+    assert failed["failure_reason"] == "Provider-backed legal research returned no usable artifacts"
+    assert failed["warnings"][0]["code"] == "LEGAL_MATTER_INTELLIGENCE_RESEARCH_EMPTY"
+    assert len(service.context_engine_adapter.calls) == 1
+
+
+def test_delta_aware_worker_with_research_keeps_failed_brief_separate_from_successful_research():
+    service, snapshot_repository, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    service.context_engine_adapter = _SummaryContextEngineAdapter(
+        [
+            {
+                "research_results": {
+                    "key_precedents": [{"title": "Fresh Authority", "provider": "indian_kanoon"}],
+                    "authority_refs": ["Fresh Authority, Indian Kanoon"],
+                },
+                "research_manifest": {"policy": "refresh_research", "provider": "indian_kanoon"},
+            },
+            {"matter_ai_summary": {"summary_sections": {}}},
+        ]
+    )
+    matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
+    _completed_base_summary(
+        service,
+        matter["matter_id"],
+        source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
+    )
+    service.update_matter(
+        "business-1",
+        matter["matter_id"],
+        UpdateLegalMatterRequest(notes="Changed note that merits new legal research."),
+    )
+    service.request_matter_intelligence_brief_refresh(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+        include_research=True,
+    )
+
+    failed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
+
+    assert failed["status"] == "failed"
+    assert failed["failure_reason"] == "matter_ai_summary.summary_sections is required"
+    assert failed["research_results"] == {}
+    assert failed["research_manifest"] == {}
+    assert failed["model_metadata"]["research_stage"] == "completed"
+    assert failed["model_metadata"]["research_status"] == "unknown"
+    assert failed["model_metadata"]["research_manifest"]["provider"] == "indian_kanoon"
+    assert failed["model_metadata"]["research_results_hash"]
+    assert len(service.context_engine_adapter.calls) == 3
+    assert service.repository.find_by_id("business-1", matter["matter_id"])["brief_source_status"] != "clean"
+
+
+def test_delta_aware_worker_ignores_completion_when_run_is_superseded_during_ce_call():
+    service, snapshot_repository, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
+    _completed_base_summary(
+        service,
+        matter["matter_id"],
+        source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
+    )
+    service.update_matter(
+        "business-1",
+        matter["matter_id"],
+        UpdateLegalMatterRequest(notes="Changed note while another refresh is possible."),
+    )
+    refresh = service.request_matter_intelligence_brief_refresh(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+
+    def supersede_after_ce_return(**_kwargs):
+        service.matter_ai_summary_repository.mark_superseded(
+            business_id="business-1",
+            summary_id=refresh["summary_id"],
+        )
+
+    service.context_engine_adapter = _CallbackContextEngineAdapter(
+        _ce_summary_response(research_results={}, research_manifest={}),
+        after_call=supersede_after_ce_return,
+    )
+
+    completed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
+    row = service.matter_ai_summary_repository.find_by_id(
+        business_id="business-1",
+        summary_id=refresh["summary_id"],
+    )
+
+    assert completed is None
+    assert row["status"] == "superseded"
+    assert row["summary_sections"] == {}
+    assert service.repository.find_by_id("business-1", matter["matter_id"])["brief_source_status"] != "clean"
+
+
 def test_delta_aware_worker_stores_no_material_change_when_ce_reports_none():
     service, snapshot_repository, *_ = build_service()
     transport = FakeMatterAISummaryTransport()
@@ -623,6 +767,4 @@ def _source_manifest(
 
 
 def _note_manifest_item(matter_id: str, text: str) -> dict:
-    return LegalBriefSourceFingerprintBuilder().note_fingerprint(
-        matter={"matter_id": matter_id, "notes": text}
-    )
+    return LegalBriefSourceFingerprintBuilder().note_fingerprint(matter={"matter_id": matter_id, "notes": text})

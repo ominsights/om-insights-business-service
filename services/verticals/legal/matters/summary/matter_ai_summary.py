@@ -8,18 +8,18 @@ readable on its own.
 
 from __future__ import annotations
 
-from services.verticals.legal.matters.summary.ce_request import LegalMatterAISummaryCERequestMixin
-from services.verticals.legal.matters.summary.ce_response import LegalMatterAISummaryCEResponseMixin
+from services.verticals.legal.matters.summary.ce.request import LegalMatterAISummaryCERequestMixin
+from services.verticals.legal.matters.summary.ce.response import LegalMatterAISummaryCEResponseMixin
 from services.verticals.legal.matters.summary.constants import (
     MATTER_AI_SUMMARY_ACTION,
     MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION,
     MATTER_AI_SUMMARY_TOOL,
 )
-from services.verticals.legal.matters.summary.display import LegalMatterAISummaryDisplayMixin
+from services.verticals.legal.matters.summary.display.latest import LegalMatterAISummaryDisplayMixin
 from services.verticals.legal.matters.summary.intelligence_packet import LegalMatterIntelligencePacketMixin
-from services.verticals.legal.matters.summary.queue_dispatch import LegalMatterAISummaryQueueDispatchMixin
-from services.verticals.legal.matters.summary.request_workflow import LegalMatterAISummaryRequestWorkflowMixin
-from services.verticals.legal.matters.summary.worker_workflow import LegalMatterAISummaryWorkerWorkflowMixin
+from services.verticals.legal.matters.summary.request.workflow import LegalMatterAISummaryRequestWorkflowMixin
+from services.verticals.legal.matters.summary.worker.queue_dispatch import LegalMatterAISummaryQueueDispatchMixin
+from services.verticals.legal.matters.summary.worker.workflow import LegalMatterAISummaryWorkerWorkflowMixin
 
 
 class LegalMatterAISummaryMixin(

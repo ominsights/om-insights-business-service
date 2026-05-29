@@ -11,8 +11,7 @@ MatterSourceType = Literal[
     "court_snapshot",
     "uploaded_document",
     "lawyer_note",
-    "obligation",
-    "readiness_feedback",
+    "hearing_outcome",
 ]
 
 
@@ -29,6 +28,12 @@ class MatterSourceLedgerEntry(BaseModel):
     source_role: str | None = None
     title: str | None = None
     source_hash: str
+    change_relevant_hash: str | None = None
+    content_hash: str | None = None
+    context_hash: str | None = None
+    processing_hash: str | None = None
+    display_hash: str | None = None
+    fingerprint_version: str | None = None
     linked_at: datetime
     updated_at: datetime
     deleted_at: datetime | None = None

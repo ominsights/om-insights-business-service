@@ -32,7 +32,7 @@ class LegalMatterAISummaryRecord(BaseModel):
     business_id: str
     matter_id: str
     source_snapshot_id: str | None = None
-    source_normalized_hash: str
+    summary_source_hash: str
     summary_input_hash: str = ""
     idempotency_key: str
     status: LegalMatterAISummaryStatus

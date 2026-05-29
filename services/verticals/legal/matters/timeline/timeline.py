@@ -261,6 +261,8 @@ class LegalMatterTimelineMixin:
                 )
                 or matter
             )
+        refreshed_matter = self.repository.find_by_id(business_id, matter_id) or matter
+        self._record_hearing_outcome_source(business_id=business_id, matter=refreshed_matter)
         matter = self._enrich_matter_for_detail(
             business_id,
             matter_id,

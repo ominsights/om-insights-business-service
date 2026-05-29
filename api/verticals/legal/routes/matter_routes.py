@@ -209,7 +209,7 @@ def refresh_matter_intelligence_brief(
                 "operation": "legal_matter_summary_enrichment",
                 "matter_id": matter_id,
                 "summary_id": refresh.get("summary_id"),
-                "new_source_count": refresh.get("new_source_count"),
+                "source_delta_count": refresh.get("source_delta_count"),
             },
         )
     return {"success": True, "data": refresh}

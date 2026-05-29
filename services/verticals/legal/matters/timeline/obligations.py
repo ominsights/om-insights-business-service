@@ -275,6 +275,7 @@ class LegalMatterObligationsMixin:
                 provider="legal",
                 status_code=404,
             )
+        self._record_matter_document_sources(business_id=business_id, matter=matter)
         return obligation
 
     def unlink_obligation_proof_document(
@@ -322,6 +323,9 @@ class LegalMatterObligationsMixin:
                 provider="legal",
                 status_code=404,
             )
+        matter = self.repository.find_by_id(business_id, matter_id)
+        if matter:
+            self._record_matter_document_sources(business_id=business_id, matter=matter)
         return obligation
 
     def _proof_status_for_documents(self, business_id: str, document_ids: list[str]) -> str:

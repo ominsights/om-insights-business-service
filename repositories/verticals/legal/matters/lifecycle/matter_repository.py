@@ -93,9 +93,10 @@ class LegalMatterRepository(
             "linked_document_links": self._default_document_links(serialized_payload.get("linked_document_ids")),
             "next_date_source": "manual",
             "last_verified_at": None,
-            "pending_summary_delta_count": 0,
+            "pending_brief_source_delta_count": 0,
             "last_summary_enrichment_at": None,
-            "summary_delta_status": "clean",
+            "brief_source_status": "clean",
+            "brief_source_checked_at": None,
             "is_active": True,
             "created_at": now,
             "updated_at": now,
@@ -138,9 +139,10 @@ class LegalMatterRepository(
             "last_court_source_diff_count": 0,
             "last_material_court_source_diff_count": 0,
             "trust_state": "ai_extracted_needs_review",
-            "pending_summary_delta_count": 0,
+            "pending_brief_source_delta_count": 0,
             "last_summary_enrichment_at": None,
-            "summary_delta_status": "clean",
+            "brief_source_status": "clean",
+            "brief_source_checked_at": None,
             "is_active": True,
             "created_at": now,
             "updated_at": now,
@@ -305,7 +307,7 @@ class LegalMatterRepository(
             return None
         return self._to_response_doc(result)
 
-    def mark_summary_delta(
+    def mark_brief_source_delta(
         self,
         business_id: str,
         matter_id: str,
@@ -319,9 +321,9 @@ class LegalMatterRepository(
             {"business_id": business_id, "matter_id": matter_id, "is_active": True},
             {
                 "$set": {
-                    "pending_summary_delta_count": max(int(pending_count or 0), 0),
-                    "summary_delta_status": status,
-                    "summary_delta_checked_at": now,
+                    "pending_brief_source_delta_count": max(int(pending_count or 0), 0),
+                    "brief_source_status": status,
+                    "brief_source_checked_at": now,
                 }
             },
             return_document=ReturnDocument.AFTER,
@@ -341,8 +343,8 @@ class LegalMatterRepository(
             {"business_id": business_id, "matter_id": matter_id, "is_active": True},
             {
                 "$set": {
-                    "pending_summary_delta_count": max(int(pending_count or 0), 0),
-                    "summary_delta_status": "has_delta" if pending_count else "clean",
+                    "pending_brief_source_delta_count": max(int(pending_count or 0), 0),
+                    "brief_source_status": "refresh_available" if pending_count else "clean",
                     "last_summary_enrichment_at": now,
                 }
             },

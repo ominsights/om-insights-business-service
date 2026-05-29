@@ -57,6 +57,12 @@ class MatterSourceLedgerRepository:
         source_type: str,
         source_id: str,
         source_hash: str,
+        change_relevant_hash: str | None = None,
+        content_hash: str | None = None,
+        context_hash: str | None = None,
+        processing_hash: str | None = None,
+        display_hash: str | None = None,
+        fingerprint_version: str | None = None,
         source_role: str | None = None,
         title: str | None = None,
         metadata: dict[str, Any] | None = None,
@@ -79,6 +85,12 @@ class MatterSourceLedgerRepository:
         if existing and self._is_noop_upsert(
             existing,
             source_hash=source_hash,
+            change_relevant_hash=change_relevant_hash,
+            content_hash=content_hash,
+            context_hash=context_hash,
+            processing_hash=processing_hash,
+            display_hash=display_hash,
+            fingerprint_version=fingerprint_version,
             source_role=source_role,
             title=title,
             metadata=metadata_value,
@@ -90,6 +102,12 @@ class MatterSourceLedgerRepository:
                 "source_role": source_role,
                 "title": title,
                 "source_hash": source_hash,
+                "change_relevant_hash": change_relevant_hash,
+                "content_hash": content_hash,
+                "context_hash": context_hash,
+                "processing_hash": processing_hash,
+                "display_hash": display_hash,
+                "fingerprint_version": fingerprint_version,
                 "updated_at": effective_updated_at,
                 "deleted_at": deleted_at,
                 "metadata": metadata_value,
@@ -186,6 +204,12 @@ class MatterSourceLedgerRepository:
         existing: dict[str, Any],
         *,
         source_hash: str,
+        change_relevant_hash: str | None,
+        content_hash: str | None,
+        context_hash: str | None,
+        processing_hash: str | None,
+        display_hash: str | None,
+        fingerprint_version: str | None,
         source_role: str | None,
         title: str | None,
         metadata: dict[str, Any],
@@ -193,6 +217,12 @@ class MatterSourceLedgerRepository:
     ) -> bool:
         return (
             existing.get("source_hash") == source_hash
+            and existing.get("change_relevant_hash") == change_relevant_hash
+            and existing.get("content_hash") == content_hash
+            and existing.get("context_hash") == context_hash
+            and existing.get("processing_hash") == processing_hash
+            and existing.get("display_hash") == display_hash
+            and existing.get("fingerprint_version") == fingerprint_version
             and existing.get("source_role") == source_role
             and existing.get("title") == title
             and (existing.get("metadata") or {}) == metadata

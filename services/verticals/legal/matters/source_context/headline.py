@@ -1,0 +1,26 @@
+"""Deterministic Legal brief source-delta headlines."""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+def brief_source_delta_headline(summary: dict[str, Any]) -> str:
+    """Build one neutral sentence for the intelligence brief attention surface."""
+
+    parts: list[str] = []
+    if int(summary.get("court_signal_count") or 0):
+        parts.append("Court record changed")
+    if int(summary.get("processing_enriched_count") or 0):
+        parts.append(f"{int(summary['processing_enriched_count'])} document(s) now searchable")
+    if int(summary.get("content_changed_count") or 0):
+        parts.append(f"{int(summary['content_changed_count'])} source(s) changed")
+    if int(summary.get("added_count") or 0):
+        parts.append(f"{int(summary['added_count'])} new source(s)")
+    if int(summary.get("removed_count") or 0):
+        parts.append("checked material removed")
+    if int(summary.get("context_changed_count") or 0):
+        parts.append("document context changed")
+    if not parts:
+        return "Brief is current."
+    return ". ".join(parts) + ". Refresh before relying."

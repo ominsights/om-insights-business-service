@@ -717,9 +717,9 @@ class FakeMatterRepository:
             "sync_status": None,
             "last_refresh_snapshot_id": None,
             "trust_state": None,
-            "pending_summary_delta_count": 0,
+            "pending_brief_source_delta_count": 0,
             "last_summary_enrichment_at": None,
-            "summary_delta_status": "clean",
+            "brief_source_status": "clean",
             "is_active": True,
             "created_at": now,
             "updated_at": now,
@@ -757,9 +757,9 @@ class FakeMatterRepository:
             "last_court_source_diff_count": 0,
             "last_material_court_source_diff_count": 0,
             "trust_state": "ai_extracted_needs_review",
-            "pending_summary_delta_count": 0,
+            "pending_brief_source_delta_count": 0,
             "last_summary_enrichment_at": None,
-            "summary_delta_status": "clean",
+            "brief_source_status": "clean",
             "is_active": True,
             "created_at": now,
             "updated_at": now,
@@ -875,12 +875,12 @@ class FakeMatterRepository:
             return tombstone
         return None
 
-    def mark_summary_delta(self, business_id: str, matter_id: str, *, pending_count: int, status: str):
+    def mark_brief_source_delta(self, business_id: str, matter_id: str, *, pending_count: int, status: str):
         matter = self.find_by_id(business_id, matter_id)
         if not matter:
             return None
-        matter["pending_summary_delta_count"] = pending_count
-        matter["summary_delta_status"] = status
+        matter["pending_brief_source_delta_count"] = pending_count
+        matter["brief_source_status"] = status
         matter["updated_at"] = datetime.now(timezone.utc)
         return matter
 
@@ -888,8 +888,8 @@ class FakeMatterRepository:
         matter = self.find_by_id(business_id, matter_id)
         if not matter:
             return None
-        matter["pending_summary_delta_count"] = pending_count
-        matter["summary_delta_status"] = "clean" if pending_count == 0 else "has_delta"
+        matter["pending_brief_source_delta_count"] = pending_count
+        matter["brief_source_status"] = "clean" if pending_count == 0 else "refresh_available"
         matter["last_summary_enrichment_at"] = datetime.now(timezone.utc)
         matter["updated_at"] = datetime.now(timezone.utc)
         return matter
@@ -902,11 +902,15 @@ class FakeDocumentRepository:
                 "document_id": "doc-1",
                 "business_id": "business-1",
                 "status": "processed",
+                "chunks_count": 1,
+                "content_sha256": "doc-1-content",
             },
             "doc-2": {
                 "document_id": "doc-2",
                 "business_id": "business-1",
                 "status": "processed",
+                "chunks_count": 1,
+                "content_sha256": "doc-2-content",
             },
         }
 
@@ -1796,7 +1800,7 @@ class FakeMatterAISummaryRepository:
     def __init__(self):
         self.rows: list[dict] = []
 
-    def normalized_hash(self, normalized_payload: dict) -> str:
+    def summary_source_hash_for_payload(self, normalized_payload: dict) -> str:
         return stable_normalized_payload_hash(normalized_payload)
 
     def idempotency_key(self, matter_id: str, summary_input_hash: str) -> str:
@@ -1808,7 +1812,7 @@ class FakeMatterAISummaryRepository:
         business_id: str,
         matter_id: str,
         source_snapshot_id: str | None,
-        source_normalized_hash: str,
+        summary_source_hash: str,
         generated_by: str | None,
         generation_mode: str = "initial",
         summary_input_hash: str | None = None,
@@ -1817,7 +1821,7 @@ class FakeMatterAISummaryRepository:
         source_manifest: dict | None = None,
         refresh_reason: str = "initial_import",
     ):
-        input_hash = summary_input_hash or source_normalized_hash
+        input_hash = summary_input_hash or summary_source_hash
         existing = self.find_by_input_hash(
             business_id=business_id,
             matter_id=matter_id,
@@ -1830,7 +1834,7 @@ class FakeMatterAISummaryRepository:
                     summary_id=existing["summary_id"],
                     generated_by=generated_by,
                     source_snapshot_id=source_snapshot_id,
-                    source_normalized_hash=source_normalized_hash,
+                    summary_source_hash=summary_source_hash,
                     generation_mode=generation_mode,
                     summary_input_hash=input_hash,
                     base_summary_id=base_summary_id,
@@ -1855,7 +1859,7 @@ class FakeMatterAISummaryRepository:
             "business_id": business_id,
             "matter_id": matter_id,
             "source_snapshot_id": source_snapshot_id,
-            "source_normalized_hash": source_normalized_hash,
+            "summary_source_hash": summary_source_hash,
             "summary_input_hash": input_hash,
             "idempotency_key": self.idempotency_key(matter_id, input_hash),
             "status": "pending",
@@ -1892,7 +1896,7 @@ class FakeMatterAISummaryRepository:
         summary_id: str,
         generated_by: str | None = None,
         source_snapshot_id: str | None = None,
-        source_normalized_hash: str | None = None,
+        summary_source_hash: str | None = None,
         generation_mode: str | None = None,
         summary_input_hash: str | None = None,
         base_summary_id: str | None = None,
@@ -1919,7 +1923,7 @@ class FakeMatterAISummaryRepository:
             }
             optional_updates = {
                 "source_snapshot_id": source_snapshot_id,
-                "source_normalized_hash": source_normalized_hash,
+                "summary_source_hash": summary_source_hash,
                 "generation_mode": generation_mode,
                 "summary_input_hash": summary_input_hash,
                 "base_summary_id": base_summary_id,
@@ -2026,7 +2030,7 @@ class FakeMatterAISummaryRepository:
                 row["business_id"] == business_id
                 and row["matter_id"] == matter_id
                 and row["status"] == "completed"
-                and row["source_normalized_hash"] != except_source_hash
+                and row["summary_source_hash"] != except_source_hash
             ):
                 row["status"] = "stale"
                 row["stale_at"] = datetime.now(timezone.utc)
@@ -2091,14 +2095,14 @@ class FakeMatterAISummaryRepository:
         )
         return dict(row) if row else None
 
-    def find_by_source_hash(self, *, business_id: str, matter_id: str, source_normalized_hash: str):
+    def find_by_source_hash(self, *, business_id: str, matter_id: str, summary_source_hash: str):
         row = next(
             (
                 item
                 for item in self.rows
                 if item["business_id"] == business_id
                 and item["matter_id"] == matter_id
-                and item["source_normalized_hash"] == source_normalized_hash
+                and item["summary_source_hash"] == summary_source_hash
             ),
             None,
         )
@@ -2173,6 +2177,12 @@ class FakeMatterSourceLedgerRepository:
         source_type: str,
         source_id: str,
         source_hash: str,
+        change_relevant_hash: str | None = None,
+        content_hash: str | None = None,
+        context_hash: str | None = None,
+        processing_hash: str | None = None,
+        display_hash: str | None = None,
+        fingerprint_version: str | None = None,
         source_role: str | None = None,
         title: str | None = None,
         metadata: dict | None = None,
@@ -2198,6 +2208,12 @@ class FakeMatterSourceLedgerRepository:
                 existing.get("source_role") == source_role
                 and existing.get("title") == title
                 and existing.get("source_hash") == source_hash
+                and existing.get("change_relevant_hash") == change_relevant_hash
+                and existing.get("content_hash") == content_hash
+                and existing.get("context_hash") == context_hash
+                and existing.get("processing_hash") == processing_hash
+                and existing.get("display_hash") == display_hash
+                and existing.get("fingerprint_version") == fingerprint_version
                 and existing.get("deleted_at") == deleted_at
                 and (existing.get("metadata") or {}) == next_metadata
             ):
@@ -2207,6 +2223,12 @@ class FakeMatterSourceLedgerRepository:
                     "source_role": source_role,
                     "title": title,
                     "source_hash": source_hash,
+                    "change_relevant_hash": change_relevant_hash,
+                    "content_hash": content_hash,
+                    "context_hash": context_hash,
+                    "processing_hash": processing_hash,
+                    "display_hash": display_hash,
+                    "fingerprint_version": fingerprint_version,
                     "updated_at": updated_at or now,
                     "deleted_at": deleted_at,
                     "metadata": next_metadata,
@@ -2222,6 +2244,12 @@ class FakeMatterSourceLedgerRepository:
             "source_role": source_role,
             "title": title,
             "source_hash": source_hash,
+            "change_relevant_hash": change_relevant_hash,
+            "content_hash": content_hash,
+            "context_hash": context_hash,
+            "processing_hash": processing_hash,
+            "display_hash": display_hash,
+            "fingerprint_version": fingerprint_version,
             "linked_at": linked_at or now,
             "updated_at": updated_at or now,
             "deleted_at": deleted_at,
@@ -3778,7 +3806,7 @@ async def test_matter_ai_summary_worker_builds_matter_brief_and_stores_completed
             "matter_id": confirmed.matter_id,
             "summary_id": pending["summary_id"],
             "source_snapshot_id": preview.snapshot_id,
-            "source_normalized_hash": pending["source_normalized_hash"],
+            "summary_source_hash": pending["summary_source_hash"],
             "user_id": "user-1",
             "idempotency_key": pending["idempotency_key"],
         }
@@ -3859,7 +3887,7 @@ async def test_matter_ai_summary_worker_rejects_unsupported_legal_specificity_be
             "matter_id": confirmed.matter_id,
             "summary_id": pending["summary_id"],
             "source_snapshot_id": preview.snapshot_id,
-            "source_normalized_hash": pending["source_normalized_hash"],
+            "summary_source_hash": pending["summary_source_hash"],
             "user_id": "user-1",
             "idempotency_key": pending["idempotency_key"],
         }

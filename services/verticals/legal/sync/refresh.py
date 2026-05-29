@@ -10,6 +10,7 @@ from services.verticals.legal.matters.source_context.court_signal_summary import
     highest_signal_severity,
     summary_relevant_court_signals,
 )
+from services.verticals.legal.matters.source_context.models import LEGAL_BRIEF_SOURCE_FINGERPRINT_VERSION
 from services.verticals.legal.sync.dependencies import *
 
 
@@ -270,7 +271,7 @@ class LegalMatterSyncRefreshMixin:
         material_matter_state_changed = self._material_matter_state_changed(matter, provider_state)
         changed = bool(created_signals)
         summary_relevant_signals = summary_relevant_court_signals(created_signals)
-        summary_delta_eligible = bool(material_matter_state_changed or summary_relevant_signals)
+        brief_refresh_eligible = bool(material_matter_state_changed or summary_relevant_signals)
         self._record_refresh_source_ledger(
             business_id=business_id,
             matter_id=matter_id,
@@ -280,7 +281,7 @@ class LegalMatterSyncRefreshMixin:
             summary_relevant_signals=summary_relevant_signals,
             refresh_changed=changed,
             matter_state_changed=matter_state_changed,
-            summary_delta_eligible=summary_delta_eligible,
+            brief_refresh_eligible=brief_refresh_eligible,
         )
 
         updated_matter = self.matter_repository.mark_checked(
@@ -296,14 +297,14 @@ class LegalMatterSyncRefreshMixin:
         if updated_matter:
             updated_matter["case_lifecycle"] = lifecycle.model_dump(mode="json")
         if changed and summary_relevant_signals:
-            self.matter_repository.mark_summary_delta(
+            self.matter_repository.mark_brief_source_delta(
                 business_id,
                 matter_id,
                 pending_count=max(
-                    int((updated_matter or matter).get("pending_summary_delta_count") or 0),
+                    int((updated_matter or matter).get("pending_brief_source_delta_count") or 0),
                     len(summary_relevant_signals),
                 ),
-                status="has_delta",
+                status="refresh_required",
             )
         checked_at = datetime.now(timezone.utc)
         refresh_summary = build_refresh_summary(
@@ -375,7 +376,7 @@ class LegalMatterSyncRefreshMixin:
         summary_relevant_signals: list[dict[str, Any]],
         refresh_changed: bool,
         matter_state_changed: bool,
-        summary_delta_eligible: bool,
+        brief_refresh_eligible: bool,
     ) -> None:
         if not getattr(self, "matter_source_ledger_repository", None):
             return
@@ -395,7 +396,7 @@ class LegalMatterSyncRefreshMixin:
             "highest_signal_severity": highest_signal_severity(source_delta),
             "refresh_changed": bool(refresh_changed),
             "matter_state_changed": bool(matter_state_changed),
-            "summary_delta_eligible": bool(summary_delta_eligible),
+            "brief_refresh_eligible": bool(brief_refresh_eligible),
             **source_diff_summary,
         }
         signal_keys = sorted(
@@ -421,6 +422,8 @@ class LegalMatterSyncRefreshMixin:
             source_type="court_snapshot",
             source_id=snapshot_id,
             source_hash=source_hash,
+            change_relevant_hash=source_hash,
+            fingerprint_version=LEGAL_BRIEF_SOURCE_FINGERPRINT_VERSION,
             title="Court refresh snapshot",
             metadata=metadata,
         )

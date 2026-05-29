@@ -122,7 +122,7 @@ class LegalMatterAISummaryQueueDispatchMixin(LegalMatterAISummaryHostContract):
             "matter_id": summary["matter_id"],
             "summary_id": summary["summary_id"],
             "source_snapshot_id": summary["source_snapshot_id"],
-            "source_normalized_hash": summary["source_normalized_hash"],
+            "summary_source_hash": summary["summary_source_hash"],
             "user_id": summary.get("generated_by"),
             "idempotency_key": summary["idempotency_key"],
         }
@@ -217,6 +217,11 @@ class LegalMatterAISummaryQueueDispatchMixin(LegalMatterAISummaryHostContract):
                 item.get("note_id")
                 for item in source_delta.get("lawyer_notes") or []
                 if isinstance(item, dict) and item.get("note_id")
+            ],
+            "delta_hearing_outcome_ids": [
+                item.get("outcome_id")
+                for item in source_delta.get("hearing_outcomes") or []
+                if isinstance(item, dict) and item.get("outcome_id")
             ],
             "delta_court_snapshot_ids": [
                 item.get("snapshot_id")

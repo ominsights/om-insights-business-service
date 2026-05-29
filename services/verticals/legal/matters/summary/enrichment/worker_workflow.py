@@ -326,11 +326,11 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
                 summary_id=base_summary["summary_id"],
             )
             if remaining_delta_count:
-                self.repository.mark_summary_delta(
+                self.repository.mark_brief_source_delta(
                     business_id,
                     matter_id,
                     pending_count=remaining_delta_count,
-                    status="has_delta",
+                    status="refresh_available",
                 )
             else:
                 self.repository.mark_summary_enriched(business_id, matter_id, pending_count=0)
@@ -560,6 +560,14 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
             if not manifest_item or manifest_item.get("source_hash") != item.get("source_hash"):
                 remaining += 1
 
+        hearing_outcomes_by_id = self._manifest_items_by_id(source_manifest.get("hearing_outcomes"))
+        for item in source_delta.get("hearing_outcomes") or []:
+            if not isinstance(item, dict) or not item.get("outcome_id"):
+                continue
+            manifest_item = hearing_outcomes_by_id.get(str(item["outcome_id"]))
+            if not manifest_item or manifest_item.get("source_hash") != item.get("source_hash"):
+                remaining += 1
+
         court_snapshot = source_manifest.get("court_snapshot")
         for item in source_delta.get("court_snapshot_changes") or []:
             if not isinstance(item, dict) or not item.get("snapshot_id"):
@@ -573,6 +581,7 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
 
         removed_documents = self._manifest_items_by_id(source_manifest.get("documents"))
         removed_notes = self._manifest_items_by_id(source_manifest.get("notes"))
+        removed_hearing_outcomes = self._manifest_items_by_id(source_manifest.get("hearing_outcomes"))
         for item in source_delta.get("removed_sources") or []:
             if not isinstance(item, dict) or not item.get("source_id"):
                 continue
@@ -581,6 +590,8 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
             if source_type == "uploaded_document" and source_id in removed_documents:
                 remaining += 1
             elif source_type == "lawyer_note" and source_id in removed_notes:
+                remaining += 1
+            elif source_type == "hearing_outcome" and source_id in removed_hearing_outcomes:
                 remaining += 1
             elif source_type == "court_snapshot" and isinstance(court_snapshot, dict):
                 remaining += 1
@@ -596,6 +607,9 @@ class LegalMatterAISummaryEnrichmentWorkerWorkflowMixin(LegalMatterAISummaryHost
             ],
             "notes": [
                 dict(item) for item in value.get("notes") or [] if isinstance(item, dict)
+            ],
+            "hearing_outcomes": [
+                dict(item) for item in value.get("hearing_outcomes") or [] if isinstance(item, dict)
             ],
         }
         if value.get("truncated_for_prompt"):

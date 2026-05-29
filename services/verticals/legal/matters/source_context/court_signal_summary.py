@@ -123,7 +123,7 @@ def _compact_signal(signal: dict[str, Any]) -> dict[str, Any]:
 def _has_delta(source_delta: dict[str, Any]) -> bool:
     return any(
         source_delta.get(key)
-        for key in ("documents", "lawyer_notes", "court_snapshot_changes", "removed_sources")
+        for key in ("documents", "lawyer_notes", "hearing_outcomes", "court_snapshot_changes", "removed_sources")
     )
 
 

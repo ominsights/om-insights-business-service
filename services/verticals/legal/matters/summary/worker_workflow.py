@@ -72,8 +72,8 @@ class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
                 failure_reason="Legal import source snapshot not found",
             )
         normalized_payload = self._normalized_payload_from_snapshot(snapshot)
-        source_hash = self.matter_ai_summary_repository.normalized_hash(normalized_payload)
-        if source_hash != summary.get("source_normalized_hash"):
+        source_hash = self.matter_ai_summary_repository.summary_source_hash_for_payload(normalized_payload)
+        if source_hash != summary.get("summary_source_hash"):
             return self.matter_ai_summary_repository.mark_failed(
                 business_id=business_id,
                 summary_id=summary_id,
@@ -194,7 +194,7 @@ class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
                 model_metadata={
                     **parsed["model_metadata"],
                     "ce_request_id": run_id,
-                    "source_normalized_hash": summary.get("source_normalized_hash"),
+                    "summary_source_hash": summary.get("summary_source_hash"),
                     "legal_intelligence": self._legal_intelligence_metadata(
                         classification=classification,
                         validation_result=validation_result,
@@ -211,7 +211,7 @@ class LegalMatterAISummaryWorkerWorkflowMixin(LegalMatterAISummaryHostContract):
             model_metadata={
                 **parsed["model_metadata"],
                 "ce_request_id": run_id,
-                "source_normalized_hash": summary.get("source_normalized_hash"),
+                "summary_source_hash": summary.get("summary_source_hash"),
                 "legal_intelligence": self._legal_intelligence_metadata(
                     classification=classification,
                     validation_result=validation_result,

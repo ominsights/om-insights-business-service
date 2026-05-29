@@ -4,6 +4,13 @@ This mixin is the write-side companion to `matters.source_context`. Any user
 action that changes evidence available to the Matter Intelligence brief should
 flow through here, not through one-off hashes in timeline, obligation, or list
 code. Court snapshot ledger writes remain owned by the provider refresh path.
+
+Scale note:
+the v1 implementation re-collects all active source context on each relevant
+matter action. That keeps correctness simple for small matters. If real usage
+shows large matters or bulk linking make this expensive, add scoped collectors
+or an authenticated File Processing completion event into this boundary. Do not
+add background threads or let File Processing mutate Legal ledger collections.
 """
 
 # ruff: noqa: F401,F403,F405

@@ -5,6 +5,13 @@ small set of court facts that survived corpus review and have predictable source
 paths across the eCourts/NCLT-style payloads we have seen. Wider provider data
 is still retained through raw payloads and evidence families; it just does not
 become top-line UI or persisted matter state from here.
+
+Production-learning rule:
+when real CNR imports show repeated nulls in `court_record_facts`, compare those
+nulls against retained raw payloads by court_code, case_type, and status. Promote
+only stable explicit paths here, with negative tests for misleading values. Do
+not solve "empty looks broken" by adding broad aliases, AI guesses, or derived
+court facts.
 """
 
 from __future__ import annotations

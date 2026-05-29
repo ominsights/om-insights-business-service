@@ -17,6 +17,12 @@ needs the same pattern, split it into a `source_view/` package with
 `builder.py`, `canonicalize.py`, and one extractor module per family group.
 Do not add a new raw family without a stable identity key and a corpus-shaped
 test that proves hash stability against provider noise.
+
+Limit of corpus learning:
+future imports can teach us new raw families, stable identity keys, and false
+positive diff patterns. They cannot fix provider outages, stale provider scrape
+windows, missing court data, or cause-list freshness by themselves. Those need
+provider orchestration or a separately designed cause-list evidence surface.
 """
 
 from __future__ import annotations

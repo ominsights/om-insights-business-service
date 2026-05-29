@@ -3,6 +3,12 @@
 This is intentionally stricter than "hash changed." The lawyer-facing brief
 refresh signal should appear only when the current source set can make the last
 completed brief stale or incomplete.
+
+Production-learning rule:
+if lawyers repeatedly ignore a refresh class, or refresh a brief and no useful
+brief delta appears, tighten the classification here. If lawyers report stale
+briefs while this says clean, add a source type or fingerprint rule. Do not make
+Angular inspect raw deltas or decide source materiality.
 """
 
 from __future__ import annotations

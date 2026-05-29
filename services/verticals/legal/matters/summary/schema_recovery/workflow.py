@@ -21,6 +21,7 @@ from services.verticals.legal.matters.summary.schema_recovery.deterministic impo
     diagnostic_has_repairable_content,
 )
 from services.verticals.legal.matters.summary.schema_recovery.diagnostics import (
+    LegalMatterSummaryRecoveryError,
     LegalMatterSummarySchemaDiagnostic,
     diagnostic_from_exception,
 )
@@ -70,7 +71,15 @@ class LegalMatterAISummarySchemaRecoveryMixin(LegalMatterAISummaryHostContract):
             return parsed
 
         if last_diagnostic is None:
-            raise ValueError("CE response did not include matter_ai_summary")
+            raise LegalMatterSummaryRecoveryError(
+                "CE response did not include matter_ai_summary",
+                model_metadata=self._schema_recovery_failure_metadata(
+                    attempts=attempts,
+                    full_generation_attempts=full_retry_attempts + 1,
+                    repair_attempts=0,
+                    repair_method=None,
+                ),
+            )
 
         deterministic_payload = deterministic_repair_payload(last_diagnostic)
         if deterministic_payload:
@@ -92,7 +101,9 @@ class LegalMatterAISummarySchemaRecoveryMixin(LegalMatterAISummaryHostContract):
             self._append_schema_recovered_warning(parsed)
             return parsed
 
+        repair_attempts = 0
         if self._schema_repair_enabled() and diagnostic_has_repairable_content(last_diagnostic):
+            repair_attempts = 1
             repair_run_id = f"{run_id}:schema-repair-1"
             repair_payload = build_schema_repair_payload(
                 business_id=business_id,
@@ -130,7 +141,15 @@ class LegalMatterAISummarySchemaRecoveryMixin(LegalMatterAISummaryHostContract):
                 self._append_schema_recovered_warning(parsed)
                 return parsed
 
-        raise ValueError(last_diagnostic.error_message)
+        raise LegalMatterSummaryRecoveryError(
+            last_diagnostic.error_message,
+            model_metadata=self._schema_recovery_failure_metadata(
+                attempts=attempts,
+                full_generation_attempts=full_retry_attempts + 1,
+                repair_attempts=repair_attempts,
+                repair_method="llm_schema_repair" if repair_attempts else None,
+            ),
+        )
 
     def _is_summary_schema_retryable(self, diagnostic: LegalMatterSummarySchemaDiagnostic) -> bool:
         return diagnostic.schema_error_code in {
@@ -173,6 +192,33 @@ class LegalMatterAISummarySchemaRecoveryMixin(LegalMatterAISummaryHostContract):
             ],
             "repair_method": repair_method,
             "recovered_at": datetime.now(timezone.utc).isoformat() if status != "not_needed" else None,
+        }
+
+    def _schema_recovery_failure_metadata(
+        self,
+        *,
+        attempts: list[dict[str, Any]],
+        full_generation_attempts: int,
+        repair_attempts: int,
+        repair_method: str | None,
+    ) -> dict[str, Any]:
+        """Return compact metadata for terminal malformed-summary failures."""
+
+        return {
+            "raw_response_status": "invalid_schema",
+            "schema_attempts": attempts,
+            "schema_retry_count": len(attempts),
+            "schema_recovery": {
+                "status": "unrecoverable",
+                "attempt_count": full_generation_attempts + repair_attempts,
+                "full_generation_attempts": full_generation_attempts,
+                "repair_attempts": repair_attempts,
+                "error_codes": [
+                    attempt.get("schema_error_code") for attempt in attempts if attempt.get("schema_error_code")
+                ],
+                "repair_method": repair_method,
+                "recovered_at": None,
+            },
         }
 
     @staticmethod

@@ -41,6 +41,20 @@ class LegalMatterSummarySchemaError(ValueError):
         self.raw_payload = raw_payload
 
 
+class LegalMatterSummaryRecoveryError(ValueError):
+    """Terminal schema-recovery failure with repository-safe metadata.
+
+    The worker catches this separately from plain parser failures so an
+    unrecoverable brief keeps the full recovery trail. That trail is how
+    production support distinguishes a prompt/schema drift issue from a generic
+    CE transport failure.
+    """
+
+    def __init__(self, message: str, *, model_metadata: dict[str, Any]):
+        super().__init__(message)
+        self.model_metadata = model_metadata
+
+
 @dataclass(frozen=True)
 class LegalMatterSummarySchemaDiagnostic:
     """A safe, compact description of one malformed CE response."""

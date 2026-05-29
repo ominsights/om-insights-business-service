@@ -21,6 +21,9 @@ from services.context_engine.errors import (
 from services.verticals.legal.matters.summary.constants import MATTER_AI_SUMMARY_ACTION
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
 from services.verticals.legal.matters.summary.schema_recovery import LegalMatterAISummarySchemaRecoveryMixin
+from services.verticals.legal.matters.summary.schema_recovery.diagnostics import (
+    LegalMatterSummaryRecoveryError,
+)
 from services.verticals.legal.matters.summary.worker.current_status import LegalMatterCurrentStatusProjector
 from services.verticals.legal.matters.summary.worker.judge_dispatch import LegalMatterAISummaryJudgeDispatchMixin
 from services.verticals.legal.matters.summary.worker.legal_intelligence_observer import (
@@ -280,6 +283,15 @@ class LegalMatterAISummaryWorkerWorkflowMixin(
                 summary_id=summary["summary_id"],
                 failure_reason=str(exc),
                 model_metadata=self._partial_research_failure_metadata(current_research),
+            )
+        except LegalMatterSummaryRecoveryError as exc:
+            model_metadata: dict[str, Any] = dict(exc.model_metadata)
+            model_metadata.update(self._partial_research_failure_metadata(current_research))
+            return self.matter_ai_summary_repository.mark_failed(
+                business_id=business_id,
+                summary_id=summary["summary_id"],
+                failure_reason=str(exc),
+                model_metadata=model_metadata,
             )
         except ValueError as exc:
             model_metadata: dict[str, Any] = {"raw_response_status": "invalid_schema"}

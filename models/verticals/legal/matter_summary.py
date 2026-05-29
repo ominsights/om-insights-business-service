@@ -18,6 +18,8 @@ LegalMatterAISummaryRefreshReason = Literal[
     "initial_import",
     "summary_enrichment",
     "court_snapshot_changed",
+    "court_refresh",
+    "manual_initial_retry",
     "manual_research_refresh",
 ]
 LegalMatterIntelligenceRunStatus = Literal["none", "queued", "pending", "completed", "failed"]

@@ -75,12 +75,22 @@ class LegalBriefSourceFingerprintBuilder:
                 "display_hash": display_hash,
             }
         )
+        # Keep context evidence useful for QA while excluding volatile link
+        # timestamps. The context_hash already captures the meaning; carrying
+        # matter.updated_at here would rewrite ledger rows on unrelated edits.
+        metadata_context = {
+            "role": role,
+            "roles": sorted(set(str(item) for item in context.get("roles") or [] if item)),
+            "timeline_event_ids": sorted(set(str(item) for item in context.get("timeline_event_ids") or [])),
+            "obligation_ids": sorted(set(str(item) for item in context.get("obligation_ids") or [])),
+            "matter_linked": bool(context.get("matter_linked")),
+        }
         metadata = {
             "status": status,
             "chunks_count": chunks_count,
             "processing_state": processing_state,
             "project_id": document.get("project_id"),
-            "contexts": context,
+            "contexts": metadata_context,
             "content_hash_present": bool(content_hash),
         }
         return LegalBriefSourceFingerprint(

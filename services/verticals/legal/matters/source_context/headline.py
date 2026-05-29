@@ -12,11 +12,11 @@ def brief_source_delta_headline(summary: dict[str, Any]) -> str:
     if int(summary.get("court_signal_count") or 0):
         parts.append("Court record changed")
     if int(summary.get("processing_enriched_count") or 0):
-        parts.append(f"{int(summary['processing_enriched_count'])} document(s) now searchable")
+        parts.append(f"{_count_label(int(summary['processing_enriched_count']), 'document')} now searchable")
     if int(summary.get("content_changed_count") or 0):
-        parts.append(f"{int(summary['content_changed_count'])} source(s) changed")
+        parts.append(f"{_count_label(int(summary['content_changed_count']), 'source')} changed")
     if int(summary.get("added_count") or 0):
-        parts.append(f"{int(summary['added_count'])} new source(s)")
+        parts.append(f"{int(summary['added_count'])} new {_plural(int(summary['added_count']), 'source')}")
     if int(summary.get("removed_count") or 0):
         parts.append("checked material removed")
     if int(summary.get("context_changed_count") or 0):
@@ -24,3 +24,11 @@ def brief_source_delta_headline(summary: dict[str, Any]) -> str:
     if not parts:
         return "Brief is current."
     return ". ".join(parts) + ". Refresh before relying."
+
+
+def _count_label(count: int, singular: str) -> str:
+    return f"{count} {_plural(count, singular)}"
+
+
+def _plural(count: int, singular: str) -> str:
+    return singular if count == 1 else f"{singular}s"

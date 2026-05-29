@@ -131,7 +131,7 @@ class MatterSourceDeltaClassifier:
         if state in {"failed", "completed_without_chunks"} and not previous:
             return None
         if not previous:
-            return "processing_enriched" if state == "searchable" else "source_added"
+            return "source_added"
         version_delta = self._version_delta(item, previous)
         if version_delta:
             return version_delta

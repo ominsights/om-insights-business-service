@@ -2104,6 +2104,8 @@ def test_linked_after_summary_document_queues_enrichment_for_delta_document_only
 
     assert refresh["refresh_status"] == "queued"
     assert refresh["base_summary_id"] == base_summary["summary_id"]
+    assert refresh["source_delta_summary"]["primary_change_type"] == "source_added"
+    assert refresh["source_delta_summary"]["headline"] == "1 new source. Refresh before relying."
     assert len(transport.messages) == 1
     message = transport.messages[0]["message"]
     assert message["action"] == "enrich_legal_matter_ai_summary"
@@ -2597,6 +2599,34 @@ def test_get_matter_ignores_document_updated_at_only_delta():
 
     assert matter_detail["pending_brief_source_delta_count"] == 0
     assert matter_detail["brief_source_status"] == "clean"
+
+
+def test_document_fingerprint_ignores_volatile_context_timestamps():
+    builder = LegalBriefSourceFingerprintBuilder()
+    document = {
+        "document_id": "doc-1",
+        "status": "processed",
+        "chunks_count": 1,
+        "content_sha256": "doc-1-content",
+    }
+    context = {
+        "role": "other",
+        "roles": ["other"],
+        "matter_linked": True,
+        "timeline_event_ids": [],
+        "obligation_ids": [],
+        "linked_at": "2026-05-01T00:00:00Z",
+        "updated_at": "2026-05-01T00:00:00Z",
+    }
+    later_context = {**context, "linked_at": "2026-05-02T00:00:00Z", "updated_at": "2026-05-03T00:00:00Z"}
+
+    first = builder.document_fingerprint(document=document, context=context)
+    second = builder.document_fingerprint(document=document, context=later_context)
+
+    assert first["source_hash"] == second["source_hash"]
+    assert first["metadata"]["contexts"] == second["metadata"]["contexts"]
+    assert "updated_at" not in first["metadata"]["contexts"]
+    assert "linked_at" not in first["metadata"]["contexts"]
 
 
 def test_enrichment_worker_applies_patch_supersedes_base_and_preserves_sections():

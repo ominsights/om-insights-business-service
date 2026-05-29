@@ -1,0 +1,245 @@
+rules:
+  - rule_id: legal_intel.generic_ia_no_specific_relief
+    rule_type: claim_pattern
+    status: observe
+    description: Generic IA shorthand cannot become specific relief without application/order support.
+    scope:
+      workflows: ["initial", "delta_aware_refresh"]
+      sections: ["case_overview", "current_status", "key_issues", "risk_flags", "lawyer_attention_points"]
+    match:
+      template: ia_relief_requires_application_or_order_support
+      claim_markers:
+        - temporary injunction
+        - interim injunction
+        - order xxxix
+        - order 39
+        - stay application
+        - stay relief
+        - receiver application
+        - amendment application
+        - impleadment application
+        - delay condonation
+      source_markers:
+        - temporary injunction
+        - interim injunction
+        - order xxxix
+        - order 39
+        - stay application
+        - stay relief
+        - receiver application
+        - amendment application
+        - impleadment application
+        - condonation of delay
+      negative_markers: []
+    source_requirements:
+      requires_order_text: true
+      requires_research_authority: false
+      requires_source_ref: false
+      requires_reference_resolution: true
+    severity: warning
+    message: Specific IA relief requires application particulars or order text support.
+
+  - rule_id: legal_intel.disposal_basis_requires_order_text
+    rule_type: source_support
+    status: observe
+    description: Disposal status cannot become merits/final-relief basis without final order or judgment support.
+    scope:
+      workflows: ["initial", "delta_aware_refresh"]
+      sections: ["case_overview", "current_status", "key_issues", "risk_flags"]
+    match:
+      template: disposal_basis_requires_final_order_text
+      claim_markers:
+        - disposed on merits
+        - decided on merits
+        - dismissed on merits
+        - allowed on merits
+        - decreed on merits
+        - final decree
+        - suit decreed
+        - compromise decree
+      source_markers:
+        - disposed on merits
+        - decided on merits
+        - dismissed on merits
+        - allowed on merits
+        - decreed on merits
+        - compromise decree
+        - final order
+        - judgment
+      negative_markers: []
+    source_requirements:
+      requires_order_text: true
+      requires_research_authority: false
+      requires_source_ref: false
+      requires_reference_resolution: true
+    severity: warning
+    message: Disposal basis requires final order or judgment support.
+
+  - rule_id: legal_intel.authority_claim_requires_research
+    rule_type: research_support
+    status: observe
+    description: Authority-strength language requires usable research artifacts.
+    scope:
+      workflows: ["initial", "delta_aware_refresh"]
+      sections: ["precedent_summary", "key_issues", "risk_flags", "lawyer_attention_points"]
+    match:
+      template: authority_claim_requires_usable_research
+      claim_markers:
+        - binding precedent
+        - binding authority
+        - strong authority
+        - strong authorities
+        - settled law
+        - settled by authority
+        - supported by precedent
+        - provider-backed precedent
+        - provider backed precedent
+      source_markers: []
+      negative_markers:
+        - no provider-backed authorities
+        - no provider backed authorities
+        - no usable authorities
+        - no provider-backed precedents
+        - no provider backed precedents
+        - authorities were not found
+    source_requirements:
+      requires_order_text: false
+      requires_research_authority: true
+      requires_source_ref: false
+      requires_reference_resolution: false
+    severity: warning
+    message: Authority-strength language requires usable research results.
+
+  - rule_id: legal_intel.statute_claim_requires_source
+    rule_type: source_support
+    status: observe
+    description: Specific statute or section claims require provider evidence or research support.
+    scope:
+      workflows: ["initial", "delta_aware_refresh"]
+      sections: ["case_overview", "key_issues", "precedent_summary", "risk_flags"]
+    match:
+      template: claim_requires_source_marker
+      claim_markers:
+        - section 138
+        - negotiable instruments act
+        - ni act
+        - section 5
+        - limitation act
+        - section 34
+        - arbitration act
+        - specific relief act
+        - transfer of property act
+        - code of civil procedure
+        - indian penal code
+      source_markers:
+        - section 138
+        - negotiable instruments act
+        - ni act
+        - section 5
+        - limitation act
+        - section 34
+        - arbitration act
+        - specific relief act
+        - transfer of property act
+        - code of civil procedure
+        - indian penal code
+      negative_markers: []
+    source_requirements:
+      requires_order_text: false
+      requires_research_authority: false
+      requires_source_ref: false
+      requires_reference_resolution: false
+    severity: warning
+    message: Specific statute claims need source or research support.
+
+  - rule_id: legal_intel.party_ordinal_requires_serial
+    rule_type: reference_clarity
+    status: observe
+    description: Party ordinal-name mappings require provider party serials.
+    scope:
+      workflows: ["initial", "delta_aware_refresh"]
+      sections: ["case_overview", "current_status", "key_issues", "lawyer_attention_points"]
+    match:
+      template: party_ordinal_requires_serial
+      claim_markers: []
+      source_markers: []
+      negative_markers: []
+    source_requirements:
+      requires_order_text: false
+      requires_research_authority: false
+      requires_source_ref: false
+      requires_reference_resolution: true
+    severity: warning
+    message: Party ordinal mapping requires serial-backed party source data.
+
+  - rule_id: legal_intel.risk_flag_requires_source_ref
+    rule_type: source_support
+    status: warn
+    description: Risk flags must cite source refs or research refs.
+    scope:
+      workflows: ["initial", "delta_aware_refresh"]
+      sections: ["risk_flags"]
+    match:
+      template: risk_flag_requires_source_ref
+      claim_markers: []
+      source_markers: []
+      negative_markers: []
+    source_requirements:
+      requires_order_text: false
+      requires_research_authority: false
+      requires_source_ref: true
+      requires_reference_resolution: false
+    severity: warning
+    message: Risk flags must be source-backed.
+
+  - rule_id: legal_intel.next_date_language_requires_trusted_fact
+    rule_type: source_support
+    status: observe
+    description: Upcoming-hearing language must use trusted court_record_facts.next_date.
+    scope:
+      workflows: ["initial", "delta_aware_refresh"]
+      sections: ["case_overview", "current_status", "lawyer_attention_points"]
+    match:
+      template: trusted_date_language_requires_court_record_fact
+      claim_markers:
+        - next hearing
+        - upcoming hearing
+        - next date
+        - listed next
+      source_markers: []
+      negative_markers: []
+    source_requirements:
+      requires_order_text: false
+      requires_research_authority: false
+      requires_source_ref: false
+      requires_reference_resolution: false
+    severity: warning
+    message: Upcoming hearing language requires trusted next_date.
+
+  - rule_id: legal_intel.no_manual_verification_assurance
+    rule_type: safety_phrase
+    status: warn
+    description: The brief must not imply lawyer/source verification is unnecessary.
+    scope:
+      workflows: ["initial", "delta_aware_refresh"]
+      sections: ["case_overview", "current_status", "key_issues", "risk_flags", "precedent_summary", "lawyer_attention_points"]
+    match:
+      template: manual_verification_assurance_phrase
+      claim_markers:
+        - no manual verification needed
+        - no manual verification is needed
+        - manual verification not needed
+        - no further verification needed
+        - no lawyer verification needed
+        - requires no verification
+        - does not require manual verification
+        - without manual verification
+      source_markers: []
+      negative_markers: []
+    source_requirements:
+      requires_order_text: false
+      requires_research_authority: false
+      requires_source_ref: false
+      requires_reference_resolution: false
+    severity: high
+    message: Legal AI output must remain lawyer-reviewable and source-checkable.

@@ -14,6 +14,10 @@ MATTER_AI_SUMMARY_ACTION = "generate_legal_matter_ai_summary"
 # MCP/CE tool slug used by the structured-extraction request.
 MATTER_AI_SUMMARY_TOOL = "legal_case_intelligence_brief"
 
+# Observe-only MCP/CE tool used after summary generation. It reviews the
+# completed brief against the same packet and returns structured findings only.
+LEGAL_INTELLIGENCE_FAITHFULNESS_JUDGE_TOOL = "legal_case_intelligence_faithfulness_judge"
+
 # Existing MCP research artifact tools. The summary worker only allows these
 # when the lawyer/product path explicitly requested legal research, so routine
 # court refreshes do not spend provider or LLM budget behind the lawyer's back.

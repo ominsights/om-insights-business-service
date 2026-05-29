@@ -142,10 +142,17 @@ class LegalVerticalSettings(BaseSettings):
         ),
     )
     legal_intelligence_post_validation_mode: str = Field(
-        default="enforce",
+        default="observe",
         validation_alias=AliasChoices(
             "legal_intelligence_post_validation_mode",
             "LEGAL_INTELLIGENCE_POST_VALIDATION_MODE",
+        ),
+    )
+    legal_intelligence_faithfulness_judge_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices(
+            "legal_intelligence_faithfulness_judge_enabled",
+            "LEGAL_INTELLIGENCE_FAITHFULNESS_JUDGE_ENABLED",
         ),
     )
     legal_intelligence_rule_cache_ttl_seconds: int = Field(

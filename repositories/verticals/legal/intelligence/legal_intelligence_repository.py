@@ -1,4 +1,11 @@
-"""Persistence boundary for Legal intelligence rules and observations."""
+"""Persistence boundary for Legal intelligence rules and observations.
+
+Business Service owns these collections because they are product QA governance
+state. They are not Context Engine telemetry and not MCP tool execution logs.
+Observations remain observe-only until a human-reviewed process promotes a
+pattern into a Mongo rule, curated packet change, or normalizer/source-view
+fixture.
+"""
 
 from __future__ import annotations
 
@@ -49,8 +56,10 @@ class LegalIntelligenceRepository:
                 self.OBSERVATIONS_COLLECTION,
                 [
                     {"keys": [("business_id", 1), ("matter_id", 1), ("created_at", -1)], "unique": False},
-                    {"keys": [("business_id", 1), ("summary_id", 1), ("workflow", 1)], "unique": False},
-                    {"keys": [("workflow", 1), ("created_at", -1)], "unique": False},
+                    {"keys": [("summary_id", 1), ("workflow", 1)], "unique": False},
+                    {"keys": [("review_status", 1), ("created_at", -1)], "unique": False},
+                    {"keys": [("judge_verdict", 1), ("created_at", -1)], "unique": False},
+                    {"keys": [("rule_hits.rule_id", 1), ("created_at", -1)], "unique": False},
                 ],
             )
         except Exception as exc:
@@ -77,6 +86,12 @@ class LegalIntelligenceRepository:
         validation_result: dict[str, Any],
         rule_hits: list[dict[str, Any]],
         source_coverage: dict[str, Any],
+        source_packet_hash: str | None = None,
+        generation_mode: str = "initial",
+        research_policy: str = "bounded_research",
+        deterministic_findings: list[dict[str, Any]] | None = None,
+        judge_findings: list[dict[str, Any]] | None = None,
+        judge_verdict: str | None = None,
         candidate_rules: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         self._ensure_indexes()
@@ -89,12 +104,21 @@ class LegalIntelligenceRepository:
             "matter_id": matter_id,
             "summary_id": summary_id,
             "workflow": workflow,
+            "source_packet_hash": source_packet_hash,
+            "generation_mode": generation_mode,
+            "research_policy": research_policy,
             "classification": classification or {},
+            "deterministic_findings": deterministic_findings or [],
+            "judge_findings": judge_findings or [],
+            "judge_verdict": judge_verdict,
             "validation_result": validation_result or {},
             "rule_hits": rule_hits or [],
             "source_coverage": source_coverage or {},
             "candidate_rules": candidate_rules or [],
+            "review_status": "unreviewed",
             "created_at": now,
+            "reviewed_at": None,
+            "reviewed_by": None,
         }
         self.observations_collection.insert_one(doc)
         return self._clean_doc(doc)

@@ -272,7 +272,7 @@ class LegalMatterDashboardMixin:
             court_name=matter.get("court_name"),
             cnr_number=matter.get("cnr_number"),
             next_date=matter.get("next_date"),
-            hearing_purpose=self._dashboard_hearing_purpose(matter),
+            hearing_purpose=None,
             status=matter.get("status"),
             sync_status=matter.get("sync_status"),
             lifecycle_state=(
@@ -291,23 +291,6 @@ class LegalMatterDashboardMixin:
             action_label=action_label,
             last_synced_at=self._parse_datetime(matter.get("last_synced_at")),
         )
-
-    def _dashboard_hearing_purpose(self, matter: dict[str, Any]) -> str | None:
-        for field in ("current_purpose", "court_stage", "last_business_text"):
-            value = self._dashboard_purpose_value(matter.get(field))
-            if value:
-                return value
-        return None
-
-    def _dashboard_purpose_value(self, value: Any) -> str | None:
-        text = str(value or "").strip()
-        if not text:
-            return None
-        if text.lower() in {"active", "pending", "disposed", "dismissed", "stayed", "unknown", "not available"}:
-            return None
-        if len(text) > 120:
-            return f"{text[:117].rstrip()}..."
-        return text
 
     def _dashboard_obligation_summary(
         self,

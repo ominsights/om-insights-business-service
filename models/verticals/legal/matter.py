@@ -62,8 +62,6 @@ class LegalMatterBase(BaseModel):
     cnr_number: str | None = Field(default=None, max_length=80)
     filing_number: str | None = Field(default=None, max_length=120)
     registration_number: str | None = Field(default=None, max_length=120)
-    court_stage: str | None = Field(default=None, max_length=180)
-    current_purpose: str | None = Field(default=None, max_length=180)
 
     client_name: str = Field(min_length=1, max_length=200)
     client_role: ClientRole = ClientRole.petitioner
@@ -72,7 +70,6 @@ class LegalMatterBase(BaseModel):
     respondents: list[str] = Field(default_factory=list, max_length=24)
     advocates: list[str] = Field(default_factory=list, max_length=50)
     respondent_advocates: list[str] = Field(default_factory=list, max_length=50)
-    acts_sections: list[str] = Field(default_factory=list, max_length=50)
 
     next_date: date | None = None
     limitation_date: date | None = None
@@ -81,7 +78,6 @@ class LegalMatterBase(BaseModel):
     decision_date: date | None = None
     first_hearing_date: date | None = None
     last_hearing_date: date | None = None
-    last_business_text: str | None = Field(default=None, max_length=2000)
     provider_data_modified_at: datetime | None = None
 
     linked_project_id: str | None = Field(default=None, max_length=120)
@@ -90,9 +86,6 @@ class LegalMatterBase(BaseModel):
     practice_area: str | None = Field(default=None, max_length=120)
     notes: str | None = Field(default=None, max_length=4000)
     tags: list[str] = Field(default_factory=list, max_length=24)
-    case_duration_days: int | None = Field(default=None, ge=0)
-    hearing_count: int | None = Field(default=None, ge=0)
-    order_count: int | None = Field(default=None, ge=0)
     district: str | None = Field(default=None, max_length=120)
     state: str | None = Field(default=None, max_length=80)
     judges: list[str] = Field(default_factory=list, max_length=24)
@@ -103,13 +96,10 @@ class LegalMatterBase(BaseModel):
         "case_number",
         "filing_number",
         "registration_number",
-        "court_stage",
-        "current_purpose",
         "opponent_name",
         "linked_project_id",
         "practice_area",
         "notes",
-        "last_business_text",
         "district",
         "state",
         mode="before",
@@ -125,8 +115,6 @@ class LegalMatterBase(BaseModel):
     _trim_unique_advocates = field_validator("advocates")(_trim_unique_string_list)
     _normalize_respondent_advocates = field_validator("respondent_advocates", mode="before")(_normalize_string_list)
     _trim_unique_respondent_advocates = field_validator("respondent_advocates")(_trim_unique_string_list)
-    _normalize_acts_sections = field_validator("acts_sections", mode="before")(_normalize_string_list)
-    _trim_unique_acts_sections = field_validator("acts_sections")(_trim_unique_string_list)
     _normalize_judges = field_validator("judges", mode="before")(_normalize_string_list)
     _trim_unique_judges = field_validator("judges")(_trim_unique_string_list)
     _normalize_tags = field_validator("tags", mode="before")(_normalize_tags)
@@ -232,8 +220,6 @@ class LegalMatterResponse(BaseModel):
     cnr_number: str | None = None
     filing_number: str | None = None
     registration_number: str | None = None
-    court_stage: str | None = None
-    current_purpose: str | None = None
 
     client_name: str
     client_role: str
@@ -242,7 +228,6 @@ class LegalMatterResponse(BaseModel):
     respondents: list[str] = Field(default_factory=list)
     advocates: list[str] = Field(default_factory=list)
     respondent_advocates: list[str] = Field(default_factory=list)
-    acts_sections: list[str] = Field(default_factory=list)
 
     next_date: str | None = None
     limitation_date: str | None = None
@@ -251,7 +236,6 @@ class LegalMatterResponse(BaseModel):
     decision_date: str | None = None
     first_hearing_date: str | None = None
     last_hearing_date: str | None = None
-    last_business_text: str | None = None
     provider_data_modified_at: datetime | None = None
 
     linked_project_id: str | None = None
@@ -285,9 +269,6 @@ class LegalMatterResponse(BaseModel):
     unreviewed_change_signal_count: int = 0
     latest_change_signal_at: datetime | None = None
     case_lifecycle: LegalCaseLifecycleSignal | None = None
-    case_duration_days: int | None = None
-    hearing_count: int | None = None
-    order_count: int | None = None
     district: str | None = None
     state: str | None = None
     judges: list[str] = Field(default_factory=list)

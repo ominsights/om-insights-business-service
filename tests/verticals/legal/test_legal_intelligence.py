@@ -30,18 +30,18 @@ class _RuleRepository:
         return observation
 
 
-def test_classifier_marks_missing_order_text_as_unknown_not_absent():
+def test_classifier_ignores_demoted_stage_fields_and_uses_examined_order_markers():
     classification = LegalCourtPayloadClassifier().classify(
         matter={"current_purpose": "CALL WITH IAS"},
         normalized_payload={
             "matter": {"current_purpose": "CALL WITH IAS"},
-            "orders": [{"title": "Order dated 01 Apr 2026", "text_available": False}],
+            "orders": [{"title": "Order XXXIX dated 01 Apr 2026", "text_available": False}],
         },
     )
 
-    assert classification.stage_specificity == "vague"
-    assert classification.source_coverage.marker_coverage["Order XXXIX"] == "unknown_because_order_text_missing"
-    assert "Order XXXIX" in classification.forbidden_inferences
+    assert classification.stage_specificity == "clear"
+    assert classification.source_coverage.marker_coverage["Order XXXIX"] == "present_in_examined_source"
+    assert "Order XXXIX" not in classification.forbidden_inferences
 
 
 def test_specificity_guard_allows_marker_when_examined_source_supports_it():
@@ -158,7 +158,7 @@ def test_reference_clarity_marks_ia_purpose_ambiguous_and_call_with_ias_safe():
 
     assert any(item.raw_text == "IA 12/25" and item.resolution_status == "ambiguous" for item in context.resolutions)
     assert any(item.raw_text == "IA 12/25" for item in context.ambiguities)
-    assert any(item.raw_text == "call with IAs" for item in context.ambiguities)
+    assert not any(item.raw_text == "call with IAs" for item in context.ambiguities)
 
 
 def test_specificity_guard_rejects_ia_relief_expansion_from_reference_context():

@@ -36,12 +36,7 @@ def active_practitioner_signal(
 ) -> LegalCaseLifecycleSignal | None:
     """Return source-backed active warnings before normal hearing preparation."""
     today = today or datetime.now(timezone.utc).date()
-    text = court_signal_text(
-        matter.get("status"),
-        matter.get("court_stage"),
-        matter.get("current_purpose"),
-        matter.get("last_business_text"),
-    )
+    text = court_signal_text(matter.get("status"))
     next_date = safe_date_string(matter.get("next_date"))
     provider_ref = provider_status_ref(matter)
 

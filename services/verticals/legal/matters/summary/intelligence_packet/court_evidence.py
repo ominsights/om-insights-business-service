@@ -339,11 +339,8 @@ class LegalMatterIntelligenceCourtEvidenceMixin(LegalMatterAISummaryHostContract
         preferred_refs = (
             "matter:case_type_full",
             "matter:status",
-            "matter:stage",
-            "matter:current_purpose",
             "matter:next_date",
             "matter:last_hearing_date",
-            "matter:last_business_text",
             "matter:title",
             "matter:court_name",
             "matter:cnr_number",

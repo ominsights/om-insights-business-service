@@ -122,12 +122,8 @@ class LegalCourtPayloadClassifier:
         source_matter = source_matter if isinstance(source_matter, dict) else {}
         result: list[tuple[str, str]] = []
         for field in (
-            "acts_sections",
             "case_type",
             "case_type_full",
-            "court_stage",
-            "current_purpose",
-            "last_business_text",
         ):
             self._append_text(result, f"matter.{field}", matter.get(field) or source_matter.get(field))
         for index, event in enumerate(self._list(normalized_payload.get("timeline_events"))):

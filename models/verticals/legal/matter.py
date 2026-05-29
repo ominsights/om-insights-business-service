@@ -276,9 +276,10 @@ class LegalMatterResponse(BaseModel):
     last_court_source_diff_at: datetime | None = None
     last_court_source_diff_count: int = 0
     last_material_court_source_diff_count: int = 0
-    pending_summary_delta_count: int = 0
+    pending_brief_source_delta_count: int = 0
     last_summary_enrichment_at: datetime | None = None
-    summary_delta_status: str = "clean"
+    brief_source_status: str = "clean"
+    brief_source_checked_at: datetime | None = None
     last_refresh_snapshot_id: str | None = None
     trust_state: str | None = None
     unreviewed_change_signal_count: int = 0

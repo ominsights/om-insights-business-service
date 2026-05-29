@@ -53,7 +53,7 @@ class LegalMatterAISummaryCERequestMixin(LegalMatterAISummaryHostContract):
                 "vertical": "legal",
                 "matter_id": matter.get("matter_id"),
                 "source_snapshot_id": summary.get("source_snapshot_id"),
-                "source_normalized_hash": summary.get("source_normalized_hash"),
+                "summary_source_hash": summary.get("summary_source_hash"),
                 "matter_brief": matter_brief,
                 "execution_policy": {
                     "allowed_tools": [MATTER_AI_SUMMARY_TOOL],

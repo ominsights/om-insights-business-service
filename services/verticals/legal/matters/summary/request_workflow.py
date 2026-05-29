@@ -12,7 +12,8 @@ from typing import Any
 
 from shared_layer.logging import StructuredLogger
 
-from models.verticals.legal.fingerprints import stable_hash
+from services.verticals.legal.matters.source_context.fingerprint import LegalBriefSourceFingerprintBuilder
+from services.verticals.legal.matters.source_context.models import LEGAL_BRIEF_SOURCE_FINGERPRINT_VERSION
 from services.verticals.legal.matters.summary.constants import (
     MATTER_AI_SUMMARY_ACTION,
     MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION,
@@ -60,7 +61,7 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
             )
             return None
 
-        source_hash = self.matter_ai_summary_repository.normalized_hash(normalized_payload)
+        source_hash = self.matter_ai_summary_repository.summary_source_hash_for_payload(normalized_payload)
         self.matter_ai_summary_repository.fail_pending_enrichments_for_matter(
             business_id=business_id,
             matter_id=matter_id,
@@ -97,6 +98,8 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
                 source_type="court_snapshot",
                 source_id=snapshot_id,
                 source_hash=source_hash,
+                change_relevant_hash=source_hash,
+                fingerprint_version=LEGAL_BRIEF_SOURCE_FINGERPRINT_VERSION,
                 title=court_source_title,
                 metadata=court_source_metadata,
             )
@@ -109,7 +112,7 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
             business_id=business_id,
             matter_id=matter_id,
             source_snapshot_id=snapshot_id,
-            source_normalized_hash=source_hash,
+            summary_source_hash=source_hash,
             generated_by=generated_by,
             generation_mode=generation_mode,
             summary_input_hash=source_hash,
@@ -177,7 +180,7 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
                 "matter_id": matter_id,
                 "summary_id": summary["summary_id"],
                 "source_snapshot_id": snapshot_id,
-                "source_normalized_hash": summary["source_normalized_hash"],
+                "summary_source_hash": summary["summary_source_hash"],
                 "user_id": generated_by,
                 "idempotency_key": summary["idempotency_key"],
             }
@@ -192,23 +195,16 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
         title: str = "Court source snapshot",
         court_source_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        notes = str((matter or {}).get("notes") or "").strip()
         note_items = []
-        if notes and (matter or {}).get("matter_id"):
-            note_items.append(
-                {
-                    "source_id": f"matter:{matter['matter_id']}:notes",
-                    "source_hash": stable_hash({"notes": notes}),
-                    "linked_at": matter.get("created_at"),
-                    "updated_at": matter.get("created_at"),
-                    "source_role": None,
-                    "title": "Matter notes",
-                }
-            )
+        note_source = LegalBriefSourceFingerprintBuilder().note_fingerprint(matter=matter or {})
+        if note_source:
+            note_items.append(self._manifest_item_from_source(note_source))
         court_metadata = court_source_metadata if isinstance(court_source_metadata, dict) else {}
         court_snapshot = {
             "source_id": snapshot_id,
             "source_hash": source_hash,
+            "change_relevant_hash": source_hash,
+            "fingerprint_version": LEGAL_BRIEF_SOURCE_FINGERPRINT_VERSION,
             "linked_at": None,
             "updated_at": None,
             "source_role": None,
@@ -224,10 +220,30 @@ class LegalMatterAISummaryRequestWorkflowMixin(LegalMatterAISummaryHostContract)
             court_snapshot["summary_relevant_signal_count"] = len(summary_signals)
         if court_metadata.get("refresh_reason") == "court_refresh":
             court_snapshot["refresh_reason"] = "court_refresh"
-            if "summary_delta_eligible" in court_metadata:
-                court_snapshot["summary_delta_eligible"] = bool(court_metadata.get("summary_delta_eligible"))
+            if "brief_refresh_eligible" in court_metadata:
+                court_snapshot["brief_refresh_eligible"] = bool(court_metadata.get("brief_refresh_eligible"))
         return {
             "court_snapshot": court_snapshot,
             "documents": [],
             "notes": note_items,
+            "hearing_outcomes": [],
+        }
+
+    def _manifest_item_from_source(self, source: dict[str, Any]) -> dict[str, Any]:
+        return {
+            key: source.get(key)
+            for key in (
+                "source_id",
+                "source_hash",
+                "change_relevant_hash",
+                "content_hash",
+                "context_hash",
+                "processing_hash",
+                "display_hash",
+                "fingerprint_version",
+                "linked_at",
+                "updated_at",
+                "source_role",
+                "title",
+            )
         }

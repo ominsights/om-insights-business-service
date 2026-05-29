@@ -11,6 +11,7 @@ class MatterSourceRefResolver:
     SUPPORTED_TYPES = {
         "uploaded_document",
         "lawyer_note",
+        "hearing_outcome",
         "court_snapshot",
         "indian_kanoon_authority",
     }
@@ -91,6 +92,16 @@ class MatterSourceRefResolver:
                 "url": f"/court-snapshots/{source_id}",
                 "available": True,
             }
+        if source_type == "hearing_outcome":
+            if self.allowed_ref_keys and ref_key not in self.allowed_ref_keys:
+                return {**structured, "available": False, "reason": "hearing_outcome_not_in_source_packet"}
+            event_id = source_id.split(":", 1)[1] if source_id.startswith("hearing_outcome:") else source_id
+            return {
+                **structured,
+                "title": label or "Hearing outcome",
+                "url": f"/matters/timeline#{event_id}",
+                "available": True,
+            }
         if self.allowed_ref_keys and ref_key not in self.allowed_ref_keys:
             return {**structured, "available": False, "reason": "authority_not_in_source_packet"}
         return {
@@ -127,6 +138,15 @@ class MatterSourceRefResolver:
                 inferred_note = self._infer_allowed_ref(source_id=f"matter:{direct['source_id']}:notes")
                 if inferred_note:
                     return inferred_note
+            if direct["type"] == "hearing_outcome" and not direct["source_id"].startswith("hearing_outcome:"):
+                inferred_hearing = self._infer_allowed_ref(
+                    source_id=f"hearing_outcome:{direct['source_id']}",
+                    locator=direct.get("locator"),
+                    label=direct.get("label"),
+                    url=direct.get("url"),
+                )
+                if inferred_hearing:
+                    return inferred_hearing
             inferred = self._infer_allowed_ref(
                 source_id=direct["source_id"],
                 locator=direct.get("locator"),

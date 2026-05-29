@@ -49,7 +49,7 @@ class LegalMatterAISummaryRepository:
                 },
                 {"keys": [("business_id", 1), ("summary_id", 1)], "unique": True},
                 {
-                    "keys": [("business_id", 1), ("matter_id", 1), ("source_normalized_hash", 1), ("status", 1)],
+                    "keys": [("business_id", 1), ("matter_id", 1), ("summary_source_hash", 1), ("status", 1)],
                     "unique": False,
                 },
                 {
@@ -68,8 +68,8 @@ class LegalMatterAISummaryRepository:
         )
         self._indexes_ready = True
 
-    def normalized_hash(self, normalized_payload: dict[str, Any]) -> str:
-        """Return a stable hash for the normalized provider snapshot payload.
+    def summary_source_hash_for_payload(self, normalized_payload: dict[str, Any]) -> str:
+        """Return the stable source hash that anchors one summary run.
 
         The eCourts normalizer intentionally stamps evidence metadata such as
         `checked_at` every time retained raw payloads are normalized. Those
@@ -85,7 +85,7 @@ class LegalMatterAISummaryRepository:
         business_id: str,
         matter_id: str,
         source_snapshot_id: str | None,
-        source_normalized_hash: str,
+        summary_source_hash: str,
         generated_by: str | None,
         generation_mode: str = "initial",
         summary_input_hash: str | None = None,
@@ -97,7 +97,7 @@ class LegalMatterAISummaryRepository:
         """Create one pending summary run for a matter/source hash, or return replay."""
 
         self._ensure_indexes()
-        input_hash = summary_input_hash or source_normalized_hash
+        input_hash = summary_input_hash or summary_source_hash
         existing = self.find_by_input_hash(
             business_id=business_id,
             matter_id=matter_id,
@@ -110,7 +110,7 @@ class LegalMatterAISummaryRepository:
                     summary_id=existing["summary_id"],
                     generated_by=generated_by,
                     source_snapshot_id=source_snapshot_id,
-                    source_normalized_hash=source_normalized_hash,
+                    summary_source_hash=summary_source_hash,
                     generation_mode=generation_mode,
                     summary_input_hash=input_hash,
                     base_summary_id=base_summary_id,
@@ -138,7 +138,7 @@ class LegalMatterAISummaryRepository:
             "business_id": business_id,
             "matter_id": matter_id,
             "source_snapshot_id": source_snapshot_id,
-            "source_normalized_hash": source_normalized_hash,
+            "summary_source_hash": summary_source_hash,
             "summary_input_hash": input_hash,
             "idempotency_key": self.idempotency_key(matter_id, input_hash),
             "status": "pending",
@@ -243,7 +243,7 @@ class LegalMatterAISummaryRepository:
         summary_id: str,
         generated_by: str | None = None,
         source_snapshot_id: str | None = None,
-        source_normalized_hash: str | None = None,
+        summary_source_hash: str | None = None,
         generation_mode: str | None = None,
         summary_input_hash: str | None = None,
         base_summary_id: str | None = None,
@@ -270,7 +270,7 @@ class LegalMatterAISummaryRepository:
         }
         optional_updates = {
             "source_snapshot_id": source_snapshot_id,
-            "source_normalized_hash": source_normalized_hash,
+            "summary_source_hash": summary_source_hash,
             "generation_mode": generation_mode,
             "summary_input_hash": summary_input_hash,
             "base_summary_id": base_summary_id,
@@ -332,7 +332,7 @@ class LegalMatterAISummaryRepository:
         matter_id: str,
         except_source_hash: str,
     ) -> int:
-        """Mark older completed summaries stale when the normalized source changes."""
+        """Mark older completed summaries stale when the summary source hash changes."""
 
         self._ensure_indexes()
         now = _now()
@@ -341,7 +341,7 @@ class LegalMatterAISummaryRepository:
                 "business_id": business_id,
                 "matter_id": matter_id,
                 "status": "completed",
-                "source_normalized_hash": {"$ne": except_source_hash},
+                "summary_source_hash": {"$ne": except_source_hash},
             },
             {"$set": {"status": "stale", "stale_at": now, "updated_at": now}},
         )
@@ -425,14 +425,14 @@ class LegalMatterAISummaryRepository:
         *,
         business_id: str,
         matter_id: str,
-        source_normalized_hash: str,
+        summary_source_hash: str,
     ) -> dict[str, Any] | None:
         self._ensure_indexes()
         doc = self.collection.find_one(
             {
                 "business_id": business_id,
                 "matter_id": matter_id,
-                "source_normalized_hash": source_normalized_hash,
+                "summary_source_hash": summary_source_hash,
             }
         )
         return self._to_response_doc(doc) if doc else None
@@ -508,7 +508,7 @@ class LegalMatterAISummaryRepository:
         response = dict(doc)
         response.pop("_id", None)
         response.setdefault("source_snapshot_id", None)
-        response.setdefault("summary_input_hash", response.get("source_normalized_hash") or "")
+        response.setdefault("summary_input_hash", response.get("summary_source_hash") or "")
         response.setdefault("generation_mode", "initial")
         response.setdefault("base_summary_id", None)
         response.setdefault("source_delta_hash", None)

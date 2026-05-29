@@ -21,7 +21,7 @@ def test_latest_matter_intelligence_returns_completed_brief_without_patch_intern
         business_id="business-1",
         matter_id=matter["matter_id"],
         source_snapshot_id="snapshot-1",
-        source_normalized_hash="source-hash",
+        summary_source_hash="source-hash",
         generated_by="user-1",
         source_manifest={
             "court_snapshot": None,
@@ -170,7 +170,7 @@ def test_latest_matter_intelligence_exposes_lawyer_facing_change_record_without_
         business_id="business-1",
         matter_id=matter["matter_id"],
         source_snapshot_id="snapshot-1",
-        source_normalized_hash="source-hash",
+        summary_source_hash="source-hash",
         generated_by="user-1",
         generation_mode="enrichment",
         summary_input_hash="enrichment-hash",
@@ -261,7 +261,7 @@ def test_latest_matter_intelligence_explains_no_safe_enrichment_changes():
         business_id="business-1",
         matter_id=matter["matter_id"],
         source_snapshot_id="snapshot-1",
-        source_normalized_hash="source-hash",
+        summary_source_hash="source-hash",
         generated_by="user-1",
         generation_mode="enrichment",
         summary_input_hash="enrichment-hash",
@@ -301,7 +301,7 @@ def test_latest_matter_intelligence_keeps_completed_brief_while_refresh_is_queue
         business_id="business-1",
         matter_id=matter["matter_id"],
         source_snapshot_id="snapshot-1",
-        source_normalized_hash="base-hash",
+        summary_source_hash="base-hash",
         generated_by="user-1",
         source_manifest={},
     )
@@ -317,7 +317,7 @@ def test_latest_matter_intelligence_keeps_completed_brief_while_refresh_is_queue
         business_id="business-1",
         matter_id=matter["matter_id"],
         source_snapshot_id="snapshot-2",
-        source_normalized_hash="new-hash",
+        summary_source_hash="new-hash",
         generated_by="user-1",
         generation_mode="enrichment",
         summary_input_hash="enrichment-hash",
@@ -345,7 +345,7 @@ def test_latest_matter_intelligence_keeps_completed_brief_when_refresh_fails():
         business_id="business-1",
         matter_id=matter["matter_id"],
         source_snapshot_id="snapshot-1",
-        source_normalized_hash="base-hash",
+        summary_source_hash="base-hash",
         generated_by="user-1",
         source_manifest={},
     )
@@ -361,7 +361,7 @@ def test_latest_matter_intelligence_keeps_completed_brief_when_refresh_fails():
         business_id="business-1",
         matter_id=matter["matter_id"],
         source_snapshot_id="snapshot-2",
-        source_normalized_hash="new-hash",
+        summary_source_hash="new-hash",
         generated_by="user-1",
         generation_mode="enrichment",
         summary_input_hash="enrichment-hash",
@@ -399,7 +399,7 @@ def test_latest_matter_intelligence_keeps_stale_brief_visible_while_court_refres
         business_id="business-1",
         matter_id=matter["matter_id"],
         source_snapshot_id="snapshot-1",
-        source_normalized_hash="old-source-hash",
+        summary_source_hash="old-source-hash",
         generated_by="user-1",
         source_manifest={},
     )
@@ -423,7 +423,7 @@ def test_latest_matter_intelligence_keeps_stale_brief_visible_while_court_refres
         business_id="business-1",
         matter_id=matter["matter_id"],
         source_snapshot_id="snapshot-2",
-        source_normalized_hash="new-source-hash",
+        summary_source_hash="new-source-hash",
         generated_by="user-1",
         generation_mode="court_refresh",
         summary_input_hash="new-source-hash",
@@ -485,11 +485,11 @@ def test_matter_intelligence_refresh_and_status_routes_use_product_route_names()
                 "refresh_status": "no_new_sources",
                 "refresh_mode": "no_new_sources",
                 "can_refresh": False,
-                "new_source_count": 0,
-                "new_source_types": [],
-                "summary_delta_status": "clean",
+                "source_delta_count": 0,
+                "source_change_types": [],
+                "brief_source_status": "clean",
                 "court_signal_count": 0,
-                "new_delta_count": 0,
+                "reviewable_source_delta_count": 0,
             }
 
         def request_matter_ai_summary_enrichment(self, *, business_id: str, matter_id: str, generated_by: str):
@@ -505,8 +505,8 @@ def test_matter_intelligence_refresh_and_status_routes_use_product_route_names()
                 "refresh_status": "no_new_sources",
                 "refresh_mode": "no_new_sources",
                 "can_refresh": False,
-                "new_source_count": 0,
-                "new_source_types": [],
+                "source_delta_count": 0,
+                "source_change_types": [],
             }
 
     app = FastAPI()

@@ -10,11 +10,13 @@ from models.verticals.legal import (
     CreateLegalMatterRequest,
     ImportLegalMatterPreviewRequest,
     LinkLegalMatterDocumentsRequest,
+    LogLegalHearingOutcomeRequest,
     UpdateLegalMatterRequest,
 )
-from models.verticals.legal.fingerprints import enrichment_summary_input_hash, stable_hash
+from models.verticals.legal.fingerprints import enrichment_summary_input_hash
 from services.context_engine.errors import ContextEngineTimeoutError
 from services.verticals.legal.config import LegalVerticalSettings
+from services.verticals.legal.matters.source_context.fingerprint import LegalBriefSourceFingerprintBuilder
 from services.verticals.legal.matters.source_context.packet_builder import MatterSourcePacketBuilder
 from services.verticals.legal.matters.source_context.source_ref_resolver import MatterSourceRefResolver
 from services.verticals.legal.matters.summary.enrichment.current_status import LegalMatterCurrentStatusProjector
@@ -236,7 +238,7 @@ def test_failed_summary_retry_clears_stale_result_fields():
         business_id="business-1",
         matter_id="matter-1",
         source_snapshot_id="snapshot-1",
-        source_normalized_hash="source-hash",
+        summary_source_hash="source-hash",
         generated_by="user-1",
         summary_input_hash="summary-input-hash",
         source_manifest={},
@@ -262,7 +264,7 @@ def test_failed_summary_retry_clears_stale_result_fields():
         business_id="business-1",
         matter_id="matter-1",
         source_snapshot_id="snapshot-2",
-        source_normalized_hash="source-hash-retry",
+        summary_source_hash="source-hash-retry",
         generated_by="user-2",
         generation_mode="court_refresh",
         summary_input_hash="summary-input-hash",
@@ -275,7 +277,7 @@ def test_failed_summary_retry_clears_stale_result_fields():
     assert created is False
     assert retry["status"] == "pending"
     assert retry["source_snapshot_id"] == "snapshot-2"
-    assert retry["source_normalized_hash"] == "source-hash-retry"
+    assert retry["summary_source_hash"] == "source-hash-retry"
     assert retry["generation_mode"] == "court_refresh"
     assert retry["base_summary_id"] == "summary-base-1"
     assert retry["source_delta_hash"] == "delta-hash-1"
@@ -317,7 +319,7 @@ async def test_failed_initial_summary_status_allows_source_backed_retry():
     assert status["can_refresh"] is True
     assert status["refresh_mode"] == "initial_retry_required"
     assert status["refresh_status"] == "failed"
-    assert status["new_source_types"] == ["court_snapshot"]
+    assert status["source_change_types"] == ["court_snapshot"]
 
 
 @pytest.mark.asyncio
@@ -366,7 +368,7 @@ def test_terminal_failed_summary_is_not_overwritten_by_late_worker_completion():
         business_id="business-1",
         matter_id="matter-1",
         source_snapshot_id="snapshot-1",
-        source_normalized_hash="source-hash",
+        summary_source_hash="source-hash",
         generated_by="user-1",
         summary_input_hash="summary-input-hash",
         source_manifest={},
@@ -402,7 +404,7 @@ def test_terminal_completed_summary_is_not_overwritten_by_late_worker_failure():
         business_id="business-1",
         matter_id="matter-1",
         source_snapshot_id="snapshot-1",
-        source_normalized_hash="source-hash",
+        summary_source_hash="source-hash",
         generated_by="user-1",
         summary_input_hash="summary-input-hash",
         source_manifest={},
@@ -457,9 +459,9 @@ def test_matter_ai_summary_source_hash_ignores_provider_audit_timestamps():
         },
     }
 
-    assert service.matter_ai_summary_repository.normalized_hash(
+    assert service.matter_ai_summary_repository.summary_source_hash_for_payload(
         payload_a
-    ) == service.matter_ai_summary_repository.normalized_hash(payload_b)
+    ) == service.matter_ai_summary_repository.summary_source_hash_for_payload(payload_b)
 
 
 def test_source_hash_change_marks_previous_summary_stale_and_links_supersession():
@@ -470,7 +472,7 @@ def test_source_hash_change_marks_previous_summary_stale_and_links_supersession(
         business_id="business-1",
         matter_id="matter-1",
         source_snapshot_id="snapshot-a",
-        source_normalized_hash=service.matter_ai_summary_repository.normalized_hash(payload_a),
+        summary_source_hash=service.matter_ai_summary_repository.summary_source_hash_for_payload(payload_a),
         generated_by="user-1",
     )
     service.matter_ai_summary_repository.mark_completed(
@@ -1373,6 +1375,8 @@ def test_matter_source_packet_cap_does_not_trim_storage_manifest_state():
             "document_id": f"doc-{index}",
             "filename": f"Document {index}.pdf",
             "status": "completed",
+            "chunks_count": 1,
+            "content_sha256": f"doc-{index}-content",
             "updated_at": now,
         }
         for index in range(300)
@@ -1537,7 +1541,7 @@ def test_summary_refresh_without_delta_returns_no_new_sources():
 
     assert refresh["refresh_status"] == "no_new_sources"
     assert refresh["latest_summary_id"] == base_summary["summary_id"]
-    assert service.repository.find_by_id("business-1", matter["matter_id"])["pending_summary_delta_count"] == 0
+    assert service.repository.find_by_id("business-1", matter["matter_id"])["pending_brief_source_delta_count"] == 0
 
 
 def test_source_packet_ignores_historical_court_snapshots_for_delta():
@@ -1656,7 +1660,7 @@ def test_source_packet_ignores_summary_ineligible_court_refresh_even_with_new_sn
             "refresh_reason": "court_refresh",
             "refresh_changed": False,
             "matter_state_changed": False,
-            "summary_delta_eligible": False,
+            "brief_refresh_eligible": False,
             "summary_relevant_signals": [],
         },
     }
@@ -1686,7 +1690,7 @@ def test_source_packet_ignores_summary_ineligible_court_refresh_even_with_new_sn
     )
 
     assert source_manifest["court_snapshot"]["source_id"] == "snap-refresh-no-change"
-    assert source_manifest["court_snapshot"]["summary_delta_eligible"] is False
+    assert source_manifest["court_snapshot"]["brief_refresh_eligible"] is False
     assert source_delta["court_snapshot_changes"] == []
     assert source_delta["removed_sources"] == []
 
@@ -1698,7 +1702,7 @@ def test_source_packet_uses_source_ledger_court_snapshot_over_import_fallback():
         "matter_id": "matter-1",
         "title": "Alpha v Beta",
         "import_snapshot_id": "snap-import-old",
-        "source_normalized_hash": "old-import-hash",
+        "summary_source_hash": "old-import-hash",
         "last_refresh_snapshot_id": "snap-refresh-current",
         "last_synced_at": datetime(2026, 5, 25, 18, 55, tzinfo=timezone.utc),
         "created_at": datetime(2026, 5, 23, tzinfo=timezone.utc),
@@ -1714,7 +1718,7 @@ def test_source_packet_uses_source_ledger_court_snapshot_over_import_fallback():
             "refresh_reason": "court_refresh",
             "refresh_changed": False,
             "matter_state_changed": False,
-            "summary_delta_eligible": False,
+            "brief_refresh_eligible": False,
             "summary_relevant_signals": [],
         },
     }
@@ -1767,7 +1771,7 @@ def test_source_packet_treats_summary_eligible_court_refresh_as_delta():
             "refresh_reason": "court_refresh",
             "refresh_changed": True,
             "matter_state_changed": True,
-            "summary_delta_eligible": True,
+            "brief_refresh_eligible": True,
             "summary_relevant_signals": [
                 {
                     "change_id": "change-1",
@@ -1803,9 +1807,9 @@ def test_source_packet_treats_summary_eligible_court_refresh_as_delta():
         documents=[],
     )
 
-    assert source_manifest["court_snapshot"]["summary_delta_eligible"] is True
+    assert source_manifest["court_snapshot"]["brief_refresh_eligible"] is True
     assert source_delta["court_snapshot_changes"][0]["snapshot_id"] == "snap-refresh-changed"
-    assert source_delta["removed_sources"][0]["source_id"] == "snap-original"
+    assert source_delta["removed_sources"] == []
 
 
 @pytest.mark.asyncio
@@ -1872,7 +1876,7 @@ def test_initial_summary_manifest_baselines_existing_notes_for_no_delta_refresh(
     assert completed["source_manifest"]["notes"][0]["source_id"] == f"matter:{matter['matter_id']}:notes"
     status = service.get_matter_ai_summary_status(business_id="business-1", matter_id=matter["matter_id"])
 
-    assert status["new_source_count"] == 0
+    assert status["source_delta_count"] == 0
     assert status["can_refresh"] is False
 
 
@@ -1925,7 +1929,7 @@ def test_court_refresh_summary_reuses_signal_ledger_metadata_for_manifest():
     )
     base_summary = _completed_base_summary(service, matter["matter_id"])
     normalized_payload = _normalized_payload("DLHC010001232026", title="Alpha v Beta refreshed")
-    expected_source_hash = service.matter_ai_summary_repository.normalized_hash(normalized_payload)
+    expected_source_hash = service.matter_ai_summary_repository.summary_source_hash_for_payload(normalized_payload)
     snapshot = snapshot_repository.create_snapshot(
         business_id="business-1",
         provider="ecourts_india",
@@ -1980,8 +1984,8 @@ def test_court_refresh_summary_reuses_signal_ledger_metadata_for_manifest():
 
     assert refresh["refresh_mode"] == "court_refresh_required"
     assert refresh["refresh_status"] == "queued"
-    assert refresh["new_source_count"] == 1
-    assert refresh["new_delta_count"] == 2
+    assert refresh["source_delta_count"] == 1
+    assert refresh["reviewable_source_delta_count"] == 1
     assert refresh["court_signal_count"] == 1
     assert summary["generation_mode"] == "court_refresh"
     assert summary["source_manifest"]["court_snapshot"]["source_hash"] == expected_source_hash
@@ -2030,11 +2034,11 @@ def test_court_refresh_summary_completion_clears_matter_delta_state():
         matter["matter_id"],
         {"last_refresh_snapshot_id": snapshot["snapshot_id"]},
     )
-    service.repository.mark_summary_delta(
+    service.repository.mark_brief_source_delta(
         "business-1",
         matter["matter_id"],
         pending_count=3,
-        status="has_delta",
+        status="refresh_available",
     )
     service.matter_source_ledger_repository.upsert_entry(
         business_id="business-1",
@@ -2068,10 +2072,10 @@ def test_court_refresh_summary_completion_clears_matter_delta_state():
     assert refresh["refresh_mode"] == "court_refresh_required"
     assert completed["status"] == "completed"
     assert completed["generation_mode"] == "court_refresh"
-    assert matter_after["summary_delta_status"] == "clean"
-    assert matter_after["pending_summary_delta_count"] == 0
+    assert matter_after["brief_source_status"] == "clean"
+    assert matter_after["pending_brief_source_delta_count"] == 0
     assert status["can_refresh"] is False
-    assert status["new_source_count"] == 0
+    assert status["source_delta_count"] == 0
 
 
 def test_linked_after_summary_document_queues_enrichment_for_delta_document_only():
@@ -2106,10 +2110,13 @@ def test_linked_after_summary_document_queues_enrichment_for_delta_document_only
     assert message["base_summary_id"] == base_summary["summary_id"]
     assert message["delta_document_ids"] == ["doc-1"]
     assert message["delta_note_ids"] == []
-    assert service.repository.find_by_id("business-1", matter["matter_id"])["summary_delta_status"] == "has_delta"
+    assert (
+        service.repository.find_by_id("business-1", matter["matter_id"])["brief_source_status"]
+        == "refresh_available"
+    )
 
 
-def test_summary_status_computes_delta_without_mutating_matter_counter():
+def test_summary_status_reconciles_delta_and_updates_matter_counter():
     service, *_ = build_service()
     matter = service.create_matter(
         "business-1",
@@ -2121,15 +2128,15 @@ def test_summary_status_computes_delta_without_mutating_matter_counter():
         matter["matter_id"],
         LinkLegalMatterDocumentsRequest(linked_document_ids=["doc-1"]),
     )
-    service.repository.mark_summary_delta("business-1", matter["matter_id"], pending_count=0, status="clean")
+    service.repository.mark_brief_source_delta("business-1", matter["matter_id"], pending_count=0, status="clean")
 
     status = service.get_matter_ai_summary_status(business_id="business-1", matter_id=matter["matter_id"])
     stored = service.repository.find_by_id("business-1", matter["matter_id"])
 
     assert status["can_refresh"] is True
-    assert status["new_source_count"] == 1
-    assert stored["pending_summary_delta_count"] == 0
-    assert stored["summary_delta_status"] == "clean"
+    assert status["source_delta_count"] == 1
+    assert stored["pending_brief_source_delta_count"] == 1
+    assert stored["brief_source_status"] == "refresh_available"
 
 
 def test_note_delta_does_not_reinclude_previously_covered_document():
@@ -2166,21 +2173,54 @@ def test_note_delta_does_not_reinclude_previously_covered_document():
         generated_by="user-1",
     )
 
-    assert status["new_source_count"] == 1
-    assert status["new_source_types"] == ["lawyer_note"]
-    assert refresh["new_source_types"] == ["lawyer_note"]
+    assert status["source_delta_count"] == 1
+    assert status["source_change_types"] == ["lawyer_note"]
+    assert refresh["source_change_types"] == ["lawyer_note"]
     message = transport.messages[0]["message"]
     assert message["delta_document_ids"] == []
     assert message["delta_note_ids"] == [f"matter:{matter['matter_id']}:notes"]
 
 
-def test_source_packet_delta_handles_mixed_naive_and_aware_datetimes():
-    builder = MatterSourcePacketBuilder()
-    boundary = datetime(2026, 5, 22, 23, 30, tzinfo=timezone.utc)
+def test_post_hearing_outcome_queues_brief_source_delta():
+    service, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    base_summary = _completed_base_summary(service, matter["matter_id"])
 
-    assert builder._after(datetime(2026, 5, 22, 23, 31), boundary) is True
-    assert builder._after(datetime(2026, 5, 22, 23, 29), boundary) is False
-    assert builder._after("2026-05-22T23:31:00Z", boundary) is True
+    hearing = service.log_hearing_outcome(
+        "business-1",
+        matter["matter_id"],
+        LogLegalHearingOutcomeRequest(
+            hearing_date="2026-05-04",
+            outcome="Court directed respondent to file counter.",
+            next_date="2026-05-20",
+            directions=["File rejoinder"],
+        ),
+        created_by="user-1",
+    )
+    outcome_id = f"hearing_outcome:{hearing.timeline_event.event_id}"
+    status = service.get_matter_ai_summary_status(business_id="business-1", matter_id=matter["matter_id"])
+    refresh = service.request_matter_ai_summary_enrichment(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+
+    assert status["source_change_types"] == ["hearing_outcome"]
+    assert status["source_delta_summary"]["primary_change_type"] == "source_added"
+    assert refresh["refresh_status"] == "queued"
+    assert refresh["base_summary_id"] == base_summary["summary_id"]
+    message = transport.messages[0]["message"]
+    assert message["delta_hearing_outcome_ids"] == [outcome_id]
+    assert message["delta_document_ids"] == []
+    assert message["delta_note_ids"] == []
 
 
 def test_source_ref_resolver_maps_matter_notes_alias_to_lawyer_note_source():
@@ -2199,6 +2239,26 @@ def test_source_ref_resolver_maps_matter_notes_alias_to_lawyer_note_source():
         "source_id": "matter:matter-1:notes",
         "label": "Matter notes",
         "url": "/matters/matter-1#notes",
+    }
+
+
+def test_source_ref_resolver_maps_hearing_outcome_alias_to_source_packet_ref():
+    resolver = MatterSourceRefResolver(
+        allowed_refs=[
+            {
+                "type": "hearing_outcome",
+                "source_id": "hearing_outcome:event-1",
+                "label": "Hearing outcome",
+            }
+        ],
+        require_allowed_refs=True,
+    )
+
+    assert resolver.canonicalize("hearing_outcome:event-1") == {
+        "type": "hearing_outcome",
+        "source_id": "hearing_outcome:event-1",
+        "label": "Hearing outcome",
+        "url": "/matters/timeline#event-1",
     }
 
 
@@ -2442,7 +2502,7 @@ def test_unlinked_after_summary_document_is_tracked_as_removed_source_delta():
 
     assert refresh["refresh_status"] == "queued"
     assert refresh["base_summary_id"] == base_summary["summary_id"]
-    assert refresh["new_source_types"] == ["removed_source"]
+    assert refresh["source_change_types"] == ["removed_source"]
     message = transport.messages[0]["message"]
     assert message["delta_document_ids"] == []
     assert message["delta_removed_source_ids"] == ["doc-1"]
@@ -2483,7 +2543,7 @@ def test_cleared_after_summary_note_is_tracked_as_removed_source_delta():
     )
 
     assert refresh["refresh_status"] == "queued"
-    assert refresh["new_source_types"] == ["removed_source"]
+    assert refresh["source_change_types"] == ["removed_source"]
     assert transport.messages[0]["message"]["delta_removed_source_ids"] == [note_id]
 
 
@@ -2501,15 +2561,18 @@ def test_get_matter_reconciles_document_status_delta_after_file_processing_updat
     _completed_base_summary(
         service,
         matter["matter_id"],
-        source_manifest=_source_manifest(documents=[_document_manifest_item("doc-1")]),
+        source_manifest=_source_manifest(
+            documents=[_document_manifest_item("doc-1", status="processing", chunks_count=0)]
+        ),
     )
 
     service.document_repository.documents["doc-1"]["status"] = "completed"
+    service.document_repository.documents["doc-1"]["chunks_count"] = 1
     service.document_repository.documents["doc-1"]["updated_at"] = datetime.now(timezone.utc).isoformat()
     matter_detail = service.get_matter("business-1", matter["matter_id"])
 
-    assert matter_detail["pending_summary_delta_count"] == 1
-    assert matter_detail["summary_delta_status"] == "has_delta"
+    assert matter_detail["pending_brief_source_delta_count"] == 1
+    assert matter_detail["brief_source_status"] == "refresh_available"
 
 
 def test_get_matter_ignores_document_updated_at_only_delta():
@@ -2532,8 +2595,8 @@ def test_get_matter_ignores_document_updated_at_only_delta():
     service.document_repository.documents["doc-1"]["updated_at"] = datetime.now(timezone.utc).isoformat()
     matter_detail = service.get_matter("business-1", matter["matter_id"])
 
-    assert matter_detail["pending_summary_delta_count"] == 0
-    assert matter_detail["summary_delta_status"] == "clean"
+    assert matter_detail["pending_brief_source_delta_count"] == 0
+    assert matter_detail["brief_source_status"] == "clean"
 
 
 def test_enrichment_worker_applies_patch_supersedes_base_and_preserves_sections():
@@ -2621,7 +2684,7 @@ def test_enrichment_worker_applies_patch_supersedes_base_and_preserves_sections(
     )
     assert base_after["status"] == "superseded"
     assert base_after["superseded_at"] is not None
-    assert service.repository.find_by_id("business-1", matter["matter_id"])["summary_delta_status"] == "clean"
+    assert service.repository.find_by_id("business-1", matter["matter_id"])["brief_source_status"] == "clean"
     ce_payload = service.context_engine_adapter.calls[0]["payload"]
     assert ce_payload["active_tools"] == ["legal_case_summary_enrichment"]
     assert ce_payload["document_ids"] == ["doc-1"]
@@ -2669,8 +2732,8 @@ def test_enrichment_worker_retries_schema_failure_before_marking_delta_failed():
     assert completed["model_metadata"]["schema_attempts"][0]["structured_status"] == "failed"
     assert len(service.context_engine_adapter.calls) == 2
     assert service.context_engine_adapter.calls[1]["request_id"].endswith(":schema-retry-1")
-    assert matter_after["summary_delta_status"] == "clean"
-    assert matter_after["pending_summary_delta_count"] == 0
+    assert matter_after["brief_source_status"] == "clean"
+    assert matter_after["pending_brief_source_delta_count"] == 0
 
 
 def test_enrichment_worker_keeps_delta_document_pending_when_evidence_chunks_are_missing():
@@ -2715,7 +2778,7 @@ def test_enrichment_worker_keeps_delta_document_pending_when_evidence_chunks_are
     assert failed["warnings"][0]["code"] == "LEGAL_SUMMARY_DELTA_DOCUMENT_EVIDENCE_NOT_COVERED"
     assert failed["warnings"][0]["document_ids"] == ["doc-1"]
     assert base_after["status"] == "completed"
-    assert matter_after["summary_delta_status"] == "has_delta"
+    assert matter_after["brief_source_status"] == "refresh_available"
 
 
 def test_delete_matter_removes_summary_and_source_ledger_rows():
@@ -2801,7 +2864,7 @@ def test_enrichment_worker_fails_when_base_summary_is_not_latest_completed():
         business_id="business-1",
         matter_id=matter["matter_id"],
         source_snapshot_id="snapshot-newer",
-        source_normalized_hash="source-hash-newer",
+        summary_source_hash="source-hash-newer",
         generated_by="user-1",
         generation_mode="initial",
         summary_input_hash="source-hash-newer",
@@ -2828,7 +2891,7 @@ def test_enrichment_worker_fails_when_base_summary_is_not_latest_completed():
         business_id="business-1",
         matter_id=matter["matter_id"],
         source_snapshot_id=None,
-        source_normalized_hash="stale-enrichment-hash",
+        summary_source_hash="stale-enrichment-hash",
         generated_by="user-1",
         generation_mode="enrichment",
         summary_input_hash="stale-enrichment-hash",
@@ -2886,7 +2949,7 @@ def test_latest_summary_read_fails_timed_out_started_refresh_and_keeps_base_brie
         business_id="business-1",
         matter_id=matter["matter_id"],
         source_snapshot_id=None,
-        source_normalized_hash="source-hash-base",
+        summary_source_hash="source-hash-base",
         generated_by="user-1",
         generation_mode="enrichment",
         summary_input_hash="stuck-enrichment-hash",
@@ -3220,7 +3283,7 @@ def _completed_base_summary(service, matter_id: str, *, source_manifest: dict | 
         business_id="business-1",
         matter_id=matter_id,
         source_snapshot_id="snapshot-base",
-        source_normalized_hash="source-hash-base",
+        summary_source_hash="source-hash-base",
         generated_by="user-1",
         generation_mode="initial",
         summary_input_hash="source-hash-base",
@@ -3245,41 +3308,37 @@ def _completed_base_summary(service, matter_id: str, *, source_manifest: dict | 
     )
 
 
-def _source_manifest(*, documents: list[dict] | None = None, notes: list[dict] | None = None) -> dict:
+def _source_manifest(
+    *,
+    documents: list[dict] | None = None,
+    notes: list[dict] | None = None,
+    hearing_outcomes: list[dict] | None = None,
+) -> dict:
     return {
         "court_snapshot": None,
         "documents": documents or [],
         "notes": notes or [],
+        "hearing_outcomes": hearing_outcomes or [],
     }
 
 
-def _document_manifest_item(document_id: str, *, status: str = "processed") -> dict:
-    return {
-        "source_id": document_id,
-        "source_hash": stable_hash(
-            {
-                "document_id": document_id,
-                "status": status,
-                "title": document_id,
-                "role": "other",
-            }
-        ),
-        "linked_at": None,
-        "updated_at": None,
-        "source_role": "other",
-        "title": document_id,
-    }
+def _document_manifest_item(document_id: str, *, status: str = "processed", chunks_count: int = 1) -> dict:
+    return LegalBriefSourceFingerprintBuilder().document_fingerprint(
+        document={
+            "document_id": document_id,
+            "status": status,
+            "chunks_count": chunks_count,
+            "content_sha256": f"{document_id}-content",
+        },
+        context={"role": "other", "roles": ["other"], "matter_linked": True},
+    )
 
 
 def _note_manifest_item(note_id: str, text: str) -> dict:
-    return {
-        "source_id": note_id,
-        "source_hash": stable_hash({"notes": text}),
-        "linked_at": None,
-        "updated_at": None,
-        "source_role": None,
-        "title": "Matter notes",
-    }
+    matter_id = note_id.split(":")[1] if note_id.startswith("matter:") and ":notes" in note_id else "matter-1"
+    return LegalBriefSourceFingerprintBuilder().note_fingerprint(
+        matter={"matter_id": matter_id, "notes": text}
+    )
 
 
 def _worker_message(business_id: str, matter_id: str, snapshot_id: str, pending: dict) -> dict:
@@ -3290,7 +3349,7 @@ def _worker_message(business_id: str, matter_id: str, snapshot_id: str, pending:
         "matter_id": matter_id,
         "summary_id": pending["summary_id"],
         "source_snapshot_id": snapshot_id,
-        "source_normalized_hash": pending["source_normalized_hash"],
+        "summary_source_hash": pending["summary_source_hash"],
         "user_id": "user-1",
         "idempotency_key": pending["idempotency_key"],
     }

@@ -1,0 +1,247 @@
+"""Brief-source fingerprint builders for Legal Matter Intelligence.
+
+The ledger deliberately separates display churn from evidence relevance:
+`source_hash` records the whole known source state, while
+`change_relevant_hash` excludes title-only and other display-only noise. When
+future production data reveals false positives, add deterministic normalization
+here first, then update the reinforcement playbook with the evidence.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from models.verticals.legal.fingerprints import stable_hash
+from services.verticals.legal.matters.source_context.models import (
+    LEGAL_BRIEF_SOURCE_FINGERPRINT_VERSION,
+    LegalBriefSourceFingerprint,
+)
+
+COMPLETED_DOCUMENT_STATUSES = {"completed", "processed", "ready", "indexed"}
+FAILED_DOCUMENT_STATUSES = {"failed", "error", "cancelled", "canceled"}
+
+
+def note_content_hash(notes: str) -> str:
+    """Hash matter notes while ignoring formatting and case-only edits."""
+
+    normalized = " ".join(str(notes or "").split()).lower()
+    return stable_hash({"notes_normalized": normalized})
+
+
+class LegalBriefSourceFingerprintBuilder:
+    """Build canonical source fingerprints used by the Legal source ledger."""
+
+    def document_fingerprint(
+        self,
+        *,
+        document: dict[str, Any],
+        context: dict[str, Any],
+        existing: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        document_id = str(document.get("document_id") or "").strip()
+        title = self.document_title(document, document_id)
+        status = self._document_status(document)
+        chunks_count = self._chunks_count(document)
+        processing_state = self.processing_state(status=status, chunks_count=chunks_count)
+        content_hash = self._document_content_hash(document)
+        processing_hash = stable_hash(
+            {
+                "processing_state": processing_state,
+                "chunks_count": chunks_count,
+            }
+        )
+        role = self._primary_role(context, existing)
+        context_hash = stable_hash(
+            {
+                "role": role,
+                "roles": sorted(set(str(item) for item in context.get("roles") or [] if item)),
+                "timeline_event_ids": sorted(set(str(item) for item in context.get("timeline_event_ids") or [])),
+                "obligation_ids": sorted(set(str(item) for item in context.get("obligation_ids") or [])),
+                "matter_linked": bool(context.get("matter_linked")),
+            }
+        )
+        display_hash = stable_hash({"title": title})
+        change_relevant_hash = stable_hash(
+            {
+                "fingerprint_version": LEGAL_BRIEF_SOURCE_FINGERPRINT_VERSION,
+                "content_hash": content_hash,
+                "context_hash": context_hash,
+                "processing_hash": processing_hash,
+            }
+        )
+        source_hash = stable_hash(
+            {
+                "change_relevant_hash": change_relevant_hash,
+                "display_hash": display_hash,
+            }
+        )
+        metadata = {
+            "status": status,
+            "chunks_count": chunks_count,
+            "processing_state": processing_state,
+            "project_id": document.get("project_id"),
+            "contexts": context,
+            "content_hash_present": bool(content_hash),
+        }
+        return LegalBriefSourceFingerprint(
+            source_type="uploaded_document",
+            source_id=document_id,
+            source_role=role,
+            title=title,
+            source_hash=source_hash,
+            change_relevant_hash=change_relevant_hash,
+            content_hash=content_hash,
+            context_hash=context_hash,
+            processing_hash=processing_hash,
+            display_hash=display_hash,
+            linked_at=context.get("linked_at") or document.get("created_at") or (existing or {}).get("linked_at"),
+            updated_at=document.get("updated_at") or (existing or {}).get("updated_at") or context.get("updated_at"),
+            metadata={key: value for key, value in metadata.items() if value not in (None, "", [], {})},
+        ).model_dump(mode="json")
+
+    def note_fingerprint(self, *, matter: dict[str, Any]) -> dict[str, Any] | None:
+        notes = str(matter.get("notes") or "").strip()
+        if not notes:
+            return None
+        source_id = f"matter:{matter.get('matter_id')}:notes"
+        content_hash = note_content_hash(notes)
+        change_relevant_hash = stable_hash(
+            {
+                "fingerprint_version": LEGAL_BRIEF_SOURCE_FINGERPRINT_VERSION,
+                "content_hash": content_hash,
+            }
+        )
+        return LegalBriefSourceFingerprint(
+            source_type="lawyer_note",
+            source_id=source_id,
+            title="Matter notes",
+            source_hash=change_relevant_hash,
+            change_relevant_hash=change_relevant_hash,
+            content_hash=content_hash,
+            linked_at=matter.get("created_at"),
+            updated_at=matter.get("updated_at") or matter.get("created_at"),
+            metadata={"char_count": len(notes), "text_excerpt": notes[:4000]},
+        ).model_dump(mode="json")
+
+    def hearing_outcome_fingerprint(self, *, event: dict[str, Any]) -> dict[str, Any] | None:
+        event_id = str(event.get("event_id") or "").strip()
+        if not event_id:
+            return None
+        has_outcome = bool(
+            event.get("hearing_note")
+            or event.get("note_directions")
+            or event.get("note_document_ids")
+            or event.get("event_type") == "hearing_outcome"
+        )
+        if not has_outcome:
+            return None
+        source_id = f"hearing_outcome:{event_id}"
+        content_hash = stable_hash(
+            {
+                "event_date": event.get("event_date"),
+                "outcome": _clean_text(event.get("hearing_note") or event.get("description")),
+                "directions": [_clean_text(item) for item in event.get("note_directions") or [] if item],
+                "captured_next_date": event.get("captured_next_date") or event.get("next_date"),
+                "trust_state": event.get("trust_state"),
+            }
+        )
+        linked_docs = sorted(set(str(item) for item in event.get("note_document_ids") or [] if item))
+        context_hash = stable_hash({"linked_note_document_ids": linked_docs})
+        change_relevant_hash = stable_hash(
+            {
+                "fingerprint_version": LEGAL_BRIEF_SOURCE_FINGERPRINT_VERSION,
+                "content_hash": content_hash,
+                "context_hash": context_hash,
+            }
+        )
+        return LegalBriefSourceFingerprint(
+            source_type="hearing_outcome",
+            source_id=source_id,
+            title=event.get("title") or "Hearing outcome",
+            source_hash=change_relevant_hash,
+            change_relevant_hash=change_relevant_hash,
+            content_hash=content_hash,
+            context_hash=context_hash,
+            linked_at=event.get("created_at") or event.get("event_date"),
+            updated_at=event.get("note_updated_at") or event.get("updated_at") or event.get("event_date"),
+            metadata={
+                "event_id": event_id,
+                "event_date": event.get("event_date"),
+                "directions_count": len(event.get("note_directions") or []),
+                "linked_document_ids": linked_docs,
+                "text_excerpt": _clean_text(event.get("hearing_note") or event.get("description"))[:1000],
+            },
+        ).model_dump(mode="json")
+
+    def court_snapshot_fingerprint(self, *, entry: dict[str, Any]) -> dict[str, Any]:
+        metadata = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+        source_hash = str(entry.get("source_hash") or entry.get("change_relevant_hash") or entry.get("source_id") or "")
+        change_relevant_hash = str(entry.get("change_relevant_hash") or source_hash)
+        return LegalBriefSourceFingerprint(
+            source_type="court_snapshot",
+            source_id=str(entry.get("source_id") or ""),
+            source_role=entry.get("source_role"),
+            title=entry.get("title") or "Court source snapshot",
+            source_hash=source_hash,
+            change_relevant_hash=change_relevant_hash,
+            content_hash=entry.get("content_hash"),
+            context_hash=entry.get("context_hash"),
+            processing_hash=entry.get("processing_hash"),
+            display_hash=entry.get("display_hash"),
+            linked_at=entry.get("linked_at"),
+            updated_at=entry.get("updated_at"),
+            metadata=metadata,
+        ).model_dump(mode="json")
+
+    def document_title(self, document: dict[str, Any], document_id: str | None = None) -> str:
+        return str(
+            document.get("title")
+            or document.get("filename")
+            or document.get("original_filename")
+            or document_id
+            or document.get("document_id")
+            or "Document"
+        )
+
+    def processing_state(self, *, status: str, chunks_count: int) -> str:
+        if status in FAILED_DOCUMENT_STATUSES:
+            return "failed"
+        if self._is_searchable(status=status, chunks_count=chunks_count):
+            return "searchable"
+        if status in COMPLETED_DOCUMENT_STATUSES and chunks_count <= 0:
+            return "completed_without_chunks"
+        return "pending"
+
+    def _document_content_hash(self, document: dict[str, Any]) -> str | None:
+        value = (
+            document.get("content_sha256")
+            or document.get("content_hash")
+            or document.get("sha256")
+            or document.get("file_sha256")
+        )
+        return str(value).strip() if value else None
+
+    def _document_status(self, document: dict[str, Any]) -> str:
+        return str(document.get("status") or document.get("processing_status") or "unknown").strip().lower()
+
+    def _chunks_count(self, document: dict[str, Any]) -> int:
+        for key in ("chunks_count", "chunk_count", "searchable_chunk_count", "indexed_chunk_count"):
+            try:
+                return max(int(document.get(key) or 0), 0)
+            except (TypeError, ValueError):
+                continue
+        return 0
+
+    def _is_searchable(self, *, status: str, chunks_count: int) -> bool:
+        return status in COMPLETED_DOCUMENT_STATUSES and chunks_count > 0
+
+    def _primary_role(self, context: dict[str, Any], existing: dict[str, Any] | None) -> str:
+        for candidate in (context.get("role"), (existing or {}).get("source_role"), "other"):
+            value = str(candidate or "").strip()
+            if value:
+                return value
+        return "other"
+
+
+def _clean_text(value: Any) -> str:
+    return " ".join(str(value or "").split())

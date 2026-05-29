@@ -60,11 +60,12 @@ class MatterAISummaryRefreshStatus(BaseModel):
     latest_summary_id: str | None = None
     summary_id: str | None = None
     base_summary_id: str | None = None
-    new_source_count: int = 0
-    new_source_types: list[str] = Field(default_factory=list)
+    source_delta_count: int = 0
+    source_change_types: list[str] = Field(default_factory=list)
     can_refresh: bool = False
     refresh_mode: MatterAISummaryRefreshMode = "no_new_sources"
-    summary_delta_status: Literal["clean", "has_delta"] = "clean"
+    brief_source_status: Literal["clean", "refresh_available", "refresh_required", "evidence_pending"] = "clean"
+    source_delta_summary: dict[str, Any] = Field(default_factory=dict)
     court_signal_count: int = 0
     highest_signal_severity: str | None = None
-    new_delta_count: int = 0
+    reviewable_source_delta_count: int = 0

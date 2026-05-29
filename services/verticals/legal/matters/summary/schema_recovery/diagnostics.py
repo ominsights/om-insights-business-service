@@ -1,0 +1,134 @@
+"""Typed diagnostics for malformed Legal intelligence brief responses.
+
+Reason codes are product reliability data. Add a new code only after seeing a
+real CE/MCP failure shape or a focused regression fixture. These diagnostics
+help decide whether a response is repairable without hiding prompt/schema drift.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any, Literal
+
+LegalMatterSummarySchemaErrorCode = Literal[
+    "invalid_json",
+    "empty_response",
+    "missing_matter_ai_summary",
+    "missing_summary_sections",
+    "empty_summary_sections",
+    "wrong_summary_sections_type",
+    "tool_status_failed",
+    "unsupported_envelope",
+    "unrelated_or_unusable_content",
+]
+
+
+class LegalMatterSummarySchemaError(ValueError):
+    """Parser error with enough context for bounded recovery policy."""
+
+    def __init__(
+        self,
+        code: LegalMatterSummarySchemaErrorCode,
+        message: str,
+        *,
+        ce_response: dict[str, Any] | None = None,
+        raw_payload: Any | None = None,
+    ):
+        super().__init__(message)
+        self.code = code
+        self.ce_response = ce_response or {}
+        self.raw_payload = raw_payload
+
+
+@dataclass(frozen=True)
+class LegalMatterSummarySchemaDiagnostic:
+    """A safe, compact description of one malformed CE response."""
+
+    schema_error_code: str
+    error_message: str
+    has_structured_data: bool
+    structured_keys: list[str]
+    has_response_text: bool
+    response_prefix: str | None
+    model_name: str | None
+    tools_used: list[str]
+    degradation_level: str | None
+    degraded_reason: str | None
+    raw_structured_data: Any | None
+    raw_response_text: str | None
+
+    def metadata(self, *, attempt: int) -> dict[str, Any]:
+        """Return log/repository-safe attempt metadata."""
+
+        return {
+            "attempt": attempt,
+            "schema_error_code": self.schema_error_code,
+            "error": self.error_message[:600],
+            "model_name": self.model_name,
+            "has_structured_data": self.has_structured_data,
+            "structured_keys": self.structured_keys[:20],
+            "has_response_text": self.has_response_text,
+            "response_prefix": self.response_prefix,
+            "tools_used": self.tools_used[:10],
+            "degradation_level": self.degradation_level,
+            "degraded_reason": (self.degraded_reason or "")[:600] or None,
+        }
+
+
+def diagnostic_from_exception(
+    exc: Exception,
+    ce_response: dict[str, Any] | None,
+) -> LegalMatterSummarySchemaDiagnostic:
+    """Build a diagnostic from a parser exception and original CE envelope."""
+
+    response = ce_response or {}
+    structured = response.get("structured_data")
+    response_text = str(response.get("response") or "").strip()
+    code = getattr(exc, "code", None) or _infer_error_code(str(exc), structured, response_text)
+    raw_payload = getattr(exc, "raw_payload", None)
+    return LegalMatterSummarySchemaDiagnostic(
+        schema_error_code=str(code),
+        error_message=str(exc),
+        has_structured_data=isinstance(structured, dict),
+        structured_keys=sorted(str(key) for key in structured.keys()) if isinstance(structured, dict) else [],
+        has_response_text=bool(response_text),
+        response_prefix=response_text[:160] or None,
+        model_name=response.get("model_name"),
+        tools_used=response.get("tools_used") if isinstance(response.get("tools_used"), list) else [],
+        degradation_level=str(structured.get("degradation_level") or "") if isinstance(structured, dict) else None,
+        degraded_reason=str(structured.get("degraded_reason") or "") if isinstance(structured, dict) else None,
+        raw_structured_data=raw_payload if raw_payload is not None else structured,
+        raw_response_text=response_text[:4000] or None,
+    )
+
+
+def payload_from_diagnostic(diagnostic: LegalMatterSummarySchemaDiagnostic) -> Any | None:
+    """Return the malformed structured object, parsing text only when possible."""
+
+    if diagnostic.raw_structured_data is not None:
+        return diagnostic.raw_structured_data
+    if not diagnostic.raw_response_text:
+        return None
+    try:
+        return json.loads(diagnostic.raw_response_text)
+    except (TypeError, json.JSONDecodeError):
+        return diagnostic.raw_response_text
+
+
+def _infer_error_code(error_message: str, structured: Any, response_text: str) -> str:
+    reason = error_message.lower()
+    status = str((structured or {}).get("status") if isinstance(structured, dict) else "").strip().lower()
+    if status == "failed":
+        return "tool_status_failed"
+    if not response_text and not isinstance(structured, dict):
+        return "empty_response"
+    if "invalid json" in reason:
+        return "invalid_json"
+    if "matter_ai_summary" in reason:
+        return "missing_matter_ai_summary"
+    if "summary_sections" in reason and "type" in reason:
+        return "wrong_summary_sections_type"
+    if "summary_sections" in reason:
+        return "missing_summary_sections"
+    return "unsupported_envelope"

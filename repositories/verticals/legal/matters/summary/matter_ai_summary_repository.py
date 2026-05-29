@@ -460,6 +460,29 @@ class LegalMatterAISummaryRepository:
         )
         return self._to_response_doc(doc) if doc else None
 
+    def patch_legal_intelligence_metadata(
+        self,
+        *,
+        business_id: str,
+        summary_id: str,
+        legal_intelligence_metadata: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Patch compact async QA metadata without changing summary status."""
+
+        self._ensure_indexes()
+        now = _now()
+        doc = self.collection.find_one_and_update(
+            {"business_id": business_id, "summary_id": summary_id, "status": "completed"},
+            {
+                "$set": {
+                    "model_metadata.legal_intelligence": legal_intelligence_metadata,
+                    "updated_at": now,
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        return self._to_response_doc(doc) if doc else None
+
     def find_latest_stale(
         self,
         *,

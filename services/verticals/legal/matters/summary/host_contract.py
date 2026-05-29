@@ -27,6 +27,7 @@ from models.billing_entitlements.enums import PlanCode
 if TYPE_CHECKING:
     from repositories.verticals.legal import (
         LegalCourtSnapshotRepository,
+        LegalIntelligenceJudgeJobRepository,
         LegalMatterAISummaryRepository,
         LegalMatterRepository,
         MatterSourceLedgerRepository,
@@ -53,6 +54,7 @@ class LegalMatterAISummaryHostContract:
     snapshot_repository: LegalCourtSnapshotRepository
     matter_ai_summary_repository: LegalMatterAISummaryRepository
     matter_source_ledger_repository: MatterSourceLedgerRepository | None
+    legal_intelligence_judge_job_repository: LegalIntelligenceJudgeJobRepository | None
     context_engine_adapter: StructuredExtractionPort | None
     matter_ai_summary_transport: LegalMatterAISummaryTransportPort | None
     legal_intelligence: LegalCourtIntelligenceService | None
@@ -74,6 +76,10 @@ class LegalMatterAISummaryHostContract:
 
     def process_matter_ai_summary_message(self, message: dict[str, Any]) -> dict[str, Any] | None:
         """Process one queued worker message into completed or failed state."""
+        raise NotImplementedError
+
+    def process_legal_intelligence_judge_message(self, message: dict[str, Any]) -> dict[str, Any] | None:
+        """Process one async observe-only judge job message."""
         raise NotImplementedError
 
     def request_matter_intelligence_brief_refresh(
@@ -107,6 +113,10 @@ class LegalMatterAISummaryHostContract:
 
     def _matter_ai_summary_message(self, summary: dict[str, Any]) -> dict[str, Any]:
         """Build the versioned worker message from a persisted summary row."""
+        raise NotImplementedError
+
+    def _queue_legal_intelligence_judge_job(self, job: dict[str, Any]) -> None:
+        """Send the observe-only judge job message, or mark the job failed safely."""
         raise NotImplementedError
 
     # Worker and CE boundary helpers implemented by summary workflow slices.

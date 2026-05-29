@@ -11,6 +11,7 @@ from __future__ import annotations
 from services.verticals.legal.matters.summary.ce.request import LegalMatterAISummaryCERequestMixin
 from services.verticals.legal.matters.summary.ce.response import LegalMatterAISummaryCEResponseMixin
 from services.verticals.legal.matters.summary.constants import (
+    LEGAL_INTELLIGENCE_JUDGE_ACTION,
     MATTER_AI_SUMMARY_ACTION,
     MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION,
     MATTER_AI_SUMMARY_TOOL,
@@ -42,6 +43,7 @@ class LegalMatterAISummaryMixin(
 
 __all__ = [
     "LegalMatterAISummaryMixin",
+    "LEGAL_INTELLIGENCE_JUDGE_ACTION",
     "MATTER_AI_SUMMARY_ACTION",
     "MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION",
     "MATTER_AI_SUMMARY_TOOL",

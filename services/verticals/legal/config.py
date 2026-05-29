@@ -106,6 +106,20 @@ class LegalVerticalSettings(BaseSettings):
             "LEGAL_MATTER_AI_SUMMARY_CE_SCHEMA_RETRY_ATTEMPTS",
         ),
     )
+    matter_ai_summary_schema_repair_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices(
+            "matter_ai_summary_schema_repair_enabled",
+            "LEGAL_MATTER_AI_SUMMARY_SCHEMA_REPAIR_ENABLED",
+        ),
+    )
+    matter_ai_summary_schema_repair_max_attempts: int = Field(
+        default=1,
+        validation_alias=AliasChoices(
+            "matter_ai_summary_schema_repair_max_attempts",
+            "LEGAL_MATTER_AI_SUMMARY_SCHEMA_REPAIR_MAX_ATTEMPTS",
+        ),
+    )
     # Legal briefs are user-triggered after import/refresh, so the default cap
     # should protect CE from pathological payloads without starving normal
     # Indian matter context such as IAs, orders, notices, and source deltas.
@@ -153,6 +167,13 @@ class LegalVerticalSettings(BaseSettings):
         validation_alias=AliasChoices(
             "legal_intelligence_faithfulness_judge_enabled",
             "LEGAL_INTELLIGENCE_FAITHFULNESS_JUDGE_ENABLED",
+        ),
+    )
+    legal_intelligence_faithfulness_judge_async: bool = Field(
+        default=True,
+        validation_alias=AliasChoices(
+            "legal_intelligence_faithfulness_judge_async",
+            "LEGAL_INTELLIGENCE_FAITHFULNESS_JUDGE_ASYNC",
         ),
     )
     legal_intelligence_rule_cache_ttl_seconds: int = Field(

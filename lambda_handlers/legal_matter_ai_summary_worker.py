@@ -1,4 +1,8 @@
-"""SQS Lambda entrypoint for Legal matter AI summary generation."""
+"""SQS Lambda entrypoint for Legal matter AI summary and observe-only QA jobs.
+
+Generation messages may complete or fail summary rows. Judge messages must only
+update judge job/observation state; they must never fail a completed summary.
+"""
 
 from __future__ import annotations
 
@@ -43,7 +47,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:  # noqa: ARG
             if message_id:
                 failures.append({"itemIdentifier": message_id})
             continue
-        if payload.get("action") != "generate_legal_matter_ai_summary":
+        action = payload.get("action")
+        if action not in {"generate_legal_matter_ai_summary", "observe_legal_matter_ai_summary"}:
             logger.warning(
                 "Rejecting unsupported Legal matter AI summary SQS action",
                 component="legal-matter-ai-summary-worker",
@@ -59,7 +64,10 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:  # noqa: ARG
                 from services.verticals.legal.container import get_legal_container
 
                 matter_service = get_legal_container().service
-            matter_service.process_matter_ai_summary_message(payload)
+            if action == "observe_legal_matter_ai_summary":
+                matter_service.process_legal_intelligence_judge_message(payload)
+            else:
+                matter_service.process_matter_ai_summary_message(payload)
             logger.info(
                 "Legal matter AI summary SQS message processed",
                 component="legal-matter-ai-summary-worker",

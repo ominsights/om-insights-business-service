@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
+from pymongo import ReturnDocument
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.logging import StructuredLogger
 
@@ -122,6 +123,30 @@ class LegalIntelligenceRepository:
         }
         self.observations_collection.insert_one(doc)
         return self._clean_doc(doc)
+
+    def patch_observation_judge_result(
+        self,
+        *,
+        observation_id: str,
+        judge_findings: list[dict[str, Any]],
+        judge_verdict: str | None,
+        candidate_rules: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any] | None:
+        """Attach async judge findings to an existing observe-only record."""
+
+        self._ensure_indexes()
+        update: dict[str, Any] = {
+            "judge_findings": judge_findings or [],
+            "judge_verdict": judge_verdict,
+        }
+        if candidate_rules is not None:
+            update["candidate_rules"] = candidate_rules
+        doc = self.observations_collection.find_one_and_update(
+            {"observation_id": observation_id},
+            {"$set": update},
+            return_document=ReturnDocument.AFTER,
+        )
+        return self._clean_doc(doc) if doc else None
 
     def _clean_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
         clean = dict(doc)

@@ -23,6 +23,13 @@ class _SummaryContextEngineAdapter:
     def extract_structured(self, payload: dict, *, request_id: str | None = None):
         self.calls.append({"payload": payload, "request_id": request_id})
         response = self.responses[min(len(self.calls) - 1, len(self.responses) - 1)]
+        if isinstance(response, str):
+            return {
+                "response": response,
+                "model_name": "unit-test-summary-model",
+                "token_usage": {"total": 100},
+                "tools_used": [payload.get("active_tools", ["unknown"])[0]],
+            }
         return {
             "structured_data": response,
             "model_name": response.get("model_name", "unit-test-summary-model"),
@@ -272,7 +279,7 @@ def test_delta_aware_worker_sends_previous_summary_delta_and_reuses_existing_res
     assert refresh["summary_id"] == completed["summary_id"]
 
 
-def test_delta_aware_worker_records_faithfulness_judge_findings_without_blocking_brief():
+def test_delta_aware_worker_queues_async_faithfulness_judge_after_completed_brief():
     service, snapshot_repository, *_ = build_service()
     transport = FakeMatterAISummaryTransport()
     service.settings = LegalVerticalSettings(
@@ -320,12 +327,123 @@ def test_delta_aware_worker_records_faithfulness_judge_findings_without_blocking
     completed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
 
     assert completed["status"] == "completed"
-    assert completed["model_metadata"]["legal_intelligence"]["judge_verdict"] == "minor_concerns"
-    assert completed["model_metadata"]["legal_intelligence"]["judge_finding_count"] == 1
+    assert completed["model_metadata"]["legal_intelligence"]["judge_verdict"] is None
+    assert len(transport.messages) == 2
+    judge_message = transport.messages[1]["message"]
+    assert judge_message["action"] == "observe_legal_matter_ai_summary"
+
+    job = service.process_legal_intelligence_judge_message(judge_message)
+    row = service.matter_ai_summary_repository.find_by_id(
+        business_id="business-1",
+        summary_id=completed["summary_id"],
+    )
+
+    assert job["status"] == "completed"
+    assert row["status"] == "completed"
+    assert row["model_metadata"]["legal_intelligence"]["judge_verdict"] == "minor_concerns"
+    assert row["model_metadata"]["legal_intelligence"]["judge_finding_count"] == 1
     assert (
         service.legal_intelligence_repository.observations[-1]["judge_findings"][0]["finding_type"]
         == "missing_source_ref"
     )
+
+
+def test_completed_summary_replay_does_not_create_duplicate_judge_job():
+    service, snapshot_repository, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    service.context_engine_adapter = _SummaryContextEngineAdapter(
+        _ce_summary_response(research_results={}, research_manifest={})
+    )
+    matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
+    _completed_base_summary(
+        service,
+        matter["matter_id"],
+        source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
+    )
+    service.update_matter("business-1", matter["matter_id"], UpdateLegalMatterRequest(notes="Changed note."))
+    service.request_matter_intelligence_brief_refresh(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+    summary_message = transport.messages[0]["message"]
+
+    first = service.process_matter_ai_summary_message(summary_message)
+    second = service.process_matter_ai_summary_message(summary_message)
+
+    assert first["status"] == "completed"
+    assert second["status"] == "completed"
+    assert len(service.legal_intelligence_judge_job_repository.jobs) == 1
+    judge_messages = [
+        message for message in transport.messages if message["message"]["action"] == "observe_legal_matter_ai_summary"
+    ]
+    assert len(judge_messages) == 1
+
+
+def test_judge_worker_skips_job_for_superseded_completed_summary():
+    service, snapshot_repository, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    service.context_engine_adapter = _SummaryContextEngineAdapter(
+        [
+            _ce_summary_response(research_results={}, research_manifest={}),
+            {
+                "faithfulness_verdict": "material_concerns",
+                "findings": [],
+                "judge_metadata": {"model": "unit-test"},
+            },
+        ]
+    )
+    matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
+    _completed_base_summary(
+        service,
+        matter["matter_id"],
+        source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
+    )
+    service.update_matter("business-1", matter["matter_id"], UpdateLegalMatterRequest(notes="Changed note."))
+    service.request_matter_intelligence_brief_refresh(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+    completed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
+    newer_pending, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        source_snapshot_id="snapshot-base",
+        summary_source_hash="newer-source-hash",
+        summary_input_hash="newer-source-hash",
+        generated_by="user-1",
+        generation_mode="delta_aware_refresh",
+        research_policy="reuse_existing",
+    )
+    service.matter_ai_summary_repository.mark_completed(
+        business_id="business-1",
+        summary_id=newer_pending["summary_id"],
+        summary_sections=_base_summary_sections(),
+        research_results={},
+        research_manifest={},
+        warnings=[],
+        model_metadata={},
+    )
+
+    job = service.process_legal_intelligence_judge_message(transport.messages[1]["message"])
+    old_row = service.matter_ai_summary_repository.find_by_id(
+        business_id="business-1",
+        summary_id=completed["summary_id"],
+    )
+
+    assert job["status"] == "skipped"
+    assert job["skip_reason"] == "superseded_by_newer_summary"
+    assert old_row["status"] == "completed"
+    assert len(service.context_engine_adapter.calls) == 1
 
 
 def test_delta_aware_packet_capping_preserves_previous_summary_anchor():
@@ -559,6 +677,102 @@ def test_delta_aware_worker_with_research_keeps_failed_brief_separate_from_succe
     assert failed["model_metadata"]["research_results_hash"]
     assert len(service.context_engine_adapter.calls) == 3
     assert service.repository.find_by_id("business-1", matter["matter_id"])["brief_source_status"] != "clean"
+
+
+def test_delta_aware_worker_recovers_top_level_summary_sections_without_repair_tool():
+    service, snapshot_repository, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    service.context_engine_adapter = _SummaryContextEngineAdapter(
+        {
+            "summary_sections": _base_summary_sections(),
+            "warnings": [],
+            "brief_change_summary": {"update_scope": "none", "headline": "No material changes."},
+        }
+    )
+    matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
+    _completed_base_summary(
+        service,
+        matter["matter_id"],
+        source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
+    )
+    service.update_matter("business-1", matter["matter_id"], UpdateLegalMatterRequest(notes="Changed note."))
+    service.request_matter_intelligence_brief_refresh(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+
+    completed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
+
+    assert completed["status"] == "completed"
+    assert completed["summary_sections"]["case_overview"] == "Stable overview"
+    assert completed["model_metadata"]["schema_recovery"]["status"] == "deterministic_recovered"
+    assert completed["warnings"][-1]["code"] == "LEGAL_SUMMARY_SCHEMA_RECOVERED"
+    assert all(
+        call["payload"]["active_tools"] == ["legal_case_intelligence_brief"]
+        for call in service.context_engine_adapter.calls
+    )
+
+
+def test_delta_aware_worker_uses_minimal_context_schema_repair_for_malformed_useful_content():
+    service, snapshot_repository, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    malformed = {
+        "matter_ai_summary": {
+            "headline": "Alpha v Beta remains pending after the changed lawyer note."
+        }
+    }
+    service.context_engine_adapter = _SummaryContextEngineAdapter(
+        [
+            malformed,
+            malformed,
+            {
+                "schema_repair": {
+                    "repair_status": "repaired",
+                    "matter_ai_summary": {
+                        "summary_sections": _base_summary_sections(),
+                        "warnings": [],
+                        "brief_change_summary": {"update_scope": "none", "headline": "No material changes."},
+                        "research_results": {},
+                        "research_manifest": {},
+                        "model_metadata": {},
+                    },
+                }
+            },
+        ]
+    )
+    matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
+    _completed_base_summary(
+        service,
+        matter["matter_id"],
+        source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
+    )
+    service.update_matter("business-1", matter["matter_id"], UpdateLegalMatterRequest(notes="Changed note."))
+    service.request_matter_intelligence_brief_refresh(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+
+    completed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
+
+    repair_call = service.context_engine_adapter.calls[2]["payload"]
+    repair_packet = repair_call["metadata"]["schema_repair_packet"]
+    assert completed["status"] == "completed"
+    assert completed["model_metadata"]["schema_recovery"]["status"] == "llm_recovered"
+    assert repair_call["active_tools"] == ["legal_case_intelligence_schema_repair"]
+    assert "court_record_facts" not in repair_packet
+    assert "source_context" not in repair_packet
+    assert "previous_summary" not in repair_packet
+    assert repair_packet["schema_error_code"] == "wrong_summary_sections_type"
 
 
 def test_delta_aware_worker_ignores_completion_when_run_is_superseded_during_ce_call():

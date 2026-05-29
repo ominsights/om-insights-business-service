@@ -5,7 +5,7 @@ Legal persistence is grouped by workflow under `matters/`, `readiness/`, and
 workflow folders can keep evolving without leaking path details.
 """
 
-from repositories.verticals.legal.intelligence import LegalIntelligenceRepository
+from repositories.verticals.legal.intelligence import LegalIntelligenceJudgeJobRepository, LegalIntelligenceRepository
 from repositories.verticals.legal.matters.ai_extraction import (
     LegalAIExtractionRunRepository,
 )
@@ -27,6 +27,7 @@ __all__ = [
     "LegalActionLedgerRepository",
     "LegalChangeSignalRepository",
     "LegalCourtSnapshotRepository",
+    "LegalIntelligenceJudgeJobRepository",
     "LegalIntelligenceRepository",
     "LegalMatterRepository",
     "LegalMatterAISummaryRepository",

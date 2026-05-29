@@ -11,8 +11,16 @@ MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION = "1.0.0"
 # Worker action used to reject messages meant for another Legal workflow.
 MATTER_AI_SUMMARY_ACTION = "generate_legal_matter_ai_summary"
 
+# Observe-only judge action. It is intentionally separate from generation so
+# judge failures cannot change a completed lawyer-facing brief.
+LEGAL_INTELLIGENCE_JUDGE_ACTION = "observe_legal_matter_ai_summary"
+
 # MCP/CE tool slug used by the structured-extraction request.
 MATTER_AI_SUMMARY_TOOL = "legal_case_intelligence_brief"
+
+# MCP/CE tool slug used only to reshape malformed summary JSON. It receives no
+# court facts or source context and must not add legal analysis.
+LEGAL_INTELLIGENCE_SCHEMA_REPAIR_TOOL = "legal_case_intelligence_schema_repair"
 
 # Observe-only MCP/CE tool used after summary generation. It reviews the
 # completed brief against the same packet and returns structured findings only.

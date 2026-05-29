@@ -2,7 +2,8 @@
 
 This file is the inbound CE contract for the summary workflow. It accepts only
 the fields the Legal repository can persist safely and turns malformed CE output
-into a clear `ValueError` for the worker to record as a failed summary row.
+into typed diagnostics for bounded recovery. Schema recovery may reshape a
+useful envelope, but legal meaning still comes only from the summary tool output.
 """
 
 from __future__ import annotations
@@ -12,6 +13,9 @@ from typing import Any
 
 from services.verticals.legal.matters.summary.constants import MATTER_AI_SUMMARY_TOOL
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
+from services.verticals.legal.matters.summary.schema_recovery.diagnostics import (
+    LegalMatterSummarySchemaError,
+)
 
 
 class LegalMatterAISummaryCEResponseMixin(LegalMatterAISummaryHostContract):
@@ -29,23 +33,62 @@ class LegalMatterAISummaryCEResponseMixin(LegalMatterAISummaryHostContract):
         if isinstance(structured, dict) and structured.get("matter_ai_summary") is not None:
             payload = structured
         else:
+            if isinstance(structured, dict) and str(structured.get("status") or "").strip().lower() == "failed":
+                raise LegalMatterSummarySchemaError(
+                    "tool_status_failed",
+                    "CE matter summary tool returned failed status",
+                    ce_response=ce_response,
+                    raw_payload=structured,
+                )
             response_text = str(ce_response.get("response") or "").strip()
             if not response_text:
-                raise ValueError("Empty CE matter summary response")
+                raise LegalMatterSummarySchemaError(
+                    "empty_response",
+                    "Empty CE matter summary response",
+                    ce_response=ce_response,
+                    raw_payload=structured,
+                )
             try:
                 parsed = json.loads(response_text)
             except (TypeError, json.JSONDecodeError) as exc:
-                raise ValueError("Invalid JSON in CE matter summary response") from exc
+                raise LegalMatterSummarySchemaError(
+                    "invalid_json",
+                    "Invalid JSON in CE matter summary response",
+                    ce_response=ce_response,
+                    raw_payload=response_text,
+                ) from exc
             if not isinstance(parsed, dict):
-                raise ValueError("CE matter summary response JSON was not an object")
+                raise LegalMatterSummarySchemaError(
+                    "unsupported_envelope",
+                    "CE matter summary response JSON was not an object",
+                    ce_response=ce_response,
+                    raw_payload=parsed,
+                )
             payload = parsed
 
         matter_ai_summary = payload.get("matter_ai_summary")
         if not isinstance(matter_ai_summary, dict):
-            raise ValueError("CE response did not include matter_ai_summary")
+            raise LegalMatterSummarySchemaError(
+                "missing_matter_ai_summary",
+                "CE response did not include matter_ai_summary",
+                ce_response=ce_response,
+                raw_payload=payload,
+            )
         summary_sections = matter_ai_summary.get("summary_sections")
-        if not isinstance(summary_sections, dict) or not summary_sections:
-            raise ValueError("matter_ai_summary.summary_sections is required")
+        if not isinstance(summary_sections, dict):
+            raise LegalMatterSummarySchemaError(
+                "wrong_summary_sections_type",
+                "matter_ai_summary.summary_sections is required",
+                ce_response=ce_response,
+                raw_payload=payload,
+            )
+        if not summary_sections:
+            raise LegalMatterSummarySchemaError(
+                "empty_summary_sections",
+                "matter_ai_summary.summary_sections is required",
+                ce_response=ce_response,
+                raw_payload=payload,
+            )
         research_results = matter_ai_summary.get("research_results")
         if not isinstance(research_results, dict):
             artifact_outputs = payload.get("artifact_outputs")

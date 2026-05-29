@@ -1,9 +1,10 @@
 """Worker-side processing for Legal matter intelligence briefs.
 
-The worker has one CE path. It can generate an initial brief or a delta-aware
-complete refresh, but both use the same tool and response parser. Research,
-schema retry, source-state checks, and Legal-specific validation live in sibling
-modules so the worker file stays focused on orchestration.
+The worker has one CE summary path. It can generate an initial brief or a
+delta-aware complete refresh, but both use the same tool and response parser.
+Research, schema recovery, source-state checks, deterministic Legal QA, and
+async judge dispatch live in sibling modules so this file stays focused on
+orchestration.
 """
 
 from __future__ import annotations
@@ -19,10 +20,13 @@ from services.context_engine.errors import (
 )
 from services.verticals.legal.matters.summary.constants import MATTER_AI_SUMMARY_ACTION
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
+from services.verticals.legal.matters.summary.schema_recovery import LegalMatterAISummarySchemaRecoveryMixin
 from services.verticals.legal.matters.summary.worker.current_status import LegalMatterCurrentStatusProjector
-from services.verticals.legal.matters.summary.worker.legal_specificity import LegalMatterAISummarySpecificityMixin
+from services.verticals.legal.matters.summary.worker.judge_dispatch import LegalMatterAISummaryJudgeDispatchMixin
+from services.verticals.legal.matters.summary.worker.legal_intelligence_observer import (
+    LegalMatterAISummaryLegalIntelligenceObserverMixin,
+)
 from services.verticals.legal.matters.summary.worker.research import LegalMatterAISummaryWorkerResearchMixin
-from services.verticals.legal.matters.summary.worker.schema_retry import LegalMatterAISummaryWorkerSchemaRetryMixin
 from services.verticals.legal.matters.summary.worker.support import LegalMatterAISummaryWorkerSupportMixin
 from services.verticals.legal.policies.matter_summary_temporal_truth import apply_matter_summary_temporal_guard
 
@@ -31,9 +35,10 @@ logger = StructuredLogger.get_logger("business-service.legal.summary")
 
 class LegalMatterAISummaryWorkerWorkflowMixin(
     LegalMatterAISummaryWorkerResearchMixin,
-    LegalMatterAISummaryWorkerSchemaRetryMixin,
+    LegalMatterAISummarySchemaRecoveryMixin,
     LegalMatterAISummaryWorkerSupportMixin,
-    LegalMatterAISummarySpecificityMixin,
+    LegalMatterAISummaryJudgeDispatchMixin,
+    LegalMatterAISummaryLegalIntelligenceObserverMixin,
     LegalMatterAISummaryHostContract,
 ):
     """Process queued matter-summary messages and persist terminal status."""
@@ -212,12 +217,14 @@ class LegalMatterAISummaryWorkerWorkflowMixin(
             run_id=run_id,
             matter_intelligence_packet=matter_intelligence_packet,
         )
-        schema_attempts: list[dict[str, Any]] = []
         try:
-            parsed = self._extract_initial_summary_with_schema_retries(
+            parsed = self._extract_matter_ai_summary_with_recovery(
                 payload=payload,
                 run_id=run_id,
-                schema_attempts=schema_attempts,
+                business_id=business_id,
+                matter_id=str(matter.get("matter_id") or ""),
+                user_id=summary.get("generated_by") or "system:legal-matter-summary",
+                generation_mode=generation_mode,
             )
             parsed["summary_sections"], temporal_warnings = apply_matter_summary_temporal_guard(
                 summary_sections=parsed["summary_sections"],
@@ -244,25 +251,12 @@ class LegalMatterAISummaryWorkerWorkflowMixin(
                 base_summary=base_summary,
                 summary_sections=parsed["summary_sections"],
             )
-            validation_result = self._validate_legal_summary_specificity(
+            validation_result = self._evaluate_legal_summary_intelligence(
                 workflow=generation_mode,
                 classification=classification,
                 summary_sections=parsed["summary_sections"],
                 research_results=research_results,
                 matter_intelligence_packet=matter_intelligence_packet,
-            )
-            judge_result = self._run_legal_faithfulness_judge(
-                business_id=business_id,
-                matter=matter,
-                summary=summary,
-                generation_mode=generation_mode,
-                research_policy=research_policy,
-                summary_sections=parsed["summary_sections"],
-                brief_change_summary=brief_change_summary,
-                matter_intelligence_packet=matter_intelligence_packet,
-                base_summary=base_summary,
-                research_results=research_results,
-                run_id=run_id,
             )
             observation = self._record_legal_intelligence_observation(
                 business_id=business_id,
@@ -274,7 +268,7 @@ class LegalMatterAISummaryWorkerWorkflowMixin(
                 source_packet_hash=summary.get("summary_source_hash"),
                 classification=classification,
                 validation_result=validation_result,
-                judge_result=judge_result,
+                judge_result=None,
             )
         except (
             ContextEngineTimeoutError,
@@ -289,8 +283,6 @@ class LegalMatterAISummaryWorkerWorkflowMixin(
             )
         except ValueError as exc:
             model_metadata: dict[str, Any] = {"raw_response_status": "invalid_schema"}
-            if schema_attempts:
-                model_metadata["schema_attempts"] = schema_attempts
             model_metadata.update(self._partial_research_failure_metadata(current_research))
             return self.matter_ai_summary_repository.mark_failed(
                 business_id=business_id,
@@ -309,7 +301,6 @@ class LegalMatterAISummaryWorkerWorkflowMixin(
             warnings=[
                 *parsed["warnings"],
                 *validation_result.warnings,
-                *self._legal_intelligence_judge_warnings(judge_result),
             ],
             model_metadata={
                 **parsed["model_metadata"],
@@ -319,7 +310,7 @@ class LegalMatterAISummaryWorkerWorkflowMixin(
                 "legal_intelligence": self._legal_intelligence_metadata(
                     classification=classification,
                     validation_result=validation_result,
-                    judge_result=judge_result,
+                    judge_result=None,
                     observation=observation,
                 ),
             },
@@ -328,6 +319,20 @@ class LegalMatterAISummaryWorkerWorkflowMixin(
         )
         if completed:
             self.repository.mark_intelligence_brief_refreshed(business_id, matter["matter_id"], pending_count=0)
+            self._dispatch_async_faithfulness_judge(
+                business_id=business_id,
+                matter=matter,
+                summary=summary,
+                completed_summary=completed,
+                generation_mode=generation_mode,
+                research_policy=research_policy,
+                summary_sections=parsed["summary_sections"],
+                brief_change_summary=brief_change_summary,
+                matter_intelligence_packet=matter_intelligence_packet,
+                base_summary=base_summary,
+                research_results=research_results,
+                observation=observation,
+            )
             return completed
         latest = self.matter_ai_summary_repository.find_by_id(
             business_id=business_id,

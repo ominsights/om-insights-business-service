@@ -41,9 +41,10 @@ class LegalMatterIntelligencePacketCapperMixin(LegalMatterAISummaryHostContract)
         # Reserve room for truncation metadata before the final JSON length
         # check, otherwise the act of explaining truncation can breach the cap.
         trim_target_chars = max(1000, max_chars - 350)
+        # Delta-aware refresh depends on the prior brief to preserve the
+        # lawyer's mental model. Trim broad/optional evidence before trimming
+        # previous_summary or the source packet that explains what changed.
         trim_plan = (
-            ("source_context", "matter_source_packet", False, False),
-            ("previous_summary", "summary_sections", False, False),
             ("current_research", "research_results", False, False),
             ("previous_research", "research_results", False, False),
             ("provider_evidence", "provider_analysis", False, False),
@@ -67,6 +68,8 @@ class LegalMatterIntelligencePacketCapperMixin(LegalMatterAISummaryHostContract)
             ("provider_evidence", "legal_provisions", False, True),
             ("recent_orders", None, False, True),
             ("timeline_highlights", None, True, True),
+            ("source_context", "matter_source_packet", False, False),
+            ("previous_summary", "summary_sections", False, False),
         )
         for parent, child, preserve_first, preserve_last in trim_plan:
             container = trimmed.get(parent)
@@ -121,10 +124,8 @@ class LegalMatterIntelligencePacketCapperMixin(LegalMatterAISummaryHostContract)
         if self._pkt_length(pkt) <= max_chars:
             return pkt
         drop_paths = (
-            ("source_context", "matter_source_packet"),
             ("source_context", "source_manifest"),
             ("source_context", "trust_states"),
-            ("previous_summary", "summary_sections"),
             ("previous_research", "research_results"),
             ("provider_evidence", "provider_analysis"),
             ("source_quality", "provider_transport"),
@@ -152,6 +153,17 @@ class LegalMatterIntelligencePacketCapperMixin(LegalMatterAISummaryHostContract)
             ("procedural_posture", "latest_recorded_timeline_event"),
             ("procedural_posture", "last_completed_timeline_event"),
             ("procedural_posture", "next_listed_timeline_event"),
+            # court_evidence is a grouped convenience mirror of top-level
+            # sections. Under tight caps, remove the duplicate grouping before
+            # sacrificing the previous brief anchor for delta-aware refresh.
+            ("court_evidence", "provider_evidence"),
+            ("court_evidence", "change_signals"),
+            ("court_evidence", "obligation_candidates"),
+            ("court_evidence", "recent_orders"),
+            ("court_evidence", "timeline_highlights"),
+            ("court_evidence", "procedural_posture"),
+            ("source_context", "matter_source_packet"),
+            ("previous_summary", "summary_sections"),
         )
         for parent_key, child_key in drop_paths:
             parent = pkt.get(parent_key)

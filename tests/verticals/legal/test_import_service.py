@@ -3836,7 +3836,8 @@ async def test_matter_ai_summary_worker_builds_intelligence_packet_and_stores_co
     assert packet["generation_mode"] == "initial"
     assert packet["research_policy"] == "bounded_research"
     assert packet["matter"]["cnr_number"] == "DLHC010001232026"
-    assert len(json.dumps(packet, default=str)) <= 8500
+    assert packet["truncated"] is False
+    assert len(json.dumps(packet, default=str)) <= service.settings.matter_ai_summary_intelligence_packet_max_chars
     assert "DLHC010001232026" not in call["query"]
 
 

@@ -5,6 +5,13 @@ The ledger deliberately separates display churn from evidence relevance:
 `change_relevant_hash` excludes title-only and other display-only noise. When
 future production data reveals false positives, add deterministic normalization
 here first, then update the reinforcement playbook with the evidence.
+
+Current document-processing limit:
+v1 treats document processing enrichment as status plus chunk-count movement.
+That is good enough to avoid querying chunk contents on every matter read, but
+it cannot prove the extracted text is semantically identical after reprocessing.
+When File Processing persists a durable content fingerprint or emits completion
+events, update the document fingerprint here instead of adding UI heuristics.
 """
 
 from __future__ import annotations

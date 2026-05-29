@@ -4,6 +4,12 @@ The import preview is progressive, but not permissive: search may show a
 candidate so the lawyer can recognize the case, while only refreshed Case Detail
 can produce a saveable preview. This file owns that refresh-first workflow and
 keeps candidate snapshots separate from importable preview snapshots.
+
+Production-learning rule:
+if real imports show high timeout, 429, or credit-error rates, solve that with a
+Legal-owned refresh queue/status orchestration that respects provider limits.
+Do not reintroduce cache-first import or search-result normalization to make the
+UI feel faster; that would undo the import trust boundary.
 """
 
 # ruff: noqa: F401,F403,F405

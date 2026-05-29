@@ -18,4 +18,20 @@ Ownership map:
 
 Persistence stays in `repositories.verticals.legal.matters.summary`; this
 package uses that repository but does not own MongoDB query shapes.
+
+Problem 5 risk map:
+- Solved: the brief is generated on initial import and refreshed later only by
+  user intent. Court refresh marks source status; it does not auto-spend LLM
+  tokens or silently rewrite the lawyer's brief.
+- Solved: refresh is delta-aware but returns a complete brief. The prior summary
+  remains the mental-model anchor, source-ledger deltas explain why anything
+  should change, and research is reused unless explicitly refreshed.
+- Remaining risk: the LLM can still over-rewrite stable sections, underreact to
+  major deltas, or produce weak `brief_change_summary` metadata.
+- Corpus can help build golden evals: previous summary plus source delta plus
+  expected refreshed behavior. Use those evals to tune the MCP tool prompt,
+  packet evidence selection, and source-ledger classification.
+- Corpus cannot fully remove LLM judgment risk. Keep outputs source-checkable,
+  preserve manual verification copy, and fail runs rather than storing partial
+  research as a completed brief.
 """

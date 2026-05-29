@@ -422,7 +422,7 @@ COLLECTION_OWNERSHIP: tuple[CollectionOwnership, ...] = (
         ("verticals.legal",),
         ("verticals.legal",),
         "legal-service",
-        "Legal matter source fingerprints used for summary enrichment, obligations, and readiness deltas.",
+        "Legal matter source fingerprints used for intelligence brief refresh, obligations, and readiness deltas.",
     ),
     CollectionOwnership(
         BUSINESS_DB,

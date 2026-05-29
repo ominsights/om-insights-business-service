@@ -718,7 +718,7 @@ class FakeMatterRepository:
             "last_refresh_snapshot_id": None,
             "trust_state": None,
             "pending_brief_source_delta_count": 0,
-            "last_summary_enrichment_at": None,
+            "last_intelligence_brief_refreshed_at": None,
             "brief_source_status": "clean",
             "is_active": True,
             "created_at": now,
@@ -758,7 +758,7 @@ class FakeMatterRepository:
             "last_material_court_source_diff_count": 0,
             "trust_state": "ai_extracted_needs_review",
             "pending_brief_source_delta_count": 0,
-            "last_summary_enrichment_at": None,
+            "last_intelligence_brief_refreshed_at": None,
             "brief_source_status": "clean",
             "is_active": True,
             "created_at": now,
@@ -884,13 +884,13 @@ class FakeMatterRepository:
         matter["updated_at"] = datetime.now(timezone.utc)
         return matter
 
-    def mark_summary_enriched(self, business_id: str, matter_id: str, *, pending_count: int = 0):
+    def mark_intelligence_brief_refreshed(self, business_id: str, matter_id: str, *, pending_count: int = 0):
         matter = self.find_by_id(business_id, matter_id)
         if not matter:
             return None
         matter["pending_brief_source_delta_count"] = pending_count
         matter["brief_source_status"] = "clean" if pending_count == 0 else "refresh_available"
-        matter["last_summary_enrichment_at"] = datetime.now(timezone.utc)
+        matter["last_intelligence_brief_refreshed_at"] = datetime.now(timezone.utc)
         matter["updated_at"] = datetime.now(timezone.utc)
         return matter
 
@@ -1815,9 +1815,9 @@ class FakeMatterAISummaryRepository:
         summary_source_hash: str,
         generated_by: str | None,
         generation_mode: str = "initial",
+        research_policy: str = "bounded_research",
         summary_input_hash: str | None = None,
         base_summary_id: str | None = None,
-        source_delta_hash: str | None = None,
         source_manifest: dict | None = None,
         refresh_reason: str = "initial_import",
     ):
@@ -1836,9 +1836,9 @@ class FakeMatterAISummaryRepository:
                     source_snapshot_id=source_snapshot_id,
                     summary_source_hash=summary_source_hash,
                     generation_mode=generation_mode,
+                    research_policy=research_policy,
                     summary_input_hash=input_hash,
                     base_summary_id=base_summary_id,
-                    source_delta_hash=source_delta_hash,
                     source_manifest=source_manifest,
                     refresh_reason=refresh_reason,
                 ), False
@@ -1864,15 +1864,15 @@ class FakeMatterAISummaryRepository:
             "idempotency_key": self.idempotency_key(matter_id, input_hash),
             "status": "pending",
             "generation_mode": generation_mode,
+            "research_policy": research_policy,
             "base_summary_id": base_summary_id,
-            "source_delta_hash": source_delta_hash,
             "source_manifest": source_manifest or {},
             "change_log": [],
-            "patch_history": [],
-            "source_signal_hints": {},
+            "brief_change_summary": {},
             "refresh_reason": refresh_reason,
             "summary_sections": {},
             "research_results": {},
+            "research_manifest": {},
             "warnings": [],
             "model_metadata": {},
             "failure_reason": None,
@@ -1898,9 +1898,9 @@ class FakeMatterAISummaryRepository:
         source_snapshot_id: str | None = None,
         summary_source_hash: str | None = None,
         generation_mode: str | None = None,
+        research_policy: str | None = None,
         summary_input_hash: str | None = None,
         base_summary_id: str | None = None,
-        source_delta_hash: str | None = None,
         source_manifest: dict | None = None,
         refresh_reason: str | None = None,
     ):
@@ -1914,20 +1914,20 @@ class FakeMatterAISummaryRepository:
                 "completed_at": None,
                 "summary_sections": {},
                 "research_results": {},
+                "research_manifest": {},
                 "warnings": [],
                 "model_metadata": {},
                 "change_log": [],
-                "patch_history": [],
-                "source_signal_hints": {},
+                "brief_change_summary": {},
                 "updated_at": datetime.now(timezone.utc),
             }
             optional_updates = {
                 "source_snapshot_id": source_snapshot_id,
                 "summary_source_hash": summary_source_hash,
                 "generation_mode": generation_mode,
+                "research_policy": research_policy,
                 "summary_input_hash": summary_input_hash,
                 "base_summary_id": base_summary_id,
-                "source_delta_hash": source_delta_hash,
                 "source_manifest": source_manifest,
                 "refresh_reason": refresh_reason,
             }
@@ -1962,10 +1962,10 @@ class FakeMatterAISummaryRepository:
         research_results: dict,
         warnings: list,
         model_metadata: dict,
+        research_manifest: dict | None = None,
+        brief_change_summary: dict | None = None,
         source_manifest: dict | None = None,
         change_log: list | None = None,
-        patch_history: list | None = None,
-        source_signal_hints: dict | None = None,
     ):
         row = self.find_by_id(business_id=business_id, summary_id=summary_id)
         if row and row["status"] == "pending":
@@ -1973,6 +1973,8 @@ class FakeMatterAISummaryRepository:
                 "status": "completed",
                 "summary_sections": summary_sections,
                 "research_results": research_results,
+                "research_manifest": research_manifest or {},
+                "brief_change_summary": brief_change_summary or {},
                 "warnings": warnings,
                 "model_metadata": model_metadata,
                 "failure_reason": None,
@@ -1982,10 +1984,6 @@ class FakeMatterAISummaryRepository:
                 update["source_manifest"] = source_manifest
             if change_log is not None:
                 update["change_log"] = change_log
-            if patch_history is not None:
-                update["patch_history"] = patch_history
-            if source_signal_hints is not None:
-                update["source_signal_hints"] = source_signal_hints
             row.update(update)
             self._replace(row)
             return row
@@ -2000,8 +1998,6 @@ class FakeMatterAISummaryRepository:
         warnings: list | None = None,
         model_metadata: dict | None = None,
         change_log: list | None = None,
-        patch_history: list | None = None,
-        source_signal_hints: dict | None = None,
     ):
         row = self.find_by_id(business_id=business_id, summary_id=summary_id)
         if row and row["status"] in {"pending", "failed"}:
@@ -2014,10 +2010,6 @@ class FakeMatterAISummaryRepository:
             }
             if change_log is not None:
                 update["change_log"] = change_log
-            if patch_history is not None:
-                update["patch_history"] = patch_history
-            if source_signal_hints is not None:
-                update["source_signal_hints"] = source_signal_hints
             row.update(update)
             self._replace(row)
             return row
@@ -2039,7 +2031,7 @@ class FakeMatterAISummaryRepository:
 
     def mark_superseded(self, *, business_id: str, summary_id: str):
         row = self.find_by_id(business_id=business_id, summary_id=summary_id)
-        if row and row["status"] == "completed":
+        if row and row["status"] in {"pending", "completed"}:
             now = datetime.now(timezone.utc)
             row["status"] = "superseded"
             row["superseded_at"] = now
@@ -2047,18 +2039,25 @@ class FakeMatterAISummaryRepository:
             self._replace(row)
         return row
 
-    def fail_pending_enrichments_for_matter(self, *, business_id: str, matter_id: str, failure_reason: str):
+    def supersede_pending_for_matter_except_hash(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        summary_input_hash: str,
+    ):
         count = 0
+        now = datetime.now(timezone.utc)
         for row in self.rows:
             if (
                 row["business_id"] == business_id
                 and row["matter_id"] == matter_id
                 and row["status"] == "pending"
-                and row.get("generation_mode") == "enrichment"
+                and row.get("summary_input_hash") != summary_input_hash
             ):
-                row["status"] = "failed"
-                row["failure_reason"] = failure_reason
-                row["completed_at"] = datetime.now(timezone.utc)
+                row["status"] = "superseded"
+                row["superseded_at"] = now
+                row["updated_at"] = now
                 count += 1
         return count
 
@@ -3754,7 +3753,7 @@ async def test_import_confirm_marks_matter_ai_summary_failed_in_strict_runtime_w
 
 
 @pytest.mark.asyncio
-async def test_matter_ai_summary_worker_builds_matter_brief_and_stores_completed_summary():
+async def test_matter_ai_summary_worker_builds_intelligence_packet_and_stores_completed_summary():
     (
         service,
         _snapshot_repository,
@@ -3816,18 +3815,28 @@ async def test_matter_ai_summary_worker_builds_matter_brief_and_stores_completed
     assert completed["summary_sections"]["case_overview"] == "Alpha challenges Beta's action."
     assert completed["research_results"]["issues"] == ["writ maintainability"]
     assert completed["warnings"][0]["code"] == "VERIFY_AUTHORITY"
+    assert service.context_engine_adapter.calls[0]["payload"]["active_tools"] == [
+        "legal_research_query_builder",
+        "legal_authority_search",
+        "precedent_research",
+    ]
     call = service.context_engine_adapter.calls[-1]["payload"]
-    assert call["active_tools"] == ["legal_case_summary_generation"]
+    assert call["active_tools"] == ["legal_case_intelligence_brief"]
     assert call["response_mode"] == "raw_json"
-    assert call["metadata"]["operation"] == "legal_matter_summary_generation"
-    assert call["metadata"]["execution_policy"]["max_tool_calls"] == 5
-    assert call["metadata"]["execution_policy"]["return_artifacts"] == ["research_results"]
+    assert call["metadata"]["operation"] == "legal_case_intelligence_brief"
+    assert call["metadata"]["generation_mode"] == "initial"
+    assert call["metadata"]["research_policy"] == "bounded_research"
+    assert call["metadata"]["execution_policy"]["max_tool_calls"] == 2
+    assert call["metadata"]["execution_policy"]["return_artifacts"] == ["research_results", "research_manifest"]
     assert call["metadata"]["execution_policy"]["skip_cache"] is True
     assert call["metadata"]["execution_policy"]["tool_stage_deadline_seconds"] == 120
     assert call["metadata"]["execution_policy"]["tool_execution_timeout_seconds"] == 120
-    assert "matter_brief" in call["metadata"]
-    assert call["metadata"]["matter_brief"]["matter"]["cnr_number"] == "DLHC010001232026"
-    assert len(json.dumps(call["metadata"]["matter_brief"], default=str)) <= 8500
+    assert "matter_intelligence_packet" in call["metadata"]
+    packet = call["metadata"]["matter_intelligence_packet"]
+    assert packet["generation_mode"] == "initial"
+    assert packet["research_policy"] == "bounded_research"
+    assert packet["matter"]["cnr_number"] == "DLHC010001232026"
+    assert len(json.dumps(packet, default=str)) <= 8500
     assert "DLHC010001232026" not in call["query"]
 
 
@@ -3860,6 +3869,10 @@ async def test_matter_ai_summary_worker_rejects_unsupported_legal_specificity_be
             "tokens_used": 321,
         }
     )
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = FakeMatterAISummaryTransport()
 
     preview = await service.preview_import_from_cnr(
         "business-1",

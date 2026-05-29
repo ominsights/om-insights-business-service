@@ -88,9 +88,9 @@ class LegalMatterAISummaryRepository:
         summary_source_hash: str,
         generated_by: str | None,
         generation_mode: str = "initial",
+        research_policy: str = "bounded_research",
         summary_input_hash: str | None = None,
         base_summary_id: str | None = None,
-        source_delta_hash: str | None = None,
         source_manifest: dict[str, Any] | None = None,
         refresh_reason: str = "initial_import",
     ) -> tuple[dict[str, Any], bool]:
@@ -112,9 +112,9 @@ class LegalMatterAISummaryRepository:
                     source_snapshot_id=source_snapshot_id,
                     summary_source_hash=summary_source_hash,
                     generation_mode=generation_mode,
+                    research_policy=research_policy,
                     summary_input_hash=input_hash,
                     base_summary_id=base_summary_id,
-                    source_delta_hash=source_delta_hash,
                     source_manifest=source_manifest,
                     refresh_reason=refresh_reason,
                 )
@@ -143,15 +143,15 @@ class LegalMatterAISummaryRepository:
             "idempotency_key": self.idempotency_key(matter_id, input_hash),
             "status": "pending",
             "generation_mode": generation_mode,
+            "research_policy": research_policy,
             "base_summary_id": base_summary_id,
-            "source_delta_hash": source_delta_hash,
             "source_manifest": source_manifest or {},
             "change_log": [],
-            "patch_history": [],
-            "source_signal_hints": {},
+            "brief_change_summary": {},
             "refresh_reason": refresh_reason,
             "summary_sections": {},
             "research_results": {},
+            "research_manifest": {},
             "warnings": [],
             "model_metadata": {},
             "failure_reason": None,
@@ -207,10 +207,10 @@ class LegalMatterAISummaryRepository:
         research_results: dict[str, Any],
         warnings: list[dict[str, Any]],
         model_metadata: dict[str, Any],
+        research_manifest: dict[str, Any] | None = None,
+        brief_change_summary: dict[str, Any] | None = None,
         source_manifest: dict[str, Any] | None = None,
         change_log: list[dict[str, Any]] | None = None,
-        patch_history: list[dict[str, Any]] | None = None,
-        source_signal_hints: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         self._ensure_indexes()
         now = _now()
@@ -221,6 +221,8 @@ class LegalMatterAISummaryRepository:
                     "status": "completed",
                     "summary_sections": summary_sections,
                     "research_results": research_results,
+                    "research_manifest": research_manifest or {},
+                    "brief_change_summary": brief_change_summary or {},
                     "warnings": warnings,
                     "model_metadata": model_metadata,
                     "failure_reason": None,
@@ -228,8 +230,6 @@ class LegalMatterAISummaryRepository:
                     "updated_at": now,
                     **({"source_manifest": source_manifest} if source_manifest is not None else {}),
                     **({"change_log": change_log} if change_log is not None else {}),
-                    **({"patch_history": patch_history} if patch_history is not None else {}),
-                    **({"source_signal_hints": source_signal_hints} if source_signal_hints is not None else {}),
                 }
             },
             return_document=ReturnDocument.AFTER,
@@ -245,9 +245,9 @@ class LegalMatterAISummaryRepository:
         source_snapshot_id: str | None = None,
         summary_source_hash: str | None = None,
         generation_mode: str | None = None,
+        research_policy: str | None = None,
         summary_input_hash: str | None = None,
         base_summary_id: str | None = None,
-        source_delta_hash: str | None = None,
         source_manifest: dict[str, Any] | None = None,
         refresh_reason: str | None = None,
     ) -> dict[str, Any] | None:
@@ -261,20 +261,20 @@ class LegalMatterAISummaryRepository:
             "completed_at": None,
             "summary_sections": {},
             "research_results": {},
+            "research_manifest": {},
             "warnings": [],
             "model_metadata": {},
             "change_log": [],
-            "patch_history": [],
-            "source_signal_hints": {},
+            "brief_change_summary": {},
             "updated_at": now,
         }
         optional_updates = {
             "source_snapshot_id": source_snapshot_id,
             "summary_source_hash": summary_source_hash,
             "generation_mode": generation_mode,
+            "research_policy": research_policy,
             "summary_input_hash": summary_input_hash,
             "base_summary_id": base_summary_id,
-            "source_delta_hash": source_delta_hash,
             "source_manifest": source_manifest,
             "refresh_reason": refresh_reason,
         }
@@ -297,8 +297,6 @@ class LegalMatterAISummaryRepository:
         warnings: list[dict[str, Any]] | None = None,
         model_metadata: dict[str, Any] | None = None,
         change_log: list[dict[str, Any]] | None = None,
-        patch_history: list[dict[str, Any]] | None = None,
-        source_signal_hints: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         self._ensure_indexes()
         now = _now()
@@ -314,10 +312,6 @@ class LegalMatterAISummaryRepository:
             update["model_metadata"] = model_metadata
         if change_log is not None:
             update["change_log"] = change_log
-        if patch_history is not None:
-            update["patch_history"] = patch_history
-        if source_signal_hints is not None:
-            update["source_signal_hints"] = source_signal_hints
         doc = self.collection.find_one_and_update(
             {"business_id": business_id, "summary_id": summary_id, "status": {"$in": ["pending", "failed"]}},
             {"$set": update},
@@ -351,18 +345,18 @@ class LegalMatterAISummaryRepository:
         self._ensure_indexes()
         now = _now()
         doc = self.collection.find_one_and_update(
-            {"business_id": business_id, "summary_id": summary_id, "status": "completed"},
+            {"business_id": business_id, "summary_id": summary_id, "status": {"$in": ["pending", "completed"]}},
             {"$set": {"status": "superseded", "superseded_at": now, "updated_at": now}},
             return_document=ReturnDocument.AFTER,
         )
         return self._to_response_doc(doc) if doc else None
 
-    def fail_pending_enrichments_for_matter(
+    def supersede_pending_for_matter_except_hash(
         self,
         *,
         business_id: str,
         matter_id: str,
-        failure_reason: str,
+        summary_input_hash: str,
     ) -> int:
         self._ensure_indexes()
         now = _now()
@@ -371,13 +365,12 @@ class LegalMatterAISummaryRepository:
                 "business_id": business_id,
                 "matter_id": matter_id,
                 "status": "pending",
-                "generation_mode": "enrichment",
+                "summary_input_hash": {"$ne": summary_input_hash},
             },
             {
                 "$set": {
-                    "status": "failed",
-                    "failure_reason": str(failure_reason or "Enrichment superseded")[:600],
-                    "completed_at": now,
+                    "status": "superseded",
+                    "superseded_at": now,
                     "updated_at": now,
                 }
             },
@@ -515,20 +508,19 @@ class LegalMatterAISummaryRepository:
         response.setdefault(
             "summary_source_hash",
             response.get("summary_input_hash")
-            or response.get("source_delta_hash")
             or response.get("source_snapshot_id")
             or response.get("summary_id")
             or "",
         )
         response.setdefault("summary_input_hash", response.get("summary_source_hash") or "")
         response.setdefault("generation_mode", "initial")
+        response.setdefault("research_policy", "bounded_research")
         response.setdefault("base_summary_id", None)
-        response.setdefault("source_delta_hash", None)
         response.setdefault("source_manifest", {})
         response.setdefault("change_log", [])
-        response.setdefault("patch_history", [])
-        response.setdefault("source_signal_hints", {})
+        response.setdefault("brief_change_summary", {})
         response.setdefault("refresh_reason", "initial_import")
+        response.setdefault("research_manifest", {})
         response.setdefault("superseded_at", None)
         return LegalMatterAISummaryRecord.model_validate(response).model_dump(mode="json")
 

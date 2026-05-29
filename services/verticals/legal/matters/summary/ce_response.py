@@ -60,6 +60,27 @@ class LegalMatterAISummaryCEResponseMixin(LegalMatterAISummaryHostContract):
                 research_results = payload["research_results"]
             else:
                 research_results = {}
+        research_manifest = matter_ai_summary.get("research_manifest")
+        if not isinstance(research_manifest, dict):
+            artifact_outputs = payload.get("artifact_outputs")
+            artifact_manifest = (
+                artifact_outputs.get("research_manifest")
+                if isinstance(artifact_outputs, dict)
+                else None
+            )
+            if isinstance(artifact_manifest, dict):
+                research_manifest = artifact_manifest
+            elif isinstance(payload.get("research_manifest"), dict):
+                research_manifest = payload["research_manifest"]
+            else:
+                research_manifest = {}
+        brief_change_summary = matter_ai_summary.get("brief_change_summary")
+        if not isinstance(brief_change_summary, dict):
+            brief_change_summary = (
+                payload.get("brief_change_summary")
+                if isinstance(payload.get("brief_change_summary"), dict)
+                else {}
+            )
         warnings = matter_ai_summary.get("warnings")
         if not isinstance(warnings, list):
             warnings = payload.get("warnings") if isinstance(payload.get("warnings"), list) else []
@@ -68,6 +89,8 @@ class LegalMatterAISummaryCEResponseMixin(LegalMatterAISummaryHostContract):
         return {
             "summary_sections": summary_sections,
             "research_results": research_results,
+            "research_manifest": research_manifest,
+            "brief_change_summary": brief_change_summary,
             "warnings": [warning for warning in warnings if isinstance(warning, dict)],
             "model_metadata": {
                 "model_name": ce_response.get("model_name"),

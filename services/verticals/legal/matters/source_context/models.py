@@ -28,7 +28,6 @@ LegalBriefSourceChangeClass = Literal[
     "context_changed",
     "processing_enriched",
     "court_record_changed",
-    "research_refresh_suggested",
     "evidence_pending",
     "quiet_metadata_changed",
     "policy_reclassified",
@@ -48,7 +47,6 @@ REFRESH_RELEVANT_CHANGE_CLASSES = {
     "context_changed",
     "processing_enriched",
     "court_record_changed",
-    "research_refresh_suggested",
     "policy_reclassified",
 }
 

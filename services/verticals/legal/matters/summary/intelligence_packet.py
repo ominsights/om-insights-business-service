@@ -1,9 +1,14 @@
-"""Matter brief shaping for Legal matter AI summaries.
+"""matter intelligence packet shaping for Legal matter AI summaries.
 
 This file owns the compact, CE-facing representation of an imported Legal
 matter. It is not persistence and it is not prompt writing. It selects the
 matter facts, timeline highlights, orders, obligations, and change signals that
 CE needs, then caps the payload so the worker cannot send an unbounded snapshot.
+
+Future split rule: this file is allowed to be the packet-orchestration surface,
+but provider-evidence extraction, source-ref guide shaping, and cap/compaction
+should move into focused helpers if any one section grows materially. The product
+goal is a stable CE contract, not a second normalizer hidden in packet code.
 """
 
 from __future__ import annotations
@@ -15,16 +20,22 @@ from typing import Any
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
 
 
-class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
-    """Build a compact CE-facing matter brief from normalized import data."""
+class LegalMatterIntelligencePacketMixin(LegalMatterAISummaryHostContract):
+    """Build a compact CE-facing matter intelligence packet from normalized import data."""
 
-    def _build_matter_ai_summary_brief(
+    def _build_matter_intelligence_packet(
         self,
         *,
         matter: dict[str, Any],
         normalized_payload: dict[str, Any],
+        generation_mode: str = "initial",
+        research_policy: str = "bounded_research",
+        source_context: dict[str, Any] | None = None,
+        previous_summary: dict[str, Any] | None = None,
+        research_recommendation: dict[str, Any] | None = None,
+        current_research: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Create the compact matter brief embedded in CE request metadata.
+        """Create the compact matter intelligence packet embedded in CE request metadata.
 
         The persisted matter is preferred for business-owned fields, while the
         normalized provider snapshot fills gaps and provides imported artifacts.
@@ -38,7 +49,10 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
         orders = self._list_or_empty(normalized_payload.get("orders"))
         next_date = matter.get("next_date") or source_matter.get("next_date")
         last_hearing_date = matter.get("last_hearing_date") or source_matter.get("last_hearing_date")
-        brief = {
+        pkt = {
+            "schema_version": "legal_matter_intelligence_packet_v1",
+            "generation_mode": generation_mode,
+            "research_policy": research_policy,
             "matter": self._compact_dict(
                 {
                     "matter_id": matter.get("matter_id"),
@@ -81,6 +95,7 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                 },
                 max_value_chars=700,
             ),
+            "court_record_facts": self._compact_dict(source_matter, max_value_chars=700),
             "procedural_posture": self._compact_dict(
                 {
                     "status": matter.get("status") or source_matter.get("case_status"),
@@ -180,6 +195,22 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                 "connected_matters_total": len(self._list_or_empty(normalized_payload.get("connected_matters"))),
                 "lower_court_context_total": len(self._list_or_empty(normalized_payload.get("lower_court_context"))),
             },
+            "source_context": source_context if isinstance(source_context, dict) else {},
+            "previous_summary": self._compact_previous_summary(previous_summary),
+            "previous_research": self._previous_research(previous_summary),
+            "current_research": self._current_research(current_research),
+            "research_recommendation": research_recommendation if isinstance(research_recommendation, dict) else {},
+        }
+        pkt["court_evidence"] = {
+            "procedural_posture": pkt["procedural_posture"],
+            "timeline_highlights": pkt["timeline_highlights"],
+            "recent_orders": pkt["recent_orders"],
+            "obligation_candidates": pkt["obligation_candidates"],
+            "change_signals": pkt["change_signals"],
+            "provider_evidence": pkt["provider_evidence"],
+            "source_ref_guide": pkt["source_ref_guide"],
+            "source_quality": pkt["source_quality"],
+            "source_limits": pkt["source_limits"],
         }
         legal_intelligence = getattr(self, "legal_intelligence", None)
         if legal_intelligence:
@@ -188,10 +219,10 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                 normalized_payload=normalized_payload,
             )
             if classification:
-                brief.setdefault("provider_evidence", {})["legal_intelligence"] = (
+                pkt.setdefault("provider_evidence", {})["legal_intelligence"] = (
                     self._compact_legal_intelligence_classification(classification.model_dump(mode="json"))
                 )
-        return self._cap_matter_brief(brief)
+        return self._cap_matter_intelligence_packet(pkt)
 
     def _compact_legal_intelligence_classification(self, classification: dict[str, Any]) -> dict[str, Any]:
         """Keep classification useful for guards without letting field lists break prompt caps."""
@@ -262,25 +293,99 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
             "source_coverage": self._compact_value(reference_context.get("source_coverage") or {}, 120),
         }
 
-    def _cap_matter_brief(self, brief: dict[str, Any]) -> dict[str, Any]:
-        """Trim lower-priority evidence lists until the brief fits the size cap.
+    def _compact_previous_summary(self, previous_summary: dict[str, Any] | None) -> dict[str, Any]:
+        """Pass the prior brief as an anchor, not an invitation to rewrite it.
+
+        The delta-aware CE prompt should keep the lawyer's mental model stable
+        unless source changes genuinely require a different section. This compact
+        prior-state block gives CE enough context to preserve unchanged sections.
+        """
+
+        if not isinstance(previous_summary, dict) or not previous_summary:
+            return {}
+        sections = (
+            previous_summary.get("summary_sections")
+            if isinstance(previous_summary.get("summary_sections"), dict)
+            else {}
+        )
+        return self._compact_dict(
+            {
+                "summary_id": previous_summary.get("summary_id"),
+                "completed_at": previous_summary.get("completed_at"),
+                "generation_mode": previous_summary.get("generation_mode"),
+                "research_policy": previous_summary.get("research_policy"),
+                "summary_sections": self._compact_value(sections, 900),
+                "brief_change_summary": previous_summary.get("brief_change_summary"),
+            },
+            max_value_chars=1200,
+        )
+
+    def _previous_research(self, previous_summary: dict[str, Any] | None) -> dict[str, Any]:
+        """Carry previous research so normal refreshes can reuse it deliberately."""
+
+        if not isinstance(previous_summary, dict) or not previous_summary:
+            return {}
+        return self._compact_dict(
+            {
+                "research_policy_hint": "reuse_existing_unless_refresh_research",
+                "research_manifest": previous_summary.get("research_manifest"),
+                "research_results": self._compact_value(previous_summary.get("research_results") or {}, 700),
+            },
+            max_value_chars=900,
+        )
+
+    def _current_research(self, current_research: dict[str, Any] | None) -> dict[str, Any]:
+        """Carry research fetched for this run without making the summary tool call providers.
+
+        The summary MCP tool is a complete-brief writer, not a nested provider
+        orchestrator. When research is requested, BS first asks CE/MCP's
+        research chain for provider-backed authorities, then embeds the bounded
+        result here. This keeps normal refreshes cheap and makes research spend
+        explicit.
+        """
+
+        if not isinstance(current_research, dict) or not current_research:
+            return {}
+        return self._compact_dict(
+            {
+                "research_policy_hint": current_research.get("research_policy_hint"),
+                "research_results": self._compact_value(current_research.get("research_results") or {}, 900),
+                "research_manifest": self._compact_value(current_research.get("research_manifest") or {}, 500),
+                "warnings": current_research.get("warnings") or [],
+            },
+            max_value_chars=1000,
+        )
+
+    def _cap_matter_intelligence_packet(self, pkt: dict[str, Any]) -> dict[str, Any]:
+        """Trim lower-priority evidence lists until the pkt fits the size cap.
 
         Core matter identity stays intact. Lists are reduced in reverse priority
         order so the prompt retains identity and the most compact high-value
         context before optional evidence detail.
         """
-        max_chars = int(getattr(self.settings, "matter_ai_summary_matter_brief_max_chars", 0) or 0)
+        max_chars = int(
+            getattr(
+                self.settings,
+                "matter_ai_summary_intelligence_packet_max_chars",
+                0,
+            )
+            or 0
+        )
         max_chars = max(max_chars, 2000)
-        payload = json.dumps(brief, sort_keys=True, separators=(",", ":"), default=str)
+        payload = json.dumps(pkt, sort_keys=True, separators=(",", ":"), default=str)
         if len(payload) <= max_chars:
-            brief["truncated"] = False
-            return brief
+            pkt["truncated"] = False
+            return pkt
         trimmed = json.loads(payload)
         truncated_sections: list[str] = []
         # Reserve room for truncation metadata before the final JSON length
         # check, otherwise the act of explaining truncation can breach the cap.
         trim_target_chars = max(1000, max_chars - 350)
         trim_plan = (
+            ("source_context", "matter_source_packet", False, False),
+            ("previous_summary", "summary_sections", False, False),
+            ("current_research", "research_results", False, False),
+            ("previous_research", "research_results", False, False),
             ("provider_evidence", "provider_analysis", False, False),
             ("source_ref_guide", "additional_refs", False, True),
             ("source_quality", "warnings", False, False),
@@ -312,7 +417,7 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                 items
                 and len(json.dumps(trimmed, sort_keys=True, separators=(",", ":"), default=str)) > trim_target_chars
             ):
-                self._trim_brief_list(items, preserve_first=preserve_first, preserve_last=preserve_last)
+                self._trim_pkt_list(items, preserve_first=preserve_first, preserve_last=preserve_last)
                 if child and isinstance(container, dict):
                     container[child] = items
                 else:
@@ -321,7 +426,7 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                 if section_name not in truncated_sections:
                     truncated_sections.append(section_name)
         trimmed["truncated"] = True
-        trimmed["truncation_reason"] = "matter_brief_max_chars"
+        trimmed["truncation_reason"] = "matter_intelligence_packet_max_chars"
         trimmed["truncated_sections"] = truncated_sections
         return self._drop_optional_sections_to_cap(
             trimmed,
@@ -611,7 +716,7 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
 
         The full `source_index` is too large for the summary prompt, but without
         a compact guide the model often writes fuzzy labels such as "matter
-        brief" instead of exact refs. Keep the refs most likely to support
+        pkt" instead of exact refs. Keep the refs most likely to support
         status, dates, legal provisions, latest hearing posture, and title.
         """
         source_index = self._dict_or_empty(normalized_payload.get("source_index"))
@@ -661,7 +766,8 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
                 break
         guide = {
             "citation_rule": (
-                "Use exact ref strings from this guide in source_refs; " "do not write fuzzy labels like matter brief."
+                "Use exact ref strings from this guide in source_refs; "
+                "do not write fuzzy labels like matter intelligence packet."
             ),
             "core_refs": [entry for entry in core_refs if entry],
             "timeline_refs": timeline_refs,
@@ -786,7 +892,7 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
         except ValueError:
             return None
 
-    def _trim_brief_list(self, items: list[Any], *, preserve_first: bool, preserve_last: bool) -> None:
+    def _trim_pkt_list(self, items: list[Any], *, preserve_first: bool, preserve_last: bool) -> None:
         """Trim a list while keeping edge items when they carry procedural meaning."""
         if len(items) <= 1:
             items.pop()
@@ -801,18 +907,23 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
 
     def _drop_optional_sections_to_cap(
         self,
-        brief: dict[str, Any],
+        pkt: dict[str, Any],
         *,
         max_chars: int,
         truncated_sections: list[str],
     ) -> dict[str, Any]:
         """Drop lower-priority optional objects if list trimming is not enough."""
-        if self._brief_length(brief) <= max_chars:
-            return brief
-        self._compact_legal_intelligence_for_cap(brief, truncated_sections=truncated_sections)
-        if self._brief_length(brief) <= max_chars:
-            return brief
+        if self._pkt_length(pkt) <= max_chars:
+            return pkt
+        self._compact_legal_intelligence_for_cap(pkt, truncated_sections=truncated_sections)
+        if self._pkt_length(pkt) <= max_chars:
+            return pkt
         drop_paths = (
+            ("source_context", "matter_source_packet"),
+            ("source_context", "source_manifest"),
+            ("source_context", "trust_states"),
+            ("previous_summary", "summary_sections"),
+            ("previous_research", "research_results"),
             ("provider_evidence", "provider_analysis"),
             ("source_quality", "provider_transport"),
             ("source_quality", "source_coverage"),
@@ -841,26 +952,26 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
             ("procedural_posture", "next_listed_timeline_event"),
         )
         for parent_key, child_key in drop_paths:
-            parent = brief.get(parent_key)
+            parent = pkt.get(parent_key)
             if not isinstance(parent, dict) or child_key not in parent:
                 continue
             parent.pop(child_key, None)
             if not parent:
-                brief.pop(parent_key, None)
+                pkt.pop(parent_key, None)
             section_name = f"{parent_key}.{child_key}"
             if section_name not in truncated_sections:
                 truncated_sections.append(section_name)
-            if self._brief_length(brief) <= max_chars:
-                return brief
-        return brief
+            if self._pkt_length(pkt) <= max_chars:
+                return pkt
+        return pkt
 
     def _compact_legal_intelligence_for_cap(
         self,
-        brief: dict[str, Any],
+        pkt: dict[str, Any],
         *,
         truncated_sections: list[str],
     ) -> None:
-        provider_evidence = brief.get("provider_evidence")
+        provider_evidence = pkt.get("provider_evidence")
         if not isinstance(provider_evidence, dict):
             return
         legal_intelligence = provider_evidence.get("legal_intelligence")
@@ -910,9 +1021,9 @@ class LegalMatterAISummaryBriefMixin(LegalMatterAISummaryHostContract):
             if item.get(key) not in (None, "", [], {})
         }
 
-    def _brief_length(self, brief: dict[str, Any]) -> int:
+    def _pkt_length(self, pkt: dict[str, Any]) -> int:
         """Return the serialized size that CE will pay for in metadata."""
-        return len(json.dumps(brief, sort_keys=True, separators=(",", ":"), default=str))
+        return len(json.dumps(pkt, sort_keys=True, separators=(",", ":"), default=str))
 
     def _compact_value(self, value: Any, max_value_chars: int) -> Any:
         """Recursively cap nested normalized provider values for CE metadata."""

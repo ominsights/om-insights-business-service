@@ -23,6 +23,7 @@ from api.verticals.legal.routes.common import (
 from models.billing_entitlements.enums import ActionKey
 from models.verticals.legal import (
     CreateLegalMatterRequest,
+    LegalMatterIntelligenceRefreshRequest,
     LinkLegalMatterDocumentsRequest,
     MatterStatus,
     UpdateLegalMatterRequest,
@@ -177,25 +178,28 @@ def link_matter_documents(
 @api_handler()
 def refresh_matter_intelligence_brief(
     matter_id: MatterId,
+    request: LegalMatterIntelligenceRefreshRequest | None = None,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     entitlement_scope = billing_scope(scope)
+    refresh_request = request or LegalMatterIntelligenceRefreshRequest()
     try:
         current_status = container.service.get_matter_ai_summary_status(
             business_id=scope.business_id,
             matter_id=matter_id,
         )
-        if current_status.get("can_refresh"):
+        if current_status.get("can_refresh") or refresh_request.include_research:
             check_entitlement(
                 action_key=ActionKey.QUERY.value,
                 scope=entitlement_scope,
-                metadata={"operation": "legal_matter_summary_enrichment", "matter_id": matter_id},
+                metadata={"operation": "legal_case_intelligence_brief_refresh", "matter_id": matter_id},
             )
-        refresh = container.service.request_matter_ai_summary_enrichment(
+        refresh = container.service.request_matter_intelligence_brief_refresh(
             business_id=scope.business_id,
             matter_id=matter_id,
             generated_by=scope.user_id,
+            include_research=bool(refresh_request.include_research),
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -206,7 +210,8 @@ def refresh_matter_intelligence_brief(
             action_key=ActionKey.QUERY.value,
             scope=entitlement_scope,
             metadata={
-                "operation": "legal_matter_summary_enrichment",
+                "operation": "legal_case_intelligence_brief_refresh",
+                "research_policy": refresh.get("research_policy"),
                 "matter_id": matter_id,
                 "summary_id": refresh.get("summary_id"),
                 "source_delta_count": refresh.get("source_delta_count"),

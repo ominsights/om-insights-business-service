@@ -260,6 +260,35 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
         return changes[:20]
 
     def _matter_intelligence_change_summary(self, summary: dict[str, Any]) -> LegalMatterIntelligenceChangeSummary:
+        brief_change_summary = summary.get("brief_change_summary")
+        if isinstance(brief_change_summary, dict) and brief_change_summary:
+            changed_sections = [
+                str(item)
+                for item in brief_change_summary.get("changed_sections") or []
+                if str(item).strip()
+            ]
+            preserved_sections = [
+                str(item)
+                for item in brief_change_summary.get("preserved_sections") or []
+                if str(item).strip()
+            ]
+            return LegalMatterIntelligenceChangeSummary(
+                update_scope=self._clean_text(brief_change_summary.get("update_scope")),
+                headline=self._clean_text(brief_change_summary.get("headline")),
+                total_changes=len(changed_sections),
+                risk_changes=1 if "risk_flags" in changed_sections else 0,
+                attention_changes=1 if "lawyer_attention_points" in changed_sections else 0,
+                issue_changes=1 if "key_issues" in changed_sections else 0,
+                source_ref_changes=1 if "source_refs" in changed_sections else 0,
+                no_safe_changes=brief_change_summary.get("update_scope") == "none",
+                no_safe_changes_message=(
+                    "Brief refreshed. No material changes from the previous version."
+                    if brief_change_summary.get("update_scope") == "none"
+                    else None
+                ),
+                changed_sections=changed_sections,
+                stable_sections_preserved=preserved_sections,
+            )
         changes = self._matter_intelligence_change_log(summary.get("change_log"))
         section_counts: dict[str, int] = {}
         for change in changes:
@@ -268,11 +297,7 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
         model_metadata = summary.get("model_metadata")
         if isinstance(model_metadata, dict):
             raw_response_status = self._clean_text(model_metadata.get("raw_response_status")) or ""
-        no_safe_changes = (
-            (summary.get("generation_mode") == "enrichment")
-            and not changes
-            and raw_response_status == "no_source_backed_changes"
-        )
+        no_safe_changes = not changes and raw_response_status == "no_source_backed_changes"
         return LegalMatterIntelligenceChangeSummary(
             total_changes=len(changes),
             risk_changes=section_counts.get("risk_flags", 0),
@@ -285,11 +310,7 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
                 if no_safe_changes
                 else None
             ),
-            stable_sections_preserved=(
-                ["case_overview", "precedent_summary", "research_results"]
-                if summary.get("generation_mode") == "enrichment"
-                else []
-            ),
+            stable_sections_preserved=[],
         )
 
     def _matter_intelligence_authority_cards(
@@ -477,6 +498,11 @@ class LegalMatterAISummaryDisplayMixin(LegalMatterAISummaryHostContract):
             raw_refs.extend(
                 {**item, "source_type": item.get("source_type") or "lawyer_note"}
                 for item in source_manifest.get("notes") or []
+                if isinstance(item, dict)
+            )
+            raw_refs.extend(
+                {**item, "source_type": item.get("source_type") or "hearing_outcome"}
+                for item in source_manifest.get("hearing_outcomes") or []
                 if isinstance(item, dict)
             )
 

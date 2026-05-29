@@ -11,7 +11,7 @@ from models.verticals.legal import CreateLegalMatterRequest
 from tests.verticals.legal.test_import_service import build_service
 
 
-def test_latest_matter_intelligence_returns_completed_brief_without_patch_internals():
+def test_latest_matter_intelligence_returns_completed_brief_without_storage_internals():
     service, *_ = build_service()
     matter = service.create_matter(
         "business-1",
@@ -96,7 +96,6 @@ def test_latest_matter_intelligence_returns_completed_brief_without_patch_intern
         research_results={"key_precedents": [{"title": "A v B"}]},
         warnings=[{"message": "Verify authorities before relying."}],
         model_metadata={"model_name": "unit-test"},
-        patch_history=[{"operation": "upsert"}],
     )
 
     response = service.get_matter_ai_summary_latest(business_id="business-1", matter_id=matter["matter_id"])
@@ -127,7 +126,6 @@ def test_latest_matter_intelligence_returns_completed_brief_without_patch_intern
     assert response["brief"]["sources_checked"][0]["label"] == "Plaint"
     assert response["brief"]["change_log"] == []
     assert response["brief"]["change_summary"]["total_changes"] == 0
-    assert "patch_history" not in response["brief"]
     assert "model_metadata" not in response["brief"]
     assert response["refresh"]["refresh_mode"] == "no_new_sources"
 
@@ -160,7 +158,7 @@ def test_matter_intelligence_sources_infer_manifest_source_types_and_dedupe_docu
     assert [source.source_id for source in sources].count("doc-1") == 1
 
 
-def test_latest_matter_intelligence_exposes_lawyer_facing_change_record_without_patch_history():
+def test_latest_matter_intelligence_exposes_lawyer_facing_change_record():
     service, *_ = build_service()
     matter = service.create_matter(
         "business-1",
@@ -172,11 +170,11 @@ def test_latest_matter_intelligence_exposes_lawyer_facing_change_record_without_
         source_snapshot_id="snapshot-1",
         summary_source_hash="source-hash",
         generated_by="user-1",
-        generation_mode="enrichment",
-        summary_input_hash="enrichment-hash",
+        generation_mode="delta_aware_refresh",
+        research_policy="reuse_existing",
+        summary_input_hash="delta-aware-hash",
         base_summary_id="summary-base",
-        source_delta_hash="delta-hash",
-        refresh_reason="summary_enrichment",
+        refresh_reason="manual_refresh",
         source_manifest={
             "documents": [{"source_id": "doc-1", "source_type": "uploaded_document", "title": "Reply.pdf"}],
             "notes": [],
@@ -229,12 +227,17 @@ def test_latest_matter_intelligence_exposes_lawyer_facing_change_record_without_
                 "source_refs": [{"type": "uploaded_document", "source_id": "doc-1", "label": "Reply.pdf"}],
             }
         ],
-        patch_history=[{"status": "accepted", "operation": {"operation": "upsert"}}],
+        brief_change_summary={
+            "update_scope": "material",
+            "headline": "Risk flags updated from new source material.",
+            "changed_sections": ["risk_flags"],
+            "preserved_sections": ["case_overview", "precedent_summary", "research_results"],
+        },
     )
 
     response = service.get_matter_ai_summary_latest(business_id="business-1", matter_id=matter["matter_id"])
 
-    assert response["brief"]["generation_mode"] == "enrichment"
+    assert response["brief"]["generation_mode"] == "delta_aware_refresh"
     assert response["brief"]["change_summary"]["total_changes"] == 1
     assert response["brief"]["change_summary"]["risk_changes"] == 1
     assert response["brief"]["change_summary"]["stable_sections_preserved"] == [
@@ -247,7 +250,6 @@ def test_latest_matter_intelligence_exposes_lawyer_facing_change_record_without_
     assert response["brief"]["risks_to_watch"][0]["change_reason"] == "New uploaded reply mentions delay."
     assert response["brief"]["risks_to_watch"][1]["resolution_status"] == "resolved"
     assert response["brief"]["risks_to_watch"][1]["resolved_reason"] == "Latest court order records delay condonation."
-    assert "patch_history" not in response["brief"]
     assert "model_metadata" not in response["brief"]
 
 
@@ -263,11 +265,11 @@ def test_latest_matter_intelligence_explains_no_safe_enrichment_changes():
         source_snapshot_id="snapshot-1",
         summary_source_hash="source-hash",
         generated_by="user-1",
-        generation_mode="enrichment",
-        summary_input_hash="enrichment-hash",
+        generation_mode="delta_aware_refresh",
+        research_policy="reuse_existing",
+        summary_input_hash="delta-aware-no-change-hash",
         base_summary_id="summary-base",
-        source_delta_hash="delta-hash",
-        refresh_reason="summary_enrichment",
+        refresh_reason="manual_refresh",
         source_manifest={},
     )
     service.matter_ai_summary_repository.mark_completed(
@@ -278,17 +280,21 @@ def test_latest_matter_intelligence_explains_no_safe_enrichment_changes():
         warnings=[],
         model_metadata={"raw_response_status": "no_source_backed_changes"},
         change_log=[],
-        patch_history=[{"status": "rejected", "reason": "No direct source-backed change"}],
+        brief_change_summary={
+            "update_scope": "none",
+            "headline": "No material changes.",
+            "changed_sections": [],
+            "preserved_sections": ["case_overview"],
+        },
     )
 
     response = service.get_matter_ai_summary_latest(business_id="business-1", matter_id=matter["matter_id"])
 
     assert response["brief"]["change_summary"]["no_safe_changes"] is True
     assert response["brief"]["change_summary"]["no_safe_changes_message"] == (
-        "Reviewed the new source material. No safe source-backed summary changes were found."
+        "Brief refreshed. No material changes from the previous version."
     )
     assert response["brief"]["change_summary"]["total_changes"] == 0
-    assert "patch_history" not in response["brief"]
 
 
 def test_latest_matter_intelligence_keeps_completed_brief_while_refresh_is_queued():
@@ -319,12 +325,12 @@ def test_latest_matter_intelligence_keeps_completed_brief_while_refresh_is_queue
         source_snapshot_id="snapshot-2",
         summary_source_hash="new-hash",
         generated_by="user-1",
-        generation_mode="enrichment",
-        summary_input_hash="enrichment-hash",
+        generation_mode="delta_aware_refresh",
+        research_policy="reuse_existing",
+        summary_input_hash="delta-aware-pending-hash",
         base_summary_id=completed["summary_id"],
-        source_delta_hash="delta-hash",
         source_manifest={},
-        refresh_reason="summary_enrichment",
+        refresh_reason="manual_refresh",
     )
     service.matter_ai_summary_repository.mark_queued(business_id="business-1", summary_id=queued["summary_id"])
 
@@ -363,17 +369,17 @@ def test_latest_matter_intelligence_keeps_completed_brief_when_refresh_fails():
         source_snapshot_id="snapshot-2",
         summary_source_hash="new-hash",
         generated_by="user-1",
-        generation_mode="enrichment",
-        summary_input_hash="enrichment-hash",
+        generation_mode="delta_aware_refresh",
+        research_policy="reuse_existing",
+        summary_input_hash="delta-aware-failed-hash",
         base_summary_id=completed["summary_id"],
-        source_delta_hash="delta-hash",
         source_manifest={},
-        refresh_reason="summary_enrichment",
+        refresh_reason="manual_refresh",
     )
     service.matter_ai_summary_repository.mark_failed(
         business_id="business-1",
         summary_id=failed["summary_id"],
-        failure_reason="CE response did not include matter_ai_summary_patch",
+        failure_reason="CE response did not include matter_ai_summary",
         model_metadata={"raw_response_status": "invalid_schema"},
     )
 
@@ -385,7 +391,7 @@ def test_latest_matter_intelligence_keeps_completed_brief_when_refresh_fails():
     assert response["status"]["active_run_status"] == "failed"
     assert response["status"]["active_summary_id"] == failed["summary_id"]
     assert response["status"]["failure_reason"] is None
-    assert response["status"]["refresh_failure_reason"] == "CE response did not include matter_ai_summary_patch"
+    assert response["status"]["refresh_failure_reason"] == "CE response did not include matter_ai_summary"
     assert response["refresh"]["latest_summary_id"] == completed["summary_id"]
 
 
@@ -425,10 +431,11 @@ def test_latest_matter_intelligence_keeps_stale_brief_visible_while_court_refres
         source_snapshot_id="snapshot-2",
         summary_source_hash="new-source-hash",
         generated_by="user-1",
-        generation_mode="court_refresh",
+        generation_mode="delta_aware_refresh",
+        research_policy="reuse_existing",
         summary_input_hash="new-source-hash",
         source_manifest={},
-        refresh_reason="court_snapshot_changed",
+        refresh_reason="manual_refresh",
     )
     service.matter_ai_summary_repository.mark_queued(business_id="business-1", summary_id=queued["summary_id"])
 
@@ -492,13 +499,21 @@ def test_matter_intelligence_refresh_and_status_routes_use_product_route_names()
                 "reviewable_source_delta_count": 0,
             }
 
-        def request_matter_ai_summary_enrichment(self, *, business_id: str, matter_id: str, generated_by: str):
+        def request_matter_intelligence_brief_refresh(
+            self,
+            *,
+            business_id: str,
+            matter_id: str,
+            generated_by: str,
+            include_research: bool = False,
+        ):
             self.calls.append(
                 {
                     "method": "refresh",
                     "business_id": business_id,
                     "matter_id": matter_id,
                     "generated_by": generated_by,
+                    "include_research": include_research,
                 }
             )
             return {
@@ -537,5 +552,11 @@ def test_matter_intelligence_refresh_and_status_routes_use_product_route_names()
     assert fake_service.calls == [
         {"method": "status", "business_id": "business-1", "matter_id": "matter-1"},
         {"method": "status", "business_id": "business-1", "matter_id": "matter-1"},
-        {"method": "refresh", "business_id": "business-1", "matter_id": "matter-1", "generated_by": "user-1"},
+        {
+            "method": "refresh",
+            "business_id": "business-1",
+            "matter_id": "matter-1",
+            "generated_by": "user-1",
+            "include_research": False,
+        },
     ]

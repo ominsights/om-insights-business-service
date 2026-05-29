@@ -94,7 +94,7 @@ class LegalMatterRepository(
             "next_date_source": "manual",
             "last_verified_at": None,
             "pending_brief_source_delta_count": 0,
-            "last_summary_enrichment_at": None,
+            "last_intelligence_brief_refreshed_at": None,
             "brief_source_status": "clean",
             "brief_source_checked_at": None,
             "is_active": True,
@@ -140,7 +140,7 @@ class LegalMatterRepository(
             "last_material_court_source_diff_count": 0,
             "trust_state": "ai_extracted_needs_review",
             "pending_brief_source_delta_count": 0,
-            "last_summary_enrichment_at": None,
+            "last_intelligence_brief_refreshed_at": None,
             "brief_source_status": "clean",
             "brief_source_checked_at": None,
             "is_active": True,
@@ -330,7 +330,7 @@ class LegalMatterRepository(
         )
         return self._to_response_doc(result) if result else None
 
-    def mark_summary_enriched(
+    def mark_intelligence_brief_refreshed(
         self,
         business_id: str,
         matter_id: str,
@@ -345,7 +345,7 @@ class LegalMatterRepository(
                 "$set": {
                     "pending_brief_source_delta_count": max(int(pending_count or 0), 0),
                     "brief_source_status": "refresh_available" if pending_count else "clean",
-                    "last_summary_enrichment_at": now,
+                    "last_intelligence_brief_refreshed_at": now,
                 }
             },
             return_document=ReturnDocument.AFTER,

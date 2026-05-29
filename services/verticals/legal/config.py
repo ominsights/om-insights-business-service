@@ -106,11 +106,11 @@ class LegalVerticalSettings(BaseSettings):
             "LEGAL_MATTER_AI_SUMMARY_CE_SCHEMA_RETRY_ATTEMPTS",
         ),
     )
-    matter_ai_summary_matter_brief_max_chars: int = Field(
+    matter_ai_summary_intelligence_packet_max_chars: int = Field(
         default=8000,
         validation_alias=AliasChoices(
-            "matter_ai_summary_matter_brief_max_chars",
-            "LEGAL_MATTER_AI_SUMMARY_BRIEF_MAX_CHARS",
+            "matter_ai_summary_intelligence_packet_max_chars",
+            "LEGAL_MATTER_AI_SUMMARY_INTELLIGENCE_PACKET_MAX_CHARS",
         ),
     )
     matter_ai_summary_source_packet_max_chars: int = Field(

@@ -105,27 +105,6 @@ class LegalCourtIntelligenceService:
             workflow=workflow,
         )
 
-    def filter_enrichment_patch(
-        self,
-        *,
-        patch: dict[str, Any],
-        classification: LegalCourtPayloadClassification | dict[str, Any] | None,
-        matter_source_packet: dict[str, Any],
-        support_payload: dict[str, Any] | None = None,
-    ) -> tuple[dict[str, Any], LegalSpecificityValidationResult]:
-        if not self.post_enabled:
-            return patch, LegalSpecificityValidationResult(mode="observe", valid=True, action="pass")
-        guard = LegalSpecificityGuard(
-            mode=self.validation_mode,
-            enabled_rule_ids=self._enabled_hard_guard_rule_ids(),
-        )
-        return guard.filter_patch_operations(
-            patch=patch,
-            classification=classification,
-            matter_source_packet=matter_source_packet,
-            support_payload=support_payload,
-        )
-
     def record_observation(
         self,
         *,
@@ -169,7 +148,7 @@ class LegalCourtIntelligenceService:
             "validation_mode": validation_result.mode if validation_result else self.validation_mode,
             "validation_status": validation_result.action if validation_result else "not_run",
             "rule_hit_count": len(validation_result.rule_hits) if validation_result else 0,
-            "rejected_patch_count": len(validation_result.rejected_patch_indices) if validation_result else 0,
+            "rejected_entry_count": len(validation_result.rejected_entry_indices) if validation_result else 0,
             "source_coverage_level": (
                 classification.source_coverage.coverage_level if classification else None
             ),

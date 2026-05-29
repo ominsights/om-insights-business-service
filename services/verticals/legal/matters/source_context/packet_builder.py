@@ -467,10 +467,7 @@ class MatterSourcePacketBuilder:
             "opponent_name",
             "petitioners",
             "respondents",
-            "acts_sections",
             "next_date",
-            "court_stage",
-            "current_purpose",
             "linked_project_id",
         )
         return {field: matter.get(field) for field in fields if matter.get(field) not in (None, "", [], {})}

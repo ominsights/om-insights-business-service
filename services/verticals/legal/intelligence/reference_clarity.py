@@ -375,22 +375,6 @@ class LegalCourtReferenceClarityBuilder:
                     },
                 )
             )
-        for index, item in enumerate(self._as_text_list(matter.get("acts_sections"))):
-            key = item.lower()
-            if key in seen:
-                continue
-            seen.add(key)
-            resolutions.append(
-                LegalReferenceResolution(
-                    raw_text=item,
-                    normalized_label=item,
-                    reference_type="statute",
-                    resolution_status="resolved",
-                    confidence="medium",
-                    examined_fields=[f"matter.acts_sections[{index}]"],
-                    lawyer_safe_explanation="This statute/provision appears in stored matter fields.",
-                )
-            )
         return resolutions
 
     def _case_type_references(
@@ -476,7 +460,7 @@ class LegalCourtReferenceClarityBuilder:
             else {}
         )
         entries: list[tuple[str, str, list[dict[str, Any] | str]]] = []
-        for field in ("case_type", "case_type_full", "status", "court_stage", "current_purpose", "last_business_text"):
+        for field in ("case_type", "case_type_full", "status"):
             self._append_entry(entries, f"matter.{field}", matter.get(field) or source_matter.get(field), [])
         for index, event in enumerate(self._list(normalized_payload.get("timeline_events"))):
             if not isinstance(event, dict):

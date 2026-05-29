@@ -83,12 +83,7 @@ def provider_evidence(matter: dict[str, Any]) -> list[LifecycleEvidence]:
     normalized = normalize_court_status(status_text)
     if normalized != "disposed":
         return []
-    text = court_signal_text(
-        status_text,
-        matter.get("court_stage"),
-        matter.get("current_purpose"),
-        matter.get("last_business_text"),
-    )
+    text = court_signal_text(status_text)
     kind = disposition_kind(text) or disposition_kind(status_text) or "other"
     return [
         LifecycleEvidence(

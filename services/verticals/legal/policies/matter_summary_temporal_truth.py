@@ -242,7 +242,6 @@ class LegalMatterSummaryTemporalGuard:
         title = self._text(matter_facts.get("title")) or "This matter"
         court = self._text(matter_facts.get("court_name"))
         status = self._text(matter_facts.get("status") or matter_facts.get("court_status"))
-        purpose = self._text(matter_facts.get("current_purpose") or matter_facts.get("court_stage"))
         last_hearing = self._parse_date(matter_facts.get("last_hearing_date"))
         parts: list[str] = [title]
         if court:
@@ -256,9 +255,7 @@ class LegalMatterSummaryTemporalGuard:
         if last_hearing:
             date_parts.append(f"Last completed hearing: {last_hearing.isoformat()}.")
         if next_date > today:
-            date_parts.append(
-                f"Next listing: {next_date.isoformat()}{f' for {purpose}' if purpose else ''}."
-            )
+            date_parts.append(f"Next listing: {next_date.isoformat()}.")
         else:
             date_parts.append(
                 self._source_backed_overdue_listing_instruction(
@@ -276,10 +273,9 @@ class LegalMatterSummaryTemporalGuard:
         next_date: date,
         today: date,
     ) -> str:
-        purpose = self._text(matter_facts.get("current_purpose") or matter_facts.get("court_stage"))
         return (
             f"Provider-reported listed date: {next_date.isoformat()}"
-            f"{f' for {purpose}' if purpose else ''}. "
+            ". "
             f"That date is already past as of {today.isoformat()}; verify the latest cause list or registry "
             "update before preparation."
         )
@@ -305,7 +301,7 @@ class LegalMatterSummaryTemporalGuard:
             "message": message,
             "source_refs": [
                 ref
-                for ref in ("matter:next_date", "matter:last_hearing_date", "matter:current_purpose")
+                for ref in ("matter:next_date", "matter:last_hearing_date")
                 if matter_facts.get(ref.split(":", 1)[1])
             ],
         }

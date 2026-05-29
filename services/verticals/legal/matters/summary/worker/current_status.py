@@ -91,15 +91,9 @@ class LegalMatterCurrentStatusProjector:
         if status:
             parts.append(f"Current court status: {status}.")
         next_date = self._text(facts.get("next_date"))
-        purpose = self._text(facts.get("current_purpose") or facts.get("court_stage"))
-        listing_text = self._listing_text(next_date=next_date, purpose=purpose)
+        listing_text = self._listing_text(next_date=next_date, purpose="")
         if listing_text:
             parts.append(listing_text)
-        elif purpose:
-            parts.append(f"Listed purpose/stage: {purpose}.")
-        last_business = self._text(facts.get("last_business_text"))
-        if last_business:
-            parts.append(f"Latest court business: {last_business}.")
         signal_summary = self._signal_summary(court_delta)
         if signal_summary:
             parts.append(signal_summary)
@@ -123,15 +117,9 @@ class LegalMatterCurrentStatusProjector:
         if last_hearing:
             parts.append(f"Last completed hearing: {last_hearing}.")
         next_date = self._text(facts.get("next_date"))
-        purpose = self._text(facts.get("current_purpose") or facts.get("court_stage") or facts.get("stage"))
-        listing_text = self._listing_text(next_date=next_date, purpose=purpose)
+        listing_text = self._listing_text(next_date=next_date, purpose="")
         if listing_text:
             parts.append(listing_text)
-        elif purpose:
-            parts.append(f"Listed purpose/stage: {purpose}.")
-        last_business = self._text(facts.get("last_business_text"))
-        if last_business:
-            parts.append(f"Latest court business: {last_business}.")
         application_summary = self._application_summary(normalized_payload, last_hearing_date=last_hearing)
         if application_summary:
             parts.append(application_summary)
@@ -260,9 +248,6 @@ class LegalMatterCurrentStatusProjector:
             "matter:status",
             "matter:last_hearing_date",
             "matter:next_date",
-            "matter:current_purpose",
-            "matter:stage",
-            "matter:last_business_text",
         ):
             source_index = normalized_payload.get("source_index")
             if isinstance(source_index, dict) and isinstance(source_index.get(ref), dict):

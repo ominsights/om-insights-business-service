@@ -3027,7 +3027,7 @@ def test_readiness_warnings_are_lifecycle_and_overdue_aware():
     assert any("Overdue verified obligation" in warning for warning in active_packet["warnings"])
 
 
-def test_readiness_warnings_include_practitioner_court_states():
+def test_readiness_warnings_use_source_backed_practitioner_court_states():
     (
         service,
         _snapshot_repository,
@@ -3037,27 +3037,27 @@ def test_readiness_warnings_include_practitioner_court_states():
         _readiness_repository,
     ) = build_service()
 
-    part_heard = service.create_matter(
+    weak_part_heard = service.create_matter(
         "business-1",
         CreateLegalMatterRequest(
-            title="Part heard matter",
+            title="Weak part heard matter",
             status="active",
             court_name="High Court",
             client_name="Alpha",
             court_stage="PART HEARD",
         ),
     )
-    part_heard_packet = service.prepare_readiness_packet(
+    weak_part_heard_packet = service.prepare_readiness_packet(
         "business-1",
-        part_heard["matter_id"],
+        weak_part_heard["matter_id"],
         generated_by="user-1",
     )
-    assert any("Part-heard matter has no next listing" in warning for warning in part_heard_packet["warnings"])
+    assert not any("Part-heard matter has no next listing" in warning for warning in weak_part_heard_packet["warnings"])
 
-    compliance = service.create_matter(
+    weak_compliance = service.create_matter(
         "business-1",
         CreateLegalMatterRequest(
-            title="Compliance matter",
+            title="Weak compliance matter",
             status="active",
             court_name="District Court",
             client_name="Alpha",
@@ -3065,12 +3065,12 @@ def test_readiness_warnings_include_practitioner_court_states():
             next_date="2026-06-01",
         ),
     )
-    compliance_packet = service.prepare_readiness_packet(
+    weak_compliance_packet = service.prepare_readiness_packet(
         "business-1",
-        compliance["matter_id"],
+        weak_compliance["matter_id"],
         generated_by="user-1",
     )
-    assert any("Compliance listing on 2026-06-01" in warning for warning in compliance_packet["warnings"])
+    assert not any("Compliance listing on 2026-06-01" in warning for warning in weak_compliance_packet["warnings"])
 
     exparte = service.create_matter(
         "business-1",

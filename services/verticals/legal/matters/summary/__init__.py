@@ -7,12 +7,12 @@ summaries become stale, how an imported matter is reduced into a CE-safe brief,
 and how CE output is accepted or failed.
 
 Ownership map:
-* request_workflow.py records durable intent and decides whether to enqueue.
-* queue_dispatch.py converts a durable summary row into an SQS worker message.
-* worker_workflow.py validates the worker message, reloads current source data,
-  calls CE, and persists terminal status.
-* ce_request.py and ce_response.py are the narrow CE boundary for this use case.
-* intelligence_packet.py shapes Legal sources into a compact CE payload.
+* request/ records durable intent and request-side status/research policies.
+* worker/ validates worker messages, reloads sources, calls CE, and persists
+  terminal status.
+* ce/ is the narrow Context Engine boundary for this use case.
+* display/ projects the latest durable brief and refresh status for the API.
+* intelligence_packet/ shapes Legal sources into a compact CE payload.
 * host_contract.py documents the facade attributes and sibling helpers supplied
   by `LegalMatterService`.
 

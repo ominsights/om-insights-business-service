@@ -157,7 +157,7 @@ class LegalMatterAISummaryHostContract:
         """Validate CE output and return repository-ready summary fields."""
         raise NotImplementedError
 
-    # Intelligence packet helpers implemented by intelligence_packet.py.
+    # Intelligence packet helpers implemented by the intelligence_packet package.
     def _build_matter_intelligence_packet(
         self,
         *,

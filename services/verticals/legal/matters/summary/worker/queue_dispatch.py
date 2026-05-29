@@ -16,7 +16,7 @@ from services.verticals.legal.matters.summary.constants import (
     MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION,
 )
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
-from services.verticals.legal.matters.summary.local_worker import start_local_summary_worker
+from services.verticals.legal.matters.summary.worker.local_worker import start_local_summary_worker
 
 logger = StructuredLogger.get_logger("business-service")
 

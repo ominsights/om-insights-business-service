@@ -47,8 +47,8 @@ from models.verticals.legal.fingerprints import stable_normalized_payload_hash
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.errors import LegalProviderError
 from services.verticals.legal.intelligence import LegalCourtIntelligenceService
-from services.verticals.legal.intelligence.observation_writer import LegalIntelligenceObservationWriter
-from services.verticals.legal.intelligence.rule_registry import LegalIntelligenceRuleRegistry
+from services.verticals.legal.intelligence.observations.writer import LegalIntelligenceObservationWriter
+from services.verticals.legal.intelligence.rules.registry import LegalIntelligenceRuleRegistry
 from services.verticals.legal.matter_service import LegalMatterService
 from services.verticals.legal.matters.ai_extraction.validator import (
     LegalAIExtractionValidator,
@@ -2322,6 +2322,7 @@ class FakeLegalIntelligenceRepository:
     def record_observation(self, **kwargs):
         observation = {
             "observation_id": str(uuid4()),
+            "review_status": "unreviewed",
             **kwargs,
             "created_at": datetime.now(timezone.utc),
         }
@@ -3820,7 +3821,11 @@ async def test_matter_ai_summary_worker_builds_intelligence_packet_and_stores_co
         "legal_authority_search",
         "precedent_research",
     ]
-    call = service.context_engine_adapter.calls[-1]["payload"]
+    call = next(
+        item["payload"]
+        for item in service.context_engine_adapter.calls
+        if item["payload"]["metadata"]["operation"] == "legal_case_intelligence_brief"
+    )
     assert call["active_tools"] == ["legal_case_intelligence_brief"]
     assert call["response_mode"] == "raw_json"
     assert call["metadata"]["operation"] == "legal_case_intelligence_brief"
@@ -3842,7 +3847,7 @@ async def test_matter_ai_summary_worker_builds_intelligence_packet_and_stores_co
 
 
 @pytest.mark.asyncio
-async def test_matter_ai_summary_worker_rejects_unsupported_legal_specificity_before_persistence():
+async def test_matter_ai_summary_worker_observes_unsupported_legal_specificity_without_blocking_persistence():
     (
         service,
         snapshot_repository,
@@ -3880,6 +3885,7 @@ async def test_matter_ai_summary_worker_rejects_unsupported_legal_specificity_be
         ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
     )
     snapshot = snapshot_repository.snapshots[preview.snapshot_id]
+    snapshot["normalized_payload"]["orders"][0]["title"] = "Order on IA"
     snapshot["normalized_payload"]["orders"][0]["text_available"] = True
     snapshot["normalized_payload"]["orders"][0]["text_excerpt"] = (
         "The matter was called with IAs. No relief type or CPC order is visible."
@@ -3893,7 +3899,7 @@ async def test_matter_ai_summary_worker_rejects_unsupported_legal_specificity_be
     )
     pending = service.matter_ai_summary_repository.rows[0]
 
-    failed = service.process_matter_ai_summary_message(
+    completed = service.process_matter_ai_summary_message(
         {
             "schema_version": "1.0.0",
             "action": "generate_legal_matter_ai_summary",
@@ -3907,18 +3913,17 @@ async def test_matter_ai_summary_worker_rejects_unsupported_legal_specificity_be
         }
     )
 
-    assert failed["status"] == "failed"
-    assert failed["failure_reason"] == "Legal intelligence specificity validation failed"
-    assert failed["model_metadata"]["legal_intelligence"]["validation_status"] == "reject"
-    assert failed["model_metadata"]["legal_intelligence"]["rule_hit_count"] >= 1
-    assert any(
-        warning.get("code") == "LEGAL_INTELLIGENCE_SPECIFICITY_GUARD"
-        for warning in failed["warnings"]
-    )
+    assert completed["status"] == "completed"
+    assert completed["model_metadata"]["legal_intelligence"]["evaluation_status"] in {"observed", "warn"}
+    assert completed["model_metadata"]["legal_intelligence"]["rule_finding_count"] >= 1
+    assert service.legal_intelligence_repository.observations
+    observation = service.legal_intelligence_repository.observations[-1]
+    assert observation["deterministic_findings"]
+    assert observation["review_status"] == "unreviewed"
     assert service.matter_ai_summary_repository.find_by_id(
         business_id="business-1",
         summary_id=pending["summary_id"],
-    )["summary_sections"] == {}
+    )["summary_sections"]["key_issues"] == ["Order XXXIX temporary injunction"]
 
 
 @pytest.mark.asyncio

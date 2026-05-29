@@ -25,8 +25,8 @@ from repositories.verticals.legal import (
 )
 from services.verticals.legal.config import get_legal_settings
 from services.verticals.legal.intelligence import LegalCourtIntelligenceService
-from services.verticals.legal.intelligence.observation_writer import LegalIntelligenceObservationWriter
-from services.verticals.legal.intelligence.rule_registry import LegalIntelligenceRuleRegistry
+from services.verticals.legal.intelligence.observations.writer import LegalIntelligenceObservationWriter
+from services.verticals.legal.intelligence.rules.registry import LegalIntelligenceRuleRegistry
 from services.verticals.legal.matter_service import LegalMatterService
 from services.verticals.legal.matters.support.facade_dependencies import (
     LegalMatterCollaborators,

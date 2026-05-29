@@ -245,13 +245,36 @@ class LegalMatterAISummaryWorkerWorkflowMixin(
                 summary_sections=parsed["summary_sections"],
             )
             validation_result = self._validate_legal_summary_specificity(
-                business_id=business_id,
-                matter_id=matter["matter_id"],
-                summary_id=summary["summary_id"],
                 workflow=generation_mode,
                 classification=classification,
                 summary_sections=parsed["summary_sections"],
                 research_results=research_results,
+                matter_intelligence_packet=matter_intelligence_packet,
+            )
+            judge_result = self._run_legal_faithfulness_judge(
+                business_id=business_id,
+                matter=matter,
+                summary=summary,
+                generation_mode=generation_mode,
+                research_policy=research_policy,
+                summary_sections=parsed["summary_sections"],
+                brief_change_summary=brief_change_summary,
+                matter_intelligence_packet=matter_intelligence_packet,
+                base_summary=base_summary,
+                research_results=research_results,
+                run_id=run_id,
+            )
+            observation = self._record_legal_intelligence_observation(
+                business_id=business_id,
+                matter_id=matter["matter_id"],
+                summary_id=summary["summary_id"],
+                workflow=generation_mode,
+                generation_mode=generation_mode,
+                research_policy=research_policy,
+                source_packet_hash=summary.get("summary_source_hash"),
+                classification=classification,
+                validation_result=validation_result,
+                judge_result=judge_result,
             )
         except (
             ContextEngineTimeoutError,
@@ -276,24 +299,6 @@ class LegalMatterAISummaryWorkerWorkflowMixin(
                 model_metadata=model_metadata,
             )
 
-        if validation_result.action == "reject":
-            return self.matter_ai_summary_repository.mark_failed(
-                business_id=business_id,
-                summary_id=summary["summary_id"],
-                failure_reason="Legal intelligence specificity validation failed",
-                warnings=validation_result.warnings,
-                model_metadata={
-                    **parsed["model_metadata"],
-                    "ce_request_id": run_id,
-                    "summary_source_hash": summary.get("summary_source_hash"),
-                    **self._partial_research_failure_metadata(current_research),
-                    "legal_intelligence": self._legal_intelligence_metadata(
-                        classification=classification,
-                        validation_result=validation_result,
-                    ),
-                },
-            )
-
         completed = self.matter_ai_summary_repository.mark_completed(
             business_id=business_id,
             summary_id=summary["summary_id"],
@@ -301,7 +306,11 @@ class LegalMatterAISummaryWorkerWorkflowMixin(
             research_results=research_results,
             research_manifest=research_manifest,
             brief_change_summary=brief_change_summary,
-            warnings=[*parsed["warnings"], *validation_result.warnings],
+            warnings=[
+                *parsed["warnings"],
+                *validation_result.warnings,
+                *self._legal_intelligence_judge_warnings(judge_result),
+            ],
             model_metadata={
                 **parsed["model_metadata"],
                 "ce_request_id": run_id,
@@ -310,6 +319,8 @@ class LegalMatterAISummaryWorkerWorkflowMixin(
                 "legal_intelligence": self._legal_intelligence_metadata(
                     classification=classification,
                     validation_result=validation_result,
+                    judge_result=judge_result,
+                    observation=observation,
                 ),
             },
             source_manifest=source_manifest or summary.get("source_manifest") or {},

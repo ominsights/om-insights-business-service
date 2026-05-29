@@ -2,14 +2,18 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from models.verticals.legal import LegalSpecificityValidationResult
+from models.verticals.legal import LegalIntelligenceEvaluationResult
 from services.verticals.legal.config import LegalVerticalSettings
-from services.verticals.legal.intelligence.classifier import LegalCourtPayloadClassifier
-from services.verticals.legal.intelligence.observation_writer import LegalIntelligenceObservationWriter
+from services.verticals.legal.intelligence.classification import LegalCourtPayloadClassifier
+from services.verticals.legal.intelligence.judges.ce_response import (
+    faithfulness_judge_unavailable,
+    parse_faithfulness_judge_response,
+)
+from services.verticals.legal.intelligence.observations.writer import LegalIntelligenceObservationWriter
 from services.verticals.legal.intelligence.reference_clarity import LegalCourtReferenceClarityBuilder
-from services.verticals.legal.intelligence.rule_registry import LegalIntelligenceRuleRegistry
+from services.verticals.legal.intelligence.rules.interpreter import LegalIntelligenceRuleInterpreter
+from services.verticals.legal.intelligence.rules.registry import LegalIntelligenceRuleRegistry
 from services.verticals.legal.intelligence.service import LegalCourtIntelligenceService
-from services.verticals.legal.intelligence.specificity_guard import LegalSpecificityGuard
 
 
 class _RuleRepository:
@@ -30,6 +34,11 @@ class _RuleRepository:
         return observation
 
 
+def _interpreter(repository: _RuleRepository | None = None) -> LegalIntelligenceRuleInterpreter:
+    registry = LegalIntelligenceRuleRegistry(repository=repository or _RuleRepository(), cache_ttl_seconds=0)
+    return LegalIntelligenceRuleInterpreter(mode="observe", rules=registry.rules_for_status({"observe", "warn"}))
+
+
 def test_classifier_ignores_demoted_stage_fields_and_uses_examined_order_markers():
     classification = LegalCourtPayloadClassifier().classify(
         matter={"current_purpose": "CALL WITH IAS"},
@@ -44,7 +53,7 @@ def test_classifier_ignores_demoted_stage_fields_and_uses_examined_order_markers
     assert "Order XXXIX" not in classification.forbidden_inferences
 
 
-def test_specificity_guard_allows_marker_when_examined_source_supports_it():
+def test_rule_interpreter_allows_marker_when_examined_source_supports_it():
     classification = LegalCourtPayloadClassifier().classify(
         matter={},
         normalized_payload={
@@ -58,17 +67,27 @@ def test_specificity_guard_allows_marker_when_examined_source_supports_it():
         },
     )
 
-    result = LegalSpecificityGuard(mode="enforce").validate_summary_sections(
+    result = _interpreter().evaluate_summary_sections(
         summary_sections={"key_issues": ["Order XXXIX temporary injunction"]},
         classification=classification,
         research_results={},
+        matter_intelligence_packet={
+            "provider_evidence": {
+                "orders": [
+                    {
+                        "text_excerpt": "Application under Order XXXIX for temporary injunction was listed.",
+                    }
+                ]
+            }
+        },
     )
 
     assert result.valid is True
     assert result.action == "pass"
+    assert result.findings == []
 
 
-def test_specificity_guard_rejects_unsupported_order_39_claim():
+def test_rule_interpreter_observes_unsupported_ia_relief_without_rejecting():
     classification = LegalCourtPayloadClassifier().classify(
         matter={},
         normalized_payload={
@@ -82,15 +101,20 @@ def test_specificity_guard_rejects_unsupported_order_39_claim():
         },
     )
 
-    result = LegalSpecificityGuard(mode="enforce").validate_summary_sections(
+    result = _interpreter().evaluate_summary_sections(
         summary_sections={"risk_flags": [{"detail": "Order XXXIX temporary injunction risk is central."}]},
         classification=classification,
         research_results={},
+        matter_intelligence_packet={
+            "provider_evidence": {
+                "orders": [{"text_excerpt": "The matter was called with IAs. No relief type is visible."}]
+            }
+        },
     )
 
-    assert result.valid is False
-    assert result.action == "reject"
-    assert {violation.rule_id for violation in result.violations} == {"legal_intel.vague_ia_no_order_39"}
+    assert result.valid is True
+    assert result.action == "pass"
+    assert "legal_intel.generic_ia_no_specific_relief" in {finding.rule_id for finding in result.findings}
 
 
 def test_reference_clarity_resolves_serial_party_without_guessing_missing_ordinals():
@@ -111,12 +135,6 @@ def test_reference_clarity_resolves_serial_party_without_guessing_missing_ordina
                     "name": "SECOND RESPONDENT WITHOUT SERIAL",
                     "source_ref": "party-rx",
                 },
-                {
-                    "side": "respondent",
-                    "display_role": "respondent",
-                    "name": "THIRD RESPONDENT WITHOUT SERIAL",
-                    "source_ref": "party-ry",
-                },
             ]
         },
     )
@@ -126,69 +144,7 @@ def test_reference_clarity_resolves_serial_party_without_guessing_missing_ordina
     assert any(item.raw_text == "respondent ordinal references" for item in context.ambiguities)
 
 
-def test_reference_clarity_preserves_criminal_accused_role_from_source_key():
-    context = LegalCourtReferenceClarityBuilder().build(
-        matter={},
-        normalized_payload={
-            "parties": [
-                {
-                    "side": "respondent",
-                    "source_party_key": "accused",
-                    "name": "A. KUMAR",
-                    "serial": "1",
-                    "source_ref": "party-a1",
-                }
-            ]
-        },
-    )
-
-    resolution = context.resolutions[0]
-    assert resolution.metadata["role"] == "accused"
-    assert resolution.normalized_label == "Accused 1: A. KUMAR"
-
-
-def test_reference_clarity_marks_ia_purpose_ambiguous_and_call_with_ias_safe():
-    context = LegalCourtReferenceClarityBuilder().build(
-        matter={"current_purpose": "CALL WITH IAS"},
-        normalized_payload={
-            "matter": {"current_purpose": "CALL WITH IAS"},
-            "applications": [{"ia_number": "IA 12/25", "status": "pending", "source_ref": "ia-12"}],
-        },
-    )
-
-    assert any(item.raw_text == "IA 12/25" and item.resolution_status == "ambiguous" for item in context.resolutions)
-    assert any(item.raw_text == "IA 12/25" for item in context.ambiguities)
-    assert not any(item.raw_text == "call with IAs" for item in context.ambiguities)
-
-
-def test_specificity_guard_rejects_ia_relief_expansion_from_reference_context():
-    classification = LegalCourtPayloadClassifier().classify(
-        matter={"current_purpose": "CALL WITH IAS"},
-        normalized_payload={
-            "matter": {"current_purpose": "CALL WITH IAS"},
-            "applications": [{"ia_number": "IA 12/25", "status": "pending"}],
-        },
-    )
-    context = LegalCourtReferenceClarityBuilder().build(
-        matter={"current_purpose": "CALL WITH IAS"},
-        normalized_payload={
-            "matter": {"current_purpose": "CALL WITH IAS"},
-            "applications": [{"ia_number": "IA 12/25", "status": "pending"}],
-        },
-    )
-    classification.reference_context = context.model_dump(mode="json")
-
-    result = LegalSpecificityGuard(mode="enforce").validate_summary_sections(
-        summary_sections={"key_issues": ["IA 12/25 is a stay application requiring urgent stay relief."]},
-        classification=classification,
-        research_results={},
-    )
-
-    assert result.valid is False
-    assert any(violation.rule_id == "legal_intel.reference_clarity_guard" for violation in result.violations)
-
-
-def test_specificity_guard_rejects_party_ordinal_name_mapping_when_serials_missing():
+def test_rule_interpreter_observes_party_ordinal_name_mapping_when_serials_missing():
     classification = LegalCourtPayloadClassifier().classify(
         matter={},
         normalized_payload={"matter": {"case_type": "OS"}},
@@ -204,127 +160,70 @@ def test_specificity_guard_rejects_party_ordinal_name_mapping_when_serials_missi
     )
     classification.reference_context = context.model_dump(mode="json")
 
-    result = LegalSpecificityGuard(mode="enforce").validate_summary_sections(
+    result = _interpreter().evaluate_summary_sections(
         summary_sections={"current_status": "Respondent 2: BETA TWO was directed to file counter."},
         classification=classification,
         research_results={},
     )
 
-    assert result.valid is False
-    assert any(violation.marker == "respondent ordinal mapping" for violation in result.violations)
+    assert result.valid is True
+    assert any(finding.marker == "respondent ordinal mapping" for finding in result.findings)
 
 
-def test_specificity_guard_rejects_party_shorthand_name_mapping_when_serials_missing():
-    classification = LegalCourtPayloadClassifier().classify(
-        matter={},
-        normalized_payload={"matter": {"case_type": "OS"}},
-    )
-    context = LegalCourtReferenceClarityBuilder().build(
-        matter={},
-        normalized_payload={
-            "parties": [
-                {"side": "respondent", "name": "BETA ONE", "source_ref": "party-1"},
-                {"side": "respondent", "name": "BETA TWO", "source_ref": "party-2"},
-            ]
-        },
-    )
-    classification.reference_context = context.model_dump(mode="json")
-
-    result = LegalSpecificityGuard(mode="enforce").validate_summary_sections(
-        summary_sections={"current_status": "R2: BETA TWO was directed to file counter."},
-        classification=classification,
+def test_rule_interpreter_warns_on_manual_verification_assurance_without_rejecting():
+    result = _interpreter().evaluate_summary_sections(
+        summary_sections={"case_overview": "No manual verification is needed because the brief is complete."},
+        classification=None,
         research_results={},
-    )
-
-    assert result.valid is False
-    assert any(violation.marker == "respondent ordinal mapping" for violation in result.violations)
-
-
-def test_serial_order_number_does_not_support_cpc_order_39():
-    classification = LegalCourtPayloadClassifier().classify(
-        matter={},
-        normalized_payload={
-            "orders": [
-                {
-                    "title": "Order 39",
-                    "text_available": True,
-                    "text_excerpt": "The matter was listed and adjourned.",
-                }
-            ]
-        },
-    )
-
-    result = LegalSpecificityGuard(mode="enforce").validate_summary_sections(
-        summary_sections={"key_issues": ["Order 39 CPC temporary injunction"]},
-        classification=classification,
-        research_results={},
-    )
-
-    assert classification.source_coverage.marker_coverage["Order 39"] == "absent_in_examined_source"
-    assert result.valid is False
-
-
-def test_authority_absence_guard_rejects_false_precedent_support():
-    classification = LegalCourtPayloadClassifier().classify(
-        matter={},
-        normalized_payload={"matter": {"case_type": "OS"}},
-    )
-
-    result = LegalSpecificityGuard(mode="enforce").validate_summary_sections(
-        summary_sections={"precedent_summary": "This issue is supported by strong authority."},
-        classification=classification,
-        research_results={"key_precedents": [], "authority_refs": []},
-    )
-
-    assert result.valid is False
-    assert {violation.rule_id for violation in result.violations} == {"legal_intel.authority_absence_guard"}
-
-
-def test_authority_absence_guard_allows_honest_absence_language():
-    classification = LegalCourtPayloadClassifier().classify(
-        matter={},
-        normalized_payload={"matter": {"case_type": "OS"}},
-    )
-
-    result = LegalSpecificityGuard(mode="enforce").validate_summary_sections(
-        summary_sections={"precedent_summary": "No provider-backed authorities were found for this issue."},
-        classification=classification,
-        research_results={"key_precedents": [], "authority_refs": []},
     )
 
     assert result.valid is True
-
-
-def test_specificity_guard_rejects_no_manual_verification_assurance():
-    classification = LegalCourtPayloadClassifier().classify(
-        matter={},
-        normalized_payload={"matter": {"case_type": "OS"}},
-    )
-
-    result = LegalSpecificityGuard(mode="enforce").validate_summary_sections(
-        summary_sections={
-            "precedent_summary": "The provider-backed authorities are strong and no manual verification needed."
-        },
-        classification=classification,
-        research_results={"key_precedents": [{"title": "A v B", "document_id": "123"}]},
-    )
-
-    assert result.valid is False
-    assert result.action == "reject"
-    assert {violation.rule_id for violation in result.violations} == {"legal_intel.no_final_verification_assurance"}
+    assert result.action == "warn"
+    assert {finding.rule_id for finding in result.findings} == {"legal_intel.no_manual_verification_assurance"}
+    assert result.warnings[0]["severity"] == "high"
 
 
 def test_rule_registry_accepts_partial_mongo_disable_override():
-    repository = _RuleRepository(overrides=[{"rule_id": "legal_intel.vague_ia_no_order_39", "disabled": True}])
+    repository = _RuleRepository(
+        overrides=[
+            {
+                "rule_id": "legal_intel.generic_ia_no_specific_relief",
+                "status": "disabled",
+                "disabled": True,
+            }
+        ]
+    )
     registry = LegalIntelligenceRuleRegistry(repository=repository, cache_ttl_seconds=0)
 
-    rule_ids = {rule.rule_id for rule in registry.active_rules()}
+    active_ids = {rule.rule_id for rule in registry.active_rules()}
 
-    assert "legal_intel.vague_ia_no_order_39" not in rule_ids
-    assert "legal_intel.statute_source_guard" in rule_ids
+    assert "legal_intel.generic_ia_no_specific_relief" not in active_ids
+    assert "legal_intel.no_manual_verification_assurance" in active_ids
 
 
-def test_global_kill_switch_bypasses_classification_and_validation():
+def test_rule_registry_ignores_unknown_template_without_executing_mongo_logic():
+    repository = _RuleRepository(
+        overrides=[
+            {
+                "rule_id": "custom.unsafe",
+                "rule_type": "claim_pattern",
+                "status": "observe",
+                "match": {"template": "__import__('os').system('echo unsafe')", "claim_markers": ["unsafe"]},
+                "severity": "warning",
+                "message": "Unsafe template should be ignored.",
+            }
+        ]
+    )
+    result = _interpreter(repository).evaluate_summary_sections(
+        summary_sections={"case_overview": "unsafe"},
+        classification=None,
+        research_results={},
+    )
+
+    assert all(finding.rule_id != "custom.unsafe" for finding in result.findings)
+
+
+def test_service_kill_switch_returns_observe_first_result():
     repository = _RuleRepository()
     service = LegalCourtIntelligenceService(
         settings=LegalVerticalSettings(legal_intelligence_kill_all=True),
@@ -332,15 +231,89 @@ def test_global_kill_switch_bypasses_classification_and_validation():
         observation_writer=LegalIntelligenceObservationWriter(repository=repository),
     )
 
-    classification = service.classify_court_payload(matter={}, normalized_payload={"matter": {"case_type": "OS"}})
     result = service.validate_summary_sections(
-        summary_sections={"risk_flags": [{"detail": "Order XXXIX risk"}]},
+        summary_sections={"key_issues": ["Order XXXIX temporary injunction"]},
         classification=None,
         research_results={},
         workflow="initial",
     )
 
-    assert classification is None
-    assert isinstance(result, LegalSpecificityValidationResult)
-    assert result.action == "pass"
+    assert isinstance(result, LegalIntelligenceEvaluationResult)
     assert result.valid is True
+    assert result.action == "pass"
+    assert repository.observations == []
+
+
+def test_observation_writer_records_deterministic_and_judge_findings():
+    repository = _RuleRepository()
+    service = LegalCourtIntelligenceService(
+        settings=LegalVerticalSettings(),
+        rule_registry=LegalIntelligenceRuleRegistry(repository=repository, cache_ttl_seconds=0),
+        observation_writer=LegalIntelligenceObservationWriter(repository=repository),
+    )
+    evaluation = service.validate_summary_sections(
+        summary_sections={"case_overview": "No manual verification needed."},
+        classification=None,
+        research_results={},
+        workflow="initial",
+    )
+    judge = parse_faithfulness_judge_response(
+        {
+            "structured_data": {
+                "faithfulness_verdict": "minor_concerns",
+                "findings": [
+                    {
+                        "finding_type": "manual_verification_assurance",
+                        "section": "case_overview",
+                        "claim_text": "No manual verification needed.",
+                        "source_support": "unsupported",
+                        "severity": "high",
+                        "source_refs_examined": [],
+                        "reason": "Unsafe assurance phrase.",
+                        "suggested_rule_template": "manual_verification_assurance_phrase",
+                    }
+                ],
+                "judge_metadata": {"model": "test", "tool_version": "1.0.0"},
+            }
+        },
+        source_packet_hash="hash-1",
+    )
+
+    observation = service.record_observation(
+        business_id="biz-1",
+        matter_id="matter-1",
+        workflow="initial",
+        summary_id="summary-1",
+        classification=None,
+        validation_result=evaluation,
+        judge_result=judge,
+        source_packet_hash="hash-1",
+        generation_mode="initial",
+        research_policy="bounded_research",
+    )
+
+    assert observation is not None
+    assert repository.observations[0]["source_packet_hash"] == "hash-1"
+    assert repository.observations[0]["judge_verdict"] == "minor_concerns"
+    assert repository.observations[0]["deterministic_findings"]
+    assert repository.observations[0]["judge_findings"]
+    assert repository.observations[0]["candidate_rules"][0]["suggested_status"] == "candidate"
+
+
+def test_faithfulness_judge_invalid_schema_is_observe_only_unavailable_state():
+    result = parse_faithfulness_judge_response(
+        {"structured_data": {"findings": "not-a-list"}},
+        source_packet_hash="hash-1",
+    )
+
+    assert result.status == "invalid"
+    assert result.faithfulness_verdict == "invalid"
+    assert result.findings == []
+
+
+def test_faithfulness_judge_unavailable_is_structured():
+    result = faithfulness_judge_unavailable(source_packet_hash="hash-1", reason="timeout")
+
+    assert result.status == "unavailable"
+    assert result.faithfulness_verdict == "unavailable"
+    assert result.judge_metadata["unavailable_reason"] == "timeout"

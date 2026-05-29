@@ -1,4 +1,11 @@
-"""Rule loading for the Legal court intelligence layer."""
+"""Rule loading for the Legal court intelligence layer.
+
+Mongo is the runtime policy registry. YAML is only a conservative bootstrap
+source so local/dev/test runs have the same narrow observe-first rules before a
+reviewed Mongo override exists. Rule documents never execute code. They select
+one of the fixed interpreter templates in this package and supply markers,
+scope, severity, and source requirements.
+"""
 
 from __future__ import annotations
 
@@ -25,7 +32,7 @@ class LegalIntelligenceRuleRegistry:
         cache_ttl_seconds: int = 300,
     ):
         self.repository = repository
-        self.rules_root = rules_root or Path(__file__).parent / "rules"
+        self.rules_root = rules_root or Path(__file__).parent
         self.cache_ttl_seconds = max(int(cache_ttl_seconds or 300), 0)
         self._cached_at: float = 0.0
         self._cache: list[LegalIntelligenceRule] | None = None

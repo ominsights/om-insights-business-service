@@ -255,7 +255,11 @@ def test_delta_aware_worker_sends_previous_summary_delta_and_reuses_existing_res
     assert completed["research_manifest"] == base["research_manifest"]
     assert completed["brief_change_summary"]["update_scope"] == "material"
     assert service.repository.find_by_id("business-1", matter["matter_id"])["brief_source_status"] == "clean"
-    call = service.context_engine_adapter.calls[-1]["payload"]
+    call = next(
+        item["payload"]
+        for item in service.context_engine_adapter.calls
+        if item["payload"]["metadata"]["operation"] == "legal_case_intelligence_brief"
+    )
     assert call["active_tools"] == ["legal_case_intelligence_brief"]
     assert "matter_intelligence_packet.generation_mode" in call["query"]
     assert "source_context.source_delta" in call["query"]
@@ -266,6 +270,62 @@ def test_delta_aware_worker_sends_previous_summary_delta_and_reuses_existing_res
     assert packet["previous_summary"]["summary_id"] == base["summary_id"]
     assert packet["source_context"]["source_delta"]["lawyer_notes"]
     assert refresh["summary_id"] == completed["summary_id"]
+
+
+def test_delta_aware_worker_records_faithfulness_judge_findings_without_blocking_brief():
+    service, snapshot_repository, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    service.context_engine_adapter = _SummaryContextEngineAdapter(
+        [
+            _ce_summary_response(research_results={}, research_manifest={}),
+            {
+                "faithfulness_verdict": "minor_concerns",
+                "findings": [
+                    {
+                        "finding_type": "missing_source_ref",
+                        "section": "risk_flags",
+                        "claim_text": "A risk flag lacked source refs.",
+                        "source_support": "unclear",
+                        "severity": "warning",
+                        "source_refs_examined": [],
+                        "reason": "Risk flags should cite source refs.",
+                        "suggested_rule_template": "risk_flag_requires_source_ref",
+                    }
+                ],
+                "judge_metadata": {"model": "unit-test", "tool_version": "1.0.0"},
+            },
+        ]
+    )
+    matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
+    _completed_base_summary(
+        service,
+        matter["matter_id"],
+        source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
+    )
+    service.update_matter(
+        "business-1",
+        matter["matter_id"],
+        UpdateLegalMatterRequest(notes="Changed note for refresh."),
+    )
+    service.request_matter_intelligence_brief_refresh(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+
+    completed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
+
+    assert completed["status"] == "completed"
+    assert completed["model_metadata"]["legal_intelligence"]["judge_verdict"] == "minor_concerns"
+    assert completed["model_metadata"]["legal_intelligence"]["judge_finding_count"] == 1
+    assert (
+        service.legal_intelligence_repository.observations[-1]["judge_findings"][0]["finding_type"]
+        == "missing_source_ref"
+    )
 
 
 def test_delta_aware_packet_capping_preserves_previous_summary_anchor():

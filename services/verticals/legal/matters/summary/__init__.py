@@ -12,7 +12,7 @@ Ownership map:
 * worker_workflow.py validates the worker message, reloads current source data,
   calls CE, and persists terminal status.
 * ce_request.py and ce_response.py are the narrow CE boundary for this use case.
-* matter_brief.py shapes Legal import data into a compact prompt payload.
+* intelligence_packet.py shapes Legal sources into a compact CE payload.
 * host_contract.py documents the facade attributes and sibling helpers supplied
   by `LegalMatterService`.
 

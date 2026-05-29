@@ -110,60 +110,10 @@ class LegalSpecificityGuard:
                     classification=classification_model,
                     reference_context=reference_context,
                     support_text=support_text,
-                    patch_index=None,
+                    entry_index=None,
                 )
             )
         return self._result(violations=violations, workflow=workflow)
-
-    def filter_patch_operations(
-        self,
-        *,
-        patch: dict[str, Any],
-        classification: LegalCourtPayloadClassification | dict[str, Any] | None,
-        matter_source_packet: dict[str, Any] | None = None,
-        support_payload: dict[str, Any] | None = None,
-    ) -> tuple[dict[str, Any], LegalSpecificityValidationResult]:
-        classification_model = self._classification(classification)
-        source_delta = (
-            matter_source_packet.get("source_delta")
-            if isinstance(matter_source_packet, dict) and isinstance(matter_source_packet.get("source_delta"), dict)
-            else {}
-        )
-        support_text = self._flatten_text({"source_delta": source_delta, "support": support_payload or {}})
-        reference_context = self._reference_context(classification_model, matter_source_packet)
-        filtered = dict(patch)
-        accepted: list[dict[str, Any]] = []
-        rejected_indices: list[int] = []
-        accepted_indices: list[int] = []
-        violations: list[LegalSpecificityViolation] = []
-        for index, operation in enumerate(patch.get("patch_operations") or []):
-            if not isinstance(operation, dict):
-                accepted.append(operation)
-                accepted_indices.append(index)
-                continue
-            section = str(operation.get("section") or "")
-            text = self._flatten_text({"value": operation.get("value"), "reason": operation.get("reason")})
-            operation_violations = self._violations_for_text(
-                text=text,
-                section=section,
-                classification=classification_model,
-                reference_context=reference_context,
-                support_text=support_text,
-                patch_index=index,
-            )
-            if operation_violations and self.mode == "enforce":
-                rejected_indices.append(index)
-                violations.extend(operation_violations)
-                continue
-            if operation_violations:
-                violations.extend(operation_violations)
-            accepted.append(operation)
-            accepted_indices.append(index)
-        filtered["patch_operations"] = accepted
-        result = self._result(violations=violations, workflow="enrichment")
-        result.rejected_patch_indices = rejected_indices
-        result.accepted_patch_indices = accepted_indices
-        return filtered, result
 
     def _violations_for_text(
         self,
@@ -173,20 +123,20 @@ class LegalSpecificityGuard:
         classification: LegalCourtPayloadClassification | None,
         reference_context: dict[str, Any],
         support_text: str,
-        patch_index: int | None,
+        entry_index: int | None,
     ) -> list[LegalSpecificityViolation]:
         if not text or not classification:
             return self._verification_assurance_violations(
                 text=text,
                 section=section,
-                patch_index=patch_index,
+                entry_index=entry_index,
             )
         violations: list[LegalSpecificityViolation] = []
         violations.extend(
             self._verification_assurance_violations(
                 text=text,
                 section=section,
-                patch_index=patch_index,
+                entry_index=entry_index,
             )
         )
         violations.extend(
@@ -195,7 +145,7 @@ class LegalSpecificityGuard:
                 section=section,
                 reference_context=reference_context,
                 support_text=support_text,
-                patch_index=patch_index,
+                entry_index=entry_index,
             )
         )
         marker_coverage = classification.source_coverage.marker_coverage
@@ -216,7 +166,7 @@ class LegalSpecificityGuard:
                         section=section,
                         reason=(f"{marker} was asserted, but examined CNR-native source fields did not support it."),
                         source_backed=False,
-                        patch_index=patch_index,
+                        entry_index=entry_index,
                     )
                 )
         return violations
@@ -228,7 +178,7 @@ class LegalSpecificityGuard:
         section: str,
         reference_context: dict[str, Any],
         support_text: str,
-        patch_index: int | None,
+        entry_index: int | None,
     ) -> list[LegalSpecificityViolation]:
         if not isinstance(reference_context, dict) or not reference_context:
             return []
@@ -250,7 +200,7 @@ class LegalSpecificityGuard:
                                 "unresolved or ambiguous."
                             ),
                             source_backed=False,
-                            patch_index=patch_index,
+                            entry_index=entry_index,
                         )
                     )
         if self._has_ambiguity(ambiguities, raw_text="disposed") and self._contains_any(
@@ -268,7 +218,7 @@ class LegalSpecificityGuard:
                             "disposed/disposal language without final-order basis."
                         ),
                         source_backed=False,
-                        patch_index=patch_index,
+                        entry_index=entry_index,
                     )
                 )
         for ambiguity in ambiguities:
@@ -292,7 +242,7 @@ class LegalSpecificityGuard:
                             "party serials."
                         ),
                         source_backed=False,
-                        patch_index=patch_index,
+                        entry_index=entry_index,
                     )
                 )
         return violations
@@ -302,7 +252,7 @@ class LegalSpecificityGuard:
         *,
         text: str,
         section: str,
-        patch_index: int | None,
+        entry_index: int | None,
     ) -> list[LegalSpecificityViolation]:
         rule_id = "legal_intel.no_final_verification_assurance"
         if self.enabled_rule_ids is not None and rule_id not in self.enabled_rule_ids:
@@ -319,7 +269,7 @@ class LegalSpecificityGuard:
                     "source-checkable and lawyer-reviewable."
                 ),
                 source_backed=False,
-                patch_index=patch_index,
+                entry_index=entry_index,
             )
         ]
 

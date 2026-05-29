@@ -124,6 +124,7 @@ from models.verticals.legal.matter_summary import (
     LegalMatterAISummaryGenerationMode,
     LegalMatterAISummaryRecord,
     LegalMatterAISummaryRefreshReason,
+    LegalMatterAISummaryResearchPolicy,
     LegalMatterAISummaryStatus,
     LegalMatterIntelligenceAuthority,
     LegalMatterIntelligenceBrief,
@@ -135,12 +136,10 @@ from models.verticals.legal.matter_summary import (
     LegalMatterIntelligenceSource,
     LegalMatterIntelligenceStatus,
 )
-from models.verticals.legal.matter_summary_enrichment import (
-    MatterAISummaryPatch,
-    MatterAISummaryPatchOperation,
+from models.verticals.legal.matter_summary_refresh import (
+    LegalMatterIntelligenceRefreshRequest,
+    LegalMatterResearchRecommendation,
     MatterAISummaryRefreshStatus,
-    SummaryPatchOperation,
-    SummaryPatchSection,
 )
 from models.verticals.legal.obligations import (
     ExtractLegalObligationsRequest,
@@ -215,6 +214,7 @@ __all__ = [
     "LegalMatterAISummaryRecord",
     "LegalMatterAISummaryStatus",
     "LegalMatterAISummaryGenerationMode",
+    "LegalMatterAISummaryResearchPolicy",
     "LegalMatterAISummaryRefreshReason",
     "LegalMatterIntelligenceRunStatus",
     "LegalMatterIntelligenceItem",
@@ -229,11 +229,9 @@ __all__ = [
     "MatterSourcePacket",
     "MatterSourceRef",
     "MatterSourceType",
-    "MatterAISummaryPatch",
-    "MatterAISummaryPatchOperation",
+    "LegalMatterIntelligenceRefreshRequest",
+    "LegalMatterResearchRecommendation",
     "MatterAISummaryRefreshStatus",
-    "SummaryPatchOperation",
-    "SummaryPatchSection",
     "LegalDashboardMatterSummary",
     "LegalDashboardObligationSummary",
     "LegalDashboardCoverageGaps",

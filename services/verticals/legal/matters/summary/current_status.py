@@ -9,7 +9,7 @@ from typing import Any
 class LegalMatterCurrentStatusProjector:
     """Project live procedural status from BS-owned court facts.
 
-    This avoids letting the enrichment LLM rewrite `current_status`. The text is
+    This avoids letting the LLM creatively rewrite `current_status`. The text is
     intentionally factual and boring because busy lawyers need quick court-state
     truth, not a creative narrative.
     """

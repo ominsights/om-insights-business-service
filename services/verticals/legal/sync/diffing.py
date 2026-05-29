@@ -128,7 +128,7 @@ class LegalMatterSyncDiffingMixin:
         date_key = self._timeline_event_date_key(event_doc)
         # Date fallback is intentionally narrow. Many Indian court rows share a
         # date, so we only use it for the common compact-to-rich hearing
-        # enrichment case, and only when there is exactly one row on both sides.
+        # ambiguous one-to-one case, and only when there is exactly one row on both sides.
         existing_date_matches = existing_by_date.get(date_key) or []
         if date_key and fresh_date_counts.get(date_key) == 1 and len(existing_date_matches) == 1:
             existing_event = existing_date_matches[0]

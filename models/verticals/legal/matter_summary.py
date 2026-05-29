@@ -13,12 +13,16 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 LegalMatterAISummaryStatus = Literal["pending", "completed", "failed", "stale", "superseded"]
-LegalMatterAISummaryGenerationMode = Literal["initial", "enrichment", "court_refresh"]
+LegalMatterAISummaryGenerationMode = Literal["initial", "delta_aware_refresh"]
+LegalMatterAISummaryResearchPolicy = Literal[
+    "bounded_research",
+    "reuse_existing",
+    "refresh_research",
+    "no_research",
+]
 LegalMatterAISummaryRefreshReason = Literal[
     "initial_import",
-    "summary_enrichment",
-    "court_snapshot_changed",
-    "court_refresh",
+    "manual_refresh",
     "manual_initial_retry",
     "manual_research_refresh",
 ]
@@ -39,15 +43,15 @@ class LegalMatterAISummaryRecord(BaseModel):
     idempotency_key: str
     status: LegalMatterAISummaryStatus
     generation_mode: LegalMatterAISummaryGenerationMode = "initial"
+    research_policy: LegalMatterAISummaryResearchPolicy = "bounded_research"
     base_summary_id: str | None = None
-    source_delta_hash: str | None = None
     source_manifest: dict[str, Any] = Field(default_factory=dict)
     change_log: list[dict[str, Any]] = Field(default_factory=list)
-    patch_history: list[dict[str, Any]] = Field(default_factory=list)
-    source_signal_hints: dict[str, Any] = Field(default_factory=dict)
+    brief_change_summary: dict[str, Any] = Field(default_factory=dict)
     refresh_reason: LegalMatterAISummaryRefreshReason = "initial_import"
     summary_sections: dict[str, Any] = Field(default_factory=dict)
     research_results: dict[str, Any] = Field(default_factory=dict)
+    research_manifest: dict[str, Any] = Field(default_factory=dict)
     warnings: list[dict[str, Any]] = Field(default_factory=list)
     model_metadata: dict[str, Any] = Field(default_factory=dict)
     failure_reason: str | None = None
@@ -134,6 +138,8 @@ class LegalMatterIntelligenceChangeSummary(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
+    update_scope: str | None = None
+    headline: str | None = None
     total_changes: int = 0
     risk_changes: int = 0
     attention_changes: int = 0
@@ -141,6 +147,7 @@ class LegalMatterIntelligenceChangeSummary(BaseModel):
     source_ref_changes: int = 0
     no_safe_changes: bool = False
     no_safe_changes_message: str | None = None
+    changed_sections: list[str] = Field(default_factory=list)
     stable_sections_preserved: list[str] = Field(default_factory=list)
 
 

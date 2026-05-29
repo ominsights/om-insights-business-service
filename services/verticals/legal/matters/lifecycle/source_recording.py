@@ -257,8 +257,9 @@ class LegalMatterSourceRecordingMixin:
 
     def _brief_source_status(self, source_delta: dict[str, Any]) -> str:
         if self._reviewable_source_delta_count(source_delta) > 0:
-            refresh_mode = self._court_refresh_mode_from_source_delta(source_delta)
-            return "refresh_required" if refresh_mode == "court_refresh_required" else "refresh_available"
+            if self._court_signal_count_for_source_delta(source_delta):
+                return "refresh_required"
+            return "refresh_available"
         if self._source_delta_has_change_class(source_delta, "evidence_pending"):
             return "evidence_pending"
         return "clean"
@@ -323,8 +324,3 @@ class LegalMatterSourceRecordingMixin:
         from services.verticals.legal.matters.source_context.court_signal_summary import court_signal_count
 
         return court_signal_count(source_delta)
-
-    def _court_refresh_mode_from_source_delta(self, source_delta: dict[str, Any]) -> str:
-        from services.verticals.legal.matters.source_context.court_signal_summary import court_refresh_mode_from_delta
-
-        return court_refresh_mode_from_delta(source_delta)

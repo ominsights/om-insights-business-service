@@ -13,9 +13,10 @@ _VOLATILE_NORMALIZED_HASH_KEYS = {
     "import_snapshot_id",
     "imported_at",
     "last_refresh_snapshot_id",
-    "last_summary_enrichment_at",
+    "last_intelligence_brief_refreshed_at",
     "last_synced_at",
     "last_verified_at",
+    "normalized_at",
     "provider_data_modified_at",
     "provider_request_id",
     "provider_transport",
@@ -70,27 +71,31 @@ def stable_normalized_payload_hash(normalized_payload: dict[str, Any]) -> str:
     return stable_hash(stable_normalized_payload(normalized_payload or {}))
 
 
-def enrichment_summary_input_hash(
+def matter_intelligence_summary_input_hash(
     *,
-    base_summary_id: str,
-    source_delta_hash: str,
-    delta_document_ids: list[str] | None = None,
-    delta_note_ids: list[str] | None = None,
-    delta_hearing_outcome_ids: list[str] | None = None,
-    delta_court_snapshot_ids: list[str] | None = None,
-    delta_removed_source_ids: list[str] | None = None,
+    generation_mode: str,
+    research_policy: str,
+    source_delta_hash: str | None = None,
+    base_summary_id: str | None = None,
+    source_snapshot_id: str | None = None,
+    source_hash: str | None = None,
 ) -> str:
-    """Return the idempotency hash for one enrichment run."""
+    """Return the idempotency hash for one Legal intelligence brief run.
+
+    Initial briefs are anchored to the confirmed source snapshot. Later refresh
+    requests are anchored to the previous completed summary plus the BS-owned
+    source-delta hash. Research policy is included because refreshing legal
+    research intentionally spends a different CE budget and can produce a
+    different research manifest.
+    """
 
     return stable_hash(
         {
-            "generation_mode": "enrichment",
+            "generation_mode": generation_mode,
+            "research_policy": research_policy,
             "base_summary_id": base_summary_id,
             "source_delta_hash": source_delta_hash,
-            "delta_document_ids": sorted(set(delta_document_ids or [])),
-            "delta_note_ids": sorted(set(delta_note_ids or [])),
-            "delta_hearing_outcome_ids": sorted(set(delta_hearing_outcome_ids or [])),
-            "delta_court_snapshot_ids": sorted(set(delta_court_snapshot_ids or [])),
-            "delta_removed_source_ids": sorted(set(delta_removed_source_ids or [])),
+            "source_snapshot_id": source_snapshot_id,
+            "source_hash": source_hash,
         }
     )

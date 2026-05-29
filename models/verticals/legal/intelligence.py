@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 LegalIntelligenceRuleType = Literal["hard_guard", "classifier", "advisory_hint"]
 LegalIntelligenceRuleStatus = Literal["candidate", "observe", "warn", "enforce", "disabled"]
 LegalIntelligenceValidationMode = Literal["observe", "warn", "enforce"]
-LegalIntelligenceWorkflow = Literal["initial", "enrichment", "court_refresh"]
+LegalIntelligenceWorkflow = Literal["initial", "delta_aware_refresh"]
 LegalReferenceType = Literal["party", "application", "procedural_term", "statute", "case_type"]
 LegalReferenceResolutionStatus = Literal["resolved", "ambiguous", "unresolved"]
 LegalReferenceConfidence = Literal["high", "medium", "low"]
@@ -105,11 +105,11 @@ class LegalSpecificityViolation(BaseModel):
     section: str | None = None
     reason: str
     source_backed: bool = False
-    patch_index: int | None = None
+    entry_index: int | None = None
 
 
 class LegalSpecificityValidationResult(BaseModel):
-    """POST-validation result for summary sections or enrichment patches."""
+    """POST-validation result for persisted Legal intelligence brief sections."""
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
@@ -118,8 +118,8 @@ class LegalSpecificityValidationResult(BaseModel):
     action: Literal["pass", "warn", "reject"] = "pass"
     violations: list[LegalSpecificityViolation] = Field(default_factory=list)
     rule_hits: list[dict[str, Any]] = Field(default_factory=list)
-    rejected_patch_indices: list[int] = Field(default_factory=list)
-    accepted_patch_indices: list[int] = Field(default_factory=list)
+    rejected_entry_indices: list[int] = Field(default_factory=list)
+    accepted_entry_indices: list[int] = Field(default_factory=list)
     warnings: list[dict[str, Any]] = Field(default_factory=list)
 
 

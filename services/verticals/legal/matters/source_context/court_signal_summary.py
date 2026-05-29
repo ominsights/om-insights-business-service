@@ -5,36 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 SEVERITY_ORDER = {"critical": 4, "high": 3, "medium": 2, "low": 1}
-CORE_FACT_SIGNAL_KINDS = {
-    "acts_sections_changed",
-    "bench_changed",
-    "case_type_changed",
-    "caveat_update",
-    "cause_list_update",
-    "connected_matter_update",
-    "court_changed",
-    "criminal_context_update",
-    "filed_document_update",
-    "last_hearing_changed",
-    "legal_provisions_changed",
-    "lower_court_context_update",
-    "new_application_records",
-    "new_order_pdf_available",
-    "new_order_records",
-    "new_timeline_events",
-    "order_content_changed",
-    "next_date_changed",
-    "next_date_cleared",
-    "notice_update",
-    "parties_changed",
-    "process_service_update",
-    "registry_defect_update",
-    "status_changed",
-}
-RESEARCH_SUGGESTION_KINDS = {
-    "new_legal_issue",
-    "provider_analysis_update",
-}
 
 
 def summary_relevant_court_signals(
@@ -65,19 +35,6 @@ def summary_relevant_court_signals(
             result.append(signal)
             medium_count += 1
     return result
-
-
-def court_refresh_mode_from_delta(source_delta: dict[str, Any]) -> str:
-    """Classify the user-triggered refresh route for lawyer-visible behavior."""
-
-    if not _has_delta(source_delta):
-        return "no_new_sources"
-    signals = _court_signals_from_delta(source_delta)
-    if any(_is_core_fact_signal(signal) for signal in signals):
-        return "court_refresh_required"
-    if any(_is_research_suggestion_signal(signal) for signal in signals):
-        return "research_refresh_suggested"
-    return "enrichment"
 
 
 def court_signal_count(source_delta: dict[str, Any]) -> int:
@@ -120,29 +77,12 @@ def _compact_signal(signal: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _has_delta(source_delta: dict[str, Any]) -> bool:
-    return any(
-        source_delta.get(key)
-        for key in ("documents", "lawyer_notes", "hearing_outcomes", "court_snapshot_changes", "removed_sources")
-    )
-
-
 def _court_signals_from_delta(source_delta: dict[str, Any]) -> list[dict[str, Any]]:
     signals: list[dict[str, Any]] = []
     for change in source_delta.get("court_snapshot_changes") or []:
         if isinstance(change, dict):
             signals.extend([signal for signal in change.get("change_signals") or [] if isinstance(signal, dict)])
     return signals
-
-
-def _is_core_fact_signal(signal: dict[str, Any]) -> bool:
-    return str(signal.get("change_kind") or "") in CORE_FACT_SIGNAL_KINDS
-
-
-def _is_research_suggestion_signal(signal: dict[str, Any]) -> bool:
-    if signal.get("suggested_research_query"):
-        return True
-    return str(signal.get("change_kind") or "") in RESEARCH_SUGGESTION_KINDS
 
 
 def _truncate(value: Any, limit: int) -> str | None:

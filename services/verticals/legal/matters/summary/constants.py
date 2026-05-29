@@ -10,8 +10,18 @@ MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION = "1.0.0"
 
 # Worker action used to reject messages meant for another Legal workflow.
 MATTER_AI_SUMMARY_ACTION = "generate_legal_matter_ai_summary"
-MATTER_AI_SUMMARY_ENRICHMENT_ACTION = "enrich_legal_matter_ai_summary"
 
 # MCP/CE tool slug used by the structured-extraction request.
-MATTER_AI_SUMMARY_TOOL = "legal_case_summary_generation"
-MATTER_AI_SUMMARY_ENRICHMENT_TOOL = "legal_case_summary_enrichment"
+MATTER_AI_SUMMARY_TOOL = "legal_case_intelligence_brief"
+
+# Existing MCP research artifact tools. The summary worker only allows these
+# when the lawyer/product path explicitly requested legal research, so routine
+# court refreshes do not spend provider or LLM budget behind the lawyer's back.
+LEGAL_RESEARCH_QUERY_TOOL = "legal_research_query_builder"
+LEGAL_AUTHORITY_SEARCH_TOOL = "legal_authority_search"
+LEGAL_PRECEDENT_RESEARCH_TOOL = "precedent_research"
+LEGAL_RESEARCH_TOOL_CHAIN = [
+    LEGAL_RESEARCH_QUERY_TOOL,
+    LEGAL_AUTHORITY_SEARCH_TOOL,
+    LEGAL_PRECEDENT_RESEARCH_TOOL,
+]

@@ -76,14 +76,15 @@ class LegalMatterAISummaryHostContract:
         """Process one queued worker message into completed or failed state."""
         raise NotImplementedError
 
-    def request_matter_ai_summary_enrichment(
+    def request_matter_intelligence_brief_refresh(
         self,
         *,
         business_id: str,
         matter_id: str,
         generated_by: str | None,
+        include_research: bool = False,
     ) -> dict[str, Any]:
-        """Create or replay a durable summary enrichment run."""
+        """Create or replay a user-triggered delta-aware brief refresh."""
         raise NotImplementedError
 
     def _build_source_packet_reference_context(
@@ -92,15 +93,11 @@ class LegalMatterAISummaryHostContract:
         matter: dict[str, Any],
         source_delta: dict[str, Any],
     ) -> dict[str, Any]:
-        """Build compact reference clarity for enrichment source packets."""
+        """Build compact reference clarity for delta-aware source packets."""
         raise NotImplementedError
 
     def get_matter_ai_summary_latest(self, *, business_id: str, matter_id: str) -> dict[str, Any]:
         """Return the UI-facing matter intelligence brief and status."""
-        raise NotImplementedError
-
-    def process_matter_ai_summary_enrichment_message(self, message: dict[str, Any]) -> dict[str, Any] | None:
-        """Process one queued summary enrichment message."""
         raise NotImplementedError
 
     # Queue dispatch helpers implemented by queue_dispatch.py.
@@ -110,10 +107,6 @@ class LegalMatterAISummaryHostContract:
 
     def _matter_ai_summary_message(self, summary: dict[str, Any]) -> dict[str, Any]:
         """Build the versioned worker message from a persisted summary row."""
-        raise NotImplementedError
-
-    def _queue_matter_ai_summary_enrichment(self, summary: dict[str, Any], source_delta: dict[str, Any]) -> None:
-        """Send the SQS message for a pending enrichment run."""
         raise NotImplementedError
 
     # Worker and CE boundary helpers implemented by summary workflow slices.
@@ -143,27 +136,45 @@ class LegalMatterAISummaryHostContract:
         matter: dict[str, Any],
         summary: dict[str, Any],
         run_id: str,
-        matter_brief: dict[str, Any],
+        matter_intelligence_packet: dict[str, Any],
     ) -> dict[str, Any]:
         """Build the CE structured-extraction payload for this workflow."""
+        raise NotImplementedError
+
+    def _matter_ai_summary_research_ce_payload(
+        self,
+        *,
+        business_id: str,
+        matter: dict[str, Any],
+        summary: dict[str, Any],
+        run_id: str,
+        matter_intelligence_packet: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Build the CE payload for optional provider-backed legal research."""
         raise NotImplementedError
 
     def _matter_ai_summary_from_ce_response(self, ce_response: dict[str, Any]) -> dict[str, Any]:
         """Validate CE output and return repository-ready summary fields."""
         raise NotImplementedError
 
-    # Matter brief helpers implemented by matter_brief.py.
-    def _build_matter_ai_summary_brief(
+    # Intelligence packet helpers implemented by intelligence_packet.py.
+    def _build_matter_intelligence_packet(
         self,
         *,
         matter: dict[str, Any],
         normalized_payload: dict[str, Any],
+        generation_mode: str = "initial",
+        research_policy: str = "bounded_research",
+        source_context: dict[str, Any] | None = None,
+        previous_summary: dict[str, Any] | None = None,
+        research_recommendation: dict[str, Any] | None = None,
+        current_research: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Create the compact Legal matter brief passed to CE."""
+        """Create the compact Legal matter intelligence packet passed to CE."""
         raise NotImplementedError
 
-    def _cap_matter_brief(self, brief: dict[str, Any]) -> dict[str, Any]:
-        """Enforce the configured matter-brief size cap before CE receives it."""
+    def _cap_matter_intelligence_packet(self, packet: dict[str, Any]) -> dict[str, Any]:
+        """Enforce the configured packet size cap before CE receives it."""
         raise NotImplementedError
 
     def _compact_items(

@@ -277,7 +277,7 @@ class LegalMatterResponse(BaseModel):
     last_court_source_diff_count: int = 0
     last_material_court_source_diff_count: int = 0
     pending_brief_source_delta_count: int = 0
-    last_summary_enrichment_at: datetime | None = None
+    last_intelligence_brief_refreshed_at: datetime | None = None
     brief_source_status: str = "clean"
     brief_source_checked_at: datetime | None = None
     last_refresh_snapshot_id: str | None = None

@@ -181,6 +181,7 @@ class LegalVerticalSettings(BaseSettings):
     # the judge provider is slow.
     legal_intelligence_faithfulness_judge_timeout_seconds: int = Field(
         default=30,
+        ge=1,
         validation_alias=AliasChoices(
             "legal_intelligence_faithfulness_judge_timeout_seconds",
             "LEGAL_INTELLIGENCE_FAITHFULNESS_JUDGE_TIMEOUT_SECONDS",

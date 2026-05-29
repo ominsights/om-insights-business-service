@@ -253,7 +253,7 @@ def test_latest_matter_intelligence_exposes_lawyer_facing_change_record():
     assert "model_metadata" not in response["brief"]
 
 
-def test_latest_matter_intelligence_explains_no_safe_enrichment_changes():
+def test_latest_matter_intelligence_explains_no_material_refresh_changes():
     service, *_ = build_service()
     matter = service.create_matter(
         "business-1",

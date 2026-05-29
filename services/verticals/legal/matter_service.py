@@ -73,6 +73,7 @@ class LegalMatterService(
         self.matter_ai_summary_repository = repositories.matter_ai_summaries
         self.matter_source_ledger_repository = repositories.matter_source_ledger
         self.legal_intelligence_repository = repositories.intelligence
+        self.legal_intelligence_judge_job_repository = repositories.intelligence_judge_jobs
         self.project_service = collaborators.projects
         self.document_service = collaborators.documents
         self.order_pdf_service = collaborators.order_pdfs

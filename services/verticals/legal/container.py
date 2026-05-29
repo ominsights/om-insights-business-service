@@ -16,6 +16,7 @@ from repositories.verticals.legal import (
     LegalAIExtractionRunRepository,
     LegalChangeSignalRepository,
     LegalCourtSnapshotRepository,
+    LegalIntelligenceJudgeJobRepository,
     LegalIntelligenceRepository,
     LegalMatterAISummaryRepository,
     LegalMatterRepository,
@@ -90,6 +91,10 @@ class LegalVerticalContainer:
     @cached_property
     def legal_intelligence_repository(self) -> LegalIntelligenceRepository:
         return LegalIntelligenceRepository(self._core.mongodb)
+
+    @cached_property
+    def legal_intelligence_judge_job_repository(self) -> LegalIntelligenceJudgeJobRepository:
+        return LegalIntelligenceJudgeJobRepository(self._core.mongodb)
 
     @cached_property
     def legal_intelligence_service(self) -> LegalCourtIntelligenceService:
@@ -173,6 +178,7 @@ class LegalVerticalContainer:
                     matter_ai_summaries=self.matter_ai_summary_repository,
                     matter_source_ledger=self.matter_source_ledger_repository,
                     intelligence=self.legal_intelligence_repository,
+                    intelligence_judge_jobs=self.legal_intelligence_judge_job_repository,
                 ),
                 settings=self._settings,
                 court_data_provider=self.court_data_provider,

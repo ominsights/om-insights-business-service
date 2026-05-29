@@ -2140,6 +2140,20 @@ class FakeMatterAISummaryRepository:
         ]
         return dict(candidates[-1]) if candidates else None
 
+    def patch_legal_intelligence_metadata(
+        self,
+        *,
+        business_id: str,
+        summary_id: str,
+        legal_intelligence_metadata: dict,
+    ):
+        row = self.find_by_id(business_id=business_id, summary_id=summary_id)
+        if row and row["status"] == "completed":
+            row.setdefault("model_metadata", {})["legal_intelligence"] = legal_intelligence_metadata
+            self._replace(row)
+            return row
+        return None
+
     def find_latest(self, *, business_id: str, matter_id: str, include_stale: bool = True):
         candidates = [
             item
@@ -2329,6 +2343,75 @@ class FakeLegalIntelligenceRepository:
         self.observations.append(observation)
         return dict(observation)
 
+    def patch_observation_judge_result(
+        self,
+        *,
+        observation_id: str,
+        judge_findings: list[dict],
+        judge_verdict: str | None,
+        candidate_rules: list[dict] | None = None,
+    ):
+        for observation in self.observations:
+            if observation["observation_id"] == observation_id:
+                observation["judge_findings"] = judge_findings
+                observation["judge_verdict"] = judge_verdict
+                if candidate_rules is not None:
+                    observation["candidate_rules"] = candidate_rules
+                return dict(observation)
+        return None
+
+
+class FakeLegalIntelligenceJudgeJobRepository:
+    def __init__(self):
+        self.jobs: list[dict] = []
+
+    def create_or_reuse(self, **kwargs):
+        for job in self.jobs:
+            if job["summary_id"] == kwargs["summary_id"] and job["status"] not in {"failed", "skipped"}:
+                return dict(job), False
+        job = {
+            "job_id": str(uuid4()),
+            "status": "pending",
+            "attempt_count": 0,
+            "queued_at": datetime.now(timezone.utc),
+            "started_at": None,
+            "completed_at": None,
+            "failure_reason": None,
+            "skip_reason": None,
+            **kwargs,
+        }
+        self.jobs.append(job)
+        return dict(job), True
+
+    def find_by_id(self, *, job_id: str):
+        job = next((item for item in self.jobs if item["job_id"] == job_id), None)
+        return dict(job) if job else None
+
+    def mark_started(self, *, job_id: str):
+        return self._mark(job_id, status="started", started_at=datetime.now(timezone.utc), attempt_count=1)
+
+    def mark_completed(self, *, job_id: str):
+        return self._mark(job_id, status="completed", completed_at=datetime.now(timezone.utc))
+
+    def mark_failed(self, *, job_id: str, failure_reason: str):
+        return self._mark(
+            job_id,
+            status="failed",
+            failure_reason=failure_reason,
+            completed_at=datetime.now(timezone.utc),
+        )
+
+    def mark_skipped(self, *, job_id: str, skip_reason: str):
+        return self._mark(job_id, status="skipped", skip_reason=skip_reason, completed_at=datetime.now(timezone.utc))
+
+    def _mark(self, job_id: str, **updates):
+        for job in self.jobs:
+            if job["job_id"] == job_id:
+                job.update(updates)
+                job["updated_at"] = datetime.now(timezone.utc)
+                return dict(job)
+        return None
+
 
 class FakeMatterAISummaryTransport:
     def __init__(self):
@@ -2421,6 +2504,7 @@ def build_service(resource_counter_service=None):
     matter_ai_summary_repository = FakeMatterAISummaryRepository()
     matter_source_ledger_repository = FakeMatterSourceLedgerRepository()
     legal_intelligence_repository = FakeLegalIntelligenceRepository()
+    legal_intelligence_judge_job_repository = FakeLegalIntelligenceJudgeJobRepository()
     court_provider = FakeCourtProvider()
     project_service = FakeProjectService()
     order_pdf_service = FakeOrderPdfService()
@@ -2438,6 +2522,7 @@ def build_service(resource_counter_service=None):
                 matter_ai_summaries=matter_ai_summary_repository,
                 matter_source_ledger=matter_source_ledger_repository,
                 intelligence=legal_intelligence_repository,
+                intelligence_judge_jobs=legal_intelligence_judge_job_repository,
             ),
             settings=LegalVerticalSettings(),
             court_data_provider=court_provider,
@@ -3847,7 +3932,7 @@ async def test_matter_ai_summary_worker_builds_intelligence_packet_and_stores_co
 
 
 @pytest.mark.asyncio
-async def test_matter_ai_summary_worker_observes_unsupported_legal_specificity_without_blocking_persistence():
+async def test_matter_ai_summary_worker_observes_unsupported_legal_claims_without_blocking_persistence():
     (
         service,
         snapshot_repository,

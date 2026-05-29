@@ -147,6 +147,30 @@ class LegalCourtIntelligenceService:
             candidate_rules=candidate_rules,
         )
 
+    def attach_judge_result_to_observation(
+        self,
+        *,
+        observation_id: str | None,
+        judge_result: LegalFaithfulnessJudgeResult,
+    ) -> dict[str, Any] | None:
+        """Patch async judge findings onto the original observe-only record."""
+
+        if not observation_id or self.kill_all:
+            return None
+        repository = getattr(self.observation_writer, "repository", None)
+        if not repository or not hasattr(repository, "patch_observation_judge_result"):
+            return None
+        candidate_rules = self.candidate_generator.candidates_from_evaluation(
+            evaluation=None,
+            judge_result=judge_result,
+        )
+        return repository.patch_observation_judge_result(
+            observation_id=observation_id,
+            judge_findings=[finding.model_dump(mode="json") for finding in judge_result.findings],
+            judge_verdict=judge_result.faithfulness_verdict,
+            candidate_rules=candidate_rules,
+        )
+
     def compact_metadata(
         self,
         *,

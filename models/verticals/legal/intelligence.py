@@ -7,7 +7,7 @@ telemetry, and not a source of court facts.
 Problem 6 deliberately moved this layer from blocking post-validation to an
 observe-first loop:
 * deterministic rules catch known, narrow patterns;
-* the LLM judge discovers semantic drift after a brief is generated;
+* the LLM judge discovers semantic drift asynchronously after a brief is completed;
 * Mongo stores runtime rule policy and observations;
 * human review decides whether a pattern graduates into packet/normalizer/rule
   changes.

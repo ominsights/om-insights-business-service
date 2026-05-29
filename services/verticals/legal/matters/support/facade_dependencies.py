@@ -16,6 +16,7 @@ from repositories.verticals.legal import (
     LegalActionLedgerRepository,
     LegalChangeSignalRepository,
     LegalCourtSnapshotRepository,
+    LegalIntelligenceJudgeJobRepository,
     LegalIntelligenceRepository,
     LegalMatterAISummaryRepository,
     LegalMatterRepository,
@@ -56,6 +57,7 @@ class LegalMatterRepositories:
     matter_ai_summaries: LegalMatterAISummaryRepository | None = None
     matter_source_ledger: MatterSourceLedgerRepository | None = None
     intelligence: LegalIntelligenceRepository | None = None
+    intelligence_judge_jobs: LegalIntelligenceJudgeJobRepository | None = None
 
 
 @dataclass(frozen=True)

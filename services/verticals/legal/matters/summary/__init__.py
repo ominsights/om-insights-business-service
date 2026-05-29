@@ -13,6 +13,8 @@ Ownership map:
 * ce/ is the narrow Context Engine boundary for this use case.
 * display/ projects the latest durable brief and refresh status for the API.
 * intelligence_packet/ shapes Legal sources into a compact CE payload.
+* schema_recovery/ repairs useful malformed JSON envelopes without adding legal
+  meaning.
 * host_contract.py documents the facade attributes and sibling helpers supplied
   by `LegalMatterService`.
 
@@ -34,4 +36,12 @@ Problem 5 risk map:
 - Corpus cannot fully remove LLM judgment risk. Keep outputs source-checkable,
   preserve manual verification copy, and fail runs rather than storing partial
   research as a completed brief.
+
+Problem 6 resilience add-on:
+- Recoverable schema shape can be fixed through a bounded ladder. The repair
+  tool receives minimal structural context only and must not become a second
+  Legal summarizer.
+- The faithfulness judge runs async after completion. It records QA evidence and
+  patches compact metadata, but it must not delay or fail the lawyer-facing
+  summary.
 """

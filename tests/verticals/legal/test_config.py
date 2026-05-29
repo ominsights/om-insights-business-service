@@ -27,13 +27,18 @@ def _clear_legal_runtime_env(monkeypatch) -> None:
         "LEGAL_ORDER_PDF_CONVERSION_TIMEOUT_SECONDS",
         "LEGAL_MATTER_AI_SUMMARY_QUEUE_URL",
         "LEGAL_MATTER_AI_SUMMARY_CE_TIMEOUT_SECONDS",
+        "LEGAL_MATTER_AI_SUMMARY_CE_SCHEMA_RETRY_ATTEMPTS",
+        "LEGAL_MATTER_AI_SUMMARY_SCHEMA_REPAIR_ENABLED",
+        "LEGAL_MATTER_AI_SUMMARY_SCHEMA_REPAIR_MAX_ATTEMPTS",
         "LEGAL_MATTER_AI_SUMMARY_BRIEF_MAX_CHARS",
+        "LEGAL_MATTER_AI_SUMMARY_INTELLIGENCE_PACKET_MAX_CHARS",
         "LEGAL_MATTER_AI_SUMMARY_SOURCE_PACKET_MAX_CHARS",
         "LEGAL_INTELLIGENCE_KILL_ALL",
         "LEGAL_INTELLIGENCE_PRE_CLASSIFICATION_ENABLED",
         "LEGAL_INTELLIGENCE_POST_VALIDATION_ENABLED",
         "LEGAL_INTELLIGENCE_POST_VALIDATION_MODE",
         "LEGAL_INTELLIGENCE_FAITHFULNESS_JUDGE_ENABLED",
+        "LEGAL_INTELLIGENCE_FAITHFULNESS_JUDGE_ASYNC",
         "LEGAL_INTELLIGENCE_RULE_CACHE_TTL_SECONDS",
     ]:
         monkeypatch.delenv(key, raising=False)
@@ -131,6 +136,7 @@ def test_legal_settings_reads_legal_intelligence_flags(monkeypatch, tmp_path):
     monkeypatch.setenv("LEGAL_INTELLIGENCE_POST_VALIDATION_ENABLED", "false")
     monkeypatch.setenv("LEGAL_INTELLIGENCE_POST_VALIDATION_MODE", "warn")
     monkeypatch.setenv("LEGAL_INTELLIGENCE_FAITHFULNESS_JUDGE_ENABLED", "false")
+    monkeypatch.setenv("LEGAL_INTELLIGENCE_FAITHFULNESS_JUDGE_ASYNC", "false")
     monkeypatch.setenv("LEGAL_INTELLIGENCE_RULE_CACHE_TTL_SECONDS", "42")
     legal_config_module.get_legal_settings.cache_clear()
 
@@ -144,6 +150,7 @@ def test_legal_settings_reads_legal_intelligence_flags(monkeypatch, tmp_path):
     assert settings.legal_intelligence_post_validation_enabled is False
     assert settings.legal_intelligence_post_validation_mode == "warn"
     assert settings.legal_intelligence_faithfulness_judge_enabled is False
+    assert settings.legal_intelligence_faithfulness_judge_async is False
     assert settings.legal_intelligence_rule_cache_ttl_seconds == 42
 
 
@@ -158,6 +165,9 @@ def test_legal_matter_ai_summary_settings_accept_explicit_legal_env_names():
         LEGAL_MATTER_AI_SUMMARY_QUEUE_URL="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo",
         LEGAL_MATTER_AI_SUMMARY_LOCAL_WORKER_ENABLED=True,
         LEGAL_MATTER_AI_SUMMARY_CE_TIMEOUT_SECONDS=60,
+        LEGAL_MATTER_AI_SUMMARY_CE_SCHEMA_RETRY_ATTEMPTS=1,
+        LEGAL_MATTER_AI_SUMMARY_SCHEMA_REPAIR_ENABLED=True,
+        LEGAL_MATTER_AI_SUMMARY_SCHEMA_REPAIR_MAX_ATTEMPTS=1,
         LEGAL_MATTER_AI_SUMMARY_INTELLIGENCE_PACKET_MAX_CHARS=5000,
         LEGAL_MATTER_AI_SUMMARY_SOURCE_PACKET_MAX_CHARS=9000,
     )
@@ -165,5 +175,8 @@ def test_legal_matter_ai_summary_settings_accept_explicit_legal_env_names():
     assert settings.matter_ai_summary_queue_url.endswith("legal-summary.fifo")
     assert settings.matter_ai_summary_local_worker_enabled is True
     assert settings.matter_ai_summary_ce_timeout_seconds == 60
+    assert settings.matter_ai_summary_ce_schema_retry_attempts == 1
+    assert settings.matter_ai_summary_schema_repair_enabled is True
+    assert settings.matter_ai_summary_schema_repair_max_attempts == 1
     assert settings.matter_ai_summary_intelligence_packet_max_chars == 5000
     assert settings.matter_ai_summary_source_packet_max_chars == 9000

@@ -12,6 +12,7 @@ from typing import Any
 from shared_layer.logging import StructuredLogger
 
 from services.verticals.legal.matters.summary.constants import (
+    LEGAL_INTELLIGENCE_JUDGE_ACTION,
     MATTER_AI_SUMMARY_ACTION,
     MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION,
 )
@@ -130,6 +131,69 @@ class LegalMatterAISummaryQueueDispatchMixin(LegalMatterAISummaryHostContract):
             "idempotency_key": summary["idempotency_key"],
         }
 
+    def _queue_legal_intelligence_judge_job(self, job: dict[str, Any]) -> None:
+        """Send one observe-only judge job after summary completion.
+
+        Judge queue failure marks only the judge job failed. The completed brief
+        remains completed because the judge is internal QA, not product value
+        required before a lawyer can use the brief.
+        """
+
+        message = self._legal_intelligence_judge_message(job)
+        if not self.settings.matter_ai_summary_queue_url:
+            if self._local_summary_worker_enabled():
+                self._start_local_summary_worker(
+                    message=message,
+                    action="observe",
+                    target=self.process_legal_intelligence_judge_message,
+                )
+                return
+            self._mark_judge_job_failed(job, "Legal matter AI summary queue is not configured")
+            return
+        if not self.matter_ai_summary_transport:
+            self._mark_judge_job_failed(job, "Legal matter AI summary transport is not configured")
+            return
+        try:
+            self.matter_ai_summary_transport.send_summary_message(
+                queue_url=self.settings.matter_ai_summary_queue_url,
+                message=message,
+                message_group_id=f"legal-matter-summary:{job['business_id']}:{job['matter_id']}",
+                deduplication_id=message["idempotency_key"],
+            )
+        except Exception as exc:  # noqa: BLE001 - judge dispatch must not affect summary status.
+            self._mark_judge_job_failed(
+                job,
+                f"Could not queue Legal intelligence judge job: {_safe_error_message(exc)}",
+            )
+            logger.warning(
+                "Could not queue Legal intelligence judge job",
+                component="LegalMatterService",
+                operation="queue_legal_intelligence_judge_job",
+                business_id=job.get("business_id"),
+                matter_id=job.get("matter_id"),
+                summary_id=job.get("summary_id"),
+                job_id=job.get("job_id"),
+                error_type=exc.__class__.__name__,
+            )
+
+    def _legal_intelligence_judge_message(self, job: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "schema_version": MATTER_AI_SUMMARY_MESSAGE_SCHEMA_VERSION,
+            "action": LEGAL_INTELLIGENCE_JUDGE_ACTION,
+            "business_id": job["business_id"],
+            "matter_id": job["matter_id"],
+            "summary_id": job["summary_id"],
+            "job_id": job["job_id"],
+            "idempotency_key": f"legal-intelligence-judge:{job['summary_id']}",
+        }
+
+    def _mark_judge_job_failed(self, job: dict[str, Any], reason: str) -> None:
+        if self.legal_intelligence_judge_job_repository:
+            self.legal_intelligence_judge_job_repository.mark_failed(
+                job_id=job["job_id"],
+                failure_reason=reason,
+            )
+
     def _log_fingerprint(self, value: Any) -> str:
         """Return a log-safe fingerprint without making logging a hard dependency."""
         try:
@@ -178,7 +242,14 @@ class LegalMatterAISummaryQueueDispatchMixin(LegalMatterAISummaryHostContract):
     def _handle_local_summary_worker_error(self, *, message: dict[str, Any], action: str, exc: Exception) -> None:
         summary_id = message.get("summary_id")
         business_id = message.get("business_id")
-        if business_id and summary_id and self.matter_ai_summary_repository:
+        if message.get("action") == LEGAL_INTELLIGENCE_JUDGE_ACTION:
+            job_id = message.get("job_id")
+            if job_id and self.legal_intelligence_judge_job_repository:
+                self.legal_intelligence_judge_job_repository.mark_failed(
+                    job_id=job_id,
+                    failure_reason=f"Local Legal intelligence judge worker failed: {_safe_error_message(exc)}",
+                )
+        elif business_id and summary_id and self.matter_ai_summary_repository:
             self.matter_ai_summary_repository.mark_failed(
                 business_id=business_id,
                 summary_id=summary_id,

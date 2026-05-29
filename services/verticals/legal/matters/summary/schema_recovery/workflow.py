@@ -1,0 +1,190 @@
+"""Bounded schema recovery ladder for Legal intelligence brief generation.
+
+The ladder is fixed on purpose: one normal call, one full retry, then one
+repair-only call when the malformed output already contains useful matter
+content. More retries would hide prompt/tool-schema problems and make the
+product unpredictable. Recovery is a reliability bridge, not a replacement for
+fixing repeated MCP prompt failures.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from models.billing_entitlements.enums import PlanCode
+from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
+from services.verticals.legal.matters.summary.schema_recovery.ce_request import build_schema_repair_payload
+from services.verticals.legal.matters.summary.schema_recovery.ce_response import parse_schema_repair_response
+from services.verticals.legal.matters.summary.schema_recovery.deterministic import (
+    deterministic_repair_payload,
+    diagnostic_has_repairable_content,
+)
+from services.verticals.legal.matters.summary.schema_recovery.diagnostics import (
+    LegalMatterSummarySchemaDiagnostic,
+    diagnostic_from_exception,
+)
+
+
+class LegalMatterAISummarySchemaRecoveryMixin(LegalMatterAISummaryHostContract):
+    """Call CE and recover malformed but useful Legal summary envelopes."""
+
+    def _extract_matter_ai_summary_with_recovery(
+        self,
+        *,
+        payload: dict[str, Any],
+        run_id: str,
+        business_id: str,
+        matter_id: str,
+        user_id: str,
+        generation_mode: str,
+    ) -> dict[str, Any]:
+        """Run bounded summary generation and schema recovery attempts."""
+
+        full_retry_attempts = max(
+            0,
+            min(1, int(getattr(self.settings, "matter_ai_summary_ce_schema_retry_attempts", 1) or 0)),
+        )
+        attempts: list[dict[str, Any]] = []
+        last_diagnostic: LegalMatterSummarySchemaDiagnostic | None = None
+
+        for attempt_index in range(full_retry_attempts + 1):
+            request_id = run_id if attempt_index == 0 else f"{run_id}:schema-retry-{attempt_index}"
+            ce_response = self.context_engine_adapter.extract_structured(payload, request_id=request_id)
+            try:
+                parsed = self._matter_ai_summary_from_ce_response(ce_response)
+            except ValueError as exc:
+                diagnostic = diagnostic_from_exception(exc, ce_response)
+                attempts.append(diagnostic.metadata(attempt=attempt_index + 1))
+                last_diagnostic = diagnostic
+                if attempt_index < full_retry_attempts and self._is_summary_schema_retryable(diagnostic):
+                    continue
+                break
+            self._stamp_schema_recovery_metadata(
+                parsed,
+                status="not_needed",
+                attempts=attempts,
+                full_generation_attempts=attempt_index + 1,
+                repair_attempts=0,
+            )
+            return parsed
+
+        if last_diagnostic is None:
+            raise ValueError("CE response did not include matter_ai_summary")
+
+        deterministic_payload = deterministic_repair_payload(last_diagnostic)
+        if deterministic_payload:
+            parsed = self._matter_ai_summary_from_ce_response(
+                {
+                    "structured_data": deterministic_payload,
+                    "model_name": last_diagnostic.model_name,
+                    "tools_used": last_diagnostic.tools_used,
+                }
+            )
+            self._stamp_schema_recovery_metadata(
+                parsed,
+                status="deterministic_recovered",
+                attempts=attempts,
+                full_generation_attempts=full_retry_attempts + 1,
+                repair_attempts=0,
+                repair_method="deterministic_wrap",
+            )
+            self._append_schema_recovered_warning(parsed)
+            return parsed
+
+        if self._schema_repair_enabled() and diagnostic_has_repairable_content(last_diagnostic):
+            repair_run_id = f"{run_id}:schema-repair-1"
+            repair_payload = build_schema_repair_payload(
+                business_id=business_id,
+                user_id=user_id,
+                matter_id=matter_id,
+                run_id=repair_run_id,
+                generation_mode=generation_mode,
+                diagnostic=last_diagnostic,
+                tier=self._ce_tier_for_plan(PlanCode.FREE),
+                token_budget=self.derive_token_budget(PlanCode.FREE, "matter_ai_summary"),
+                timeout_seconds=self.settings.matter_ai_summary_ce_timeout_seconds,
+            )
+            repair_response = self.context_engine_adapter.extract_structured(
+                repair_payload,
+                request_id=repair_run_id,
+            )
+            repaired_payload = parse_schema_repair_response(repair_response)
+            if repaired_payload:
+                parsed = self._matter_ai_summary_from_ce_response(
+                    {
+                        "structured_data": repaired_payload,
+                        "model_name": repair_response.get("model_name") or last_diagnostic.model_name,
+                        "token_usage": repair_response.get("token_usage"),
+                        "tools_used": repair_response.get("tools_used"),
+                    }
+                )
+                self._stamp_schema_recovery_metadata(
+                    parsed,
+                    status="llm_recovered",
+                    attempts=attempts,
+                    full_generation_attempts=full_retry_attempts + 1,
+                    repair_attempts=1,
+                    repair_method="llm_schema_repair",
+                )
+                self._append_schema_recovered_warning(parsed)
+                return parsed
+
+        raise ValueError(last_diagnostic.error_message)
+
+    def _is_summary_schema_retryable(self, diagnostic: LegalMatterSummarySchemaDiagnostic) -> bool:
+        return diagnostic.schema_error_code in {
+            "invalid_json",
+            "empty_response",
+            "missing_matter_ai_summary",
+            "missing_summary_sections",
+            "empty_summary_sections",
+            "wrong_summary_sections_type",
+            "tool_status_failed",
+            "unsupported_envelope",
+        }
+
+    def _schema_repair_enabled(self) -> bool:
+        return bool(getattr(self.settings, "matter_ai_summary_schema_repair_enabled", True)) and (
+            int(getattr(self.settings, "matter_ai_summary_schema_repair_max_attempts", 1) or 0) > 0
+        )
+
+    def _stamp_schema_recovery_metadata(
+        self,
+        parsed: dict[str, Any],
+        *,
+        status: str,
+        attempts: list[dict[str, Any]],
+        full_generation_attempts: int,
+        repair_attempts: int,
+        repair_method: str | None = None,
+    ) -> None:
+        metadata = parsed.setdefault("model_metadata", {})
+        if attempts:
+            metadata["schema_attempts"] = attempts
+            metadata["schema_retry_count"] = len(attempts)
+        metadata["schema_recovery"] = {
+            "status": status,
+            "attempt_count": full_generation_attempts + repair_attempts,
+            "full_generation_attempts": full_generation_attempts,
+            "repair_attempts": repair_attempts,
+            "error_codes": [
+                attempt.get("schema_error_code") for attempt in attempts if attempt.get("schema_error_code")
+            ],
+            "repair_method": repair_method,
+            "recovered_at": datetime.now(timezone.utc).isoformat() if status != "not_needed" else None,
+        }
+
+    @staticmethod
+    def _append_schema_recovered_warning(parsed: dict[str, Any]) -> None:
+        warnings = parsed.setdefault("warnings", [])
+        warnings.append(
+            {
+                "code": "LEGAL_SUMMARY_SCHEMA_RECOVERED",
+                "severity": "warning",
+                "message": (
+                    "Brief formatting was recovered from a malformed AI response. "
+                    "Review source material before relying."
+                ),
+            }
+        )

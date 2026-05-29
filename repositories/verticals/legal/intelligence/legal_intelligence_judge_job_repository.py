@@ -45,6 +45,7 @@ class LegalIntelligenceJudgeJobRepository:
                 self.COLLECTION_NAME,
                 [
                     {"keys": [("job_id", 1)], "unique": True},
+                    {"keys": [("judge_dedupe_key", 1)], "unique": True},
                     {"keys": [("summary_id", 1), ("status", 1)], "unique": False},
                     {"keys": [("status", 1), ("queued_at", 1)], "unique": False},
                     {"keys": [("business_id", 1), ("matter_id", 1), ("queued_at", -1)], "unique": False},
@@ -74,9 +75,8 @@ class LegalIntelligenceJudgeJobRepository:
         """Create one pending job unless this summary already has active judge work."""
 
         self._ensure_indexes()
-        existing = self.collection.find_one(
-            {"summary_id": summary_id, "status": {"$nin": sorted(TERMINAL_NON_DEDUPE_STATUSES)}}
-        )
+        dedupe_key = _active_dedupe_key(summary_id)
+        existing = self.collection.find_one({"judge_dedupe_key": dedupe_key})
         if existing:
             return self._clean_doc(existing), False
         now = _now()
@@ -87,6 +87,7 @@ class LegalIntelligenceJudgeJobRepository:
             "business_id": business_id,
             "matter_id": matter_id,
             "summary_id": summary_id,
+            "judge_dedupe_key": dedupe_key,
             "observation_id": observation_id,
             "status": "pending",
             "generation_mode": generation_mode,
@@ -104,9 +105,7 @@ class LegalIntelligenceJudgeJobRepository:
         try:
             self.collection.insert_one(doc)
         except DuplicateKeyError:
-            replay = self.collection.find_one(
-                {"summary_id": summary_id, "status": {"$nin": sorted(TERMINAL_NON_DEDUPE_STATUSES)}}
-            )
+            replay = self.collection.find_one({"judge_dedupe_key": dedupe_key})
             if replay:
                 return self._clean_doc(replay), False
             raise
@@ -155,6 +154,11 @@ class LegalIntelligenceJudgeJobRepository:
             set_doc["attempt_count"] = 1
         if status in {"completed", "failed", "skipped"}:
             set_doc["completed_at"] = now
+        if status in TERMINAL_NON_DEDUPE_STATUSES:
+            # Failed/skipped jobs are workflow attempts, not durable judge truth.
+            # Releasing the active key lets a future explicit retry create a new
+            # job while the unique active key still blocks concurrent duplicates.
+            set_doc["judge_dedupe_key"] = f"terminal:{job_id}"
         doc = self.collection.find_one_and_update(
             {"job_id": job_id, "status": {"$in": sorted(allowed_statuses)}},
             {"$set": set_doc},
@@ -171,3 +175,7 @@ class LegalIntelligenceJudgeJobRepository:
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _active_dedupe_key(summary_id: str) -> str:
+    return f"summary:{summary_id}"

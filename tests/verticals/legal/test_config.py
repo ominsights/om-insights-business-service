@@ -4,6 +4,8 @@ These contracts intentionally live with Legal tests because provider secrets
 and worker config are vertical-owned, not platform settings.
 """
 
+from pathlib import Path
+
 import pytest
 
 from services.verticals.legal import config as legal_config_module
@@ -30,7 +32,6 @@ def _clear_legal_runtime_env(monkeypatch) -> None:
         "LEGAL_MATTER_AI_SUMMARY_CE_SCHEMA_RETRY_ATTEMPTS",
         "LEGAL_MATTER_AI_SUMMARY_SCHEMA_REPAIR_ENABLED",
         "LEGAL_MATTER_AI_SUMMARY_SCHEMA_REPAIR_MAX_ATTEMPTS",
-        "LEGAL_MATTER_AI_SUMMARY_BRIEF_MAX_CHARS",
         "LEGAL_MATTER_AI_SUMMARY_INTELLIGENCE_PACKET_MAX_CHARS",
         "LEGAL_MATTER_AI_SUMMARY_SOURCE_PACKET_MAX_CHARS",
         "LEGAL_INTELLIGENCE_KILL_ALL",
@@ -188,3 +189,13 @@ def test_legal_matter_ai_summary_settings_accept_explicit_legal_env_names():
     assert settings.matter_ai_summary_schema_repair_max_attempts == 1
     assert settings.matter_ai_summary_intelligence_packet_max_chars == 5000
     assert settings.matter_ai_summary_source_packet_max_chars == 9000
+
+
+def test_env_example_uses_live_legal_summary_packet_cap_names():
+    """The tracked example must teach the same cap names the Legal config reads."""
+
+    env_example = Path(".env.example").read_text()
+
+    assert "LEGAL_MATTER_AI_SUMMARY_BRIEF_MAX_CHARS" not in env_example
+    assert "LEGAL_MATTER_AI_SUMMARY_INTELLIGENCE_PACKET_MAX_CHARS=32000" in env_example
+    assert "LEGAL_MATTER_AI_SUMMARY_SOURCE_PACKET_MAX_CHARS=50000" in env_example

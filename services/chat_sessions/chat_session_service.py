@@ -387,7 +387,7 @@ class ChatSessionService(QueryTurnRecorderPort):
         active_scope = normalize_session_scope(session_scope)
         normalized_surface = "document_chat" if surface == "document_chat" and document_id else "ask_ai"
         persisted_document_id = document_id if normalized_surface == "document_chat" else None
-        self._repo.append_messages_once(
+        appended = self._repo.append_messages_once(
             session_id=session_id,
             business_id=business_id,
             user_id=user_id,
@@ -401,6 +401,15 @@ class ChatSessionService(QueryTurnRecorderPort):
             session_scope=active_scope,
             surface=normalized_surface,
         )
+        if not appended:
+            logger.info(
+                "Query turn skipped because chat session no longer exists",
+                business_id=business_id,
+                user_id=user_id,
+                session_id=session_id,
+                request_id=safe_request_id,
+            )
+            return {"persisted": False, "reason": "session_missing"}
 
         logger.info(
             "Query turn persisted to chat session",

@@ -172,7 +172,10 @@ def test_rename_session_rejects_browser_owned_extra_fields():
     service = FakeChatSessionService()
     client = _build_client(service)
 
-    response = client.patch("/sessions/session_1/title", json={"title": "Updated", "active_context": {"mode": "record"}})
+    response = client.patch(
+        "/sessions/session_1/title",
+        json={"title": "Updated", "active_context": {"mode": "record"}},
+    )
 
     assert response.status_code == 422
 

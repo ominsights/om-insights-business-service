@@ -246,7 +246,11 @@ def test_append_messages_once_updates_session_when_messages_present():
     assert update_payload["session_id"] == "s1"
     assert update_payload["business_id"] == "biz"
     assert update_payload["user_id"] == "u"
-    set_stage = next(stage["$set"] for stage in collection.calls[-1][2] if "$set" in stage and "surface" in stage["$set"])
+    set_stage = next(
+        stage["$set"]
+        for stage in collection.calls[-1][2]
+        if "$set" in stage and "surface" in stage["$set"]
+    )
     assert set_stage["surface"] == "document_chat"
     assert set_stage["document_id"] == "doc_1"
     assert set_stage["title"]["$cond"][0]["$and"][1] == {"$eq": [{"$size": {"$ifNull": ["$messages", []]}}, 0]}
@@ -292,7 +296,11 @@ def test_append_messages_once_clears_document_id_for_main_ask_ai_sessions():
         surface="ask_ai",
     )
 
-    set_stage = next(stage["$set"] for stage in collection.calls[-1][2] if "$set" in stage and "surface" in stage["$set"])
+    set_stage = next(
+        stage["$set"]
+        for stage in collection.calls[-1][2]
+        if "$set" in stage and "surface" in stage["$set"]
+    )
     assert set_stage["surface"] == "ask_ai"
     assert set_stage["document_id"] is None
 

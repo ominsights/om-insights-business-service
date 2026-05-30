@@ -1,3 +1,4 @@
+from time import time
 from types import SimpleNamespace
 
 import pytest
@@ -7,6 +8,7 @@ from models.ask_ai.schemas import AskAiRequest
 from services.ask_ai.ask_ai_proxy_service import AskAiProxyService
 from services.ask_ai.dependencies import AskAiDependencies
 from services.ask_ai.persistence import _persist_successful_query_turn
+from services.ask_ai.record_context import RECORD_CONTEXT_VERSION
 from services.ask_ai.types import AskAiIdentity, AskAiProxyServiceError
 from services.chat_sessions.ports import (
     ChatSessionClientSessionRequiredError,
@@ -85,6 +87,37 @@ class _SuccessfulContextEngine:
         )
 
 
+class _RecordMemoryMissContextEngine:
+    def __init__(self):
+        self.payloads = []
+
+    async def execute_query_proxy(self, payload, *, timeout_seconds, request_id=None):
+        del timeout_seconds
+        self.payloads.append(payload)
+        return ContextEngineHttpResult(
+            status_code=200,
+            payload={
+                "success": True,
+                "data": {
+                    "response": "Done.",
+                    "request_id": request_id or "req-1",
+                    "trace_id": "trace-1",
+                    "tools_used": [],
+                    "sources": [],
+                    "context_strategy": {
+                        "actual": {
+                            "scope_mode": "record",
+                            "record_context_hash": payload.get("metadata", {}).get("record_context_hash"),
+                            "record_context_memory_status": "miss",
+                        }
+                    },
+                },
+            },
+            text="",
+            headers={"x-trace-id": "ce-trace-1"},
+        )
+
+
 class _RecordingChatSessionService:
     def __init__(self):
         self.calls = []
@@ -148,6 +181,41 @@ class _ReleaseFailingQuerySessionService(_QuerySessionService):
     def release_query_lock(self, **kwargs):
         self.lock_calls.append(("release_query_lock", kwargs))
         raise RuntimeError("mongo release failed")
+
+
+class _StoredRecordScopeSessionService(_QuerySessionService):
+    def __init__(self):
+        super().__init__()
+        self.scope_updates = []
+
+    def ensure_query_session(self, **kwargs):
+        return {
+            "id": "session_canonical",
+            "active_context": {
+                "mode": "record",
+                "documents": {"ids": [], "labels": []},
+                "record": {
+                    "domain": "legal",
+                    "kind": "matter",
+                    "id": "matter-1",
+                    "label": "Matter 1",
+                    "linked_document_count": 1,
+                    "record_context_hash": "hash-123",
+                    "record_context_version": RECORD_CONTEXT_VERSION,
+                    "record_context_revision": 0,
+                    "record_context_cached_at": int(time()),
+                    "record_context_source_types": ["record_details"],
+                    "record_document_ids": ["doc-a"],
+                },
+                "knowledge": {"entry_ids": [], "labels": []},
+                "origin": None,
+                "revision": 0,
+            },
+        }
+
+    def update_session_scope(self, **kwargs):
+        self.scope_updates.append(kwargs["session_scope"])
+        return kwargs["session_scope"]
 
 
 def _identity():
@@ -339,6 +407,29 @@ async def test_execute_query_lock_release_failure_does_not_mask_success():
     assert result.content["data"]["response"] == "Done."
     assert chat_service.calls
     assert chat_service.lock_calls[-1][0] == "release_query_lock"
+
+
+@pytest.mark.asyncio
+async def test_execute_query_invalidates_record_memory_when_ce_hot_packet_misses():
+    context_engine = _RecordMemoryMissContextEngine()
+    chat_service = _StoredRecordScopeSessionService()
+    service = AskAiProxyService(
+        settings=SimpleNamespace(effective_context_engine_query_timeout_seconds=45),
+        dependencies=_dependencies(context_engine, chat_service),
+    )
+
+    result = await service.execute_query(
+        request=AskAiRequest(query="Explain that again", session_id="session_canonical"),
+        identity=_identity(),
+    )
+
+    assert context_engine.payloads[0]["metadata"]["record_context_source"] == "stored_session_scope"
+    assert "record_context" not in context_engine.payloads[0]
+    record = result.content["data"]["active_context"]["record"]
+    assert record["kind"] == "matter"
+    assert "record_context_hash" not in record
+    assert "record_context_version" not in record
+    assert chat_service.scope_updates[-1]["record"] == record
 
 
 def test_query_persistence_keeps_main_selected_document_chat_in_sidebar():

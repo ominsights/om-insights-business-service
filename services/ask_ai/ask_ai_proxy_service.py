@@ -9,6 +9,7 @@ observability, and persistence details.
 from __future__ import annotations
 
 import time
+from copy import deepcopy
 from typing import Any
 
 from shared_layer.logging import StructuredLogger
@@ -50,6 +51,16 @@ from services.verticals.dispatch.record_scope import build_record_scope_context
 
 logger = StructuredLogger.get_logger("business-service.ask-ai-proxy")
 
+_RECORD_CONTEXT_MEMORY_AUTHORITATIVE_STATUSES = {"stored", "hydrated"}
+_RECORD_CONTEXT_MEMORY_FIELDS = {
+    "record_context_hash",
+    "record_context_version",
+    "record_context_revision",
+    "record_context_cached_at",
+    "record_context_source_types",
+    "record_document_ids",
+}
+
 
 def _safe_ce_proxy_status(status_code: int) -> int:
     """Map CE failures to browser-safe proxy statuses without leaking CE bodies."""
@@ -77,7 +88,10 @@ def _query_error_detail(
     return detail
 
 
-def _session_not_found_error(session_id: str | None, active_context: dict[str, Any] | None = None) -> AskAiProxyServiceError:
+def _session_not_found_error(
+    session_id: str | None,
+    active_context: dict[str, Any] | None = None,
+) -> AskAiProxyServiceError:
     return AskAiProxyServiceError(
         404,
         _query_error_detail(
@@ -89,7 +103,10 @@ def _session_not_found_error(session_id: str | None, active_context: dict[str, A
     )
 
 
-def _session_busy_error(session_id: str | None, active_context: dict[str, Any] | None = None) -> AskAiProxyServiceError:
+def _session_busy_error(
+    session_id: str | None,
+    active_context: dict[str, Any] | None = None,
+) -> AskAiProxyServiceError:
     return AskAiProxyServiceError(
         409,
         _query_error_detail(
@@ -101,7 +118,10 @@ def _session_busy_error(session_id: str | None, active_context: dict[str, Any] |
     )
 
 
-def _session_deleted_error(session_id: str | None, active_context: dict[str, Any] | None = None) -> AskAiProxyServiceError:
+def _session_deleted_error(
+    session_id: str | None,
+    active_context: dict[str, Any] | None = None,
+) -> AskAiProxyServiceError:
     return AskAiProxyServiceError(
         410,
         _query_error_detail(
@@ -131,6 +151,50 @@ def _raise_if_deleted_during_query(
 ) -> None:
     if isinstance(outcome, dict) and outcome.get("reason") == "session_missing":
         raise _session_deleted_error(session_id, active_context)
+
+
+def _record_context_memory_status(payload: dict[str, Any] | None) -> str | None:
+    """Return CE's selected-record memory status from a query response."""
+
+    data = payload.get("data") if isinstance(payload, dict) else None
+    strategy = data.get("context_strategy") if isinstance(data, dict) else None
+    actual = strategy.get("actual") if isinstance(strategy, dict) else None
+    status = actual.get("record_context_memory_status") if isinstance(actual, dict) else None
+    return str(status or "").strip() or None
+
+
+def _record_context_memory_needs_rebuild(ce_body: dict[str, Any], payload: dict[str, Any] | None) -> bool:
+    """Return True when BS should force the next record turn to rebuild context.
+
+    BS may send only a record_context_hash after the first selected-record turn.
+    If CE could not store or hydrate the matching hot packet, keeping that hash
+    in the session would make later turns repeat the same degraded path. Clearing
+    it is conservative: the current answer still returns, and the next answer
+    rebuilds from the Business Service source of truth.
+    """
+
+    metadata = ce_body.get("metadata") if isinstance(ce_body.get("metadata"), dict) else {}
+    if metadata.get("record_context_source") not in {"request_payload", "stored_session_scope"}:
+        return False
+    if not str(metadata.get("record_context_hash") or "").strip():
+        return False
+    status = _record_context_memory_status(payload)
+    return status not in _RECORD_CONTEXT_MEMORY_AUTHORITATIVE_STATUSES
+
+
+def _without_record_context_memory(active_context: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Remove stale selected-record memory metadata from active_context."""
+
+    record = active_context.get("record") if isinstance(active_context.get("record"), dict) else None
+    if not record:
+        return active_context, False
+    if not any(key in record for key in _RECORD_CONTEXT_MEMORY_FIELDS):
+        return active_context, False
+    next_context = deepcopy(active_context)
+    next_record = next_context.get("record") if isinstance(next_context.get("record"), dict) else {}
+    for key in _RECORD_CONTEXT_MEMORY_FIELDS:
+        next_record.pop(key, None)
+    return next_context, True
 
 
 class AskAiProxyService:
@@ -392,6 +456,27 @@ class AskAiProxyService:
                             ),
                         )
                     else:
+                        if _record_context_memory_needs_rebuild(ce_body, payload):
+                            active_context, invalidated = _without_record_context_memory(active_context)
+                            if invalidated and chat_session_service and identity.ce_user_id and session_id:
+                                try:
+                                    active_context = chat_session_service.update_session_scope(
+                                        session_id=session_id,
+                                        business_id=business_id,
+                                        user_id=identity.ce_user_id,
+                                        session_scope=active_context,
+                                    )
+                                    logger.info(
+                                        "Invalidated Ask AI selected-record memory after CE hydration miss",
+                                        component="AskAiProxyService",
+                                        operation="execute_query",
+                                        business_id=business_id,
+                                        session_id=session_id,
+                                        request_id=ce_body.get("request_id"),
+                                        record_context_memory_status=_record_context_memory_status(payload),
+                                    )
+                                except ChatSessionNotFoundError:
+                                    raise _session_not_found_error(session_id, session_scope) from None
                         if resolved_scope.record_scope_metadata:
                             _append_record_scope_metadata(
                                 payload,

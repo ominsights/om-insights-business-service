@@ -7,11 +7,15 @@ project, engagement, or future record means.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any, Dict
 
 MAX_RECORD_CONTEXT_BLOCK_CHARS = 6000
+RECORD_CONTEXT_VERSION = "ask_ai_record_context_v1"
 RECORD_CONTEXT_SOURCE_TYPES = {
     "record_details",
+    "record_summary",
     "record_events",
     "record_actions",
     "record_documents",
@@ -23,12 +27,18 @@ def build_record_context_payload(
     selector: dict[str, str],
     scope_context: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """Return the response-safe, prompt-safe record context payload for CE."""
+    """Return the response-safe, prompt-safe record context payload for CE.
+
+    The payload is intentionally vertical-neutral. Verticals may contribute rich
+    source blocks, but the stable shape here is the selected-record working
+    memory contract shared with Context Engine.
+    """
 
     record = _record_details(scope_context)
     coverage = _coverage(scope_context)
     source_blocks = _source_blocks(scope_context)
     return {
+        "record_context_version": RECORD_CONTEXT_VERSION,
         "domain": selector.get("domain") or None,
         "kind": selector["kind"],
         "id": selector["id"],
@@ -41,6 +51,31 @@ def build_record_context_payload(
             "source_block_count": len(source_blocks),
         },
     }
+
+
+def record_context_hash(record_context: Dict[str, Any] | None, *, document_ids: list[str] | None = None) -> str | None:
+    """Return a stable hash for prompt-visible selected-record working memory.
+
+    The hash deliberately excludes request IDs, session IDs, timestamps, and
+    other transport noise. If this changes often, CE will waste work and lawyers
+    will get inconsistent follow-ups. Add new hash inputs only when they are
+    prompt-visible or retrieval-affecting.
+    """
+
+    if not record_context_has_sources(record_context) and not document_ids:
+        return None
+    payload = {
+        "version": RECORD_CONTEXT_VERSION,
+        "record": {
+            "domain": (record_context or {}).get("domain"),
+            "kind": (record_context or {}).get("kind"),
+            "id": (record_context or {}).get("id"),
+        },
+        "source_blocks": (record_context or {}).get("source_blocks") or [],
+        "document_ids": sorted({str(item).strip() for item in (document_ids or []) if str(item).strip()}),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def record_context_has_sources(record_context: Dict[str, Any] | None) -> bool:

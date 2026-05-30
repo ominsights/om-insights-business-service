@@ -55,6 +55,12 @@ class LegalMatterScopeMixin:
         detail_block = self._matter_ask_detail_block(matter, lifecycle)
         if detail_block:
             source_blocks.append(detail_block)
+        summary_block = self._matter_ask_summary_block(
+            business_id=business_id,
+            matter_id=matter_id,
+        )
+        if summary_block:
+            source_blocks.append(summary_block)
         if recent_events:
             source_blocks.append(
                 self._matter_ask_source_block(
@@ -281,6 +287,64 @@ class LegalMatterScopeMixin:
             lines=lines,
             count=1,
         )
+
+    def _matter_ask_summary_block(self, *, business_id: str, matter_id: str) -> dict[str, Any] | None:
+        """Build a compact record-summary block from the latest completed brief.
+
+        The intelligence brief is useful working memory, but it is not the
+        source of court truth. Keep the block provenance explicit so CE can use
+        it as orientation while still preferring record details/timeline for
+        current factual questions.
+        """
+
+        repository = getattr(self, "matter_ai_summary_repository", None)
+        if repository is None:
+            return None
+        latest = repository.find_latest_completed(business_id=business_id, matter_id=matter_id)
+        if not latest:
+            return None
+        sections = latest.get("summary_sections") if isinstance(latest.get("summary_sections"), dict) else {}
+        if not sections:
+            return None
+        lines: list[str] = [
+            "AI-generated intelligence brief summary. Use as orientation; "
+            "court facts, timeline, and linked evidence remain authoritative.",
+        ]
+        self._append_matter_fact(lines, "Brief generated at", latest.get("completed_at"))
+        change_summary = latest.get("brief_change_summary")
+        if isinstance(change_summary, dict):
+            self._append_matter_fact(lines, "Brief change headline", change_summary.get("headline"))
+        for label, key, limit in (
+            ("Case overview", "case_overview", 700),
+            ("Current status", "current_status", 700),
+            ("Key issues", "key_issues", 900),
+            ("Risk flags", "risk_flags", 700),
+            ("Lawyer attention points", "lawyer_attention_points", 700),
+        ):
+            text = self._matter_ask_summary_value(sections.get(key), limit=limit)
+            if text:
+                lines.append(f"{label}: {text}")
+        if len(lines) <= 1:
+            return None
+        return self._matter_ask_source_block(
+            source_type="record_summary",
+            label="Latest intelligence brief",
+            lines=lines,
+            count=1,
+        )
+
+    def _matter_ask_summary_value(self, value: Any, *, limit: int) -> str:
+        """Normalize a summary section without inventing missing legal meaning."""
+
+        if value in (None, "", [], {}):
+            return ""
+        if isinstance(value, str):
+            return self._truncate_text(value, limit)
+        try:
+            text = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+        except TypeError:
+            text = str(value)
+        return self._truncate_text(text, limit)
 
     @staticmethod
     def _matter_ask_source_block(

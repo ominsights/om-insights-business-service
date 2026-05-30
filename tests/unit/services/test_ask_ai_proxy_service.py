@@ -70,6 +70,24 @@ class _RecordingChatSessionService:
         return {"persisted": True}
 
 
+class _QuerySessionService(_RecordingChatSessionService):
+    def ensure_query_session(self, **kwargs):
+        return {
+            "id": "session_canonical",
+            "active_context": {
+                "mode": "general",
+                "documents": {"ids": [], "labels": []},
+                "record": None,
+                "knowledge": {"entry_ids": [], "labels": []},
+                "origin": None,
+                "revision": 0,
+            },
+        }
+
+    def update_session_scope(self, **kwargs):
+        return kwargs["session_scope"]
+
+
 @pytest.mark.asyncio
 async def test_execute_query_sanitizes_non_200_context_engine_payload():
     usage_service = _UsageService()
@@ -100,13 +118,48 @@ async def test_execute_query_sanitizes_non_200_context_engine_payload():
         )
 
     assert exc.value.status_code == 502
-    assert exc.value.detail == {
-        "code": "CE_ERROR",
-        "message": "Ask AI is temporarily unavailable. Please try again.",
-    }
+    assert exc.value.detail["code"] == "CE_ERROR"
+    assert exc.value.detail["message"] == "Ask AI is temporarily unavailable. Please try again."
+    assert exc.value.detail["session_id"] == "sess_1"
+    assert exc.value.detail["scope_revision"] == 0
     assert ".py" not in str(exc.value.detail)
     assert "starlette" not in str(exc.value.detail).lower()
     assert usage_service.records == []
+
+
+@pytest.mark.asyncio
+async def test_execute_query_ce_failure_returns_canonical_session_recovery_context():
+    service = AskAiProxyService(
+        settings=SimpleNamespace(effective_context_engine_query_timeout_seconds=45),
+        dependencies=AskAiDependencies(
+            business_repo=_BusinessRepo(),
+            document_repo=_DocumentRepo(),
+            project_repo=_ProjectRepo(),
+            context_engine_adapter=_FailingContextEngine(),
+            entitlement_service=_EntitlementService(),
+            rate_limit_service=_RateLimitService(),
+            usage_service=_UsageService(),
+            chat_session_service=_QuerySessionService(),
+        ),
+    )
+
+    with pytest.raises(AskAiProxyServiceError) as exc:
+        await service.execute_query(
+            request=AskAiRequest(query="What does the order say?", client_session_id="local_1"),
+            identity=AskAiIdentity(
+                business_id="biz_1",
+                entitlement_user_id="user_1",
+                ce_user_id="user_1",
+                user_role="owner",
+                user={"id": "user_1"},
+            ),
+        )
+
+    assert exc.value.status_code == 502
+    assert exc.value.detail["code"] == "CE_ERROR"
+    assert exc.value.detail["session_id"] == "session_canonical"
+    assert exc.value.detail["scope_revision"] == 0
+    assert exc.value.detail["active_context"]["mode"] == "general"
 
 
 def test_query_persistence_keeps_main_selected_document_chat_in_sidebar():

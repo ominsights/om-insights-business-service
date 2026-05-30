@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 DEFAULT_SAFE_MESSAGE = "Something went wrong. Please try again."
 MAX_SAFE_MESSAGE_LENGTH = 220
+RECOVERY_DETAIL_KEYS = {"session_id", "active_context", "scope_revision"}
 
 _UNSAFE_PATTERNS = [
     re.compile(pattern, re.IGNORECASE)
@@ -118,6 +119,17 @@ def build_error_body(
     return body
 
 
+def _details_with_recovery_fields(details: Any, detail: dict[str, Any]) -> Any:
+    recovery = {key: detail[key] for key in RECOVERY_DETAIL_KEYS if key in detail}
+    if not recovery:
+        return details
+    if isinstance(details, dict):
+        return {**details, **recovery}
+    if details is not None:
+        return {"details": details, **recovery}
+    return recovery
+
+
 def response_from_http_exception(exc: StarletteHTTPException, request: Request) -> JSONResponse:
     """Convert a FastAPI HTTPException to the sanitized BS envelope."""
     detail = exc.detail
@@ -127,7 +139,7 @@ def response_from_http_exception(exc: StarletteHTTPException, request: Request) 
     if isinstance(detail, dict):
         code = detail.get("code") or detail.get("error_code") or detail.get("error") or code
         message = detail.get("message") or detail.get("detail") or detail.get("error")
-        details = detail.get("details")
+        details = _details_with_recovery_fields(detail.get("details"), detail)
     elif isinstance(detail, str):
         message = detail
     else:

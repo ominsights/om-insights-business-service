@@ -55,6 +55,23 @@ def _safe_ce_proxy_status(status_code: int) -> int:
     return 400
 
 
+def _query_error_detail(
+    *,
+    code: str,
+    message: str,
+    session_id: str | None,
+    active_context: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Attach safe session recovery data after BS has resolved the query session."""
+    detail: dict[str, Any] = {"code": code, "message": message}
+    if session_id:
+        detail["session_id"] = session_id
+    if isinstance(active_context, dict):
+        detail["active_context"] = active_context
+        detail["scope_revision"] = int(active_context.get("revision") or 0)
+    return detail
+
+
 class AskAiProxyService:
     """Coordinates authenticated browser query requests with Context Engine."""
 
@@ -285,7 +302,12 @@ class AskAiProxyService:
                     )
                     raise AskAiProxyServiceError(
                         _safe_ce_proxy_status(resp.status_code),
-                        {"code": "CE_ERROR", "message": "Ask AI is temporarily unavailable. Please try again."},
+                        _query_error_detail(
+                            code="CE_ERROR",
+                            message="Ask AI is temporarily unavailable. Please try again.",
+                            session_id=session_id,
+                            active_context=active_context,
+                        ),
                     )
                 else:
                     if resolved_scope.record_scope_metadata:
@@ -357,7 +379,12 @@ class AskAiProxyService:
             )
             raise AskAiProxyServiceError(
                 resp.status_code,
-                {"code": "CE_ERROR", "message": "Ask AI is temporarily unavailable. Please try again."},
+                _query_error_detail(
+                    code="CE_ERROR",
+                    message="Ask AI is temporarily unavailable. Please try again.",
+                    session_id=session_id,
+                    active_context=active_context,
+                ),
             )
         except ContextEngineTimeoutError:
             duration_ms = round((time.perf_counter() - request_started) * 1000, 2)
@@ -375,13 +402,12 @@ class AskAiProxyService:
             )
             raise AskAiProxyServiceError(
                 504,
-                {
-                    "code": "CE_TIMEOUT",
-                    "message": "AI processing timed out. Please try again.",
-                    "session_id": session_id,
-                    "active_context": active_context,
-                    "scope_revision": active_context.get("revision", 0),
-                },
+                _query_error_detail(
+                    code="CE_TIMEOUT",
+                    message="AI processing timed out. Please try again.",
+                    session_id=session_id,
+                    active_context=active_context,
+                ),
             ) from None
         except AskAiProxyServiceError:
             raise
@@ -401,10 +427,12 @@ class AskAiProxyService:
             )
             raise AskAiProxyServiceError(
                 502,
-                {
-                    "code": "CE_UNAVAILABLE",
-                    "message": "AI service temporarily unavailable",
-                },
+                _query_error_detail(
+                    code="CE_UNAVAILABLE",
+                    message="AI service temporarily unavailable",
+                    session_id=session_id,
+                    active_context=active_context,
+                ),
             ) from exc
 
     async def get_session_summary(

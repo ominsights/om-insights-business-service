@@ -80,3 +80,33 @@ def test_fastapi_http_exception_is_sanitized_and_enveloped():
     assert body["error"]["code"] == "UPSTREAM_FAILED"
     assert "localhost" not in json.dumps(body).lower()
     assert "secret" not in json.dumps(body).lower()
+
+
+def test_fastapi_http_exception_preserves_safe_query_recovery_fields():
+    @app.get("/__test/error-sanitization-query-recovery", include_in_schema=False)
+    async def http_error_with_query_recovery():
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "SESSION_SCOPE_CHANGED",
+                "message": "This chat context changed in another tab. Review the active context and try again.",
+                "session_id": "session_123",
+                "scope_revision": 4,
+                "active_context": {
+                    "mode": "documents",
+                    "revision": 4,
+                    "documents": {"ids": ["doc_1"], "labels": ["Order.pdf"]},
+                    "knowledge": {"entry_ids": [], "labels": []},
+                },
+            },
+        )
+
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.get("/__test/error-sanitization-query-recovery")
+    body = response.json()
+
+    assert response.status_code == 409
+    assert body["error"]["code"] == "SESSION_SCOPE_CHANGED"
+    assert body["error"]["details"]["session_id"] == "session_123"
+    assert body["error"]["details"]["scope_revision"] == 4
+    assert body["error"]["details"]["active_context"]["mode"] == "documents"

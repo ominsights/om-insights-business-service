@@ -167,16 +167,18 @@ class ChatSessionService(QueryTurnRecorderPort):
                 }
             )
 
+        surface = doc.get("surface") or "ask_ai"
+        document_id = doc.get("document_id") if surface == "document_chat" else None
         return {
             "id": doc.get("session_id"),
             "title": doc.get("title", "New Chat"),
             "messages": messages,
             "created_at": doc.get("created_at", datetime.now(timezone.utc)),
             "updated_at": doc.get("updated_at", datetime.now(timezone.utc)),
-            "document_id": doc.get("document_id"),
+            "document_id": document_id,
             "active_context": _active_context_from_doc(doc),
             "scope_revision": int(doc.get("scope_revision") or _active_context_from_doc(doc).get("revision") or 0),
-            "surface": doc.get("surface") or "ask_ai",
+            "surface": surface,
         }
 
     # ── Create ────────────────────────────────────────────────────────
@@ -196,6 +198,7 @@ class ChatSessionService(QueryTurnRecorderPort):
         now = datetime.now(timezone.utc)
         session_id = f"session_{int(now.timestamp() * 1000)}_{uuid.uuid4().hex[:8]}"
         active_context = normalize_session_scope(session_scope)
+        normalized_surface = "document_chat" if surface == "document_chat" and document_id else "ask_ai"
 
         self._repo.create(
             {
@@ -210,8 +213,8 @@ class ChatSessionService(QueryTurnRecorderPort):
                 "active_context": active_context,
                 "scope_revision": int(active_context.get("revision") or 0),
                 "client_session_ids": [client_session_id] if client_session_id else [],
-                "surface": surface or "ask_ai",
-                **({"document_id": document_id} if document_id else {}),
+                "surface": normalized_surface,
+                "document_id": document_id if normalized_surface == "document_chat" else None,
                 "created_at": now,
                 "updated_at": now,
             }
@@ -225,10 +228,10 @@ class ChatSessionService(QueryTurnRecorderPort):
             "messages": [],
             "created_at": now,
             "updated_at": now,
-            "document_id": document_id,
+            "document_id": document_id if normalized_surface == "document_chat" else None,
             "active_context": active_context,
             "scope_revision": int(active_context.get("revision") or 0),
-            "surface": surface or "ask_ai",
+            "surface": normalized_surface,
         }
 
     def ensure_query_session(
@@ -316,8 +319,10 @@ class ChatSessionService(QueryTurnRecorderPort):
             "surface": normalized_surface,
             "updated_at": now,
         }
-        if document_id:
+        if normalized_surface == "document_chat" and document_id:
             set_fields["document_id"] = document_id
+        else:
+            set_fields["document_id"] = None
 
         self._repo.upsert(
             session_id=session_id,
@@ -334,16 +339,18 @@ class ChatSessionService(QueryTurnRecorderPort):
 
         saved_doc = self._repo.get_by_id(session_id, business_id, user_id) or {}
         active_context = _active_context_from_doc(saved_doc)
+        saved_surface = saved_doc.get("surface") or normalized_surface
+        saved_document_id = saved_doc.get("document_id") if saved_surface == "document_chat" else None
         return {
             "id": session_id,
             "title": title,
             "messages": messages_data,
             "created_at": created_at,
             "updated_at": now,
-            "document_id": saved_doc.get("document_id") or document_id,
+            "document_id": saved_document_id,
             "active_context": active_context,
             "scope_revision": int(active_context.get("revision") or 0),
-            "surface": saved_doc.get("surface") or normalized_surface,
+            "surface": saved_surface,
         }
 
     def record_query_turn(
@@ -420,6 +427,8 @@ class ChatSessionService(QueryTurnRecorderPort):
         }
 
         active_scope = normalize_session_scope(session_scope)
+        normalized_surface = "document_chat" if surface == "document_chat" and document_id else "ask_ai"
+        persisted_document_id = document_id if normalized_surface == "document_chat" else None
         self._repo.append_messages_once(
             session_id=session_id,
             business_id=business_id,
@@ -430,9 +439,9 @@ class ChatSessionService(QueryTurnRecorderPort):
             created_at=now,
             updated_at=now,
             last_message_preview=_preview_from_messages([assistant_message]),
-            document_id=document_id,
+            document_id=persisted_document_id,
             session_scope=active_scope,
-            surface=surface,
+            surface=normalized_surface,
         )
 
         logger.info(
@@ -443,7 +452,7 @@ class ChatSessionService(QueryTurnRecorderPort):
             request_id=safe_request_id,
             source_count=len(assistant_message["sources"]),
             tool_count=len(tools_used),
-            document_scoped=bool(document_id),
+            document_scoped=bool(persisted_document_id),
         )
         return {"persisted": True, "reason": "recorded"}
 
@@ -493,6 +502,7 @@ class ChatSessionService(QueryTurnRecorderPort):
             s_title = session.title if hasattr(session, "title") else session.get("title", "New Chat")
             s_document_id = session.document_id if hasattr(session, "document_id") else session.get("document_id")
             s_surface = (session.surface if hasattr(session, "surface") else session.get("surface")) or "ask_ai"
+            normalized_surface = "document_chat" if s_surface == "document_chat" and s_document_id else "ask_ai"
             s_scope = normalize_session_scope(
                 (session.active_context if hasattr(session, "active_context") else session.get("active_context"))
                 or (session.session_scope if hasattr(session, "session_scope") else session.get("session_scope"))
@@ -510,8 +520,8 @@ class ChatSessionService(QueryTurnRecorderPort):
                     "session_scope": s_scope,
                     "active_context": s_scope,
                     "scope_revision": int(s_scope.get("revision") or 0),
-                    "surface": "document_chat" if s_surface == "document_chat" else "ask_ai",
-                    **({"document_id": s_document_id} if s_document_id else {}),
+                    "surface": normalized_surface,
+                    "document_id": s_document_id if normalized_surface == "document_chat" else None,
                     "created_at": s_created,
                     "updated_at": s_updated,
                 }

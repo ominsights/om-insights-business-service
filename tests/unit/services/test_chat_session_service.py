@@ -14,6 +14,7 @@ class _NoopRepo:
     def __init__(self):
         self.calls = []
         self.created_docs = []
+        self.inserted_docs = []
 
     def list_lightweight(self, *args, **kwargs):
         self.calls.append(("list_lightweight", args, kwargs))
@@ -70,6 +71,7 @@ class _NoopRepo:
         return {"keep", "other"}
 
     def insert_many(self, docs):
+        self.inserted_docs.extend(docs)
         self.calls.append(("insert_many", len(docs), tuple(d["session_id"] for d in docs)))
         return len(docs)
 
@@ -116,7 +118,23 @@ def test_get_session_converts_messages_and_defaults():
     assert result["title"] == "Loaded"
     assert result["messages"][0]["id"] == "m1"
     assert result["messages"][0]["tools_used"] == ["tool_1"]
+    assert result["document_id"] is None
+
+
+def test_get_session_keeps_document_id_only_for_document_chat_surface():
+    class _DocumentChatRepo(_NoopRepo):
+        def get_by_id(self, session_id, business_id, user_id):
+            doc = super().get_by_id(session_id, business_id, user_id)
+            if doc:
+                doc["surface"] = "document_chat"
+            return doc
+
+    service = ChatSessionService(_DocumentChatRepo())
+
+    result = service.get_session("sess_1", "biz", "u1")
+
     assert result["document_id"] == "doc_1"
+    assert result["surface"] == "document_chat"
 
 
 def test_get_session_returns_none_for_missing():
@@ -134,6 +152,18 @@ def test_create_session_generates_id_and_persists():
     assert result["title"] == "Hello"
     assert result["messages"] == []
     assert result["id"].startswith("session_")
+
+
+def test_create_session_clears_document_id_for_main_ask_ai_surface():
+    repo = _NoopRepo()
+    service = ChatSessionService(repo)
+
+    result = service.create_session("biz", "user_1", title="Main", surface="ask_ai", document_id="doc_1")
+
+    assert result["surface"] == "ask_ai"
+    assert result["document_id"] is None
+    assert repo.created_docs[-1]["surface"] == "ask_ai"
+    assert repo.created_docs[-1]["document_id"] is None
 
 
 def test_ensure_query_session_maps_browser_local_client_id_to_canonical_session():
@@ -199,6 +229,28 @@ def test_save_session_filters_is_loading_and_uses_document_id():
     assert result["surface"] == "document_chat"
     assert len(result["messages"]) == 1
     assert result["messages"][0]["id"] == "m2"
+
+
+def test_save_session_clears_document_id_for_main_ask_ai_surface():
+    repo = _NoopRepo()
+    service = ChatSessionService(repo)
+    created = datetime(2026, 5, 1, tzinfo=timezone.utc)
+
+    result = service.save_session(
+        "sess_1",
+        "biz",
+        "user_1",
+        title="Main",
+        messages=[],
+        created_at=created,
+        document_id="doc_1",
+        surface="ask_ai",
+    )
+
+    upsert_call = next(call for call in repo.calls if call[0] == "upsert")
+    assert upsert_call[1]["set_fields"]["surface"] == "ask_ai"
+    assert upsert_call[1]["set_fields"]["document_id"] is None
+    assert result["document_id"] is None
 
 
 def test_record_query_turn_rejects_without_session_or_payload():
@@ -292,6 +344,31 @@ def test_sync_sessions_skips_existing_and_inserts_new_records():
     assert repo.calls[0][0] == "find_existing_ids"
     assert repo.calls[0][1] == ("keep", "new_1")
     assert repo.calls[1][0] == "insert_many"
+
+
+def test_sync_sessions_clears_document_id_for_main_ask_ai_records():
+    repo = _NoopRepo()
+    service = ChatSessionService(repo)
+    created = datetime(2026, 5, 1, tzinfo=timezone.utc)
+
+    service.sync_sessions(
+        "biz",
+        "u",
+        [
+            {
+                "id": "new_main",
+                "title": "Main",
+                "created_at": created,
+                "updated_at": created,
+                "messages": [],
+                "document_id": "doc_1",
+                "surface": "ask_ai",
+            }
+        ],
+    )
+
+    assert repo.inserted_docs[0]["surface"] == "ask_ai"
+    assert repo.inserted_docs[0]["document_id"] is None
 
 
 def test_cleanup_empty_sessions_calls_repo_and_returns_summary():

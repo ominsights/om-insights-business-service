@@ -104,6 +104,7 @@ class ChatSessionRepository:
         query_filter: Dict[str, Any] = {"business_id": business_id, "user_id": user_id}
         if document_id:
             query_filter["document_id"] = document_id
+            query_filter["surface"] = "document_chat"
         else:
             query_filter["document_id"] = None
             query_filter["surface"] = {"$ne": "document_chat"}
@@ -273,10 +274,9 @@ class ChatSessionRepository:
                     updated_at,
                 ]
             },
-            "surface": surface if document_id else {"$ifNull": ["$surface", surface]},
+            "surface": "document_chat" if document_id and surface == "document_chat" else "ask_ai",
+            "document_id": document_id if document_id and surface == "document_chat" else None,
         }
-        if document_id:
-            set_stage["document_id"] = document_id
         if session_scope:
             set_stage["session_scope"] = session_scope
             set_stage["active_context"] = session_scope

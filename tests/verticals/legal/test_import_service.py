@@ -2349,12 +2349,14 @@ class FakeLegalIntelligenceRepository:
         observation_id: str,
         judge_findings: list[dict],
         judge_verdict: str | None,
+        judge_metadata: dict | None = None,
         candidate_rules: list[dict] | None = None,
     ):
         for observation in self.observations:
             if observation["observation_id"] == observation_id:
                 observation["judge_findings"] = judge_findings
                 observation["judge_verdict"] = judge_verdict
+                observation["judge_metadata"] = judge_metadata or {}
                 if candidate_rules is not None:
                     observation["candidate_rules"] = candidate_rules
                 return dict(observation)

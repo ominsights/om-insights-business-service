@@ -245,6 +245,7 @@ class LegalIntelligenceObservation(BaseModel):
     deterministic_findings: list[dict[str, Any]] = Field(default_factory=list)
     judge_findings: list[dict[str, Any]] = Field(default_factory=list)
     judge_verdict: str | None = None
+    judge_metadata: dict[str, Any] = Field(default_factory=dict)
     validation_result: dict[str, Any] = Field(default_factory=dict)
     rule_hits: list[dict[str, Any]] = Field(default_factory=list)
     source_coverage: dict[str, Any] = Field(default_factory=dict)

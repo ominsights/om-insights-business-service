@@ -13,6 +13,11 @@ from datetime import datetime, timezone
 from typing import Any
 
 from models.billing_entitlements.enums import PlanCode
+from services.context_engine.errors import (
+    ContextEngineAdapterError,
+    ContextEngineTimeoutError,
+    ContextEngineUnavailableError,
+)
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
 from services.verticals.legal.matters.summary.schema_recovery.ce_request import build_schema_repair_payload
 from services.verticals.legal.matters.summary.schema_recovery.ce_response import parse_schema_repair_response
@@ -116,20 +121,49 @@ class LegalMatterAISummarySchemaRecoveryMixin(LegalMatterAISummaryHostContract):
                 token_budget=self.derive_token_budget(PlanCode.FREE, "matter_ai_summary"),
                 timeout_seconds=self.settings.matter_ai_summary_ce_timeout_seconds,
             )
-            repair_response = self.context_engine_adapter.extract_structured(
-                repair_payload,
-                request_id=repair_run_id,
-            )
+            try:
+                repair_response = self.context_engine_adapter.extract_structured(
+                    repair_payload,
+                    request_id=repair_run_id,
+                )
+            except (
+                ContextEngineTimeoutError,
+                ContextEngineUnavailableError,
+                ContextEngineAdapterError,
+            ) as exc:
+                raise LegalMatterSummaryRecoveryError(
+                    str(exc),
+                    model_metadata=self._schema_recovery_failure_metadata(
+                        attempts=attempts,
+                        full_generation_attempts=full_retry_attempts + 1,
+                        repair_attempts=1,
+                        repair_method="llm_schema_repair",
+                    ),
+                ) from exc
             repaired_payload = parse_schema_repair_response(repair_response)
             if repaired_payload:
-                parsed = self._matter_ai_summary_from_ce_response(
-                    {
-                        "structured_data": repaired_payload,
-                        "model_name": repair_response.get("model_name") or last_diagnostic.model_name,
-                        "token_usage": repair_response.get("token_usage"),
-                        "tools_used": repair_response.get("tools_used"),
-                    }
-                )
+                repaired_response = {
+                    "structured_data": repaired_payload,
+                    "model_name": repair_response.get("model_name") or last_diagnostic.model_name,
+                    "token_usage": repair_response.get("token_usage"),
+                    "tools_used": repair_response.get("tools_used"),
+                }
+                try:
+                    parsed = self._matter_ai_summary_from_ce_response(repaired_response)
+                except ValueError as exc:
+                    repair_diagnostic = diagnostic_from_exception(exc, repaired_response)
+                    raise LegalMatterSummaryRecoveryError(
+                        str(exc),
+                        model_metadata=self._schema_recovery_failure_metadata(
+                            attempts=[
+                                *attempts,
+                                repair_diagnostic.metadata(attempt=full_retry_attempts + 2),
+                            ],
+                            full_generation_attempts=full_retry_attempts + 1,
+                            repair_attempts=1,
+                            repair_method="llm_schema_repair",
+                        ),
+                    ) from exc
                 self._stamp_schema_recovery_metadata(
                     parsed,
                     status="llm_recovered",

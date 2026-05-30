@@ -168,6 +168,7 @@ class LegalCourtIntelligenceService:
             observation_id=observation_id,
             judge_findings=[finding.model_dump(mode="json") for finding in judge_result.findings],
             judge_verdict=judge_result.faithfulness_verdict,
+            judge_metadata=judge_result.judge_metadata,
             candidate_rules=candidate_rules,
         )
 
@@ -195,6 +196,7 @@ class LegalCourtIntelligenceService:
             "rule_finding_count": len(rule_findings),
             "judge_verdict": judge_result.faithfulness_verdict if judge_result else None,
             "judge_finding_count": len(judge_findings),
+            "judge_metadata": judge_result.judge_metadata if judge_result else {},
             "high_severity_count": high_count,
             "source_coverage_level": (
                 classification.source_coverage.coverage_level if classification else None

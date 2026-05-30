@@ -157,7 +157,7 @@ class LegalMatterAISummaryQueueDispatchMixin(LegalMatterAISummaryHostContract):
             self.matter_ai_summary_transport.send_summary_message(
                 queue_url=self.settings.matter_ai_summary_queue_url,
                 message=message,
-                message_group_id=f"legal-matter-summary:{job['business_id']}:{job['matter_id']}",
+                message_group_id=f"legal-intelligence-judge:{job['business_id']}:{job['matter_id']}",
                 deduplication_id=message["idempotency_key"],
             )
         except Exception as exc:  # noqa: BLE001 - judge dispatch must not affect summary status.

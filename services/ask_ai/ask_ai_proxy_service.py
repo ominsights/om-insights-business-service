@@ -17,19 +17,19 @@ from exceptions import EntitlementDeniedException
 from models.ask_ai.schemas import AskAiRequest
 from models.billing_entitlements.enums import ActionKey
 from services.ask_ai.dependencies import AskAiDependencies, RecordScopeBuilder
-from services.ask_ai.document_scope import _resolve_single_document_scope
 from services.ask_ai.observability import (
     _ce_response_counts,
     _proxy_trace_headers,
     _safe_ce_error_code,
 )
 from services.ask_ai.persistence import _persist_successful_query_turn
-from services.ask_ai.record_scope import (
-    _append_record_scope_metadata,
-    _apply_record_scope,
-    _derive_scope_mode,
-    _ensure_scoped_session_has_record_scope,
-    _ensure_supported_record_scope,
+from services.ask_ai.record_scope import _append_record_scope_metadata
+from services.ask_ai.session_scope import (
+    append_active_context_to_payload,
+    apply_selected_context_mutation,
+    build_ce_scope_payload,
+    default_session_scope,
+    normalize_session_scope,
 )
 from services.ask_ai.types import (
     AskAiIdentity,
@@ -44,26 +44,6 @@ from services.context_engine.errors import (
 from services.verticals.dispatch.record_scope import build_record_scope_context
 
 logger = StructuredLogger.get_logger("business-service.ask-ai-proxy")
-
-
-def _strip_client_tool_stage_deadline_policy(ce_body: dict[str, Any]) -> None:
-    """Browser Ask AI must not let clients extend CE's synchronous tool-stage SLA."""
-    metadata = ce_body.get("metadata")
-    if not isinstance(metadata, dict):
-        return
-    policy = metadata.get("execution_policy")
-    if not isinstance(policy, dict):
-        return
-    if "tool_stage_deadline_seconds" not in policy:
-        return
-    policy = dict(policy)
-    policy.pop("tool_stage_deadline_seconds", None)
-    metadata = dict(metadata)
-    if policy:
-        metadata["execution_policy"] = policy
-    else:
-        metadata.pop("execution_policy", None)
-    ce_body["metadata"] = metadata
 
 
 def _safe_ce_proxy_status(status_code: int) -> int:
@@ -165,12 +145,40 @@ class AskAiProxyService:
         business_id = identity.business_id
         query_usage_metadata = {"idempotency_key": request.idempotency_key} if request.idempotency_key else None
         self._check_query_entitlement(identity, metadata=query_usage_metadata)
-        # Build CE request from trusted server context; client-supplied tenant fields are ignored.
-        ce_body = request.model_dump(exclude_none=True)
-        _strip_client_tool_stage_deadline_policy(ce_body)
-        _ensure_supported_record_scope(request)
-        _ensure_scoped_session_has_record_scope(request)
-        ce_body.pop("record_scope", None)
+
+        chat_session_service = getattr(self.container, "chat_session_service", None)
+        session_id = request.session_id
+        session_scope = default_session_scope()
+        if chat_session_service and identity.ce_user_id:
+            session = chat_session_service.ensure_query_session(
+                business_id=business_id,
+                user_id=identity.ce_user_id,
+                session_id=request.session_id,
+                client_session_id=request.client_session_id,
+                first_query=request.query,
+            )
+            session_id = session.get("id") or request.session_id
+            session_scope = normalize_session_scope(session.get("active_context") or session.get("session_scope"))
+
+        session_scope = apply_selected_context_mutation(
+            current_scope=session_scope,
+            mutation=request.selected_context,
+            container=self.container,
+            business_id=business_id,
+            user_id=identity.ce_user_id,
+        )
+        active_tools = [str(tool).strip() for tool in (request.selected_tools or []) if str(tool).strip()]
+
+        # Build CE request explicitly from trusted server context.
+        ce_body: dict[str, Any] = {
+            "query": request.query,
+            "session_id": session_id,
+            "active_tools": active_tools,
+            "response_mode": request.response_mode,
+            "data_type": request.data_type,
+            "debug": request.debug,
+            "metadata": {},
+        }
         if request.idempotency_key:
             metadata = dict(ce_body.get("metadata") or {})
             metadata["idempotency_key"] = request.idempotency_key
@@ -188,34 +196,38 @@ class AskAiProxyService:
                 legacy_plan=getattr(business, "plan", None),
             )
             ce_body["tier"] = ce_tier_for_plan(plan_code)
-        _resolve_single_document_scope(self.container, business_id, ce_body)
-        scoped_record_result = _apply_record_scope(
-            business_id=business_id,
-            request=request,
-            ce_body=ce_body,
+        ce_body["request_id"] = request.request_id or (
+            f"proxy_{business_id}_{ce_body.get('session_id') or request.client_session_id or 'nosess'}"
+        )
+
+        resolved_scope = build_ce_scope_payload(
             container=self.container,
+            business_id=business_id,
+            session_scope=session_scope,
+            query=request.query,
+            request_id=ce_body["request_id"],
+            session_id=session_id,
             scope_context_builder=self.scope_context_builder,
         )
-        if scoped_record_result and scoped_record_result.get("session_id_corrected"):
-            logger.info(
-                "Ask AI record scope session id normalized",
-                component="AskAiProxyService",
-                operation="execute_query",
+        if resolved_scope.filters:
+            ce_body["filters"] = resolved_scope.filters
+        ce_body["metadata"] = {**dict(ce_body.get("metadata") or {}), **resolved_scope.metadata}
+        if resolved_scope.record_context:
+            ce_body["record_context"] = resolved_scope.record_context
+        active_context = resolved_scope.active_context
+        scope_mode = resolved_scope.scope_mode
+        if chat_session_service and identity.ce_user_id and session_id:
+            active_context = chat_session_service.update_session_scope(
+                session_id=session_id,
                 business_id=business_id,
-                requested_session_id=scoped_record_result.get("requested_session_id"),
-                effective_session_id=scoped_record_result.get("effective_session_id"),
+                user_id=identity.ce_user_id,
+                session_scope=active_context,
             )
-        scope_mode = (
-            str(scoped_record_result.get("scope_mode"))
-            if scoped_record_result
-            else _derive_scope_mode(ce_body)
-        )
-        ce_body["request_id"] = request.request_id or (
-            f"proxy_{business_id}_{ce_body.get('session_id') or request.session_id or 'nosess'}"
-        )
-        if scoped_record_result and scoped_record_result.get("empty_payload"):
-            empty_payload = scoped_record_result["empty_payload"]
+
+        if resolved_scope.empty_payload:
+            empty_payload = resolved_scope.empty_payload
             empty_payload["data"]["request_id"] = ce_body["request_id"]
+            append_active_context_to_payload(empty_payload, session_id=session_id, active_context=active_context)
             _persist_successful_query_turn(
                 container=self.container,
                 request=request,
@@ -230,7 +242,7 @@ class AskAiProxyService:
                     **({"idempotency_key": request.idempotency_key} if request.idempotency_key else {}),
                     "request_id": ce_body.get("request_id"),
                     "session_id": ce_body.get("session_id") or request.session_id,
-                    "record_scoped": bool(scoped_record_result),
+                    "record_scoped": scope_mode in {"record", "empty_record"},
                     "scope_mode": scope_mode,
                     "document_scoped": True,
                     "linked_document_count": 0,
@@ -240,7 +252,7 @@ class AskAiProxyService:
 
         filters = ce_body.get("filters") or {}
         document_scoped = bool(
-            filters.get("document_id") or filters.get("document_ids") or ce_body.get("document_filenames")
+            filters.get("document_id") or filters.get("document_ids")
         )
         request_started = time.perf_counter()
 
@@ -276,12 +288,13 @@ class AskAiProxyService:
                         {"code": "CE_ERROR", "message": "Ask AI is temporarily unavailable. Please try again."},
                     )
                 else:
-                    if scoped_record_result:
+                    if resolved_scope.record_scope_metadata:
                         _append_record_scope_metadata(
                             payload,
-                            scoped_record_result.get("record_scope") or {},
-                            effective_session_id=scoped_record_result.get("effective_session_id"),
+                            resolved_scope.record_scope_metadata,
+                            effective_session_id=session_id,
                         )
+                    append_active_context_to_payload(payload, session_id=session_id, active_context=active_context)
                     logger.info(
                         "Context Engine query completed",
                         component="AskAiProxyService",
@@ -323,7 +336,7 @@ class AskAiProxyService:
                             "request_id": ce_body.get("request_id"),
                             "session_id": ce_body.get("session_id") or request.session_id,
                             "document_scoped": document_scoped,
-                            "record_scoped": bool(scoped_record_result),
+                            "record_scoped": scope_mode in {"record", "empty_record"},
                             "scope_mode": scope_mode,
                         },
                     )
@@ -365,6 +378,9 @@ class AskAiProxyService:
                 {
                     "code": "CE_TIMEOUT",
                     "message": "AI processing timed out. Please try again.",
+                    "session_id": session_id,
+                    "active_context": active_context,
+                    "scope_revision": active_context.get("revision", 0),
                 },
             ) from None
         except AskAiProxyServiceError:

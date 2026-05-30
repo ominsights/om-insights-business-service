@@ -1,192 +1,31 @@
-"""Trusted generic record-scope resolution for Ask AI.
+"""Trusted generic record-context helpers for Ask AI.
 
 Ask AI treats matters, projects, engagements, audits, and future record types
 as the same product primitive: a selected business record. Business Service
-resolves that primitive here before Context Engine sees the request. CE receives
-generic record context plus concrete document filters when linked documents are
-retrieval-ready.
+resolves that primitive before Context Engine sees the request. The active
+session scope pipeline lives in ``services.ask_ai.session_scope``; this module
+contains only the shared record-resolution pieces.
 """
 
 from __future__ import annotations
 
 from typing import Any, Dict
 
-from models.ask_ai.schemas import AskAiRequest
 from services.ask_ai.document_scope import (
     _normalize_document_ids,
-    _normalize_string_values,
     _retrieval_ready_documents,
-    _trusted_explicit_document_ids,
 )
 from services.ask_ai.record_context import (
-    build_record_context_payload,
-    record_context_has_sources,
     record_scope_metadata_from_context,
 )
 from services.ask_ai.types import (
-    RECORD_CHAT_SESSION_PREFIX,
-    SCOPE_MODE_DOCUMENT,
     SCOPE_MODE_EMPTY_RECORD,
-    SCOPE_MODE_GENERAL,
-    SCOPE_MODE_RECORD,
-    SCOPE_MODE_WORKSPACE_SEARCH,
     AskAiProxyServiceError,
 )
 from services.verticals.contracts import RecordScopeResolutionError
 from services.verticals.dispatch.record_scope import build_record_scope_context
 
 WORKSPACE_PROJECT_KIND = "project"
-WORKSPACE_PROJECT_DOMAIN = "workspace"
-DOCUMENT_SEARCH_TOOL = "document_search"
-
-
-def _ensure_supported_record_scope(request: "AskAiRequest") -> None:
-    """Validate only selector shape before trusted resolution runs."""
-    selector = _record_scope_selector(request)
-    if selector and (not selector["kind"] or not selector["id"]):
-        raise AskAiProxyServiceError(
-            400,
-            {
-                "code": "INVALID_RECORD_SCOPE",
-                "message": "Record scope requires a kind and id.",
-            },
-        )
-
-
-def _ensure_scoped_session_has_record_scope(request: "AskAiRequest") -> None:
-    """Reject record-chat session ids that lost their trusted record selector."""
-    session_id = str(getattr(request, "session_id", "") or "").strip()
-    if not session_id.startswith(RECORD_CHAT_SESSION_PREFIX) or _record_scope_selector(request):
-        return
-    raise AskAiProxyServiceError(
-        400,
-        {
-            "code": "RECORD_SCOPE_REQUIRED_FOR_SCOPED_SESSION",
-            "message": (
-                "This scoped chat requires its selected record context. "
-                "Reopen the record or choose Ask generally."
-            ),
-        },
-    )
-
-
-def _apply_record_scope(
-    *,
-    business_id: str,
-    request: "AskAiRequest",
-    ce_body: Dict[str, Any],
-    container: Any | None = None,
-    scope_context_builder: Any | None = None,
-) -> Dict[str, Any] | None:
-    """Resolve one selected record into CE-safe filters and metadata."""
-    selector = _record_scope_selector(request)
-    if not selector:
-        return None
-
-    scope_context = _resolve_record_scope_context(
-        business_id=business_id,
-        selector=selector,
-        container=container,
-        scope_context_builder=scope_context_builder,
-    )
-    explicit_document_ids = _trusted_explicit_document_ids(container, business_id, ce_body)
-    document_ids = _normalize_document_ids(
-        [
-            *(_normalize_document_ids(scope_context.get("document_ids"))),
-            *explicit_document_ids,
-        ]
-    )
-    record_context = build_record_context_payload(
-        selector=selector,
-        scope_context=scope_context,
-    )
-    has_record_context = record_context_has_sources(record_context)
-    record_scope = _record_scope_metadata(selector, scope_context, record_context)
-    scope_mode = SCOPE_MODE_RECORD if document_ids else SCOPE_MODE_EMPTY_RECORD
-    requested_session_id = str(getattr(request, "session_id", "") or ce_body.get("session_id") or "").strip()
-    canonical_session_id = _record_chat_session_id(selector)
-
-    filters = dict(ce_body.get("filters") or {})
-    for key in ("document_id", "document_ids", "matter_id", "project_id"):
-        filters.pop(key, None)
-    filters["document_ids"] = document_ids
-    ce_body["filters"] = filters
-    ce_body.pop("document_filenames", None)
-    ce_body["active_tools"] = _record_scope_active_tools(request.active_tools or ce_body.get("active_tools"))
-    ce_body["session_id"] = canonical_session_id
-    if has_record_context:
-        ce_body["record_context"] = record_context
-    else:
-        ce_body.pop("record_context", None)
-
-    _strip_client_scope_metadata(ce_body)
-    metadata = ce_body["metadata"]
-    metadata.update(
-        {
-            "scope_mode": scope_mode,
-            "record_scope": {
-                "domain": selector.get("domain") or None,
-                "kind": selector["kind"],
-                "id": selector["id"],
-            },
-            "record_scope_context": record_scope,
-            "retrieval_query": request.query.strip(),
-            "effective_session_id": canonical_session_id,
-        }
-    )
-    session_id_corrected = bool(requested_session_id and requested_session_id != canonical_session_id)
-    if session_id_corrected:
-        metadata["session_id_corrected"] = True
-    if explicit_document_ids:
-        metadata["explicit_document_ids"] = explicit_document_ids
-    ce_body["metadata"] = metadata
-
-    if not document_ids and not has_record_context:
-        return {
-            "document_ids": document_ids,
-            "record_scope": record_scope,
-            "scope_mode": scope_mode,
-            "effective_session_id": canonical_session_id,
-            "requested_session_id": requested_session_id or None,
-            "session_id_corrected": session_id_corrected,
-            "empty_payload": _empty_record_payload(
-                request_id=str(ce_body.get("request_id") or ""),
-                record_scope=record_scope,
-                effective_session_id=canonical_session_id,
-            ),
-        }
-
-    if explicit_document_ids:
-        metadata["additional_document_context"] = True
-
-    return {
-        "document_ids": document_ids,
-        "record_scope": record_scope,
-        "scope_mode": scope_mode,
-        "effective_session_id": canonical_session_id,
-        "requested_session_id": requested_session_id or None,
-        "session_id_corrected": session_id_corrected,
-    }
-
-
-def _derive_scope_mode(ce_body: Dict[str, Any]) -> str:
-    """Set the CE-facing scope mode for non-record Ask AI requests."""
-    filters = ce_body.get("filters") if isinstance(ce_body.get("filters"), dict) else {}
-    metadata = dict(ce_body.get("metadata") or {})
-
-    if filters.get("document_ids") == []:
-        scope_mode = SCOPE_MODE_EMPTY_RECORD
-    elif filters.get("document_id") or filters.get("document_ids"):
-        scope_mode = SCOPE_MODE_DOCUMENT
-    elif metadata.get("workspace_search_intent") is True or _has_explicit_document_search_tool(ce_body):
-        scope_mode = SCOPE_MODE_WORKSPACE_SEARCH
-        metadata["workspace_search_intent"] = True
-    else:
-        scope_mode = SCOPE_MODE_GENERAL
-
-    metadata["scope_mode"] = scope_mode
-    ce_body["metadata"] = metadata
-    return scope_mode
 
 
 def _append_record_scope_metadata(
@@ -213,11 +52,6 @@ def _append_record_scope_metadata(
             actual = {}
         actual["effective_session_id"] = effective_session_id
         context_strategy["actual"] = actual
-
-
-def _record_scope_selector(request: "AskAiRequest") -> dict[str, str] | None:
-    """Read the single supported Ask AI record-scope selector."""
-    return _generic_record_scope_selector(request)
 
 
 def _resolve_record_scope_context(
@@ -383,49 +217,6 @@ def _empty_record_payload(
     }
 
 
-def _strip_client_scope_metadata(ce_body: Dict[str, Any]) -> None:
-    metadata = dict(ce_body.get("metadata") or {})
-    # Explicit KB selections are preserved because CE resolves them through the
-    # Business Service's tenant-scoped KB owner before prompt injection.
-    for key in (
-        "document_id",
-        "document_ids",
-        "retrieval_query",
-        "record_scope",
-        "record_scope_context",
-        "matter_id",
-        "matter_scope",
-        "project_id",
-        "project_scope",
-        "scope_mode",
-    ):
-        metadata.pop(key, None)
-    ce_body["metadata"] = metadata
-
-
-def _record_scope_active_tools(values: Any) -> list[str]:
-    return _normalize_string_values(values)
-
-
-def _generic_record_scope_selector(request: "AskAiRequest") -> dict[str, str] | None:
-    scope = getattr(request, "record_scope", None)
-    if not scope:
-        return None
-    kind = str(getattr(scope, "kind", "") or "").strip().lower()
-    record_id = str(getattr(scope, "id", "") or "").strip()
-    if not kind or not record_id:
-        return {"kind": kind, "id": record_id, "domain": ""}
-    domain = str(getattr(scope, "domain", "") or "").strip().lower()
-    return {"kind": kind, "id": record_id, "domain": domain}
-
-
-def _record_chat_session_id(selector: dict[str, str]) -> str:
-    domain = _safe_session_part(selector.get("domain") or "generic")
-    kind = _safe_session_part(selector["kind"])
-    record_id = _safe_session_part(selector["id"])
-    return f"{RECORD_CHAT_SESSION_PREFIX}{domain}_{kind}_{record_id}"
-
-
 def _record_details(scope_context: Dict[str, Any]) -> Dict[str, Any]:
     for key in ("record", "matter", "project"):
         value = scope_context.get(key)
@@ -441,11 +232,3 @@ def _coverage_label(linked_count: int, skipped_count: int) -> str:
         return linked_text
     skipped_text = "1 unready document skipped" if skipped_count == 1 else f"{skipped_count} unready documents skipped"
     return f"{linked_text}; {skipped_text}"
-
-
-def _has_explicit_document_search_tool(ce_body: Dict[str, Any]) -> bool:
-    return DOCUMENT_SEARCH_TOOL in {tool.lower() for tool in _normalize_string_values(ce_body.get("active_tools"))}
-
-
-def _safe_session_part(value: str) -> str:
-    return "".join(char if char.isalnum() or char in {"-", "_"} else "_" for char in str(value or "").strip())[:120]

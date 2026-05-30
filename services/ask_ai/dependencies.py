@@ -37,6 +37,7 @@ class AskAiDependencies:
     rate_limit_service: QueryRateLimitPort
     usage_service: QueryUsageRecorderPort
     chat_session_service: QueryTurnRecorderPort | None = None
+    knowledge_base_repo: Any | None = None
     scope_context_builder: RecordScopeBuilder | None = None
 
     # Compatibility aliases for helper modules that still use the old
@@ -72,6 +73,7 @@ class AskAiDependencies:
             rate_limit_service=container.billing_entitlements_rate_limit_service,
             usage_service=container.billing_entitlements_usage_service,
             chat_session_service=container.chat_session_service,
+            knowledge_base_repo=container.knowledge_base_repo,
             scope_context_builder=scope_context_builder,
         )
 

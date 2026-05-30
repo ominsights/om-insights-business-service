@@ -10,13 +10,12 @@ class FakeChatSessionService:
     def __init__(self):
         self.calls = []
 
-    def list_sessions(self, business_id, user_id, *, document_id=None, include_record_scoped=False, limit=20, page=1):
+    def list_sessions(self, business_id, user_id, *, document_id=None, limit=20, page=1):
         self.calls.append((
             "list_sessions",
             business_id,
             user_id,
             document_id or None,
-            include_record_scoped,
             limit,
             page,
         ))
@@ -55,8 +54,6 @@ class FakeChatSessionService:
             }
         if session_id == "session_missing":
             return None
-        if session_id == "doc_chat_abc123":
-            return None
         return None
 
     def create_session(self, business_id, user_id, title="New Chat"):
@@ -79,32 +76,6 @@ class FakeChatSessionService:
             "older_than_hours": older_than_hours,
         }
 
-    def empty_document_session(self, session_id, business_id):
-        self.calls.append(("empty_document_session", session_id, business_id))
-        if session_id == "doc_chat_abc123":
-            return {
-                "id": session_id,
-                "title": "Document chat",
-                "messages": [],
-                "created_at": datetime(2026, 5, 10, tzinfo=timezone.utc),
-                "updated_at": datetime(2026, 5, 10, tzinfo=timezone.utc),
-                "document_id": "doc_1",
-            }
-        return None
-
-    def empty_scoped_session(self, session_id):
-        self.calls.append(("empty_scoped_session", session_id))
-        if session_id == "record_chat_legal_matter_matter123":
-            return {
-                "id": session_id,
-                "title": "Scoped chat",
-                "messages": [],
-                "created_at": datetime(2026, 5, 10, tzinfo=timezone.utc),
-                "updated_at": datetime(2026, 5, 10, tzinfo=timezone.utc),
-                "document_id": None,
-            }
-        return None
-
     def save_session(
         self,
         session_id,
@@ -115,8 +86,9 @@ class FakeChatSessionService:
         messages,
         created_at,
         document_id=None,
+        surface="ask_ai",
     ):
-        self.calls.append(("save_session", session_id, title, len(messages), bool(document_id)))
+        self.calls.append(("save_session", session_id, title, len(messages), document_id, surface))
         return {
             "id": session_id,
             "title": title,
@@ -131,6 +103,8 @@ class FakeChatSessionService:
             ],
             "created_at": created_at,
             "updated_at": datetime(2026, 5, 10, tzinfo=timezone.utc),
+            "document_id": document_id,
+            "surface": surface,
         }
 
     def delete_session(self, session_id, business_id, user_id):
@@ -171,17 +145,7 @@ def test_list_sessions_converts_payload_and_enforces_business_requirement():
     assert body["total"] == 1
     assert len(body["sessions"]) == 1
     assert body["sessions"][0]["id"] == "session_1"
-    assert ("list_sessions", "biz_1", "user_1", None, False, 5, 2) in service.calls
-
-
-def test_list_sessions_can_include_record_scoped_conversations():
-    service = FakeChatSessionService()
-    client = _build_client(service)
-
-    response = client.get("/sessions", params={"include_record_scoped": "true"})
-
-    assert response.status_code == 200
-    assert ("list_sessions", "biz_1", "user_1", None, True, 20, 1) in service.calls
+    assert ("list_sessions", "biz_1", "user_1", None, 5, 2) in service.calls
 
 
 def test_get_session_returns_not_found_when_not_present_and_no_fallback_session():
@@ -193,32 +157,14 @@ def test_get_session_returns_not_found_when_not_present_and_no_fallback_session(
     assert response.json()["detail"]["code"] == "NOT_FOUND"
 
 
-def test_get_session_falls_back_to_empty_document_session_for_doc_chat_prefix():
+def test_get_session_returns_not_found_for_unknown_session_id():
     service = FakeChatSessionService()
     client = _build_client(service)
 
-    response = client.get("/sessions/doc_chat_abc123")
-    body = response.json()
+    response = client.get("/sessions/unknown_session")
 
-    assert response.status_code == 200
-    assert body["session"]["id"] == "doc_chat_abc123"
-    assert body["session"]["document_id"] == "doc_1"
-
-
-def test_get_session_can_return_empty_scoped_session_when_allowed():
-    service = FakeChatSessionService()
-    client = _build_client(service)
-
-    response = client.get(
-        "/sessions/record_chat_legal_matter_matter123",
-        params={"allow_missing_scoped": True},
-    )
-    body = response.json()
-
-    assert response.status_code == 200
-    assert body["session"]["id"] == "record_chat_legal_matter_matter123"
-    assert body["session"]["messages"] == []
-    assert ("empty_scoped_session", "record_chat_legal_matter_matter123") in service.calls
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "NOT_FOUND"
 
 
 def test_create_session_passes_title_to_service_and_returns_session():
@@ -257,6 +203,26 @@ def test_update_session_returns_updated_session():
 
     assert response.status_code == 200
     assert response.json()["session"]["title"] == "Updated"
+    assert ("save_session", "session_1", "Updated", 1, None, "ask_ai") in service.calls
+
+
+def test_update_session_rejects_browser_owned_active_context_fields():
+    service = FakeChatSessionService()
+    client = _build_client(service)
+
+    response = client.put(
+        "/sessions/session_1",
+        json={
+            "id": "session_1",
+            "title": "Updated",
+            "created_at": "2026-05-10T00:00:00Z",
+            "updated_at": "2026-05-10T00:00:00Z",
+            "active_context": {"mode": "record"},
+            "messages": [],
+        },
+    )
+
+    assert response.status_code == 422
 
 
 def test_delete_session_returns_not_found_when_missing():

@@ -13,6 +13,7 @@ from services.chat_sessions.chat_session_service import (
 class _NoopRepo:
     def __init__(self):
         self.calls = []
+        self.created_docs = []
 
     def list_lightweight(self, *args, **kwargs):
         self.calls.append(("list_lightweight", args, kwargs))
@@ -32,7 +33,7 @@ class _NoopRepo:
 
     def get_by_id(self, session_id, business_id, user_id):
         self.calls.append(("get_by_id", session_id, business_id, user_id))
-        if session_id == "missing":
+        if session_id in {"missing", "unknown_session"}:
             return None
         return {
             "session_id": session_id,
@@ -51,10 +52,15 @@ class _NoopRepo:
         }
 
     def create(self, doc):
+        self.created_docs.append(doc)
         self.calls.append(("create", doc["session_id"]))
 
     def upsert(self, **kwargs):
         self.calls.append(("upsert", kwargs))
+
+    def get_by_client_session_id(self, client_session_id, business_id, user_id):
+        self.calls.append(("get_by_client_session_id", client_session_id, business_id, user_id))
+        return None
 
     def append_messages_once(self, **kwargs):
         self.calls.append(("append_messages_once", kwargs))
@@ -81,18 +87,6 @@ class _NoopRepo:
 
     def find_existing_by_id(self, *_args, **_kwargs):
         return True
-
-
-class _DocRepo:
-    def __init__(self, found=True):
-        self.found = found
-        self.calls = []
-
-    def find_by_id(self, document_id, business_id):
-        self.calls.append(("find_by_id", document_id, business_id))
-        if self.found:
-            return {"document_id": document_id}
-        return None
 
 
 class _Message:
@@ -132,19 +126,6 @@ def test_get_session_returns_none_for_missing():
     assert service.get_session("missing", "biz", "u1") is None
 
 
-def test_empty_document_session_requires_prefix_and_document():
-    service = ChatSessionService(_NoopRepo())
-    assert service.empty_document_session("session_1", "biz") is None
-
-    service = ChatSessionService(_NoopRepo(), _DocRepo(found=False))
-    assert service.empty_document_session("doc_chat_123", "biz_1") is None
-
-    service = ChatSessionService(_NoopRepo(), _DocRepo(found=True))
-    doc_session = service.empty_document_session("doc_chat_123", "biz_1")
-    assert doc_session["id"] == "doc_chat_123"
-    assert doc_session["document_id"] == "123"
-
-
 def test_create_session_generates_id_and_persists():
     repo = _NoopRepo()
     service = ChatSessionService(repo)
@@ -153,6 +134,43 @@ def test_create_session_generates_id_and_persists():
     assert result["title"] == "Hello"
     assert result["messages"] == []
     assert result["id"].startswith("session_")
+
+
+def test_ensure_query_session_maps_browser_local_client_id_to_canonical_session():
+    repo = _NoopRepo()
+    service = ChatSessionService(repo)
+
+    result = service.ensure_query_session(
+        business_id="biz",
+        user_id="user_1",
+        session_id=None,
+        client_session_id="local_12345",
+        first_query="What is next?",
+    )
+
+    assert result["id"].startswith("session_")
+    assert repo.created_docs[-1]["session_id"] == result["id"]
+    assert repo.created_docs[-1]["client_session_ids"] == ["local_12345"]
+    assert not any(call[0] == "upsert" for call in repo.calls)
+    assert not any(call[0] == "get_by_id" and call[1] == "local_12345" for call in repo.calls)
+
+
+def test_ensure_query_session_does_not_persist_unknown_client_supplied_session_id():
+    repo = _NoopRepo()
+    service = ChatSessionService(repo)
+
+    result = service.ensure_query_session(
+        business_id="biz",
+        user_id="user_1",
+        session_id="unknown_session",
+        client_session_id=None,
+        first_query="Continue this chat",
+    )
+
+    assert result["id"].startswith("session_")
+    assert repo.created_docs[-1]["session_id"] == result["id"]
+    assert repo.created_docs[-1]["client_session_ids"] == []
+    assert not any(call[0] == "upsert" for call in repo.calls)
 
 
 def test_save_session_filters_is_loading_and_uses_document_id():
@@ -165,11 +183,20 @@ def test_save_session_filters_is_loading_and_uses_document_id():
     ]
 
     result = service.save_session(
-        "sess_1", "biz", "user_1", title="T", messages=message_objs, created_at=created, document_id="doc_1"
+        "sess_1",
+        "biz",
+        "user_1",
+        title="T",
+        messages=message_objs,
+        created_at=created,
+        document_id="doc_1",
+        surface="document_chat",
     )
 
     assert result["id"] == "sess_1"
     assert result["title"] == "T"
+    assert result["document_id"] == "doc_1"
+    assert result["surface"] == "document_chat"
     assert len(result["messages"]) == 1
     assert result["messages"][0]["id"] == "m2"
 
@@ -200,12 +227,12 @@ def test_record_query_turn_rejects_without_session_or_payload():
     ) == {"persisted": False, "reason": "missing_response_text"}
 
 
-def test_record_query_turn_records_messages_for_doc_chat_session():
+def test_record_query_turn_records_document_id_for_document_scoped_session():
     repo = _NoopRepo()
     service = ChatSessionService(repo)
 
     service.record_query_turn(
-        session_id="doc_chat_abc",
+        session_id="session_doc",
         business_id="biz",
         user_id="u",
         query="What happened?",
@@ -221,6 +248,7 @@ def test_record_query_turn_records_messages_for_doc_chat_session():
         idempotency_key="idem-1",
         selected_tools=["a", "b"],
         document_id="doc_1",
+        surface="document_chat",
     )
 
     assert repo.calls[-1][0] == "append_messages_once"
@@ -229,6 +257,7 @@ def test_record_query_turn_records_messages_for_doc_chat_session():
     assert args["user_id"] == "u"
     assert args["dedupe_key"] == "idem-1"
     assert args["document_id"] == "doc_1"
+    assert args["surface"] == "document_chat"
     assert args["title_on_insert"] == "What happened?"
     assert args["messages"][0]["id"] == "req-1_user"
     assert args["messages"][1]["tools_used"] == ["doc_search", "search_tool"]

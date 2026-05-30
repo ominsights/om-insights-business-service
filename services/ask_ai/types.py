@@ -10,13 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict
 
-RECORD_CHAT_SESSION_PREFIX = "record_chat_"
-EXPLICIT_DOCUMENT_SCOPE_ORIGINS = {
-    "selected_document",
-    "document_chat",
-    "explicit_user_selection",
-    "explicit_document",
-}
 SCOPE_MODE_GENERAL = "general"
 SCOPE_MODE_DOCUMENT = "document"
 SCOPE_MODE_RECORD = "record"

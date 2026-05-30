@@ -29,6 +29,10 @@ def _persist_successful_query_turn(
 
     data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
     filters = ce_body.get("filters") if isinstance(ce_body.get("filters"), dict) else {}
+    document_ids = filters.get("document_ids") if isinstance(filters.get("document_ids"), list) else []
+    origin = getattr(request.selected_context, "origin", None) if request.selected_context else None
+    surface = "document_chat" if origin == "document_chat" else "ask_ai"
+    document_id = filters.get("document_id") or (document_ids[0] if document_ids else None)
     try:
         outcome = service.record_query_turn(
             session_id=ce_body.get("session_id") or request.session_id,
@@ -40,7 +44,9 @@ def _persist_successful_query_turn(
             trace_id=data.get("trace_id"),
             idempotency_key=request.idempotency_key,
             selected_tools=ce_body.get("active_tools") or [],
-            document_id=filters.get("document_id"),
+            document_id=document_id if surface == "document_chat" else None,
+            session_scope=data.get("active_context"),
+            surface=surface,
         )
         logger.info(
             "Query turn persistence outcome",

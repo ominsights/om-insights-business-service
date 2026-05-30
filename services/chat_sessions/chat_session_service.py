@@ -11,6 +11,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+from pymongo.errors import DuplicateKeyError
 from shared_layer.logging import StructuredLogger
 
 from repositories.chat_sessions import ChatSessionRepository
@@ -205,26 +206,33 @@ class ChatSessionService(QueryTurnRecorderPort):
         session_id = f"session_{int(now.timestamp() * 1000)}_{uuid.uuid4().hex[:8]}"
         active_context = normalize_session_scope(session_scope)
         normalized_surface = "document_chat" if surface == "document_chat" and document_id else "ask_ai"
+        doc = {
+            "session_id": session_id,
+            "business_id": business_id,
+            "user_id": user_id,
+            "title": title,
+            "messages": [],
+            "message_count": 0,
+            "last_message_preview": None,
+            "session_scope": active_context,
+            "active_context": active_context,
+            "scope_revision": int(active_context.get("revision") or 0),
+            "surface": normalized_surface,
+            "document_id": document_id if normalized_surface == "document_chat" else None,
+            "created_at": now,
+            "updated_at": now,
+        }
+        if client_session_id:
+            doc["initial_client_session_id"] = client_session_id
 
-        self._repo.create(
-            {
-                "session_id": session_id,
-                "business_id": business_id,
-                "user_id": user_id,
-                "title": title,
-                "messages": [],
-                "message_count": 0,
-                "last_message_preview": None,
-                "session_scope": active_context,
-                "active_context": active_context,
-                "scope_revision": int(active_context.get("revision") or 0),
-                "client_session_ids": [client_session_id] if client_session_id else [],
-                "surface": normalized_surface,
-                "document_id": document_id if normalized_surface == "document_chat" else None,
-                "created_at": now,
-                "updated_at": now,
-            }
-        )
+        try:
+            self._repo.create(doc)
+        except DuplicateKeyError:
+            if client_session_id:
+                existing = self._repo.get_by_client_session_id(client_session_id, business_id, user_id)
+                if existing:
+                    return self._session_from_doc(existing)
+            raise
 
         logger.info("Chat session created", user_id=user_id, business_id=business_id, session_id=session_id)
 

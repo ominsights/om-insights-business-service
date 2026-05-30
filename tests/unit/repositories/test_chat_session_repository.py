@@ -20,13 +20,18 @@ def test_ensure_indexes_called_during_init():
         "idx_chat_sessions_owner_updated",
         "idx_chat_sessions_owner_session",
         "idx_chat_sessions_owner_document_updated",
-        "idx_chat_sessions_owner_client_session",
+        "idx_chat_sessions_owner_initial_client_session",
         "idx_chat_sessions_owner_scope_updated",
         "idx_chat_sessions_cleanup_eligibility",
     }
     owner_session_call = next(call for call in index_calls if call[2].get("name") == "idx_chat_sessions_owner_session")
     assert owner_session_call[2]["unique"] is True
     assert owner_session_call[2]["partialFilterExpression"]["session_id"] == {"$exists": True}
+    client_session_call = next(
+        call for call in index_calls if call[2].get("name") == "idx_chat_sessions_owner_initial_client_session"
+    )
+    assert client_session_call[2]["unique"] is True
+    assert client_session_call[2]["partialFilterExpression"]["initial_client_session_id"] == {"$exists": True}
 
 
 def test_list_lightweight_includes_document_filter_when_present():
@@ -104,6 +109,29 @@ def test_get_by_id_delegates_to_find_one():
     assert result["session_id"] == "sess"
     assert collection.calls[-1][0] == "find_one"
     assert collection.calls[-1][1] == {"session_id": "sess", "business_id": "biz", "user_id": "u"}
+
+
+def test_get_by_client_session_id_uses_initial_client_session_id():
+    client, collection = _mongo(
+        rows=[
+            {
+                "session_id": "sess",
+                "business_id": "biz",
+                "user_id": "u",
+                "initial_client_session_id": "local_1",
+            }
+        ]
+    )
+    repo = ChatSessionRepository(client)
+    result = repo.get_by_client_session_id("local_1", "biz", "u")
+
+    assert result["session_id"] == "sess"
+    assert collection.calls[-1][0] == "find_one"
+    assert collection.calls[-1][1] == {
+        "business_id": "biz",
+        "user_id": "u",
+        "initial_client_session_id": "local_1",
+    }
 
 
 def test_create_calls_insert():

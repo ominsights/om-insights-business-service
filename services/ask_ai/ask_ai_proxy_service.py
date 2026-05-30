@@ -164,13 +164,13 @@ def _record_context_memory_status(payload: dict[str, Any] | None) -> str | None:
 
 
 def _record_context_memory_needs_rebuild(ce_body: dict[str, Any], payload: dict[str, Any] | None) -> bool:
-    """Return True when BS should force the next record turn to rebuild context.
+    """Return True when BS should rebuild selected-record context.
 
     BS may send only a record_context_hash after the first selected-record turn.
     If CE could not store or hydrate the matching hot packet, keeping that hash
-    in the session would make later turns repeat the same degraded path. Clearing
-    it is conservative: the current answer still returns, and the next answer
-    rebuilds from the Business Service source of truth.
+    in the session would make later turns repeat the same degraded path. Stored
+    follow-ups retry once with a fresh BS packet; first-packet failures clear
+    the hot-memory fields so later turns rebuild from Business Service.
     """
 
     metadata = ce_body.get("metadata") if isinstance(ce_body.get("metadata"), dict) else {}
@@ -180,6 +180,34 @@ def _record_context_memory_needs_rebuild(ce_body: dict[str, Any], payload: dict[
         return False
     status = _record_context_memory_status(payload)
     return status not in _RECORD_CONTEXT_MEMORY_AUTHORITATIVE_STATUSES
+
+
+def _record_context_memory_source(ce_body: dict[str, Any]) -> str | None:
+    metadata = ce_body.get("metadata") if isinstance(ce_body.get("metadata"), dict) else {}
+    source = str(metadata.get("record_context_source") or "").strip()
+    return source or None
+
+
+def _document_scoped_from_ce_body(ce_body: dict[str, Any]) -> bool:
+    filters = ce_body.get("filters") if isinstance(ce_body.get("filters"), dict) else {}
+    return bool(filters.get("document_id") or filters.get("document_ids"))
+
+
+def _apply_resolved_scope_to_ce_body(
+    ce_body: dict[str, Any],
+    *,
+    base_metadata: dict[str, Any],
+    resolved_scope: Any,
+) -> None:
+    """Replace scope-derived CE fields while preserving request-owned metadata."""
+
+    ce_body.pop("filters", None)
+    ce_body.pop("record_context", None)
+    if resolved_scope.filters:
+        ce_body["filters"] = resolved_scope.filters
+    ce_body["metadata"] = {**base_metadata, **resolved_scope.metadata}
+    if resolved_scope.record_context:
+        ce_body["record_context"] = resolved_scope.record_context
 
 
 def _without_record_context_memory(active_context: dict[str, Any]) -> tuple[dict[str, Any], bool]:
@@ -274,6 +302,54 @@ class AskAiProxyService:
             metadata=metadata,
         )
 
+    def _invalidate_record_memory_for_next_turn(
+        self,
+        *,
+        active_context: dict[str, Any],
+        chat_session_service: Any | None,
+        business_id: str,
+        user_id: str | None,
+        session_id: str | None,
+        request_id: str | None,
+        reason: str,
+    ) -> dict[str, Any]:
+        """Clear hot record-memory metadata so the next turn rebuilds from BS."""
+
+        cleaned_context, invalidated = _without_record_context_memory(active_context)
+        if not invalidated:
+            return active_context
+        if chat_session_service and user_id and session_id:
+            try:
+                cleaned_context = chat_session_service.update_session_scope(
+                    session_id=session_id,
+                    business_id=business_id,
+                    user_id=user_id,
+                    session_scope=cleaned_context,
+                )
+            except ChatSessionNotFoundError:
+                raise _session_not_found_error(session_id, active_context) from None
+            except Exception as exc:
+                logger.warning(
+                    "Failed to persist Ask AI selected-record memory invalidation",
+                    component="AskAiProxyService",
+                    operation="execute_query",
+                    error_type=exc.__class__.__name__,
+                    business_id=business_id,
+                    session_id=session_id,
+                    request_id=request_id,
+                    reason=reason,
+                )
+        logger.info(
+            "Invalidated Ask AI selected-record memory",
+            component="AskAiProxyService",
+            operation="execute_query",
+            business_id=business_id,
+            session_id=session_id,
+            request_id=request_id,
+            reason=reason,
+        )
+        return cleaned_context
+
     async def execute_query(
         self,
         *,
@@ -358,6 +434,7 @@ class AskAiProxyService:
             ce_body["request_id"] = request.request_id or (
                 f"proxy_{business_id}_{ce_body.get('session_id') or request.client_session_id or 'nosess'}"
             )
+            base_ce_metadata = dict(ce_body.get("metadata") or {})
 
             resolved_scope = build_ce_scope_payload(
                 container=self.container,
@@ -368,11 +445,11 @@ class AskAiProxyService:
                 session_id=session_id,
                 scope_context_builder=self.scope_context_builder,
             )
-            if resolved_scope.filters:
-                ce_body["filters"] = resolved_scope.filters
-            ce_body["metadata"] = {**dict(ce_body.get("metadata") or {}), **resolved_scope.metadata}
-            if resolved_scope.record_context:
-                ce_body["record_context"] = resolved_scope.record_context
+            _apply_resolved_scope_to_ce_body(
+                ce_body,
+                base_metadata=base_ce_metadata,
+                resolved_scope=resolved_scope,
+            )
             active_context = resolved_scope.active_context
             scope_mode = resolved_scope.scope_mode
             if chat_session_service and identity.ce_user_id and session_id:
@@ -407,76 +484,155 @@ class AskAiProxyService:
                         "session_id": ce_body.get("session_id") or request.session_id,
                         "record_scoped": scope_mode in {"record", "empty_record"},
                         "scope_mode": scope_mode,
-                        "document_scoped": True,
+                        "document_scoped": _document_scoped_from_ce_body(ce_body),
                         "linked_document_count": 0,
                     },
                 )
                 return AskAiProxyResult(status_code=200, content=empty_payload)
 
-            filters = ce_body.get("filters") or {}
-            document_scoped = bool(
-                filters.get("document_id") or filters.get("document_ids")
-            )
-            request_started = time.perf_counter()
-
-            try:
-                resp = await self.context_engine_adapter.execute_query_proxy(
-                    ce_body,
-                    timeout_seconds=self.settings.effective_context_engine_query_timeout_seconds,
-                    request_id=ce_body.get("request_id"),
+            ce_attempt = 0
+            while True:
+                filters = ce_body.get("filters") or {}
+                document_scoped = bool(
+                    filters.get("document_id") or filters.get("document_ids")
                 )
-                duration_ms = round((time.perf_counter() - request_started) * 1000, 2)
-                headers = _proxy_trace_headers(resp.headers)
-                payload = resp.payload
-                if payload is not None:
-                    counts = _ce_response_counts(payload)
-                    if resp.status_code != 200:
-                        logger.warning(
-                            "Context Engine error",
-                            component="AskAiProxyService",
-                            operation="execute_query",
-                            status=resp.status_code,
-                            ce_error_code=_safe_ce_error_code(payload),
-                            payload_length=len(resp.text or ""),
-                            business_id=business_id,
-                            session_id=request.session_id,
-                            request_id=ce_body.get("request_id"),
-                            duration_ms=duration_ms,
-                            document_scoped=document_scoped,
-                            scope_mode=scope_mode,
-                            **counts,
-                        )
-                        raise AskAiProxyServiceError(
-                            _safe_ce_proxy_status(resp.status_code),
-                            _query_error_detail(
-                                code="CE_ERROR",
-                                message="Ask AI is temporarily unavailable. Please try again.",
-                                session_id=session_id,
+                request_started = time.perf_counter()
+
+                try:
+                    resp = await self.context_engine_adapter.execute_query_proxy(
+                        ce_body,
+                        timeout_seconds=self.settings.effective_context_engine_query_timeout_seconds,
+                        request_id=ce_body.get("request_id"),
+                    )
+                    duration_ms = round((time.perf_counter() - request_started) * 1000, 2)
+                    headers = _proxy_trace_headers(resp.headers)
+                    payload = resp.payload
+                    if payload is not None:
+                        counts = _ce_response_counts(payload)
+                        if resp.status_code != 200:
+                            active_context = self._invalidate_record_memory_for_next_turn(
                                 active_context=active_context,
-                            ),
-                        )
-                    else:
+                                chat_session_service=chat_session_service,
+                                business_id=business_id,
+                                user_id=identity.ce_user_id,
+                                session_id=session_id,
+                                request_id=ce_body.get("request_id"),
+                                reason="ce_error",
+                            )
+                            logger.warning(
+                                "Context Engine error",
+                                component="AskAiProxyService",
+                                operation="execute_query",
+                                status=resp.status_code,
+                                ce_error_code=_safe_ce_error_code(payload),
+                                payload_length=len(resp.text or ""),
+                                business_id=business_id,
+                                session_id=request.session_id,
+                                request_id=ce_body.get("request_id"),
+                                duration_ms=duration_ms,
+                                document_scoped=document_scoped,
+                                scope_mode=scope_mode,
+                                **counts,
+                            )
+                            raise AskAiProxyServiceError(
+                                _safe_ce_proxy_status(resp.status_code),
+                                _query_error_detail(
+                                    code="CE_ERROR",
+                                    message="Ask AI is temporarily unavailable. Please try again.",
+                                    session_id=session_id,
+                                    active_context=active_context,
+                                ),
+                            )
+
                         if _record_context_memory_needs_rebuild(ce_body, payload):
-                            active_context, invalidated = _without_record_context_memory(active_context)
-                            if invalidated and chat_session_service and identity.ce_user_id and session_id:
-                                try:
-                                    active_context = chat_session_service.update_session_scope(
+                            memory_source = _record_context_memory_source(ce_body)
+                            memory_status = _record_context_memory_status(payload) or "unknown"
+                            active_context = self._invalidate_record_memory_for_next_turn(
+                                active_context=active_context,
+                                chat_session_service=chat_session_service,
+                                business_id=business_id,
+                                user_id=identity.ce_user_id,
+                                session_id=session_id,
+                                request_id=ce_body.get("request_id"),
+                                reason=f"record_memory_{memory_status}",
+                            )
+                            if memory_source == "stored_session_scope" and ce_attempt == 0:
+                                resolved_scope = build_ce_scope_payload(
+                                    container=self.container,
+                                    business_id=business_id,
+                                    session_scope=active_context,
+                                    query=request.query,
+                                    request_id=ce_body["request_id"],
+                                    session_id=session_id,
+                                    scope_context_builder=self.scope_context_builder,
+                                )
+                                _apply_resolved_scope_to_ce_body(
+                                    ce_body,
+                                    base_metadata=base_ce_metadata,
+                                    resolved_scope=resolved_scope,
+                                )
+                                active_context = resolved_scope.active_context
+                                scope_mode = resolved_scope.scope_mode
+                                if chat_session_service and identity.ce_user_id and session_id:
+                                    try:
+                                        active_context = chat_session_service.update_session_scope(
+                                            session_id=session_id,
+                                            business_id=business_id,
+                                            user_id=identity.ce_user_id,
+                                            session_scope=active_context,
+                                        )
+                                    except ChatSessionNotFoundError:
+                                        raise _session_not_found_error(session_id, session_scope) from None
+                                if resolved_scope.empty_payload:
+                                    empty_payload = resolved_scope.empty_payload
+                                    empty_payload["data"]["request_id"] = ce_body["request_id"]
+                                    append_active_context_to_payload(
+                                        empty_payload,
                                         session_id=session_id,
+                                        active_context=active_context,
+                                    )
+                                    outcome = _persist_successful_query_turn(
+                                        container=self.container,
+                                        request=request,
+                                        ce_body=ce_body,
+                                        payload=empty_payload,
                                         business_id=business_id,
                                         user_id=identity.ce_user_id,
-                                        session_scope=active_context,
                                     )
-                                    logger.info(
-                                        "Invalidated Ask AI selected-record memory after CE hydration miss",
-                                        component="AskAiProxyService",
-                                        operation="execute_query",
-                                        business_id=business_id,
+                                    _raise_if_deleted_during_query(
+                                        outcome,
                                         session_id=session_id,
-                                        request_id=ce_body.get("request_id"),
-                                        record_context_memory_status=_record_context_memory_status(payload),
+                                        active_context=active_context,
                                     )
-                                except ChatSessionNotFoundError:
-                                    raise _session_not_found_error(session_id, session_scope) from None
+                                    self._record_query_usage(
+                                        identity,
+                                        metadata={
+                                            **(
+                                                {"idempotency_key": request.idempotency_key}
+                                                if request.idempotency_key
+                                                else {}
+                                            ),
+                                            "request_id": ce_body.get("request_id"),
+                                            "session_id": ce_body.get("session_id") or request.session_id,
+                                            "record_scoped": scope_mode in {"record", "empty_record"},
+                                            "scope_mode": scope_mode,
+                                            "document_scoped": _document_scoped_from_ce_body(ce_body),
+                                            "linked_document_count": 0,
+                                        },
+                                    )
+                                    return AskAiProxyResult(status_code=200, content=empty_payload)
+                                ce_attempt += 1
+                                logger.info(
+                                    "Retrying Ask AI query with rebuilt selected-record context",
+                                    component="AskAiProxyService",
+                                    operation="execute_query",
+                                    business_id=business_id,
+                                    session_id=session_id,
+                                    request_id=ce_body.get("request_id"),
+                                    record_context_memory_status=memory_status,
+                                )
+                                continue
+
                         if resolved_scope.record_scope_metadata:
                             _append_record_scope_metadata(
                                 payload,
@@ -530,78 +686,105 @@ class AskAiProxyService:
                                 "scope_mode": scope_mode,
                             },
                         )
-                    return AskAiProxyResult(status_code=resp.status_code, content=payload, headers=headers)
+                        return AskAiProxyResult(status_code=resp.status_code, content=payload, headers=headers)
 
-                logger.warning(
-                    "Context Engine returned non-JSON payload",
-                    component="AskAiProxyService",
-                    operation="execute_query",
-                    status=resp.status_code,
-                    payload_length=len(resp.text or ""),
-                    business_id=business_id,
-                    session_id=request.session_id,
-                    request_id=ce_body.get("request_id"),
-                    duration_ms=duration_ms,
-                    document_scoped=document_scoped,
-                    scope_mode=scope_mode,
-                )
-                raise AskAiProxyServiceError(
-                    resp.status_code,
-                    _query_error_detail(
-                        code="CE_ERROR",
-                        message="Ask AI is temporarily unavailable. Please try again.",
-                        session_id=session_id,
+                    active_context = self._invalidate_record_memory_for_next_turn(
                         active_context=active_context,
-                    ),
-                )
-            except ContextEngineTimeoutError:
-                duration_ms = round((time.perf_counter() - request_started) * 1000, 2)
-                logger.warning(
-                    "Context Engine query timed out",
-                    component="AskAiProxyService",
-                    operation="execute_query",
-                    business_id=business_id,
-                    session_id=request.session_id,
-                    request_id=ce_body.get("request_id"),
-                    timeout_seconds=self.settings.effective_context_engine_query_timeout_seconds,
-                    duration_ms=duration_ms,
-                    document_scoped=document_scoped,
-                    scope_mode=scope_mode,
-                )
-                raise AskAiProxyServiceError(
-                    504,
-                    _query_error_detail(
-                        code="CE_TIMEOUT",
-                        message="AI processing timed out. Please try again.",
+                        chat_session_service=chat_session_service,
+                        business_id=business_id,
+                        user_id=identity.ce_user_id,
                         session_id=session_id,
-                        active_context=active_context,
-                    ),
-                ) from None
-            except AskAiProxyServiceError:
-                raise
-            except Exception as exc:
-                duration_ms = round((time.perf_counter() - request_started) * 1000, 2)
-                logger.error(
-                    "Context Engine proxy failed",
-                    component="AskAiProxyService",
-                    operation="execute_query",
-                    error_type=exc.__class__.__name__,
-                    business_id=business_id,
-                    session_id=request.session_id,
-                    request_id=ce_body.get("request_id"),
-                    duration_ms=duration_ms,
-                    document_scoped=document_scoped,
-                    scope_mode=scope_mode,
-                )
-                raise AskAiProxyServiceError(
-                    502,
-                    _query_error_detail(
-                        code="CE_UNAVAILABLE",
-                        message="AI service temporarily unavailable",
-                        session_id=session_id,
-                        active_context=active_context,
+                        request_id=ce_body.get("request_id"),
+                        reason="ce_non_json",
                     )
-                ) from exc
+                    logger.warning(
+                        "Context Engine returned non-JSON payload",
+                        component="AskAiProxyService",
+                        operation="execute_query",
+                        status=resp.status_code,
+                        payload_length=len(resp.text or ""),
+                        business_id=business_id,
+                        session_id=request.session_id,
+                        request_id=ce_body.get("request_id"),
+                        duration_ms=duration_ms,
+                        document_scoped=document_scoped,
+                        scope_mode=scope_mode,
+                    )
+                    raise AskAiProxyServiceError(
+                        resp.status_code,
+                        _query_error_detail(
+                            code="CE_ERROR",
+                            message="Ask AI is temporarily unavailable. Please try again.",
+                            session_id=session_id,
+                            active_context=active_context,
+                        ),
+                    )
+                except ContextEngineTimeoutError:
+                    duration_ms = round((time.perf_counter() - request_started) * 1000, 2)
+                    active_context = self._invalidate_record_memory_for_next_turn(
+                        active_context=active_context,
+                        chat_session_service=chat_session_service,
+                        business_id=business_id,
+                        user_id=identity.ce_user_id,
+                        session_id=session_id,
+                        request_id=ce_body.get("request_id"),
+                        reason="ce_timeout",
+                    )
+                    logger.warning(
+                        "Context Engine query timed out",
+                        component="AskAiProxyService",
+                        operation="execute_query",
+                        business_id=business_id,
+                        session_id=request.session_id,
+                        request_id=ce_body.get("request_id"),
+                        timeout_seconds=self.settings.effective_context_engine_query_timeout_seconds,
+                        duration_ms=duration_ms,
+                        document_scoped=document_scoped,
+                        scope_mode=scope_mode,
+                    )
+                    raise AskAiProxyServiceError(
+                        504,
+                        _query_error_detail(
+                            code="CE_TIMEOUT",
+                            message="AI processing timed out. Please try again.",
+                            session_id=session_id,
+                            active_context=active_context,
+                        ),
+                    ) from None
+                except AskAiProxyServiceError:
+                    raise
+                except Exception as exc:
+                    duration_ms = round((time.perf_counter() - request_started) * 1000, 2)
+                    active_context = self._invalidate_record_memory_for_next_turn(
+                        active_context=active_context,
+                        chat_session_service=chat_session_service,
+                        business_id=business_id,
+                        user_id=identity.ce_user_id,
+                        session_id=session_id,
+                        request_id=ce_body.get("request_id"),
+                        reason="ce_unavailable",
+                    )
+                    logger.error(
+                        "Context Engine proxy failed",
+                        component="AskAiProxyService",
+                        operation="execute_query",
+                        error_type=exc.__class__.__name__,
+                        business_id=business_id,
+                        session_id=request.session_id,
+                        request_id=ce_body.get("request_id"),
+                        duration_ms=duration_ms,
+                        document_scoped=document_scoped,
+                        scope_mode=scope_mode,
+                    )
+                    raise AskAiProxyServiceError(
+                        502,
+                        _query_error_detail(
+                            code="CE_UNAVAILABLE",
+                            message="AI service temporarily unavailable",
+                            session_id=session_id,
+                            active_context=active_context,
+                        )
+                    ) from exc
         finally:
             if query_lock and chat_session_service and identity.ce_user_id:
                 try:

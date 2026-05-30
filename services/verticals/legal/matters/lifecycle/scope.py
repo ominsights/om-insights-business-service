@@ -55,12 +55,6 @@ class LegalMatterScopeMixin:
         detail_block = self._matter_ask_detail_block(matter, lifecycle)
         if detail_block:
             source_blocks.append(detail_block)
-        summary_block = self._matter_ask_summary_block(
-            business_id=business_id,
-            matter_id=matter_id,
-        )
-        if summary_block:
-            source_blocks.append(summary_block)
         if recent_events:
             source_blocks.append(
                 self._matter_ask_source_block(
@@ -91,6 +85,12 @@ class LegalMatterScopeMixin:
                     count=len(document_ids) or len(skipped_document_ids),
                 )
             )
+        summary_block = self._matter_ask_summary_block(
+            business_id=business_id,
+            matter_id=matter_id,
+        )
+        if summary_block:
+            source_blocks.append(summary_block)
 
         return {
             "matter_id": matter_id,
@@ -307,7 +307,7 @@ class LegalMatterScopeMixin:
         if not sections:
             return None
         lines: list[str] = [
-            "AI-generated intelligence brief summary. Use as orientation; "
+            "AI-generated intelligence brief summary. Treat as working orientation; "
             "court facts, timeline, and linked evidence remain authoritative.",
         ]
         self._append_matter_fact(lines, "Brief generated at", latest.get("completed_at"))
@@ -315,11 +315,11 @@ class LegalMatterScopeMixin:
         if isinstance(change_summary, dict):
             self._append_matter_fact(lines, "Brief change headline", change_summary.get("headline"))
         for label, key, limit in (
-            ("Case overview", "case_overview", 700),
-            ("Current status", "current_status", 700),
-            ("Key issues", "key_issues", 900),
-            ("Risk flags", "risk_flags", 700),
-            ("Lawyer attention points", "lawyer_attention_points", 700),
+            ("Case overview", "case_overview", 350),
+            ("Current status", "current_status", 350),
+            ("Key issues", "key_issues", 500),
+            ("Risk flags", "risk_flags", 350),
+            ("Lawyer attention points", "lawyer_attention_points", 350),
         ):
             text = self._matter_ask_summary_value(sections.get(key), limit=limit)
             if text:

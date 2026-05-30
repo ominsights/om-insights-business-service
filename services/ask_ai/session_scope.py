@@ -39,7 +39,7 @@ PUBLIC_SCOPE_GENERAL = "general"
 PUBLIC_SCOPE_WORKSPACE = "workspace"
 PUBLIC_SCOPE_DOCUMENTS = "documents"
 PUBLIC_SCOPE_RECORD = "record"
-RECORD_CONTEXT_REUSE_MAX_AGE_SECONDS = 30 * 60
+RECORD_CONTEXT_REUSE_MAX_AGE_SECONDS = 5 * 60
 _RECORD_FRESHNESS_QUERY_MARKERS = (
     "latest",
     "current",
@@ -54,6 +54,7 @@ _RECORD_FRESHNESS_QUERY_MARKERS = (
     "check update",
     "next date",
     "next hearing",
+    "next listing",
     "new order",
     "new hearing",
     "after last check",
@@ -65,6 +66,20 @@ _RECORD_FRESHNESS_QUERY_MARKERS = (
     "last hearing",
     "pending",
     "deadline",
+    "tomorrow",
+    "kal",
+    "aaj",
+    "tarikh",
+    "date",
+    "listing",
+    "cause list",
+    "order aaya",
+    "disposed",
+    "notice",
+    "summons",
+    "stay",
+    "interim",
+    "compliance",
     "due",
     "todo",
     "to do",

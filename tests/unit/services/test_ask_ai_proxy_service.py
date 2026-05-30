@@ -1,3 +1,4 @@
+from copy import deepcopy
 from time import time
 from types import SimpleNamespace
 
@@ -15,6 +16,7 @@ from services.chat_sessions.ports import (
     ChatSessionInFlightError,
     ChatSessionNotFoundError,
 )
+from services.context_engine.errors import ContextEngineTimeoutError
 
 
 class _BusinessRepo:
@@ -87,13 +89,14 @@ class _SuccessfulContextEngine:
         )
 
 
-class _RecordMemoryMissContextEngine:
+class _RecordMemoryMissThenStoredContextEngine:
     def __init__(self):
         self.payloads = []
 
     async def execute_query_proxy(self, payload, *, timeout_seconds, request_id=None):
         del timeout_seconds
-        self.payloads.append(payload)
+        self.payloads.append(deepcopy(payload))
+        memory_status = "stored" if payload.get("record_context") else "miss"
         return ContextEngineHttpResult(
             status_code=200,
             payload={
@@ -108,7 +111,7 @@ class _RecordMemoryMissContextEngine:
                         "actual": {
                             "scope_mode": "record",
                             "record_context_hash": payload.get("metadata", {}).get("record_context_hash"),
-                            "record_context_memory_status": "miss",
+                            "record_context_memory_status": memory_status,
                         }
                     },
                 },
@@ -116,6 +119,12 @@ class _RecordMemoryMissContextEngine:
             text="",
             headers={"x-trace-id": "ce-trace-1"},
         )
+
+
+class _TimeoutContextEngine:
+    async def execute_query_proxy(self, payload, *, timeout_seconds, request_id=None):
+        del payload, timeout_seconds, request_id
+        raise ContextEngineTimeoutError()
 
 
 class _RecordingChatSessionService:
@@ -411,11 +420,24 @@ async def test_execute_query_lock_release_failure_does_not_mask_success():
 
 @pytest.mark.asyncio
 async def test_execute_query_invalidates_record_memory_when_ce_hot_packet_misses():
-    context_engine = _RecordMemoryMissContextEngine()
+    context_engine = _RecordMemoryMissThenStoredContextEngine()
     chat_service = _StoredRecordScopeSessionService()
     service = AskAiProxyService(
         settings=SimpleNamespace(effective_context_engine_query_timeout_seconds=45),
         dependencies=_dependencies(context_engine, chat_service),
+        scope_context_builder=lambda **kwargs: {
+            "document_ids": ["doc-a"],
+            "source_blocks": [
+                {
+                    "source_type": "record_details",
+                    "label": "Matter details",
+                    "content": "Rebuilt matter details from Business Service.",
+                    "count": 1,
+                }
+            ],
+            "source_coverage": {"linked_document_count": 1},
+            "record": {"label": "Matter 1"},
+        },
     )
 
     result = await service.execute_query(
@@ -425,11 +447,78 @@ async def test_execute_query_invalidates_record_memory_when_ce_hot_packet_misses
 
     assert context_engine.payloads[0]["metadata"]["record_context_source"] == "stored_session_scope"
     assert "record_context" not in context_engine.payloads[0]
+    assert context_engine.payloads[1]["metadata"]["record_context_source"] == "request_payload"
+    assert context_engine.payloads[1]["record_context"]["source_blocks"][0]["content"] == (
+        "Rebuilt matter details from Business Service."
+    )
     record = result.content["data"]["active_context"]["record"]
     assert record["kind"] == "matter"
-    assert "record_context_hash" not in record
-    assert "record_context_version" not in record
+    assert record["record_context_hash"]
+    assert record["record_context_version"] == RECORD_CONTEXT_VERSION
+    assert "record_context_hash" not in chat_service.scope_updates[1]["record"]
     assert chat_service.scope_updates[-1]["record"] == record
+
+
+@pytest.mark.asyncio
+async def test_execute_query_clears_record_memory_on_ce_timeout():
+    chat_service = _StoredRecordScopeSessionService()
+    service = AskAiProxyService(
+        settings=SimpleNamespace(effective_context_engine_query_timeout_seconds=45),
+        dependencies=_dependencies(_TimeoutContextEngine(), chat_service),
+    )
+
+    with pytest.raises(AskAiProxyServiceError) as exc:
+        await service.execute_query(
+            request=AskAiRequest(query="Explain that again", session_id="session_canonical"),
+            identity=_identity(),
+        )
+
+    assert exc.value.status_code == 504
+    assert exc.value.detail["code"] == "CE_TIMEOUT"
+    assert "record_context_hash" not in exc.value.detail["active_context"]["record"]
+    assert "record_context_hash" not in chat_service.scope_updates[-1]["record"]
+
+
+@pytest.mark.asyncio
+async def test_execute_query_empty_record_usage_is_not_document_scoped():
+    usage_service = _UsageService()
+    service = AskAiProxyService(
+        settings=SimpleNamespace(effective_context_engine_query_timeout_seconds=45),
+        dependencies=AskAiDependencies(
+            business_repo=_BusinessRepo(),
+            document_repo=_DocumentRepo(),
+            project_repo=_ProjectRepo(),
+            context_engine_adapter=_SuccessfulContextEngine(),
+            entitlement_service=_EntitlementService(),
+            rate_limit_service=_RateLimitService(),
+            usage_service=usage_service,
+            chat_session_service=_QuerySessionService(),
+        ),
+        scope_context_builder=lambda **kwargs: {
+            "document_ids": [],
+            "source_blocks": [],
+            "source_coverage": {"linked_document_count": 0},
+            "record": {"label": "Matter 1"},
+        },
+    )
+
+    result = await service.execute_query(
+        request=AskAiRequest(
+            query="What is this matter about?",
+            client_session_id="local_1",
+            selected_context={
+                "action": "replace",
+                "mode": "record",
+                "record": {"domain": "legal", "kind": "matter", "id": "matter-1"},
+            },
+        ),
+        identity=_identity(),
+    )
+
+    assert result.status_code == 200
+    assert result.content["data"]["active_context"]["mode"] == "record"
+    assert usage_service.records[-1]["metadata"]["record_scoped"] is True
+    assert usage_service.records[-1]["metadata"]["document_scoped"] is False
 
 
 def test_query_persistence_keeps_main_selected_document_chat_in_sidebar():

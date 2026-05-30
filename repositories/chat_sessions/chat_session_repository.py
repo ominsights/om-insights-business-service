@@ -63,8 +63,14 @@ class ChatSessionRepository:
             )
             safe_create_index(
                 col,
-                [("business_id", 1), ("user_id", 1), ("client_session_ids", 1)],
-                name="idx_chat_sessions_owner_client_session",
+                [("business_id", 1), ("user_id", 1), ("initial_client_session_id", 1)],
+                name="idx_chat_sessions_owner_initial_client_session",
+                unique=True,
+                partialFilterExpression={
+                    "business_id": {"$exists": True},
+                    "user_id": {"$exists": True},
+                    "initial_client_session_id": {"$exists": True},
+                },
                 background=True,
             )
             safe_create_index(
@@ -172,7 +178,7 @@ class ChatSessionRepository:
             {
                 "business_id": business_id,
                 "user_id": user_id,
-                "client_session_ids": client_session_id,
+                "initial_client_session_id": client_session_id,
             }
         )
 

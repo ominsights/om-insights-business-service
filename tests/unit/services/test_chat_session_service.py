@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 import pytest
+from pymongo.errors import DuplicateKeyError
 
 from services.chat_sessions.chat_session_service import (
     ChatSessionService,
@@ -193,8 +194,51 @@ def test_ensure_query_session_maps_browser_local_client_id_to_canonical_session(
 
     assert result["id"].startswith("session_")
     assert repo.created_docs[-1]["session_id"] == result["id"]
-    assert repo.created_docs[-1]["client_session_ids"] == ["local_12345"]
+    assert repo.created_docs[-1]["initial_client_session_id"] == "local_12345"
     assert not any(call[0] == "get_by_id" and call[1] == "local_12345" for call in repo.calls)
+
+
+def test_ensure_query_session_resolves_duplicate_first_turn_client_session_race():
+    class _DuplicateClientSessionRepo(_NoopRepo):
+        def __init__(self):
+            super().__init__()
+            self.lookup_count = 0
+
+        def create(self, doc):
+            self.created_docs.append(doc)
+            self.calls.append(("create", doc["session_id"]))
+            raise DuplicateKeyError("duplicate initial_client_session_id")
+
+        def get_by_client_session_id(self, client_session_id, business_id, user_id):
+            self.calls.append(("get_by_client_session_id", client_session_id, business_id, user_id))
+            self.lookup_count += 1
+            if self.lookup_count == 1:
+                return None
+            return {
+                "session_id": "session_existing",
+                "title": "Existing",
+                "messages": [],
+                "business_id": business_id,
+                "user_id": user_id,
+                "initial_client_session_id": client_session_id,
+                "created_at": datetime(2026, 5, 1, tzinfo=timezone.utc),
+                "updated_at": datetime(2026, 5, 1, tzinfo=timezone.utc),
+            }
+
+    repo = _DuplicateClientSessionRepo()
+    service = ChatSessionService(repo)
+
+    result = service.ensure_query_session(
+        business_id="biz",
+        user_id="user_1",
+        session_id=None,
+        client_session_id="local_race",
+        first_query="What is next?",
+    )
+
+    assert result["id"] == "session_existing"
+    assert result["title"] == "Existing"
+    assert repo.calls[-1][0] == "get_by_client_session_id"
 
 
 def test_ensure_query_session_rejects_unknown_canonical_session_id():

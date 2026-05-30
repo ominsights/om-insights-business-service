@@ -1,5 +1,12 @@
 from datetime import datetime, timezone
 
+import pytest
+
+from services.chat_sessions.ports import (
+    ChatSessionClientSessionRequiredError,
+    ChatSessionInFlightError,
+    ChatSessionNotFoundError,
+)
 from services.chat_sessions.chat_session_service import (
     ChatSessionService,
     _message_to_doc,
@@ -60,6 +67,18 @@ class _NoopRepo:
 
     def append_messages_once(self, **kwargs):
         self.calls.append(("append_messages_once", kwargs))
+        return True
+
+    def update_session_scope(self, **kwargs):
+        self.calls.append(("update_session_scope", kwargs))
+        return kwargs["session_id"] != "missing"
+
+    def acquire_query_lock(self, **kwargs):
+        self.calls.append(("acquire_query_lock", kwargs))
+        return kwargs["session_id"] != "busy"
+
+    def release_query_lock(self, **kwargs):
+        self.calls.append(("release_query_lock", kwargs))
         return True
 
     def update_title(self, **kwargs):
@@ -178,21 +197,68 @@ def test_ensure_query_session_maps_browser_local_client_id_to_canonical_session(
     assert not any(call[0] == "get_by_id" and call[1] == "local_12345" for call in repo.calls)
 
 
-def test_ensure_query_session_does_not_persist_unknown_client_supplied_session_id():
+def test_ensure_query_session_rejects_unknown_canonical_session_id():
     repo = _NoopRepo()
     service = ChatSessionService(repo)
 
-    result = service.ensure_query_session(
-        business_id="biz",
-        user_id="user_1",
-        session_id="unknown_session",
-        client_session_id=None,
-        first_query="Continue this chat",
-    )
+    with pytest.raises(ChatSessionNotFoundError):
+        service.ensure_query_session(
+            business_id="biz",
+            user_id="user_1",
+            session_id="unknown_session",
+            client_session_id=None,
+            first_query="Continue this chat",
+        )
 
-    assert result["id"].startswith("session_")
-    assert repo.created_docs[-1]["session_id"] == result["id"]
-    assert repo.created_docs[-1]["client_session_ids"] == []
+    assert repo.created_docs == []
+
+
+def test_ensure_query_session_requires_client_session_id_for_first_turn():
+    repo = _NoopRepo()
+    service = ChatSessionService(repo)
+
+    with pytest.raises(ChatSessionClientSessionRequiredError):
+        service.ensure_query_session(
+            business_id="biz",
+            user_id="user_1",
+            session_id=None,
+            client_session_id=None,
+            first_query="New chat without local id",
+        )
+
+    assert repo.created_docs == []
+
+
+def test_update_session_scope_rejects_missing_session():
+    repo = _NoopRepo()
+    service = ChatSessionService(repo)
+
+    with pytest.raises(ChatSessionNotFoundError):
+        service.update_session_scope(
+            session_id="missing",
+            business_id="biz",
+            user_id="user_1",
+            session_scope={"mode": "general"},
+        )
+
+
+def test_acquire_query_lock_claims_free_session():
+    repo = _NoopRepo()
+    service = ChatSessionService(repo)
+
+    lock = service.acquire_query_lock(session_id="sess_1", business_id="biz", user_id="user_1")
+
+    assert lock["session_id"] == "sess_1"
+    assert lock["lock_id"].startswith("query_lock_")
+    assert repo.calls[-1][0] == "acquire_query_lock"
+
+
+def test_acquire_query_lock_rejects_existing_inflight_query():
+    repo = _NoopRepo()
+    service = ChatSessionService(repo)
+
+    with pytest.raises(ChatSessionInFlightError):
+        service.acquire_query_lock(session_id="busy", business_id="biz", user_id="user_1")
 
 
 def test_rename_session_updates_title_without_messages_payload():

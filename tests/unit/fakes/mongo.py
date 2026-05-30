@@ -56,15 +56,20 @@ class FakeMongoCollection:
                 continue
 
             actual = doc
+            exists = True
             for part in key.split("."):
                 if isinstance(actual, dict) and part in actual:
                     actual = actual[part]
                 else:
                     actual = None
+                    exists = False
                     break
 
             if isinstance(value, dict):
-                if "$in" in value:
+                if "$exists" in value:
+                    if exists is not bool(value["$exists"]):
+                        return False
+                elif "$in" in value:
                     if actual not in list(value["$in"]):
                         return False
                 elif "$nin" in value:
@@ -165,14 +170,25 @@ class FakeMongoCollection:
                         doc[field] = doc.get(field, 0) + value
                 elif isinstance(update, dict):
                     doc.update(update)
+                if "$unset" in update and isinstance(update["$unset"], dict):
+                    for field in update["$unset"]:
+                        doc.pop(field, None)
                 self.rows[idx] = doc
                 return dict(doc)
         return None
 
     def update_one(self, filter_, update, upsert=False):
         self.calls.append(("update_one", filter_, update, upsert))
-        matched = any(self._matches(doc, filter_) for doc in self.rows)
-        return FakeUpdateResult(matched_count=1 if matched else 0)
+        for idx, doc in enumerate(self.rows):
+            if self._matches(doc, filter_):
+                if "$set" in update and isinstance(update["$set"], dict):
+                    doc.update(update["$set"])
+                if "$unset" in update and isinstance(update["$unset"], dict):
+                    for field in update["$unset"]:
+                        doc.pop(field, None)
+                self.rows[idx] = doc
+                return FakeUpdateResult(matched_count=1, modified_count=1)
+        return FakeUpdateResult(matched_count=0)
 
     def delete_one(self, filter_):
         self.calls.append(("delete_one", filter_))

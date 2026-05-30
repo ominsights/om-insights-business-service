@@ -8,6 +8,11 @@ from services.ask_ai.ask_ai_proxy_service import AskAiProxyService
 from services.ask_ai.dependencies import AskAiDependencies
 from services.ask_ai.persistence import _persist_successful_query_turn
 from services.ask_ai.types import AskAiIdentity, AskAiProxyServiceError
+from services.chat_sessions.ports import (
+    ChatSessionClientSessionRequiredError,
+    ChatSessionInFlightError,
+    ChatSessionNotFoundError,
+)
 
 
 class _BusinessRepo:
@@ -61,6 +66,25 @@ class _FailingContextEngine:
         )
 
 
+class _SuccessfulContextEngine:
+    async def execute_query_proxy(self, payload, *, timeout_seconds, request_id=None):
+        return ContextEngineHttpResult(
+            status_code=200,
+            payload={
+                "success": True,
+                "data": {
+                    "response": "Done.",
+                    "request_id": request_id or "req-1",
+                    "trace_id": "trace-1",
+                    "tools_used": [],
+                    "sources": [],
+                },
+            },
+            text="",
+            headers={"x-trace-id": "ce-trace-1"},
+        )
+
+
 class _RecordingChatSessionService:
     def __init__(self):
         self.calls = []
@@ -71,6 +95,10 @@ class _RecordingChatSessionService:
 
 
 class _QuerySessionService(_RecordingChatSessionService):
+    def __init__(self):
+        super().__init__()
+        self.lock_calls = []
+
     def ensure_query_session(self, **kwargs):
         return {
             "id": "session_canonical",
@@ -86,6 +114,63 @@ class _QuerySessionService(_RecordingChatSessionService):
 
     def update_session_scope(self, **kwargs):
         return kwargs["session_scope"]
+
+    def acquire_query_lock(self, **kwargs):
+        self.lock_calls.append(("acquire_query_lock", kwargs))
+        return {"session_id": kwargs["session_id"], "lock_id": "lock-1"}
+
+    def release_query_lock(self, **kwargs):
+        self.lock_calls.append(("release_query_lock", kwargs))
+
+
+class _MissingQuerySessionService(_QuerySessionService):
+    def ensure_query_session(self, **kwargs):
+        raise ChatSessionNotFoundError(kwargs.get("session_id"))
+
+
+class _BusyQuerySessionService(_QuerySessionService):
+    def acquire_query_lock(self, **kwargs):
+        raise ChatSessionInFlightError(kwargs.get("session_id"))
+
+
+class _MissingClientSessionService(_QuerySessionService):
+    def ensure_query_session(self, **kwargs):
+        raise ChatSessionClientSessionRequiredError("client_session_id required")
+
+
+class _DeletedDuringPersistenceService(_QuerySessionService):
+    def record_query_turn(self, **kwargs):
+        self.calls.append(kwargs)
+        return {"persisted": False, "reason": "session_missing"}
+
+
+class _ReleaseFailingQuerySessionService(_QuerySessionService):
+    def release_query_lock(self, **kwargs):
+        self.lock_calls.append(("release_query_lock", kwargs))
+        raise RuntimeError("mongo release failed")
+
+
+def _identity():
+    return AskAiIdentity(
+        business_id="biz_1",
+        entitlement_user_id="user_1",
+        ce_user_id="user_1",
+        user_role="owner",
+        user={"id": "user_1"},
+    )
+
+
+def _dependencies(context_engine, chat_session_service):
+    return AskAiDependencies(
+        business_repo=_BusinessRepo(),
+        document_repo=_DocumentRepo(),
+        project_repo=_ProjectRepo(),
+        context_engine_adapter=context_engine,
+        entitlement_service=_EntitlementService(),
+        rate_limit_service=_RateLimitService(),
+        usage_service=_UsageService(),
+        chat_session_service=chat_session_service,
+    )
 
 
 @pytest.mark.asyncio
@@ -160,6 +245,100 @@ async def test_execute_query_ce_failure_returns_canonical_session_recovery_conte
     assert exc.value.detail["session_id"] == "session_canonical"
     assert exc.value.detail["scope_revision"] == 0
     assert exc.value.detail["active_context"]["mode"] == "general"
+    chat_service = service.dependencies.chat_session_service
+    assert chat_service.lock_calls[-1][0] == "release_query_lock"
+
+
+@pytest.mark.asyncio
+async def test_execute_query_rejects_missing_canonical_session_before_ce_call():
+    service = AskAiProxyService(
+        settings=SimpleNamespace(effective_context_engine_query_timeout_seconds=45),
+        dependencies=_dependencies(_SuccessfulContextEngine(), _MissingQuerySessionService()),
+    )
+
+    with pytest.raises(AskAiProxyServiceError) as exc:
+        await service.execute_query(
+            request=AskAiRequest(query="Continue", session_id="deleted_session"),
+            identity=_identity(),
+        )
+
+    assert exc.value.status_code == 404
+    assert exc.value.detail["code"] == "SESSION_NOT_FOUND"
+    assert exc.value.detail["session_id"] == "deleted_session"
+
+
+@pytest.mark.asyncio
+async def test_execute_query_rejects_concurrent_query_for_same_session():
+    service = AskAiProxyService(
+        settings=SimpleNamespace(effective_context_engine_query_timeout_seconds=45),
+        dependencies=_dependencies(_SuccessfulContextEngine(), _BusyQuerySessionService()),
+    )
+
+    with pytest.raises(AskAiProxyServiceError) as exc:
+        await service.execute_query(
+            request=AskAiRequest(query="Second", session_id="session_canonical"),
+            identity=_identity(),
+        )
+
+    assert exc.value.status_code == 409
+    assert exc.value.detail["code"] == "SESSION_QUERY_IN_FLIGHT"
+    assert exc.value.detail["session_id"] == "session_canonical"
+
+
+@pytest.mark.asyncio
+async def test_execute_query_requires_client_session_id_for_first_turn_session_create():
+    service = AskAiProxyService(
+        settings=SimpleNamespace(effective_context_engine_query_timeout_seconds=45),
+        dependencies=_dependencies(_SuccessfulContextEngine(), _MissingClientSessionService()),
+    )
+
+    with pytest.raises(AskAiProxyServiceError) as exc:
+        await service.execute_query(
+            request=AskAiRequest(query="Start without local id"),
+            identity=_identity(),
+        )
+
+    assert exc.value.status_code == 400
+    assert exc.value.detail["code"] == "CLIENT_SESSION_ID_REQUIRED"
+
+
+@pytest.mark.asyncio
+async def test_execute_query_returns_session_deleted_when_persistence_finds_missing_session():
+    chat_service = _DeletedDuringPersistenceService()
+    service = AskAiProxyService(
+        settings=SimpleNamespace(effective_context_engine_query_timeout_seconds=45),
+        dependencies=_dependencies(_SuccessfulContextEngine(), chat_service),
+    )
+
+    with pytest.raises(AskAiProxyServiceError) as exc:
+        await service.execute_query(
+            request=AskAiRequest(query="Slow answer", session_id="session_canonical"),
+            identity=_identity(),
+        )
+
+    assert exc.value.status_code == 410
+    assert exc.value.detail["code"] == "SESSION_DELETED"
+    assert exc.value.detail["session_id"] == "session_canonical"
+    assert chat_service.lock_calls[-1][0] == "release_query_lock"
+
+
+@pytest.mark.asyncio
+async def test_execute_query_lock_release_failure_does_not_mask_success():
+    chat_service = _ReleaseFailingQuerySessionService()
+    service = AskAiProxyService(
+        settings=SimpleNamespace(effective_context_engine_query_timeout_seconds=45),
+        dependencies=_dependencies(_SuccessfulContextEngine(), chat_service),
+    )
+
+    result = await service.execute_query(
+        request=AskAiRequest(query="Successful answer", session_id="session_canonical"),
+        identity=_identity(),
+    )
+
+    assert result.status_code == 200
+    assert result.content["data"]["response"] == "Done."
+    assert chat_service.calls
+    assert chat_service.lock_calls[-1][0] == "release_query_lock"
 
 
 def test_query_persistence_keeps_main_selected_document_chat_in_sidebar():

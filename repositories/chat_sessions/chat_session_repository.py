@@ -182,10 +182,10 @@ class ChatSessionRepository:
         user_id: str,
         session_scope: Dict[str, Any],
         updated_at: datetime,
-    ) -> None:
+    ) -> bool:
         """Persist the Business Service-owned active Ask AI context."""
         col = self._mongodb.db[self._collection_name]
-        col.update_one(
+        result = col.update_one(
             {"session_id": session_id, "business_id": business_id, "user_id": user_id},
             {
                 "$set": {
@@ -197,6 +197,65 @@ class ChatSessionRepository:
             },
             upsert=False,
         )
+        return bool(getattr(result, "matched_count", 0))
+
+    def acquire_query_lock(
+        self,
+        *,
+        session_id: str,
+        business_id: str,
+        user_id: str,
+        lock_id: str,
+        acquired_at: datetime,
+        expires_at: datetime,
+    ) -> bool:
+        """Claim the active query lock for a session if it is free or expired."""
+        col = self._mongodb.db[self._collection_name]
+        result = col.find_one_and_update(
+            {
+                "session_id": session_id,
+                "business_id": business_id,
+                "user_id": user_id,
+                "$or": [
+                    {"query_lock": {"$exists": False}},
+                    {"query_lock": None},
+                    {"query_lock.expires_at": {"$lte": acquired_at}},
+                ],
+            },
+            {
+                "$set": {
+                    "query_lock": {
+                        "lock_id": lock_id,
+                        "acquired_at": acquired_at,
+                        "expires_at": expires_at,
+                    }
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        return result is not None
+
+    def release_query_lock(
+        self,
+        *,
+        session_id: str,
+        business_id: str,
+        user_id: str,
+        lock_id: str,
+    ) -> bool:
+        """Release a query lock only if the caller still owns it."""
+        col = self._mongodb.db[self._collection_name]
+        result = col.update_one(
+            {
+                "session_id": session_id,
+                "business_id": business_id,
+                "user_id": user_id,
+                "query_lock.lock_id": lock_id,
+            },
+            {"$unset": {"query_lock": ""}},
+            upsert=False,
+        )
+        return bool(getattr(result, "matched_count", 0))
 
     def update_title(
         self,

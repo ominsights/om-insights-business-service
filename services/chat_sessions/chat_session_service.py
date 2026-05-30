@@ -16,9 +16,16 @@ from shared_layer.logging import StructuredLogger
 from repositories.chat_sessions import ChatSessionRepository
 from repositories.documents import DocumentRepository
 from services.ask_ai.session_scope import default_session_scope, normalize_session_scope
-from services.chat_sessions.ports import QueryTurnRecorderPort
+from services.chat_sessions.ports import (
+    ChatSessionClientSessionRequiredError,
+    ChatSessionInFlightError,
+    ChatSessionNotFoundError,
+    QueryTurnRecorderPort,
+)
 
 logger = StructuredLogger.get_logger("business-service")
+
+QUERY_LOCK_TTL_SECONDS = 180
 
 
 def _message_to_doc(msg) -> Dict[str, Any]:
@@ -252,6 +259,7 @@ class ChatSessionService(QueryTurnRecorderPort):
                     "id": clean_session_id,
                     "active_context": default_session_scope(),
                 }
+            raise ChatSessionNotFoundError(clean_session_id)
 
         if clean_client_id:
             doc = self._repo.get_by_client_session_id(clean_client_id, business_id, user_id)
@@ -260,6 +268,8 @@ class ChatSessionService(QueryTurnRecorderPort):
                     "id": doc["session_id"],
                     "active_context": _active_context_from_doc(doc),
                 }
+        else:
+            raise ChatSessionClientSessionRequiredError("client_session_id is required for first-turn query sessions")
 
         return self.create_session(
             business_id,
@@ -278,14 +288,65 @@ class ChatSessionService(QueryTurnRecorderPort):
     ) -> Dict[str, Any]:
         """Persist a normalized active context and return it."""
         normalized = normalize_session_scope(session_scope)
-        self._repo.update_session_scope(
+        updated = self._repo.update_session_scope(
             session_id=session_id,
             business_id=business_id,
             user_id=user_id,
             session_scope=normalized,
             updated_at=datetime.now(timezone.utc),
         )
+        if not updated:
+            raise ChatSessionNotFoundError(session_id)
         return normalized
+
+    def acquire_query_lock(
+        self,
+        *,
+        session_id: str,
+        business_id: str,
+        user_id: str,
+    ) -> Dict[str, Any]:
+        """Acquire one in-flight query slot for a canonical session."""
+        lock_id = f"query_lock_{uuid.uuid4().hex}"
+        acquired_at = datetime.now(timezone.utc)
+        expires_at = acquired_at + timedelta(seconds=QUERY_LOCK_TTL_SECONDS)
+        acquired = self._repo.acquire_query_lock(
+            session_id=session_id,
+            business_id=business_id,
+            user_id=user_id,
+            lock_id=lock_id,
+            acquired_at=acquired_at,
+            expires_at=expires_at,
+        )
+        if acquired:
+            return {
+                "session_id": session_id,
+                "lock_id": lock_id,
+                "acquired_at": acquired_at,
+                "expires_at": expires_at,
+            }
+
+        if not self._repo.get_by_id(session_id, business_id, user_id):
+            raise ChatSessionNotFoundError(session_id)
+        raise ChatSessionInFlightError(session_id)
+
+    def release_query_lock(
+        self,
+        *,
+        session_id: str,
+        business_id: str,
+        user_id: str,
+        lock_id: str,
+    ) -> None:
+        """Best-effort release of an in-flight query slot."""
+        if not session_id or not lock_id:
+            return
+        self._repo.release_query_lock(
+            session_id=session_id,
+            business_id=business_id,
+            user_id=user_id,
+            lock_id=lock_id,
+        )
 
     # ── Rename ────────────────────────────────────────────────────────
 

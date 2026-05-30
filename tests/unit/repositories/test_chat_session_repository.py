@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 from repositories.chat_sessions import ChatSessionRepository
 from tests.unit.fakes.mongo import FakeMongo, FakeMongoCollection
 
@@ -121,6 +123,89 @@ def test_update_title_uses_owner_scoped_query_without_messages_payload():
     assert collection.calls[-1][0] == "find_one_and_update"
     assert collection.calls[-1][1] == {"session_id": "s1", "business_id": "biz", "user_id": "u"}
     assert collection.calls[-1][2] == {"$set": {"title": "Renamed", "updated_at": "now"}}
+
+
+def test_update_session_scope_returns_false_when_session_missing():
+    client, collection = _mongo(rows=[])
+    repo = ChatSessionRepository(client)
+
+    assert repo.update_session_scope(
+        session_id="missing",
+        business_id="biz",
+        user_id="u",
+        session_scope={"mode": "general", "revision": 0},
+        updated_at="now",
+    ) is False
+
+    assert collection.calls[-1][0] == "update_one"
+    assert collection.calls[-1][3] is False
+
+
+def test_acquire_query_lock_claims_absent_lock():
+    client, collection = _mongo(rows=[{"session_id": "s1", "business_id": "biz", "user_id": "u"}])
+    repo = ChatSessionRepository(client)
+    now = datetime(2026, 5, 30, tzinfo=timezone.utc)
+
+    assert repo.acquire_query_lock(
+        session_id="s1",
+        business_id="biz",
+        user_id="u",
+        lock_id="lock-1",
+        acquired_at=now,
+        expires_at=now + timedelta(minutes=1),
+    ) is True
+
+    assert collection.rows[0]["query_lock"]["lock_id"] == "lock-1"
+    assert collection.calls[-1][0] == "find_one_and_update"
+
+
+def test_acquire_query_lock_rejects_active_lock():
+    now = datetime(2026, 5, 30, tzinfo=timezone.utc)
+    client, collection = _mongo(
+        rows=[
+            {
+                "session_id": "s1",
+                "business_id": "biz",
+                "user_id": "u",
+                "query_lock": {"lock_id": "existing", "expires_at": now + timedelta(minutes=1)},
+            }
+        ]
+    )
+    repo = ChatSessionRepository(client)
+
+    assert repo.acquire_query_lock(
+        session_id="s1",
+        business_id="biz",
+        user_id="u",
+        lock_id="lock-2",
+        acquired_at=now,
+        expires_at=now + timedelta(minutes=2),
+    ) is False
+
+    assert collection.rows[0]["query_lock"]["lock_id"] == "existing"
+
+
+def test_release_query_lock_matches_lock_owner():
+    client, collection = _mongo(
+        rows=[
+            {
+                "session_id": "s1",
+                "business_id": "biz",
+                "user_id": "u",
+                "query_lock": {"lock_id": "lock-1", "expires_at": "later"},
+            }
+        ]
+    )
+    repo = ChatSessionRepository(client)
+
+    assert repo.release_query_lock(
+        session_id="s1",
+        business_id="biz",
+        user_id="u",
+        lock_id="lock-1",
+    ) is True
+
+    assert "query_lock" not in collection.rows[0]
 
 
 def test_append_messages_once_short_circuits_without_messages():

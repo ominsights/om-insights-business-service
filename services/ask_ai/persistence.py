@@ -19,13 +19,13 @@ def _persist_successful_query_turn(
     payload: Dict[str, Any],
     business_id: str,
     user_id: Optional[str],
-) -> None:
+) -> Dict[str, Any]:
     """Best-effort server-side chat persistence for successful query responses."""
     if not user_id:
-        return
+        return {"persisted": False, "reason": "missing_user_id"}
     service = getattr(container, "chat_session_service", None)
     if service is None:
-        return
+        return {"persisted": False, "reason": "missing_chat_session_service"}
 
     data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
     filters = ce_body.get("filters") if isinstance(ce_body.get("filters"), dict) else {}
@@ -57,6 +57,7 @@ def _persist_successful_query_turn(
             persisted=outcome.get("persisted"),
             reason=outcome.get("reason"),
         )
+        return outcome
     except Exception as exc:
         logger.warning(
             "Query turn persistence failed",
@@ -66,3 +67,4 @@ def _persist_successful_query_turn(
             request_id=ce_body.get("request_id"),
             error_type=type(exc).__name__,
         )
+        return {"persisted": False, "reason": "persistence_error"}

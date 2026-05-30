@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from shared_layer.logging import StructuredLogger
+
 from models.billing_entitlements.enums import PlanCode
 from services.context_engine.errors import (
     ContextEngineAdapterError,
@@ -21,6 +23,8 @@ from services.verticals.legal.intelligence.judges.ce_response import (
     faithfulness_judge_unavailable,
     parse_faithfulness_judge_response,
 )
+
+logger = StructuredLogger.get_logger("business-service.legal.intelligence")
 
 
 def run_faithfulness_judge_job(
@@ -40,10 +44,12 @@ def run_faithfulness_judge_job(
     """Call the observe-only judge tool and return a safe result object."""
 
     if not context_engine_adapter:
-        return faithfulness_judge_unavailable(
+        result = faithfulness_judge_unavailable(
             source_packet_hash=source_packet_hash,
             reason="Context Engine adapter is not configured",
         )
+        _log_judge_result(result=result, business_id=business_id, matter_id=matter_id, run_id=run_id)
+        return result
     payload = build_faithfulness_judge_payload(
         business_id=business_id,
         user_id=user_id or "system:legal-matter-summary",
@@ -62,14 +68,44 @@ def run_faithfulness_judge_job(
         ContextEngineUnavailableError,
         ContextEngineAdapterError,
     ) as exc:
-        return faithfulness_judge_unavailable(
+        result = faithfulness_judge_unavailable(
             source_packet_hash=source_packet_hash,
             reason=str(exc),
         )
-    return parse_faithfulness_judge_response(
-        ce_response,
-        source_packet_hash=source_packet_hash,
-    )
+        _log_judge_result(result=result, business_id=business_id, matter_id=matter_id, run_id=run_id)
+        return result
+    result = parse_faithfulness_judge_response(ce_response, source_packet_hash=source_packet_hash)
+    _log_judge_result(result=result, business_id=business_id, matter_id=matter_id, run_id=run_id)
+    return result
+
+
+def _log_judge_result(*, result, business_id: str, matter_id: str, run_id: str) -> None:
+    """Record judge health without changing summary durability."""
+
+    if getattr(result, "status", None) in {"invalid", "unavailable"}:
+        logger.warning(
+            "Legal faithfulness judge returned non-ok status",
+            component="LegalFaithfulnessJudgeWorker",
+            operation="run_faithfulness_judge_job",
+            business_id=business_id,
+            matter_id=matter_id,
+            run_id=run_id,
+            judge_status=getattr(result, "status", None),
+            judge_verdict=getattr(result, "faithfulness_verdict", None),
+            error_type=(getattr(result, "judge_metadata", {}) or {}).get("error_type"),
+            unavailable_reason=(getattr(result, "judge_metadata", {}) or {}).get("unavailable_reason"),
+        )
+    else:
+        logger.info(
+            "Legal faithfulness judge completed",
+            component="LegalFaithfulnessJudgeWorker",
+            operation="run_faithfulness_judge_job",
+            business_id=business_id,
+            matter_id=matter_id,
+            run_id=run_id,
+            judge_verdict=getattr(result, "faithfulness_verdict", None),
+            finding_count=len(getattr(result, "findings", []) or []),
+        )
 
 
 def merge_judge_metadata(
@@ -89,6 +125,7 @@ def merge_judge_metadata(
             "judge_verdict": getattr(judge_result, "faithfulness_verdict", None),
             "judge_finding_count": len(findings),
             "judge_high_severity_count": high_count,
+            "judge_metadata": getattr(judge_result, "judge_metadata", {}) or {},
             "observation_id": observation_id or next_metadata.get("observation_id"),
         }
     )

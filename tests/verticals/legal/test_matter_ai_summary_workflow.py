@@ -346,12 +346,16 @@ def test_delta_aware_worker_queues_async_faithfulness_judge_after_completed_brie
     assert judge_call["metadata"]["operation"] == "legal_case_intelligence_faithfulness_judge"
     assert judge_call["metadata"]["execution_policy"]["tool_stage_deadline_seconds"] == 17
     assert judge_call["metadata"]["execution_policy"]["tool_execution_timeout_seconds"] == 17
+    assert transport.messages[0]["message_group_id"].startswith("legal-matter-summary:")
+    assert transport.messages[1]["message_group_id"].startswith("legal-intelligence-judge:")
     assert row["model_metadata"]["legal_intelligence"]["judge_verdict"] == "minor_concerns"
     assert row["model_metadata"]["legal_intelligence"]["judge_finding_count"] == 1
+    assert row["model_metadata"]["legal_intelligence"]["judge_metadata"]["model"] == "unit-test"
     assert (
         service.legal_intelligence_repository.observations[-1]["judge_findings"][0]["finding_type"]
         == "missing_source_ref"
     )
+    assert service.legal_intelligence_repository.observations[-1]["judge_metadata"]["model"] == "unit-test"
 
 
 def test_completed_summary_replay_does_not_create_duplicate_judge_job():
@@ -845,6 +849,63 @@ def test_delta_aware_worker_records_unrecoverable_schema_repair_attempt():
     assert failed["model_metadata"]["schema_recovery"]["error_codes"] == [
         "wrong_summary_sections_type",
         "wrong_summary_sections_type",
+    ]
+
+
+def test_delta_aware_worker_preserves_recovery_metadata_when_repair_shape_is_still_invalid():
+    service, snapshot_repository, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    malformed = {
+        "matter_ai_summary": {
+            "headline": "Alpha v Beta remains pending after the changed lawyer note."
+        }
+    }
+    service.context_engine_adapter = _SummaryContextEngineAdapter(
+        [
+            malformed,
+            malformed,
+            {
+                "schema_repair": {
+                    "repair_status": "repaired",
+                    "matter_ai_summary": {
+                        "summary_sections": {},
+                        "brief_change_summary": {},
+                        "research_results": {},
+                        "research_manifest": {},
+                        "warnings": [],
+                        "model_metadata": {},
+                    },
+                    "repair_notes": ["Returned repaired status with no useful sections."],
+                }
+            },
+        ]
+    )
+    matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
+    _completed_base_summary(
+        service,
+        matter["matter_id"],
+        source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
+    )
+    service.update_matter("business-1", matter["matter_id"], UpdateLegalMatterRequest(notes="Changed note."))
+    service.request_matter_intelligence_brief_refresh(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+
+    failed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
+
+    assert failed["status"] == "failed"
+    assert failed["model_metadata"]["schema_recovery"]["status"] == "unrecoverable"
+    assert failed["model_metadata"]["schema_recovery"]["repair_attempts"] == 1
+    assert failed["model_metadata"]["schema_recovery"]["error_codes"] == [
+        "wrong_summary_sections_type",
+        "wrong_summary_sections_type",
+        "empty_summary_sections",
     ]
 
 

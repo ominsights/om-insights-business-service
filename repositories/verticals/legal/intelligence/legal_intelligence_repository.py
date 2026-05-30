@@ -93,6 +93,7 @@ class LegalIntelligenceRepository:
         deterministic_findings: list[dict[str, Any]] | None = None,
         judge_findings: list[dict[str, Any]] | None = None,
         judge_verdict: str | None = None,
+        judge_metadata: dict[str, Any] | None = None,
         candidate_rules: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         self._ensure_indexes()
@@ -112,6 +113,7 @@ class LegalIntelligenceRepository:
             "deterministic_findings": deterministic_findings or [],
             "judge_findings": judge_findings or [],
             "judge_verdict": judge_verdict,
+            "judge_metadata": judge_metadata or {},
             "validation_result": validation_result or {},
             "rule_hits": rule_hits or [],
             "source_coverage": source_coverage or {},
@@ -130,6 +132,7 @@ class LegalIntelligenceRepository:
         observation_id: str,
         judge_findings: list[dict[str, Any]],
         judge_verdict: str | None,
+        judge_metadata: dict[str, Any] | None = None,
         candidate_rules: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any] | None:
         """Attach async judge findings to an existing observe-only record."""
@@ -138,6 +141,7 @@ class LegalIntelligenceRepository:
         update: dict[str, Any] = {
             "judge_findings": judge_findings or [],
             "judge_verdict": judge_verdict,
+            "judge_metadata": judge_metadata or {},
         }
         if candidate_rules is not None:
             update["candidate_rules"] = candidate_rules

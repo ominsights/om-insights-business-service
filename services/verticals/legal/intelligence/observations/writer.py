@@ -69,6 +69,11 @@ class LegalIntelligenceObservationWriter:
                 deterministic_findings=deterministic_findings,
                 judge_findings=judge_findings,
                 judge_verdict=judge_payload.get("faithfulness_verdict"),
+                judge_metadata=(
+                    judge_payload.get("judge_metadata")
+                    if isinstance(judge_payload.get("judge_metadata"), dict)
+                    else {}
+                ),
                 rule_hits=rule_hits,
                 source_coverage=source_coverage,
                 candidate_rules=candidate_rules or [],

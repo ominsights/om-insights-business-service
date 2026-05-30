@@ -295,6 +295,7 @@ def test_observation_writer_records_deterministic_and_judge_findings():
     assert observation is not None
     assert repository.observations[0]["source_packet_hash"] == "hash-1"
     assert repository.observations[0]["judge_verdict"] == "minor_concerns"
+    assert repository.observations[0]["judge_metadata"]["model"] == "test"
     assert repository.observations[0]["deterministic_findings"]
     assert repository.observations[0]["judge_findings"]
     assert repository.observations[0]["candidate_rules"][0]["suggested_status"] == "candidate"

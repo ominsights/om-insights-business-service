@@ -75,18 +75,12 @@ class CreateSessionRequest(BaseModel):
     title: Optional[str] = "New Chat"
 
 
-class SaveSessionRequest(BaseModel):
-    """Request to save/sync a session from frontend."""
+class UpdateSessionTitleRequest(BaseModel):
+    """Request to rename a session without replacing messages."""
 
     model_config = ConfigDict(extra="forbid")
 
-    id: str
-    title: str
-    messages: List[ChatMessageModel]
-    created_at: datetime
-    updated_at: datetime
-    document_id: Optional[str] = None
-    surface: str = "ask_ai"
+    title: str = Field(..., min_length=1, max_length=120)
 
 
 # ── Response Models ───────────────────────────────────────────────────

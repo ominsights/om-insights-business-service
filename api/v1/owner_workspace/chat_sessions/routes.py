@@ -5,15 +5,14 @@ Endpoints for managing user chat sessions:
 - List sessions (lightweight metadata)
 - Get session details (full messages)
 - Create new session
-- Update/save session
+- Rename session
 - Delete session
-- Sync sessions across devices
 
 Production uses the Mangum FastAPI handler, so these routes are the canonical
 HTTP shell around ChatSessionService.
 """
 
-from typing import List, Optional
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from shared_layer.exceptions import api_handler
@@ -24,11 +23,11 @@ from api.v1.owner_workspace.dependencies import get_chat_session_service
 from models.chat_sessions.schemas import (
     ChatSessionModel,
     CreateSessionRequest,
-    SaveSessionRequest,
     SessionCleanupResponse,
     SessionListItem,
     SessionListResponse,
     SessionResponse,
+    UpdateSessionTitleRequest,
 )
 from services.chat_sessions.chat_session_service import ChatSessionService
 
@@ -164,30 +163,26 @@ async def cleanup_empty_sessions(
     return SessionCleanupResponse(success=True, **result)
 
 
-@router.put(
-    "/{session_id}",
+@router.patch(
+    "/{session_id}/title",
     response_model=SessionResponse,
-    summary="Update chat session",
-    description="Update session title or sync messages.",
+    summary="Rename chat session",
+    description="Rename a chat session without replacing its message history.",
 )
 @api_handler()
-async def update_session(
+async def rename_session(
     session_id: str,
-    request: SaveSessionRequest,
+    request: UpdateSessionTitleRequest,
     current_user: dict = Depends(get_current_user),
     service: ChatSessionService = Depends(get_chat_session_service),
 ):
     business_id, user_id = _require_business(current_user)
-    session = service.save_session(
-        session_id=session_id,
-        business_id=business_id,
-        user_id=user_id,
-        title=request.title,
-        messages=request.messages,
-        created_at=request.created_at,
-        document_id=request.document_id,
-        surface=request.surface,
-    )
+    session = service.rename_session(session_id, business_id, user_id, title=request.title)
+    if not session:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "NOT_FOUND", "message": "Session not found"},
+        )
     return SessionResponse(success=True, session=ChatSessionModel(**session))
 
 
@@ -209,23 +204,3 @@ async def delete_session(
             detail={"code": "NOT_FOUND", "message": "Session not found"},
         )
     return {"success": True, "message": "Session deleted"}
-
-
-@router.post(
-    "/sync",
-    summary="Sync all sessions",
-    description="Bulk sync sessions from frontend to backend.",
-)
-@api_handler()
-async def sync_sessions(
-    sessions: List[SaveSessionRequest],
-    current_user: dict = Depends(get_current_user),
-    service: ChatSessionService = Depends(get_chat_session_service),
-):
-    business_id, user_id = _require_business(current_user)
-    synced_count = service.sync_sessions(business_id, user_id, sessions)
-    return {
-        "success": True,
-        "message": f"Synced {synced_count} sessions",
-        "synced_count": synced_count,
-    }

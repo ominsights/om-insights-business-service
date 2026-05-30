@@ -76,45 +76,23 @@ class FakeChatSessionService:
             "older_than_hours": older_than_hours,
         }
 
-    def save_session(
-        self,
-        session_id,
-        business_id,
-        user_id,
-        *,
-        title,
-        messages,
-        created_at,
-        document_id=None,
-        surface="ask_ai",
-    ):
-        self.calls.append(("save_session", session_id, title, len(messages), document_id, surface))
+    def rename_session(self, session_id, business_id, user_id, *, title):
+        self.calls.append(("rename_session", session_id, business_id, user_id, title))
+        if session_id == "missing":
+            return None
         return {
             "id": session_id,
             "title": title,
-            "messages": [
-                {
-                    "id": m.id,
-                    "role": m.role,
-                    "content": m.content,
-                    "timestamp": m.timestamp,
-                }
-                for m in messages
-            ],
-            "created_at": created_at,
+            "messages": [],
+            "created_at": datetime(2026, 5, 10, tzinfo=timezone.utc),
             "updated_at": datetime(2026, 5, 10, tzinfo=timezone.utc),
-            "document_id": document_id,
-            "surface": surface,
+            "document_id": None,
+            "surface": "ask_ai",
         }
 
     def delete_session(self, session_id, business_id, user_id):
         self.calls.append(("delete_session", session_id))
         return session_id != "missing"
-
-    def sync_sessions(self, business_id, user_id, sessions):
-        self.calls.append(("sync_sessions", business_id, user_id, len(sessions)))
-        return len(sessions)
-
 
 def _build_client(service):
     app = FastAPI()
@@ -179,50 +157,33 @@ def test_create_session_passes_title_to_service_and_returns_session():
     assert ("create_session", "biz_1", "user_1", "My Chat") in service.calls
 
 
-def test_update_session_returns_updated_session():
+def test_rename_session_returns_updated_session():
     service = FakeChatSessionService()
     client = _build_client(service)
 
-    response = client.put(
-        "/sessions/session_1",
-        json={
-            "id": "session_1",
-            "title": "Updated",
-            "created_at": "2026-05-10T00:00:00Z",
-            "updated_at": "2026-05-10T00:00:00Z",
-            "messages": [
-                {
-                    "id": "m1",
-                    "role": "user",
-                    "content": "hello",
-                    "timestamp": "2026-05-10T00:00:00Z",
-                }
-            ],
-        },
-    )
+    response = client.patch("/sessions/session_1/title", json={"title": "Updated"})
 
     assert response.status_code == 200
     assert response.json()["session"]["title"] == "Updated"
-    assert ("save_session", "session_1", "Updated", 1, None, "ask_ai") in service.calls
+    assert ("rename_session", "session_1", "biz_1", "user_1", "Updated") in service.calls
 
 
-def test_update_session_rejects_browser_owned_active_context_fields():
+def test_rename_session_rejects_browser_owned_extra_fields():
     service = FakeChatSessionService()
     client = _build_client(service)
 
-    response = client.put(
-        "/sessions/session_1",
-        json={
-            "id": "session_1",
-            "title": "Updated",
-            "created_at": "2026-05-10T00:00:00Z",
-            "updated_at": "2026-05-10T00:00:00Z",
-            "active_context": {"mode": "record"},
-            "messages": [],
-        },
-    )
+    response = client.patch("/sessions/session_1/title", json={"title": "Updated", "active_context": {"mode": "record"}})
 
     assert response.status_code == 422
+
+
+def test_rename_session_returns_not_found_when_missing():
+    service = FakeChatSessionService()
+    client = _build_client(service)
+
+    response = client.patch("/sessions/missing/title", json={"title": "Updated"})
+
+    assert response.status_code == 404
 
 
 def test_delete_session_returns_not_found_when_missing():
@@ -241,35 +202,6 @@ def test_delete_session_removes_existing_session():
 
     assert response.status_code == 200
     assert response.json()["message"] == "Session deleted"
-
-
-def test_sync_sessions_calls_service_with_payload_count():
-    service = FakeChatSessionService()
-    client = _build_client(service)
-
-    response = client.post(
-        "/sessions/sync",
-        json=[
-            {
-                "id": "front_1",
-                "title": "Recovered",
-                "created_at": "2026-05-10T00:00:00Z",
-                "updated_at": "2026-05-10T00:00:00Z",
-                "messages": [
-                    {
-                        "id": "m1",
-                        "role": "user",
-                        "content": "hello",
-                        "timestamp": "2026-05-10T00:00:00Z",
-                    }
-                ],
-            }
-        ],
-    )
-
-    assert response.status_code == 200
-    assert response.json()["synced_count"] == 1
-    assert ("sync_sessions", "biz_1", "user_1", 1) in service.calls
 
 
 def test_cleanup_empty_sessions_accepts_admin_context_and_bounds_inputs():

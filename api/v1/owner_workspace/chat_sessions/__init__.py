@@ -1,6 +1,6 @@
 """Business-owner Ask AI session route package.
 
-Session list/detail/sync/delete endpoints are grouped here so future session
+Session list/detail/rename/delete endpoints are grouped here so future session
 features do not bloat the owner package root.
 
 Session routes manage stored conversation state only. Live Ask AI execution

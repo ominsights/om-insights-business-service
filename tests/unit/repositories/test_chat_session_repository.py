@@ -1,5 +1,3 @@
-from pymongo.errors import DuplicateKeyError
-
 from repositories.chat_sessions import ChatSessionRepository
 from tests.unit.fakes.mongo import FakeMongo, FakeMongoCollection
 
@@ -128,7 +126,7 @@ def test_update_title_uses_owner_scoped_query_without_messages_payload():
 def test_append_messages_once_short_circuits_without_messages():
     client, collection = _mongo()
     repo = ChatSessionRepository(client)
-    repo.append_messages_once(
+    assert repo.append_messages_once(
         session_id="s1",
         business_id="biz",
         user_id="u",
@@ -138,14 +136,14 @@ def test_append_messages_once_short_circuits_without_messages():
         created_at="c",
         updated_at="u",
         last_message_preview=None,
-    )
+    ) is False
     assert not any(call[0] == "update_one" for call in collection.calls)
 
 
 def test_append_messages_once_updates_session_when_messages_present():
-    client, collection = _mongo()
+    client, collection = _mongo(rows=[{"session_id": "s1", "business_id": "biz", "user_id": "u", "messages": []}])
     repo = ChatSessionRepository(client)
-    repo.append_messages_once(
+    assert repo.append_messages_once(
         session_id="s1",
         business_id="biz",
         user_id="u",
@@ -157,7 +155,7 @@ def test_append_messages_once_updates_session_when_messages_present():
         last_message_preview="r",
         document_id="doc_1",
         surface="document_chat",
-    )
+    ) is True
     assert collection.calls[-1][0] == "update_one"
     update_payload = collection.calls[-1][1]
     assert update_payload["session_id"] == "s1"
@@ -167,10 +165,33 @@ def test_append_messages_once_updates_session_when_messages_present():
     assert set_stage["surface"] == "document_chat"
     assert set_stage["document_id"] == "doc_1"
     assert set_stage["title"]["$cond"][0]["$and"][1] == {"$eq": [{"$size": {"$ifNull": ["$messages", []]}}, 0]}
+    assert collection.calls[-1][3] is False
+
+
+def test_append_messages_once_does_not_create_missing_session_after_delete():
+    client, collection = _mongo(rows=[])
+    repo = ChatSessionRepository(client)
+
+    assert repo.append_messages_once(
+        session_id="deleted_session",
+        business_id="biz",
+        user_id="u",
+        messages=[{"id": "m1"}],
+        dedupe_key="d",
+        title_on_insert="T",
+        created_at="c",
+        updated_at="u",
+        last_message_preview="r",
+    ) is False
+
+    assert collection.rows == []
+    assert collection.calls[-1][0] == "update_one"
+    assert collection.calls[-1][1] == {"session_id": "deleted_session", "business_id": "biz", "user_id": "u"}
+    assert collection.calls[-1][3] is False
 
 
 def test_append_messages_once_clears_document_id_for_main_ask_ai_sessions():
-    client, collection = _mongo()
+    client, collection = _mongo(rows=[{"session_id": "s1", "business_id": "biz", "user_id": "u", "messages": []}])
     repo = ChatSessionRepository(client)
     repo.append_messages_once(
         session_id="s1",
@@ -189,40 +210,6 @@ def test_append_messages_once_clears_document_id_for_main_ask_ai_sessions():
     set_stage = next(stage["$set"] for stage in collection.calls[-1][2] if "$set" in stage and "surface" in stage["$set"])
     assert set_stage["surface"] == "ask_ai"
     assert set_stage["document_id"] is None
-
-
-def test_append_messages_once_retries_without_upsert_on_duplicate_session_race():
-    class RaceCollection(FakeMongoCollection):
-        def __init__(self):
-            super().__init__()
-            self.raised = False
-
-        def update_one(self, filter_, update, upsert=False):
-            if upsert and not self.raised:
-                self.raised = True
-                self.calls.append(("update_one", filter_, update, upsert))
-                raise DuplicateKeyError("duplicate session")
-            return super().update_one(filter_, update, upsert=upsert)
-
-    collection = RaceCollection()
-    client = FakeMongo(collection_name="chat_sessions", collection=collection)
-    repo = ChatSessionRepository(client)
-
-    repo.append_messages_once(
-        session_id="s1",
-        business_id="biz",
-        user_id="u",
-        messages=[{"id": "m1"}],
-        dedupe_key="d",
-        title_on_insert="T",
-        created_at="c",
-        updated_at="u",
-        last_message_preview="r",
-    )
-
-    update_calls = [call for call in collection.calls if call[0] == "update_one"]
-    assert update_calls[0][3] is True
-    assert update_calls[1][3] is False
 
 
 def test_delete_returns_bool_based_on_delete_count():

@@ -60,6 +60,7 @@ class _NoopRepo:
 
     def append_messages_once(self, **kwargs):
         self.calls.append(("append_messages_once", kwargs))
+        return True
 
     def update_title(self, **kwargs):
         self.calls.append(("update_title", kwargs))
@@ -278,6 +279,30 @@ def test_record_query_turn_records_document_id_for_document_scoped_session():
     assert args["title_on_insert"] == "What happened?"
     assert args["messages"][0]["id"] == "req-1_user"
     assert args["messages"][1]["tools_used"] == ["doc_search", "search_tool"]
+
+
+def test_record_query_turn_reports_missing_session_without_claiming_persistence():
+    class _MissingAppendRepo(_NoopRepo):
+        def append_messages_once(self, **kwargs):
+            self.calls.append(("append_messages_once", kwargs))
+            return False
+
+    repo = _MissingAppendRepo()
+    service = ChatSessionService(repo)
+
+    result = service.record_query_turn(
+        session_id="deleted_session",
+        business_id="biz",
+        user_id="u",
+        query="What happened?",
+        response_payload={"data": {"response": "Done."}},
+        request_id="req-1",
+        trace_id="trace-1",
+        idempotency_key="idem-1",
+    )
+
+    assert result == {"persisted": False, "reason": "session_missing"}
+    assert repo.calls[-1][0] == "append_messages_once"
 
 
 def test_cleanup_empty_sessions_calls_repo_and_returns_summary():

@@ -9,7 +9,6 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from pymongo import ReturnDocument
-from pymongo.errors import DuplicateKeyError
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.logging import StructuredLogger
 from shared_layer.repositories import safe_create_index
@@ -231,10 +230,10 @@ class ChatSessionRepository:
         document_id: Optional[str] = None,
         session_scope: Optional[Dict[str, Any]] = None,
         surface: str = "ask_ai",
-    ) -> None:
+    ) -> bool:
         """Append a query turn without duplicating the same idempotent request."""
         if not messages:
-            return
+            return False
 
         col = self._mongodb.db[self._collection_name]
         existing_messages_expr = {"$ifNull": ["$messages", []]}
@@ -306,10 +305,8 @@ class ChatSessionRepository:
             {"$set": set_stage},
             {"$unset": "_query_turn_already_recorded"},
         ]
-        try:
-            col.update_one(query, update_pipeline, upsert=True)
-        except DuplicateKeyError:
-            col.update_one(query, update_pipeline, upsert=False)
+        result = col.update_one(query, update_pipeline, upsert=False)
+        return bool(getattr(result, "matched_count", 0))
 
     def delete(self, session_id: str, business_id: str, user_id: str) -> bool:
         """Delete a session. Returns True if a document was removed."""

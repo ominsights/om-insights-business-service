@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from models.ask_ai.schemas import SelectedContextMutation
+from services.ask_ai.record_context import RECORD_CONTEXT_VERSION, build_record_context_payload
 from services.ask_ai.session_scope import (
     apply_selected_context_mutation,
     build_ce_scope_payload,
@@ -295,8 +296,176 @@ def test_record_scope_payload_uses_stored_session_scope_not_session_id_conventio
     assert resolved.metadata["record_scope"] == {"domain": "legal", "kind": "matter", "id": "matter-1"}
     assert resolved.active_context["record"]["label"] == "Matter 1"
     assert resolved.active_context["record"]["linked_document_count"] == 2
+    assert resolved.active_context["record"]["record_context_version"] == RECORD_CONTEXT_VERSION
+    assert resolved.active_context["record"]["record_context_hash"]
+    assert resolved.active_context["record"]["record_context_revision"] == 9
+    assert resolved.active_context["record"]["record_document_ids"] == ["doc-a", "doc-b"]
     assert resolved.active_context["documents"] == {"ids": ["doc-extra"], "labels": ["Extra.pdf"]}
     assert resolved.record_context["label"] == "Matter 1"
+
+
+def test_record_scope_followup_reuses_stored_context_hash_without_rebuilding_full_packet():
+    calls = {"count": 0}
+
+    def builder(**kwargs):
+        calls["count"] += 1
+        if calls["count"] > 1:
+            raise AssertionError("record context should not rebuild for an ordinary follow-up")
+        return {
+            "document_ids": ["doc-a"],
+            "source_blocks": [
+                {
+                    "source_type": "record_details",
+                    "label": "Matter details",
+                    "content": "Matter details from Business Service.",
+                    "count": 1,
+                }
+            ],
+            "source_coverage": {"linked_document_count": 1},
+            "record": {"label": "Matter 1"},
+        }
+
+    first = build_ce_scope_payload(
+        container=_container(),
+        business_id="biz",
+        session_scope={
+            **default_session_scope(revision=4),
+            "mode": "record",
+            "record": {"domain": "legal", "kind": "matter", "id": "matter-1"},
+        },
+        query="Summarize this matter",
+        request_id="req-1",
+        session_id="session_opaque",
+        scope_context_builder=builder,
+    )
+    followup = build_ce_scope_payload(
+        container=_container(),
+        business_id="biz",
+        session_scope=first.active_context,
+        query="Explain that in simpler terms",
+        request_id="req-2",
+        session_id="session_opaque",
+        scope_context_builder=builder,
+    )
+
+    assert calls["count"] == 1
+    assert followup.record_context is None
+    assert followup.filters == {"document_ids": ["doc-a"]}
+    assert followup.metadata["record_context_hash"] == first.active_context["record"]["record_context_hash"]
+    assert followup.metadata["record_context_source"] == "stored_session_scope"
+    assert followup.record_scope_metadata["hydrated_from_record_context_memory"] is True
+
+
+def test_record_scope_freshness_query_rebuilds_even_when_hash_is_stored():
+    calls = {"count": 0}
+
+    def builder(**kwargs):
+        calls["count"] += 1
+        return {
+            "document_ids": ["doc-a"],
+            "source_blocks": [
+                {
+                    "source_type": "record_details",
+                    "label": "Matter details",
+                    "content": f"Matter details build {calls['count']}.",
+                    "count": 1,
+                }
+            ],
+            "source_coverage": {"linked_document_count": 1},
+            "record": {"label": "Matter 1"},
+        }
+
+    first = build_ce_scope_payload(
+        container=_container(),
+        business_id="biz",
+        session_scope={
+            **default_session_scope(revision=4),
+            "mode": "record",
+            "record": {"domain": "legal", "kind": "matter", "id": "matter-1"},
+        },
+        query="Summarize this matter",
+        request_id="req-1",
+        session_id="session_opaque",
+        scope_context_builder=builder,
+    )
+    fresh = build_ce_scope_payload(
+        container=_container(),
+        business_id="biz",
+        session_scope=first.active_context,
+        query="What is the latest next date?",
+        request_id="req-2",
+        session_id="session_opaque",
+        scope_context_builder=builder,
+    )
+
+    assert calls["count"] == 2
+    assert fresh.record_context is not None
+    assert fresh.metadata["record_context_source"] == "request_payload"
+
+
+def test_record_scope_status_question_rebuilds_instead_of_reusing_stored_hash():
+    calls = {"count": 0}
+
+    def builder(**kwargs):
+        calls["count"] += 1
+        return {
+            "source_blocks": [
+                {
+                    "source_type": "record_details",
+                    "label": "Matter details",
+                    "content": f"Matter status build {calls['count']}.",
+                    "count": 1,
+                }
+            ],
+            "record": {"label": "Matter 1"},
+        }
+
+    first = build_ce_scope_payload(
+        container=_container(),
+        business_id="biz",
+        session_scope={
+            **default_session_scope(),
+            "mode": "record",
+            "record": {"domain": "legal", "kind": "matter", "id": "matter-1"},
+        },
+        query="Summarize this matter",
+        request_id="req-1",
+        session_id="session_opaque",
+        scope_context_builder=builder,
+    )
+    fresh = build_ce_scope_payload(
+        container=_container(),
+        business_id="biz",
+        session_scope=first.active_context,
+        query="What is the case status?",
+        request_id="req-2",
+        session_id="session_opaque",
+        scope_context_builder=builder,
+    )
+
+    assert calls["count"] == 2
+    assert fresh.record_context is not None
+    assert fresh.metadata["record_context_source"] == "request_payload"
+
+
+def test_record_summary_is_a_supported_record_context_source_type():
+    payload = build_record_context_payload(
+        selector={"domain": "legal", "kind": "matter", "id": "matter-1"},
+        scope_context={
+            "record": {"label": "Matter 1"},
+            "source_blocks": [
+                {
+                    "source_type": "record_summary",
+                    "label": "Latest intelligence brief",
+                    "content": "AI-generated summary orientation.",
+                    "count": 1,
+                }
+            ],
+        },
+    )
+
+    assert payload["source_blocks"][0]["source_type"] == "record_summary"
+    assert payload["coverage"]["source_types"] == ["record_summary"]
 
 
 def test_project_record_scope_uses_generic_session_scope_contract():

@@ -9,11 +9,18 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
+from time import time
 from typing import Any
 
 from models.ask_ai.schemas import SelectedContextMutation
 from services.ask_ai.document_scope import _normalize_document_ids, _normalize_string_values
-from services.ask_ai.record_context import build_record_context_payload, record_context_has_sources
+from services.ask_ai.record_context import (
+    RECORD_CONTEXT_VERSION,
+    build_record_context_payload,
+    record_context_has_sources,
+    record_context_hash,
+    record_scope_metadata_from_context,
+)
 from services.ask_ai.record_scope import (
     _empty_record_payload,
     _record_scope_metadata,
@@ -32,6 +39,39 @@ PUBLIC_SCOPE_GENERAL = "general"
 PUBLIC_SCOPE_WORKSPACE = "workspace"
 PUBLIC_SCOPE_DOCUMENTS = "documents"
 PUBLIC_SCOPE_RECORD = "record"
+RECORD_CONTEXT_REUSE_MAX_AGE_SECONDS = 30 * 60
+_RECORD_FRESHNESS_QUERY_MARKERS = (
+    "latest",
+    "current",
+    "currently",
+    "as of now",
+    "today",
+    "updated",
+    "changed",
+    "any change",
+    "anything change",
+    "refresh",
+    "check update",
+    "next date",
+    "next hearing",
+    "new order",
+    "new hearing",
+    "after last check",
+    "recent",
+    "what happened",
+    "since",
+    "status",
+    "last order",
+    "last hearing",
+    "pending",
+    "deadline",
+    "due",
+    "todo",
+    "to do",
+    "what should",
+    "document",
+    "documents",
+)
 
 
 @dataclass(frozen=True)
@@ -80,6 +120,7 @@ def normalize_session_scope(scope: dict[str, Any] | None) -> dict[str, Any]:
             "id": str(record.get("id") or "").strip(),
             "label": str(record.get("label") or "").strip() or None,
         }
+        _copy_record_context_memory_fields(record, normalized["record"])
         if not normalized["record"]["kind"] or not normalized["record"]["id"]:
             normalized["record"] = None
             normalized["mode"] = PUBLIC_SCOPE_GENERAL
@@ -191,7 +232,12 @@ def apply_selected_context_mutation(
                 "labels": [label for _, label in kept],
             }
         else:
-            merged = _merge_id_label_pairs(existing_ids, existing_labels, document_context["ids"], document_context["labels"])
+            merged = _merge_id_label_pairs(
+                existing_ids,
+                existing_labels,
+                document_context["ids"],
+                document_context["labels"],
+            )
             next_scope["documents"] = {"ids": [item[0] for item in merged], "labels": [item[1] for item in merged]}
         if mutation.mode == PUBLIC_SCOPE_DOCUMENTS or mutation.action == "replace":
             next_scope["mode"] = PUBLIC_SCOPE_DOCUMENTS if next_scope["documents"]["ids"] else PUBLIC_SCOPE_GENERAL
@@ -254,27 +300,76 @@ def build_ce_scope_payload(
             "kind": str(scope["record"].get("kind") or "").strip().lower(),
             "id": str(scope["record"].get("id") or "").strip(),
         }
-        scope_context = _resolve_record_scope_context(
-            business_id=business_id,
-            selector=selector,
-            container=container,
-            scope_context_builder=scope_context_builder,
-        )
         explicit_document_context = _resolve_document_context(
             container,
             business_id,
             scope.get("documents", {}).get("ids"),
             allow_empty=True,
         )
+        stored_record = scope.get("record") if isinstance(scope.get("record"), dict) else {}
+        if _record_context_reuse_allowed(scope=scope, query=query):
+            record_document_ids = _normalize_document_ids(stored_record.get("record_document_ids"))
+            document_ids = _normalize_document_ids([*record_document_ids, *explicit_document_context["ids"]])
+            filters["document_ids"] = document_ids
+            scope_mode = (
+                SCOPE_MODE_RECORD
+                if document_ids or stored_record.get("record_context_hash")
+                else SCOPE_MODE_EMPTY_RECORD
+            )
+            record_scope_metadata = _stored_record_scope_metadata(selector, stored_record, document_ids)
+            active_context["record"] = {
+                **selector,
+                "label": stored_record.get("label"),
+                "linked_document_count": record_scope_metadata.get("linked_document_count") or len(document_ids),
+            }
+            _copy_record_context_memory_fields(stored_record, active_context["record"])
+            active_context["documents"] = explicit_document_context
+            metadata.update(
+                {
+                    "scope_mode": scope_mode,
+                    "record_scope": {**selector, "domain": selector.get("domain") or None},
+                    "record_scope_context": record_scope_metadata,
+                    "retrieval_query": query.strip(),
+                    "effective_session_id": session_id,
+                    "record_context_hash": stored_record.get("record_context_hash"),
+                    "record_context_version": stored_record.get("record_context_version"),
+                    "record_context_source": "stored_session_scope",
+                }
+            )
+            if explicit_document_context["ids"]:
+                metadata["explicit_document_ids"] = explicit_document_context["ids"]
+                metadata["additional_document_context"] = True
+            return ResolvedCeScopePayload(
+                filters,
+                metadata,
+                None,
+                active_context,
+                scope_mode,
+                record_scope_metadata=record_scope_metadata,
+            )
+
+        scope_context = _resolve_record_scope_context(
+            business_id=business_id,
+            selector=selector,
+            container=container,
+            scope_context_builder=scope_context_builder,
+        )
         record_document_ids = _normalize_document_ids(scope_context.get("document_ids"))
         document_ids = _normalize_document_ids([*record_document_ids, *explicit_document_context["ids"]])
         record_context = build_record_context_payload(selector=selector, scope_context=scope_context)
         has_record_context = record_context_has_sources(record_context)
+        context_hash = record_context_hash(record_context, document_ids=document_ids)
         record_scope_metadata = _record_scope_metadata(selector, scope_context, record_context)
         active_context["record"] = {
             **selector,
             "label": record_scope_metadata.get("label"),
             "linked_document_count": record_scope_metadata.get("linked_document_count") or len(document_ids),
+            "record_context_hash": context_hash,
+            "record_context_version": RECORD_CONTEXT_VERSION,
+            "record_context_revision": int(scope.get("revision") or 0),
+            "record_context_cached_at": int(time()),
+            "record_context_source_types": record_scope_metadata_from_context(record_context).get("source_types", []),
+            "record_document_ids": record_document_ids,
         }
         active_context["documents"] = explicit_document_context
         filters["document_ids"] = document_ids
@@ -286,6 +381,9 @@ def build_ce_scope_payload(
                 "record_scope_context": record_scope_metadata,
                 "retrieval_query": query.strip(),
                 "effective_session_id": session_id,
+                "record_context_hash": context_hash,
+                "record_context_version": RECORD_CONTEXT_VERSION,
+                "record_context_source": "request_payload",
             }
         )
         if explicit_document_context["ids"]:
@@ -320,7 +418,12 @@ def build_ce_scope_payload(
     return ResolvedCeScopePayload(filters, metadata, None, active_context, SCOPE_MODE_GENERAL)
 
 
-def append_active_context_to_payload(payload: dict[str, Any], *, session_id: str | None, active_context: dict[str, Any]) -> None:
+def append_active_context_to_payload(
+    payload: dict[str, Any],
+    *,
+    session_id: str | None,
+    active_context: dict[str, Any],
+) -> None:
     """Attach canonical session/context state to a BS query response."""
     data = payload.get("data")
     if not isinstance(data, dict):
@@ -366,6 +469,95 @@ def _resolve_document_context(
     valid_ids = [document_id for document_id in ids if document_id in by_id]
     labels = [str(by_id[document_id].get("filename") or document_id).strip() for document_id in valid_ids]
     return {"ids": valid_ids, "labels": labels}
+
+
+def _copy_record_context_memory_fields(source: dict[str, Any], target: dict[str, Any]) -> None:
+    """Preserve BS-owned selected-record memory metadata across session scope normalization."""
+
+    for key in (
+        "record_context_hash",
+        "record_context_version",
+        "record_context_revision",
+        "record_context_cached_at",
+        "record_context_source_types",
+        "record_document_ids",
+        "linked_document_count",
+    ):
+        value = source.get(key)
+        if value in (None, ""):
+            continue
+        if key in {"record_context_source_types", "record_document_ids"}:
+            target[key] = _normalize_string_values(value)
+        elif key in {"record_context_revision", "record_context_cached_at", "linked_document_count"}:
+            try:
+                target[key] = int(value)
+            except (TypeError, ValueError):
+                continue
+        else:
+            target[key] = str(value).strip()
+
+
+def _record_context_reuse_allowed(*, scope: dict[str, Any], query: str) -> bool:
+    """Return whether BS may omit the full record packet and let CE hydrate it.
+
+    This is intentionally conservative. Freshness-sensitive questions rebuild
+    from Business Service because a stale court/matter answer is worse than the
+    small latency saved by reuse. Ordinary follow-ups can reuse the same session
+    snapshot to avoid repeated Legal timeline/obligation/document queries.
+    """
+
+    record = scope.get("record") if isinstance(scope.get("record"), dict) else {}
+    if not record:
+        return False
+    if _record_context_freshness_required(query):
+        return False
+    if record.get("record_context_version") != RECORD_CONTEXT_VERSION:
+        return False
+    if not str(record.get("record_context_hash") or "").strip():
+        return False
+    try:
+        revision = int(scope.get("revision") or 0)
+        context_revision = int(record.get("record_context_revision"))
+    except (TypeError, ValueError):
+        return False
+    if context_revision != revision:
+        return False
+    try:
+        cached_at = int(record.get("record_context_cached_at") or 0)
+    except (TypeError, ValueError):
+        return False
+    if cached_at <= 0 or int(time()) - cached_at > RECORD_CONTEXT_REUSE_MAX_AGE_SECONDS:
+        return False
+    return True
+
+
+def _record_context_freshness_required(query: str) -> bool:
+    text = " ".join(str(query or "").lower().split())
+    if not text:
+        return False
+    return any(marker in text for marker in _RECORD_FRESHNESS_QUERY_MARKERS)
+
+
+def _stored_record_scope_metadata(
+    selector: dict[str, str],
+    record: dict[str, Any],
+    document_ids: list[str],
+) -> dict[str, Any]:
+    """Return response metadata when the full record packet is hydrated by CE."""
+
+    source_types = _normalize_string_values(record.get("record_context_source_types"))
+    linked_document_count = int(record.get("linked_document_count") or len(document_ids or []))
+    return {
+        **selector,
+        "domain": selector.get("domain") or None,
+        "label": record.get("label"),
+        "linked_document_count": linked_document_count,
+        "record_context_hash": record.get("record_context_hash"),
+        "record_context_version": record.get("record_context_version"),
+        "source_types": source_types,
+        "has_record_context": bool(source_types),
+        "hydrated_from_record_context_memory": True,
+    }
 
 
 def _resolve_knowledge_context(container: Any, business_id: str, entry_ids: Any) -> dict[str, list[str]]:

@@ -146,7 +146,9 @@ class ChatSessionRepository:
                     "updated_at": doc.get("updated_at", datetime.now(timezone.utc)),
                     "document_id": doc.get("document_id"),
                     "active_context": doc.get("active_context") or doc.get("session_scope"),
-                    "scope_revision": int(doc.get("scope_revision") or (doc.get("session_scope") or {}).get("revision") or 0),
+                    "scope_revision": int(
+                        doc.get("scope_revision") or (doc.get("session_scope") or {}).get("revision") or 0
+                    ),
                     "surface": doc.get("surface") or "ask_ai",
                 }
             )
@@ -158,7 +160,12 @@ class ChatSessionRepository:
         col = self._mongodb.db[self._collection_name]
         return col.find_one({"session_id": session_id, "business_id": business_id, "user_id": user_id})
 
-    def get_by_client_session_id(self, client_session_id: str, business_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+    def get_by_client_session_id(
+        self,
+        client_session_id: str,
+        business_id: str,
+        user_id: str,
+    ) -> Optional[Dict[str, Any]]:
         """Return one session created for a browser-local temp id."""
         col = self._mongodb.db[self._collection_name]
         return col.find_one(

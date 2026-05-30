@@ -2,17 +2,17 @@ from datetime import datetime, timezone
 
 import pytest
 
-from services.chat_sessions.ports import (
-    ChatSessionClientSessionRequiredError,
-    ChatSessionInFlightError,
-    ChatSessionNotFoundError,
-)
 from services.chat_sessions.chat_session_service import (
     ChatSessionService,
     _message_to_doc,
     _normalize_tool_names,
     _preview_from_messages,
     _title_from_query,
+)
+from services.chat_sessions.ports import (
+    ChatSessionClientSessionRequiredError,
+    ChatSessionInFlightError,
+    ChatSessionNotFoundError,
 )
 
 

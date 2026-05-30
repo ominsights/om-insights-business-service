@@ -14,12 +14,14 @@ def test_ensure_indexes_called_during_init():
     ChatSessionRepository(client)
 
     index_calls = [call for call in collection.calls if call[0] == "create_index"]
-    assert len(index_calls) == 4
+    assert len(index_calls) == 6
     index_names = {call[2].get("name") for call in index_calls}
     assert index_names == {
         "idx_chat_sessions_owner_updated",
         "idx_chat_sessions_owner_session",
         "idx_chat_sessions_owner_document_updated",
+        "idx_chat_sessions_owner_client_session",
+        "idx_chat_sessions_owner_scope_updated",
         "idx_chat_sessions_cleanup_eligibility",
     }
     owner_session_call = next(call for call in index_calls if call[2].get("name") == "idx_chat_sessions_owner_session")
@@ -53,7 +55,7 @@ def test_list_lightweight_includes_document_filter_when_present():
     assert find_call[1]["document_id"] == "doc_1"
 
 
-def test_list_lightweight_without_document_filters_scoped_chat_sessions():
+def test_list_lightweight_without_document_filters_document_chat_sessions():
     client, collection = _mongo(rows=[{"session_id": "s2", "title": "Other", "business_id": "biz", "user_id": "u"}])
     repo = ChatSessionRepository(client)
     repo.list_lightweight("biz", "u", document_id=None, limit=10, skip=0)
@@ -62,16 +64,15 @@ def test_list_lightweight_without_document_filters_scoped_chat_sessions():
     assert last_call[0] == "aggregate"
     pipeline = last_call[1]
     match_stage = next(stage for stage in pipeline if "$match" in stage)
-    assert match_stage["$match"]["session_id"] == {
-        "$not": {"$regex": "^(doc_chat_|matter_chat_|project_chat_|record_chat_)"}
-    }
+    assert match_stage["$match"]["document_id"] is None
+    assert match_stage["$match"]["surface"] == {"$ne": "document_chat"}
 
 
-def test_list_lightweight_can_include_record_scoped_sessions():
+def test_list_lightweight_includes_record_sessions_as_normal_sessions():
     client, collection = _mongo(
         rows=[
             {
-                "session_id": "record_chat_legal_matter_m1",
+                "session_id": "session_record_m1",
                 "title": "Matter",
                 "business_id": "biz",
                 "user_id": "u",
@@ -79,14 +80,13 @@ def test_list_lightweight_can_include_record_scoped_sessions():
         ]
     )
     repo = ChatSessionRepository(client)
-    repo.list_lightweight("biz", "u", document_id=None, include_record_scoped=True, limit=10, skip=0)
+    repo.list_lightweight("biz", "u", document_id=None, limit=10, skip=0)
 
     last_call = collection.calls[-1]
     pipeline = last_call[1]
     match_stage = next(stage for stage in pipeline if "$match" in stage)
-    assert match_stage["$match"]["session_id"] == {
-        "$not": {"$regex": "^(doc_chat_|matter_chat_|project_chat_)"}
-    }
+    assert match_stage["$match"]["document_id"] is None
+    assert match_stage["$match"]["surface"] == {"$ne": "document_chat"}
 
 
 def test_get_by_id_delegates_to_find_one():
@@ -152,12 +152,16 @@ def test_append_messages_once_updates_session_when_messages_present():
         updated_at="u",
         last_message_preview="r",
         document_id="doc_1",
+        surface="document_chat",
     )
     assert collection.calls[-1][0] == "update_one"
     update_payload = collection.calls[-1][1]
     assert update_payload["session_id"] == "s1"
     assert update_payload["business_id"] == "biz"
     assert update_payload["user_id"] == "u"
+    set_stage = next(stage["$set"] for stage in collection.calls[-1][2] if "$set" in stage and "surface" in stage["$set"])
+    assert set_stage["surface"] == "document_chat"
+    assert set_stage["document_id"] == "doc_1"
 
 
 def test_append_messages_once_retries_without_upsert_on_duplicate_session_race():

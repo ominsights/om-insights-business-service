@@ -63,6 +63,18 @@ class ChatSessionRepository:
             )
             safe_create_index(
                 col,
+                [("business_id", 1), ("user_id", 1), ("client_session_ids", 1)],
+                name="idx_chat_sessions_owner_client_session",
+                background=True,
+            )
+            safe_create_index(
+                col,
+                [("business_id", 1), ("user_id", 1), ("session_scope.mode", 1), ("updated_at", -1)],
+                name="idx_chat_sessions_owner_scope_updated",
+                background=True,
+            )
+            safe_create_index(
+                col,
                 [("message_count", 1), ("created_at", 1)],
                 name="idx_chat_sessions_cleanup_eligibility",
                 background=True,
@@ -78,7 +90,6 @@ class ChatSessionRepository:
         user_id: str,
         *,
         document_id: Optional[str] = None,
-        include_record_scoped: bool = False,
         limit: int = 20,
         skip: int = 0,
     ) -> tuple[List[Dict[str, Any]], int]:
@@ -94,10 +105,8 @@ class ChatSessionRepository:
         if document_id:
             query_filter["document_id"] = document_id
         else:
-            hidden_prefixes = "doc_chat_|matter_chat_|project_chat_"
-            if not include_record_scoped:
-                hidden_prefixes += "|record_chat_"
-            query_filter["session_id"] = {"$not": {"$regex": f"^({hidden_prefixes})"}}
+            query_filter["document_id"] = None
+            query_filter["surface"] = {"$ne": "document_chat"}
 
         total = col.count_documents(query_filter)
 
@@ -114,6 +123,10 @@ class ChatSessionRepository:
                     "created_at": 1,
                     "updated_at": 1,
                     "document_id": 1,
+                    "session_scope": 1,
+                    "active_context": 1,
+                    "scope_revision": 1,
+                    "surface": 1,
                     "message_count": {"$ifNull": ["$message_count", 0]},
                     "last_message_preview": 1,
                 }
@@ -131,6 +144,9 @@ class ChatSessionRepository:
                     "created_at": doc.get("created_at", datetime.now(timezone.utc)),
                     "updated_at": doc.get("updated_at", datetime.now(timezone.utc)),
                     "document_id": doc.get("document_id"),
+                    "active_context": doc.get("active_context") or doc.get("session_scope"),
+                    "scope_revision": int(doc.get("scope_revision") or (doc.get("session_scope") or {}).get("revision") or 0),
+                    "surface": doc.get("surface") or "ask_ai",
                 }
             )
 
@@ -141,10 +157,45 @@ class ChatSessionRepository:
         col = self._mongodb.db[self._collection_name]
         return col.find_one({"session_id": session_id, "business_id": business_id, "user_id": user_id})
 
+    def get_by_client_session_id(self, client_session_id: str, business_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+        """Return one session created for a browser-local temp id."""
+        col = self._mongodb.db[self._collection_name]
+        return col.find_one(
+            {
+                "business_id": business_id,
+                "user_id": user_id,
+                "client_session_ids": client_session_id,
+            }
+        )
+
     def create(self, doc: Dict[str, Any]) -> None:
         """Insert a new session document."""
         col = self._mongodb.db[self._collection_name]
         col.insert_one(doc)
+
+    def update_session_scope(
+        self,
+        *,
+        session_id: str,
+        business_id: str,
+        user_id: str,
+        session_scope: Dict[str, Any],
+        updated_at: datetime,
+    ) -> None:
+        """Persist the Business Service-owned active Ask AI context."""
+        col = self._mongodb.db[self._collection_name]
+        col.update_one(
+            {"session_id": session_id, "business_id": business_id, "user_id": user_id},
+            {
+                "$set": {
+                    "session_scope": session_scope,
+                    "active_context": session_scope,
+                    "scope_revision": int(session_scope.get("revision") or 0),
+                    "updated_at": updated_at,
+                }
+            },
+            upsert=False,
+        )
 
     def upsert(
         self,
@@ -176,6 +227,8 @@ class ChatSessionRepository:
         updated_at: datetime,
         last_message_preview: Optional[str],
         document_id: Optional[str] = None,
+        session_scope: Optional[Dict[str, Any]] = None,
+        surface: str = "ask_ai",
     ) -> None:
         """Append a query turn without duplicating the same idempotent request."""
         if not messages:
@@ -220,9 +273,14 @@ class ChatSessionRepository:
                     updated_at,
                 ]
             },
+            "surface": surface if document_id else {"$ifNull": ["$surface", surface]},
         }
         if document_id:
-            set_stage["document_id"] = {"$ifNull": ["$document_id", document_id]}
+            set_stage["document_id"] = document_id
+        if session_scope:
+            set_stage["session_scope"] = session_scope
+            set_stage["active_context"] = session_scope
+            set_stage["scope_revision"] = int(session_scope.get("revision") or 0)
 
         query = {"session_id": session_id, "business_id": business_id, "user_id": user_id}
         update_pipeline = [

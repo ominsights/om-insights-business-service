@@ -66,7 +66,6 @@ def _require_business(current_user: dict) -> tuple[str, str]:
 @api_handler()
 async def list_sessions(
     document_id: Optional[str] = None,
-    include_record_scoped: bool = Query(False),
     limit: int = Query(20, ge=1, le=50),
     page: int = Query(1, ge=1),
     current_user: dict = Depends(get_current_user),
@@ -77,7 +76,6 @@ async def list_sessions(
         business_id,
         user_id,
         document_id=document_id,
-        include_record_scoped=include_record_scoped,
         limit=limit,
         page=page,
     )
@@ -90,6 +88,9 @@ async def list_sessions(
             created_at=s["created_at"],
             updated_at=s["updated_at"],
             document_id=s.get("document_id"),
+            active_context=s.get("active_context"),
+            scope_revision=s.get("scope_revision") or 0,
+            surface=s.get("surface") or "ask_ai",
         )
         for s in result["sessions"]
     ]
@@ -105,21 +106,12 @@ async def list_sessions(
 @api_handler()
 async def get_session(
     session_id: str,
-    allow_missing_scoped: bool = Query(False),
     current_user: dict = Depends(get_current_user),
     service: ChatSessionService = Depends(get_chat_session_service),
 ):
     business_id, user_id = _require_business(current_user)
     session = service.get_session(session_id, business_id, user_id)
     if not session:
-        if session_id.startswith("doc_chat_"):
-            empty_session = service.empty_document_session(session_id, business_id)
-            if empty_session:
-                return SessionResponse(success=True, session=ChatSessionModel(**empty_session))
-        if allow_missing_scoped:
-            empty_session = service.empty_scoped_session(session_id)
-            if empty_session:
-                return SessionResponse(success=True, session=ChatSessionModel(**empty_session))
         raise HTTPException(
             status_code=404,
             detail={"code": "NOT_FOUND", "message": "Session not found"},
@@ -194,6 +186,7 @@ async def update_session(
         messages=request.messages,
         created_at=request.created_at,
         document_id=request.document_id,
+        surface=request.surface,
     )
     return SessionResponse(success=True, session=ChatSessionModel(**session))
 

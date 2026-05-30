@@ -15,6 +15,7 @@ from shared_layer.logging import StructuredLogger
 
 from repositories.chat_sessions import ChatSessionRepository
 from repositories.documents import DocumentRepository
+from services.ask_ai.session_scope import default_session_scope, normalize_session_scope
 from services.chat_sessions.ports import QueryTurnRecorderPort
 
 logger = StructuredLogger.get_logger("business-service")
@@ -77,6 +78,11 @@ def _title_from_query(query: str) -> str:
     return (title[:30] + "...") if len(title) > 30 else title
 
 
+def _active_context_from_doc(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Return the stored active context in the canonical shape."""
+    return normalize_session_scope(doc.get("active_context") or doc.get("session_scope"))
+
+
 def _normalize_tool_names(tools: Any) -> List[str]:
     """Return stable tool names from CE response shapes without trusting display text."""
     names: List[str] = []
@@ -113,7 +119,6 @@ class ChatSessionService(QueryTurnRecorderPort):
         user_id: str,
         *,
         document_id: Optional[str] = None,
-        include_record_scoped: bool = False,
         limit: int = 20,
         page: int = 1,
     ) -> Dict[str, Any]:
@@ -123,7 +128,6 @@ class ChatSessionService(QueryTurnRecorderPort):
             business_id,
             user_id,
             document_id=document_id,
-            include_record_scoped=include_record_scoped,
             limit=limit,
             skip=skip,
         )
@@ -170,58 +174,28 @@ class ChatSessionService(QueryTurnRecorderPort):
             "created_at": doc.get("created_at", datetime.now(timezone.utc)),
             "updated_at": doc.get("updated_at", datetime.now(timezone.utc)),
             "document_id": doc.get("document_id"),
-        }
-
-    def empty_document_session(self, session_id: str, business_id: str) -> Optional[Dict[str, Any]]:
-        """Return a non-persisted empty document-chat session after tenant document validation."""
-        now = datetime.now(timezone.utc)
-        document_id = session_id.removeprefix("doc_chat_") if session_id.startswith("doc_chat_") else None
-        if not document_id or not self._document_repo:
-            logger.warning(
-                "Document chat synthetic session rejected",
-                reason="missing_document_id_or_repository",
-                business_id=business_id,
-                session_id_hash=_hash_identifier(session_id),
-            )
-            return None
-        if not self._document_repo.find_by_id(document_id, business_id):
-            logger.warning(
-                "Document chat synthetic session rejected",
-                reason="document_not_found_for_tenant",
-                business_id=business_id,
-                session_id_hash=_hash_identifier(session_id),
-                document_id_hash=_hash_identifier(document_id),
-            )
-            return None
-        return {
-            "id": session_id,
-            "title": "Document chat",
-            "messages": [],
-            "created_at": now,
-            "updated_at": now,
-            "document_id": document_id,
-        }
-
-    def empty_scoped_session(self, session_id: str) -> Optional[Dict[str, Any]]:
-        """Return a non-persisted empty selected-record session shell."""
-        if not session_id.startswith("record_chat_"):
-            return None
-        now = datetime.now(timezone.utc)
-        return {
-            "id": session_id,
-            "title": "Scoped chat",
-            "messages": [],
-            "created_at": now,
-            "updated_at": now,
-            "document_id": None,
+            "active_context": _active_context_from_doc(doc),
+            "scope_revision": int(doc.get("scope_revision") or _active_context_from_doc(doc).get("revision") or 0),
+            "surface": doc.get("surface") or "ask_ai",
         }
 
     # ── Create ────────────────────────────────────────────────────────
 
-    def create_session(self, business_id: str, user_id: str, title: str = "New Chat") -> Dict[str, Any]:
+    def create_session(
+        self,
+        business_id: str,
+        user_id: str,
+        title: str = "New Chat",
+        *,
+        session_scope: Optional[Dict[str, Any]] = None,
+        client_session_id: Optional[str] = None,
+        surface: str = "ask_ai",
+        document_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """Create a new empty session. Returns the session dict."""
         now = datetime.now(timezone.utc)
         session_id = f"session_{int(now.timestamp() * 1000)}_{uuid.uuid4().hex[:8]}"
+        active_context = normalize_session_scope(session_scope)
 
         self._repo.create(
             {
@@ -232,6 +206,12 @@ class ChatSessionService(QueryTurnRecorderPort):
                 "messages": [],
                 "message_count": 0,
                 "last_message_preview": None,
+                "session_scope": active_context,
+                "active_context": active_context,
+                "scope_revision": int(active_context.get("revision") or 0),
+                "client_session_ids": [client_session_id] if client_session_id else [],
+                "surface": surface or "ask_ai",
+                **({"document_id": document_id} if document_id else {}),
                 "created_at": now,
                 "updated_at": now,
             }
@@ -245,7 +225,65 @@ class ChatSessionService(QueryTurnRecorderPort):
             "messages": [],
             "created_at": now,
             "updated_at": now,
+            "document_id": document_id,
+            "active_context": active_context,
+            "scope_revision": int(active_context.get("revision") or 0),
+            "surface": surface or "ask_ai",
         }
+
+    def ensure_query_session(
+        self,
+        *,
+        business_id: str,
+        user_id: str,
+        session_id: Optional[str],
+        client_session_id: Optional[str],
+        first_query: str,
+    ) -> Dict[str, Any]:
+        """Load or create the canonical session for a `/v1/query` call."""
+        clean_session_id = str(session_id or "").strip()
+        clean_client_id = str(client_session_id or "").strip()
+        if clean_session_id:
+            doc = self._repo.get_by_id(clean_session_id, business_id, user_id)
+            if doc:
+                return self.get_session(clean_session_id, business_id, user_id) or {
+                    "id": clean_session_id,
+                    "active_context": default_session_scope(),
+                }
+
+        if clean_client_id:
+            doc = self._repo.get_by_client_session_id(clean_client_id, business_id, user_id)
+            if doc:
+                return self.get_session(doc["session_id"], business_id, user_id) or {
+                    "id": doc["session_id"],
+                    "active_context": _active_context_from_doc(doc),
+                }
+
+        return self.create_session(
+            business_id,
+            user_id,
+            title=_title_from_query(first_query),
+            client_session_id=clean_client_id or None,
+        )
+
+    def update_session_scope(
+        self,
+        *,
+        session_id: str,
+        business_id: str,
+        user_id: str,
+        session_scope: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Persist a normalized active context and return it."""
+        normalized = normalize_session_scope(session_scope)
+        self._repo.update_session_scope(
+            session_id=session_id,
+            business_id=business_id,
+            user_id=user_id,
+            session_scope=normalized,
+            updated_at=datetime.now(timezone.utc),
+        )
+        return normalized
 
     # ── Save / Update ─────────────────────────────────────────────────
 
@@ -259,16 +297,23 @@ class ChatSessionService(QueryTurnRecorderPort):
         messages: list,
         created_at: datetime,
         document_id: Optional[str] = None,
+        surface: str = "ask_ai",
     ) -> Dict[str, Any]:
         """Upsert a session with filtered messages."""
         now = datetime.now(timezone.utc)
-        messages_data = [_message_to_doc(m) for m in messages if not getattr(m, "isLoading", False)]
+        messages_data = [
+            _message_to_doc(m)
+            for m in messages
+            if not (getattr(m, "isLoading", False) or (isinstance(m, dict) and m.get("isLoading")))
+        ]
+        normalized_surface = "document_chat" if surface == "document_chat" else "ask_ai"
 
         set_fields: Dict[str, Any] = {
             "title": title,
             "messages": messages_data,
             "message_count": len(messages_data),
             "last_message_preview": _preview_from_messages(messages_data),
+            "surface": normalized_surface,
             "updated_at": now,
         }
         if document_id:
@@ -287,12 +332,18 @@ class ChatSessionService(QueryTurnRecorderPort):
             },
         )
 
+        saved_doc = self._repo.get_by_id(session_id, business_id, user_id) or {}
+        active_context = _active_context_from_doc(saved_doc)
         return {
             "id": session_id,
             "title": title,
             "messages": messages_data,
             "created_at": created_at,
             "updated_at": now,
+            "document_id": saved_doc.get("document_id") or document_id,
+            "active_context": active_context,
+            "scope_revision": int(active_context.get("revision") or 0),
+            "surface": saved_doc.get("surface") or normalized_surface,
         }
 
     def record_query_turn(
@@ -308,6 +359,8 @@ class ChatSessionService(QueryTurnRecorderPort):
         idempotency_key: Optional[str],
         selected_tools: Optional[List[str]] = None,
         document_id: Optional[str] = None,
+        session_scope: Optional[Dict[str, Any]] = None,
+        surface: str = "ask_ai",
     ) -> Dict[str, Any]:
         """
         Persist a successful `/v1/query` turn from the server boundary.
@@ -366,7 +419,7 @@ class ChatSessionService(QueryTurnRecorderPort):
             "dedupe_key": dedupe_key,
         }
 
-        doc_chat_document_id = document_id if str(session_id).startswith("doc_chat_") else None
+        active_scope = normalize_session_scope(session_scope)
         self._repo.append_messages_once(
             session_id=session_id,
             business_id=business_id,
@@ -377,7 +430,9 @@ class ChatSessionService(QueryTurnRecorderPort):
             created_at=now,
             updated_at=now,
             last_message_preview=_preview_from_messages([assistant_message]),
-            document_id=doc_chat_document_id,
+            document_id=document_id,
+            session_scope=active_scope,
+            surface=surface,
         )
 
         logger.info(
@@ -423,6 +478,9 @@ class ChatSessionService(QueryTurnRecorderPort):
         new_docs = []
         for session in sessions:
             sid = session.id if hasattr(session, "id") else session.get("id", "")
+            if str(sid).startswith("local_"):
+                logger.info("Sync skipped browser-local temporary session", session_id=sid)
+                continue
             if sid in existing_ids:
                 logger.info("Sync skipped existing session", session_id=sid)
                 continue
@@ -433,6 +491,12 @@ class ChatSessionService(QueryTurnRecorderPort):
             s_created = (session.created_at if hasattr(session, "created_at") else session.get("created_at")) or now
             s_updated = (session.updated_at if hasattr(session, "updated_at") else session.get("updated_at")) or now
             s_title = session.title if hasattr(session, "title") else session.get("title", "New Chat")
+            s_document_id = session.document_id if hasattr(session, "document_id") else session.get("document_id")
+            s_surface = (session.surface if hasattr(session, "surface") else session.get("surface")) or "ask_ai"
+            s_scope = normalize_session_scope(
+                (session.active_context if hasattr(session, "active_context") else session.get("active_context"))
+                or (session.session_scope if hasattr(session, "session_scope") else session.get("session_scope"))
+            )
 
             new_docs.append(
                 {
@@ -443,6 +507,11 @@ class ChatSessionService(QueryTurnRecorderPort):
                     "messages": messages_data,
                     "message_count": len(messages_data),
                     "last_message_preview": _preview_from_messages(messages_data),
+                    "session_scope": s_scope,
+                    "active_context": s_scope,
+                    "scope_revision": int(s_scope.get("revision") or 0),
+                    "surface": "document_chat" if s_surface == "document_chat" else "ask_ai",
+                    **({"document_id": s_document_id} if s_document_id else {}),
                     "created_at": s_created,
                     "updated_at": s_updated,
                 }

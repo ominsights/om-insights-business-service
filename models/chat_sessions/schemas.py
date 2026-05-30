@@ -8,11 +8,13 @@ Used by the FastAPI/Mangum chat-session routes.
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ChatMessageModel(BaseModel):
     """Chat message in a session."""
+
+    model_config = ConfigDict(extra="forbid")
 
     id: str
     role: str
@@ -33,7 +35,6 @@ class ChatMessageModel(BaseModel):
     idempotency_key: Optional[str] = None
     retry_snapshot: Optional[Dict[str, Any]] = None
     is_error: Optional[bool] = None
-    isLoading: Optional[bool] = None  # noqa: N815 - legacy UI transient field, filtered before persistence.
 
 
 class ChatSessionModel(BaseModel):
@@ -45,6 +46,9 @@ class ChatSessionModel(BaseModel):
     created_at: datetime
     updated_at: datetime
     document_id: Optional[str] = None
+    active_context: Optional[Dict[str, Any]] = None
+    scope_revision: int = 0
+    surface: str = "ask_ai"
 
 
 class SessionListItem(BaseModel):
@@ -57,6 +61,9 @@ class SessionListItem(BaseModel):
     created_at: datetime
     updated_at: datetime
     document_id: Optional[str] = None
+    active_context: Optional[Dict[str, Any]] = None
+    scope_revision: int = 0
+    surface: str = "ask_ai"
 
 
 # ── Request Models ────────────────────────────────────────────────────
@@ -71,12 +78,15 @@ class CreateSessionRequest(BaseModel):
 class SaveSessionRequest(BaseModel):
     """Request to save/sync a session from frontend."""
 
+    model_config = ConfigDict(extra="forbid")
+
     id: str
     title: str
     messages: List[ChatMessageModel]
     created_at: datetime
     updated_at: datetime
     document_id: Optional[str] = None
+    surface: str = "ask_ai"
 
 
 # ── Response Models ───────────────────────────────────────────────────

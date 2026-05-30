@@ -8,6 +8,7 @@ All queries scoped by (business_id, user_id) for tenant isolation.
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.logging import StructuredLogger
@@ -198,22 +199,22 @@ class ChatSessionRepository:
             upsert=False,
         )
 
-    def upsert(
+    def update_title(
         self,
         session_id: str,
         business_id: str,
         user_id: str,
-        set_fields: Dict[str, Any],
-        set_on_insert: Dict[str, Any],
-    ) -> None:
-        """Upsert a session — create if missing, update if exists."""
+        title: str,
+        updated_at: datetime,
+    ) -> Optional[Dict[str, Any]]:
+        """Rename a session without replacing its messages."""
         col = self._mongodb.db[self._collection_name]
         query = {"session_id": session_id, "business_id": business_id, "user_id": user_id}
-        update = {"$set": set_fields, "$setOnInsert": set_on_insert}
-        try:
-            col.update_one(query, update, upsert=True)
-        except DuplicateKeyError:
-            col.update_one(query, update, upsert=False)
+        return col.find_one_and_update(
+            query,
+            {"$set": {"title": title, "updated_at": updated_at}},
+            return_document=ReturnDocument.AFTER,
+        )
 
     def append_messages_once(
         self,
@@ -244,7 +245,24 @@ class ChatSessionRepository:
             "session_id": {"$ifNull": ["$session_id", session_id]},
             "business_id": {"$ifNull": ["$business_id", business_id]},
             "user_id": {"$ifNull": ["$user_id", user_id]},
-            "title": {"$ifNull": ["$title", title_on_insert]},
+            "title": {
+                "$cond": [
+                    {
+                        "$and": [
+                            {"$eq": ["$_query_turn_already_recorded", False]},
+                            {"$eq": [base_count_expr, 0]},
+                            {
+                                "$or": [
+                                    {"$eq": [{"$ifNull": ["$title", ""]}, ""]},
+                                    {"$eq": ["$title", "New Chat"]},
+                                ]
+                            },
+                        ]
+                    },
+                    title_on_insert,
+                    {"$ifNull": ["$title", title_on_insert]},
+                ]
+            },
             "created_at": {"$ifNull": ["$created_at", created_at]},
             "messages": {
                 "$cond": [
@@ -298,29 +316,6 @@ class ChatSessionRepository:
         col = self._mongodb.db[self._collection_name]
         result = col.delete_one({"session_id": session_id, "business_id": business_id, "user_id": user_id})
         return result.deleted_count > 0
-
-    def find_existing_ids(self, session_ids: List[str], business_id: str, user_id: str) -> set[str]:
-        """Return the subset of session_ids that already exist in the collection."""
-        if not session_ids:
-            return set()
-        col = self._mongodb.db[self._collection_name]
-        cursor = col.find(
-            {
-                "session_id": {"$in": session_ids},
-                "business_id": business_id,
-                "user_id": user_id,
-            },
-            {"session_id": 1},
-        )
-        return {doc["session_id"] for doc in cursor}
-
-    def insert_many(self, docs: List[Dict[str, Any]]) -> int:
-        """Batch-insert session documents. Returns inserted count."""
-        if not docs:
-            return 0
-        col = self._mongodb.db[self._collection_name]
-        result = col.insert_many(docs)
-        return len(result.inserted_ids)
 
     def find_empty_sessions_for_cleanup(
         self,

@@ -1,7 +1,7 @@
 """
 Chat Session Service.
 
-Business logic for chat session CRUD, sync, and listing.
+Business logic for chat session CRUD, title updates, and listing.
 Delegates all data access to ChatSessionRepository.
 """
 
@@ -19,11 +19,6 @@ from services.ask_ai.session_scope import default_session_scope, normalize_sessi
 from services.chat_sessions.ports import QueryTurnRecorderPort
 
 logger = StructuredLogger.get_logger("business-service")
-
-
-def _filter_loading_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Strip transient isLoading placeholders before persistence."""
-    return [m for m in messages if not m.get("isLoading")]
 
 
 def _message_to_doc(msg) -> Dict[str, Any]:
@@ -111,6 +106,49 @@ class ChatSessionService(QueryTurnRecorderPort):
         self._repo = repo
         self._document_repo = document_repo
 
+    def _session_from_doc(self, doc: Dict[str, Any]) -> Dict[str, Any]:
+        """Map a persisted chat-session document into the API response shape."""
+        messages = []
+        for msg in doc.get("messages", []):
+            messages.append(
+                {
+                    "id": msg.get("id", ""),
+                    "role": msg.get("role", "user"),
+                    "content": msg.get("content", ""),
+                    "timestamp": msg.get("timestamp", datetime.now(timezone.utc)),
+                    "tool_used": msg.get("tool_used"),
+                    "tools_used": msg.get("tools_used", []),
+                    "selected_tools": msg.get("selected_tools", []),
+                    "sources": msg.get("sources", []),
+                    "token_usage": msg.get("token_usage"),
+                    "response_mode": msg.get("response_mode"),
+                    "structured_data": msg.get("structured_data"),
+                    "context_strategy": msg.get("context_strategy"),
+                    "cache": msg.get("cache"),
+                    "execution_warnings": msg.get("execution_warnings", []),
+                    "request_id": msg.get("request_id"),
+                    "trace_id": msg.get("trace_id"),
+                    "idempotency_key": msg.get("idempotency_key"),
+                    "retry_snapshot": msg.get("retry_snapshot"),
+                    "is_error": msg.get("is_error"),
+                }
+            )
+
+        active_context = _active_context_from_doc(doc)
+        surface = doc.get("surface") or "ask_ai"
+        document_id = doc.get("document_id") if surface == "document_chat" else None
+        return {
+            "id": doc.get("session_id"),
+            "title": doc.get("title", "New Chat"),
+            "messages": messages,
+            "created_at": doc.get("created_at", datetime.now(timezone.utc)),
+            "updated_at": doc.get("updated_at", datetime.now(timezone.utc)),
+            "document_id": document_id,
+            "active_context": active_context,
+            "scope_revision": int(doc.get("scope_revision") or active_context.get("revision") or 0),
+            "surface": surface,
+        }
+
     # ── List ──────────────────────────────────────────────────────────
 
     def list_sessions(
@@ -140,46 +178,7 @@ class ChatSessionService(QueryTurnRecorderPort):
         doc = self._repo.get_by_id(session_id, business_id, user_id)
         if not doc:
             return None
-
-        messages = []
-        for msg in doc.get("messages", []):
-            messages.append(
-                {
-                    "id": msg.get("id", ""),
-                    "role": msg.get("role", "user"),
-                    "content": msg.get("content", ""),
-                    "timestamp": msg.get("timestamp", datetime.now(timezone.utc)),
-                    "tool_used": msg.get("tool_used"),
-                    "tools_used": msg.get("tools_used", []),
-                    "selected_tools": msg.get("selected_tools", []),
-                    "sources": msg.get("sources", []),
-                    "token_usage": msg.get("token_usage"),
-                    "response_mode": msg.get("response_mode"),
-                    "structured_data": msg.get("structured_data"),
-                    "context_strategy": msg.get("context_strategy"),
-                    "cache": msg.get("cache"),
-                    "execution_warnings": msg.get("execution_warnings", []),
-                    "request_id": msg.get("request_id"),
-                    "trace_id": msg.get("trace_id"),
-                    "idempotency_key": msg.get("idempotency_key"),
-                    "retry_snapshot": msg.get("retry_snapshot"),
-                    "is_error": msg.get("is_error"),
-                }
-            )
-
-        surface = doc.get("surface") or "ask_ai"
-        document_id = doc.get("document_id") if surface == "document_chat" else None
-        return {
-            "id": doc.get("session_id"),
-            "title": doc.get("title", "New Chat"),
-            "messages": messages,
-            "created_at": doc.get("created_at", datetime.now(timezone.utc)),
-            "updated_at": doc.get("updated_at", datetime.now(timezone.utc)),
-            "document_id": document_id,
-            "active_context": _active_context_from_doc(doc),
-            "scope_revision": int(doc.get("scope_revision") or _active_context_from_doc(doc).get("revision") or 0),
-            "surface": surface,
-        }
+        return self._session_from_doc(doc)
 
     # ── Create ────────────────────────────────────────────────────────
 
@@ -288,70 +287,29 @@ class ChatSessionService(QueryTurnRecorderPort):
         )
         return normalized
 
-    # ── Save / Update ─────────────────────────────────────────────────
+    # ── Rename ────────────────────────────────────────────────────────
 
-    def save_session(
+    def rename_session(
         self,
         session_id: str,
         business_id: str,
         user_id: str,
         *,
         title: str,
-        messages: list,
-        created_at: datetime,
-        document_id: Optional[str] = None,
-        surface: str = "ask_ai",
-    ) -> Dict[str, Any]:
-        """Upsert a session with filtered messages."""
-        now = datetime.now(timezone.utc)
-        messages_data = [
-            _message_to_doc(m)
-            for m in messages
-            if not (getattr(m, "isLoading", False) or (isinstance(m, dict) and m.get("isLoading")))
-        ]
-        normalized_surface = "document_chat" if surface == "document_chat" else "ask_ai"
-
-        set_fields: Dict[str, Any] = {
-            "title": title,
-            "messages": messages_data,
-            "message_count": len(messages_data),
-            "last_message_preview": _preview_from_messages(messages_data),
-            "surface": normalized_surface,
-            "updated_at": now,
-        }
-        if normalized_surface == "document_chat" and document_id:
-            set_fields["document_id"] = document_id
-        else:
-            set_fields["document_id"] = None
-
-        self._repo.upsert(
+    ) -> Optional[Dict[str, Any]]:
+        """Rename a session without replacing its message history."""
+        clean_title = str(title or "").strip() or "New Chat"
+        doc = self._repo.update_title(
             session_id=session_id,
             business_id=business_id,
             user_id=user_id,
-            set_fields=set_fields,
-            set_on_insert={
-                "session_id": session_id,
-                "business_id": business_id,
-                "user_id": user_id,
-                "created_at": created_at or now,
-            },
+            title=clean_title,
+            updated_at=datetime.now(timezone.utc),
         )
-
-        saved_doc = self._repo.get_by_id(session_id, business_id, user_id) or {}
-        active_context = _active_context_from_doc(saved_doc)
-        saved_surface = saved_doc.get("surface") or normalized_surface
-        saved_document_id = saved_doc.get("document_id") if saved_surface == "document_chat" else None
-        return {
-            "id": session_id,
-            "title": title,
-            "messages": messages_data,
-            "created_at": created_at,
-            "updated_at": now,
-            "document_id": saved_document_id,
-            "active_context": active_context,
-            "scope_revision": int(active_context.get("revision") or 0),
-            "surface": saved_surface,
-        }
+        if not doc:
+            return None
+        doc["title"] = clean_title
+        return self._session_from_doc(doc)
 
     def record_query_turn(
         self,
@@ -464,72 +422,6 @@ class ChatSessionService(QueryTurnRecorderPort):
         if deleted:
             logger.info("Chat session deleted", user_id=user_id, business_id=business_id, session_id=session_id)
         return deleted
-
-    # ── Sync ──────────────────────────────────────────────────────────
-
-    def sync_sessions(self, business_id: str, user_id: str, sessions: list) -> int:
-        """
-        Bulk-sync sessions from frontend localStorage.
-
-        Only inserts sessions that do NOT already exist on the backend.
-        Never overwrites existing data to prevent stale localStorage from
-        destroying newer messages.
-
-        Returns the number of newly synced sessions.
-        """
-        if not sessions:
-            return 0
-
-        now = datetime.now(timezone.utc)
-        candidate_ids = [s.id if hasattr(s, "id") else s.get("id", "") for s in sessions]
-        existing_ids = self._repo.find_existing_ids(candidate_ids, business_id, user_id)
-
-        new_docs = []
-        for session in sessions:
-            sid = session.id if hasattr(session, "id") else session.get("id", "")
-            if str(sid).startswith("local_"):
-                logger.info("Sync skipped browser-local temporary session", session_id=sid)
-                continue
-            if sid in existing_ids:
-                logger.info("Sync skipped existing session", session_id=sid)
-                continue
-
-            msgs = session.messages if hasattr(session, "messages") else session.get("messages", [])
-            messages_data = [_message_to_doc(m) for m in msgs if not getattr(m, "isLoading", False)]
-
-            s_created = (session.created_at if hasattr(session, "created_at") else session.get("created_at")) or now
-            s_updated = (session.updated_at if hasattr(session, "updated_at") else session.get("updated_at")) or now
-            s_title = session.title if hasattr(session, "title") else session.get("title", "New Chat")
-            s_document_id = session.document_id if hasattr(session, "document_id") else session.get("document_id")
-            s_surface = (session.surface if hasattr(session, "surface") else session.get("surface")) or "ask_ai"
-            normalized_surface = "document_chat" if s_surface == "document_chat" and s_document_id else "ask_ai"
-            s_scope = normalize_session_scope(
-                (session.active_context if hasattr(session, "active_context") else session.get("active_context"))
-                or (session.session_scope if hasattr(session, "session_scope") else session.get("session_scope"))
-            )
-
-            new_docs.append(
-                {
-                    "session_id": sid,
-                    "business_id": business_id,
-                    "user_id": user_id,
-                    "title": s_title,
-                    "messages": messages_data,
-                    "message_count": len(messages_data),
-                    "last_message_preview": _preview_from_messages(messages_data),
-                    "session_scope": s_scope,
-                    "active_context": s_scope,
-                    "scope_revision": int(s_scope.get("revision") or 0),
-                    "surface": normalized_surface,
-                    "document_id": s_document_id if normalized_surface == "document_chat" else None,
-                    "created_at": s_created,
-                    "updated_at": s_updated,
-                }
-            )
-
-        synced = self._repo.insert_many(new_docs)
-        logger.info("Sessions synced", user_id=user_id, business_id=business_id, synced_count=synced)
-        return synced
 
     # ── Cleanup ───────────────────────────────────────────────────────
 

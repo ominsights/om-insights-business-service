@@ -114,13 +114,15 @@ def test_create_calls_insert():
     assert collection.calls[-1][1] == {"session_id": "s1"}
 
 
-def test_upsert_calls_update_one_with_upsert():
-    client, collection = _mongo()
+def test_update_title_uses_owner_scoped_query_without_messages_payload():
+    client, collection = _mongo(rows=[{"session_id": "s1", "business_id": "biz", "user_id": "u", "messages": []}])
     repo = ChatSessionRepository(client)
-    repo.upsert("s1", "biz", "u", {"title": "x"}, {"created_at": "now"})
-    assert collection.calls[-1][0] == "update_one"
+    result = repo.update_title("s1", "biz", "u", "Renamed", "now")
+
+    assert result["title"] == "Renamed"
+    assert collection.calls[-1][0] == "find_one_and_update"
     assert collection.calls[-1][1] == {"session_id": "s1", "business_id": "biz", "user_id": "u"}
-    assert collection.calls[-1][3] is True
+    assert collection.calls[-1][2] == {"$set": {"title": "Renamed", "updated_at": "now"}}
 
 
 def test_append_messages_once_short_circuits_without_messages():
@@ -164,6 +166,7 @@ def test_append_messages_once_updates_session_when_messages_present():
     set_stage = next(stage["$set"] for stage in collection.calls[-1][2] if "$set" in stage and "surface" in stage["$set"])
     assert set_stage["surface"] == "document_chat"
     assert set_stage["document_id"] == "doc_1"
+    assert set_stage["title"]["$cond"][0]["$and"][1] == {"$eq": [{"$size": {"$ifNull": ["$messages", []]}}, 0]}
 
 
 def test_append_messages_once_clears_document_id_for_main_ask_ai_sessions():
@@ -227,27 +230,6 @@ def test_delete_returns_bool_based_on_delete_count():
     repo = ChatSessionRepository(client)
     assert repo.delete("s1", "biz", "u") is True
     assert collection.calls[-1][0] == "delete_one"
-
-
-def test_find_existing_ids_with_values_returns_set():
-    client, collection = _mongo(
-        rows=[
-            {"session_id": "a", "business_id": "biz", "user_id": "u"},
-            {"session_id": "c", "business_id": "biz", "user_id": "u"},
-        ]
-    )
-    repo = ChatSessionRepository(client)
-    assert repo.find_existing_ids(["a", "b"], "biz", "u") == {"a"}
-    last_call = collection.calls[-1]
-    assert last_call[0] == "find"
-    assert last_call[1]["session_id"] == {"$in": ["a", "b"]}
-
-
-def test_insert_many_empty_returns_zero():
-    client, collection = _mongo()
-    repo = ChatSessionRepository(client)
-    assert repo.insert_many([]) == 0
-    assert not any(call[0] == "insert_many" for call in collection.calls)
 
 
 def test_find_empty_sessions_for_cleanup_uses_filters_and_limits():

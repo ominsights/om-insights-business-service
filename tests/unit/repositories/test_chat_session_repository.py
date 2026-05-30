@@ -40,6 +40,7 @@ def test_list_lightweight_includes_document_filter_when_present():
                 "business_id": "biz",
                 "user_id": "u",
                 "document_id": "doc_1",
+                "surface": "document_chat",
             },
         ]
     )
@@ -53,6 +54,7 @@ def test_list_lightweight_includes_document_filter_when_present():
     find_call = next(call for call in collection.calls if call[0] == "count_documents")
     assert find_call[0] == "count_documents"
     assert find_call[1]["document_id"] == "doc_1"
+    assert find_call[1]["surface"] == "document_chat"
 
 
 def test_list_lightweight_without_document_filters_document_chat_sessions():
@@ -162,6 +164,28 @@ def test_append_messages_once_updates_session_when_messages_present():
     set_stage = next(stage["$set"] for stage in collection.calls[-1][2] if "$set" in stage and "surface" in stage["$set"])
     assert set_stage["surface"] == "document_chat"
     assert set_stage["document_id"] == "doc_1"
+
+
+def test_append_messages_once_clears_document_id_for_main_ask_ai_sessions():
+    client, collection = _mongo()
+    repo = ChatSessionRepository(client)
+    repo.append_messages_once(
+        session_id="s1",
+        business_id="biz",
+        user_id="u",
+        messages=[{"id": "m1"}],
+        dedupe_key="d",
+        title_on_insert="T",
+        created_at="c",
+        updated_at="u",
+        last_message_preview="r",
+        document_id=None,
+        surface="ask_ai",
+    )
+
+    set_stage = next(stage["$set"] for stage in collection.calls[-1][2] if "$set" in stage and "surface" in stage["$set"])
+    assert set_stage["surface"] == "ask_ai"
+    assert set_stage["document_id"] is None
 
 
 def test_append_messages_once_retries_without_upsert_on_duplicate_session_race():

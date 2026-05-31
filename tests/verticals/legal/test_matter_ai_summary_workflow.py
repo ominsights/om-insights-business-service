@@ -6,6 +6,9 @@ from models.verticals.legal import CreateLegalMatterRequest, UpdateLegalMatterRe
 from services.context_engine.errors import ContextEngineTimeoutError
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.matters.source_context.fingerprint import LegalBriefSourceFingerprintBuilder
+from services.verticals.legal.matters.summary.schema_recovery.workflow import (
+    LegalMatterAISummarySchemaRecoveryMixin,
+)
 from tests.verticals.legal.test_import_service import (
     FakeMatterAISummaryTransport,
     build_service,
@@ -57,6 +60,16 @@ class _TimeoutContextEngineAdapter:
     def extract_structured(self, payload: dict, *, request_id: str | None = None):
         self.calls.append({"payload": payload, "request_id": request_id})
         raise ContextEngineTimeoutError("Structured extraction timed out")
+
+
+def test_summary_schema_recovery_bounds_child_ce_request_ids_to_ce_contract():
+    raw_request_id = f"legal-matter-intelligence-brief-business-{'x' * 120}:schema-repair-1"
+
+    bounded = LegalMatterAISummarySchemaRecoveryMixin._bounded_ce_request_id(raw_request_id)
+
+    assert len(bounded) <= 100
+    assert bounded != raw_request_id
+    assert bounded.rsplit(":", 1)[-1]
 
 
 def test_initial_summary_generation_is_idempotent_and_uses_one_intelligence_tool_queue_path():
@@ -785,7 +798,12 @@ def test_delta_aware_worker_uses_minimal_context_schema_repair_for_malformed_use
     repair_packet = repair_call["metadata"]["schema_repair_packet"]
     assert completed["status"] == "completed"
     assert completed["model_metadata"]["schema_recovery"]["status"] == "llm_recovered"
+    assert completed["model_metadata"]["ce_request_id"] == service.context_engine_adapter.calls[2]["request_id"]
+    assert completed["model_metadata"]["ce_logical_run_id"].startswith("legal-matter-intelligence-brief-")
     assert repair_call["active_tools"] == ["legal_case_intelligence_schema_repair"]
+    assert len(service.context_engine_adapter.calls[2]["request_id"]) <= 100
+    assert repair_call["request_id"] == service.context_engine_adapter.calls[2]["request_id"]
+    assert len(repair_call["request_id"]) <= 100
     assert "court_record_facts" not in repair_packet
     assert "source_context" not in repair_packet
     assert "previous_summary" not in repair_packet
@@ -842,6 +860,9 @@ def test_delta_aware_worker_records_unrecoverable_schema_repair_attempt():
     repair_call = service.context_engine_adapter.calls[2]["payload"]
     assert failed["status"] == "failed"
     assert repair_call["active_tools"] == ["legal_case_intelligence_schema_repair"]
+    assert len(service.context_engine_adapter.calls[2]["request_id"]) <= 100
+    assert repair_call["request_id"] == service.context_engine_adapter.calls[2]["request_id"]
+    assert len(repair_call["request_id"]) <= 100
     assert failed["model_metadata"]["schema_recovery"]["status"] == "unrecoverable"
     assert failed["model_metadata"]["schema_recovery"]["full_generation_attempts"] == 2
     assert failed["model_metadata"]["schema_recovery"]["repair_attempts"] == 1
@@ -850,6 +871,8 @@ def test_delta_aware_worker_records_unrecoverable_schema_repair_attempt():
         "wrong_summary_sections_type",
         "wrong_summary_sections_type",
     ]
+    assert failed["model_metadata"]["schema_attempts"][0]["request_id"]
+    assert len(failed["model_metadata"]["schema_attempts"][0]["request_id"]) <= 100
 
 
 def test_delta_aware_worker_preserves_recovery_metadata_when_repair_shape_is_still_invalid():

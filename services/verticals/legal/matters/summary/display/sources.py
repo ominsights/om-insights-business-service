@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from models.verticals.legal import LegalMatterIntelligenceSource
+from services.verticals.legal.matters.source_context.fingerprint import is_system_generated_import_note_source
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
 
 
@@ -53,7 +54,7 @@ class LegalMatterIntelligenceSourcesDisplayMixin(LegalMatterAISummaryHostContrac
             raw_refs.extend(
                 {**item, "source_type": item.get("source_type") or "lawyer_note"}
                 for item in source_manifest.get("notes") or []
-                if isinstance(item, dict)
+                if isinstance(item, dict) and not is_system_generated_import_note_source(item)
             )
             raw_refs.extend(
                 {**item, "source_type": item.get("source_type") or "hearing_outcome"}

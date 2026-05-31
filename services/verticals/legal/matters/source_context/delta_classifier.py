@@ -17,6 +17,7 @@ from typing import Any
 
 from models.verticals.legal.fingerprints import stable_hash
 from services.verticals.legal.matters.source_context.court_signal_summary import court_signal_count
+from services.verticals.legal.matters.source_context.fingerprint import is_system_generated_import_note_source
 from services.verticals.legal.matters.source_context.headline import brief_source_delta_headline
 from services.verticals.legal.matters.source_context.models import (
     LEGAL_BRIEF_SOURCE_FINGERPRINT_VERSION,
@@ -287,7 +288,12 @@ class MatterSourceDeltaClassifier:
             if isinstance(item, dict)
             and item.get("source_id")
             and str(item.get("source_id")) not in current_ids
+            and not self._ignored_removed_source(item, source_type=source_type)
         ]
+
+    @staticmethod
+    def _ignored_removed_source(item: dict[str, Any], *, source_type: str) -> bool:
+        return source_type == "lawyer_note" and is_system_generated_import_note_source(item)
 
     def _removed_manifest_item(self, item: dict[str, Any], *, source_type: str) -> dict[str, Any]:
         source_id = item.get("source_id")

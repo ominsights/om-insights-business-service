@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from api.verticals.legal.dependencies import LegalScope, get_legal_container, get_legal_scope
 from api.verticals.legal.router import router
 from models.verticals.legal import CreateLegalMatterRequest
+from services.verticals.legal.matters.source_context.fingerprint import SYSTEM_GENERATED_IMPORT_NOTE
 from tests.verticals.legal.test_import_service import build_service
 
 
@@ -197,6 +198,27 @@ def test_matter_intelligence_sources_infer_manifest_source_types_and_dedupe_docu
     assert by_label["Plaint"].type == "uploaded_document"
     assert by_label["Matter notes"].type == "lawyer_note"
     assert [source.source_id for source in sources].count("doc-1") == 1
+
+
+def test_matter_intelligence_sources_hide_legacy_import_boilerplate_note():
+    service, *_ = build_service()
+
+    sources = service._matter_intelligence_sources(
+        {"source_refs": []},
+        {
+            "court_snapshot": {"source_id": "snapshot-1", "title": "Court source snapshot"},
+            "documents": [],
+            "notes": [
+                {
+                    "source_id": "matter-1:notes",
+                    "title": "Matter notes",
+                    "metadata": {"text_excerpt": SYSTEM_GENERATED_IMPORT_NOTE},
+                }
+            ],
+        },
+    )
+
+    assert [source.label for source in sources] == ["Court source snapshot"]
 
 
 def test_latest_matter_intelligence_exposes_lawyer_facing_change_record():

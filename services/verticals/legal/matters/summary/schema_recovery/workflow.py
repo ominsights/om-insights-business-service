@@ -227,6 +227,7 @@ class LegalMatterAISummarySchemaRecoveryMixin(LegalMatterAISummaryHostContract):
             "wrong_summary_sections_type",
             "tool_status_failed",
             "unsupported_envelope",
+            "unrelated_or_unusable_content",
         }
 
     def _schema_repair_enabled(self) -> bool:

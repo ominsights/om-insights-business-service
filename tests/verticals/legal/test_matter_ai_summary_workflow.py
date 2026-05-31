@@ -6,6 +6,11 @@ from models.verticals.legal import CreateLegalMatterRequest, UpdateLegalMatterRe
 from services.context_engine.errors import ContextEngineTimeoutError
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.matters.source_context.fingerprint import LegalBriefSourceFingerprintBuilder
+from services.verticals.legal.matters.summary.schema_recovery.diagnostics import (
+    LegalMatterSummarySchemaDiagnostic,
+    LegalMatterSummarySchemaError,
+    payload_from_diagnostic,
+)
 from services.verticals.legal.matters.summary.schema_recovery.workflow import (
     LegalMatterAISummarySchemaRecoveryMixin,
 )
@@ -70,6 +75,138 @@ def test_summary_schema_recovery_bounds_child_ce_request_ids_to_ce_contract():
     assert len(bounded) <= 100
     assert bounded != raw_request_id
     assert bounded.rsplit(":", 1)[-1]
+
+
+def test_schema_recovery_uses_raw_failed_tool_output_when_ce_returns_failure_wrapper():
+    malformed = '{"status":"completed","matter_ai_summary":{"case_summary":"Alpha v Beta is pending."}}'
+    diagnostic = LegalMatterSummarySchemaDiagnostic(
+        schema_error_code="tool_status_failed",
+        error_message="Tool failed schema validation",
+        has_structured_data=True,
+        structured_keys=["raw_failed_response", "status"],
+        has_response_text=True,
+        response_prefix=malformed[:160],
+        model_name="unit-test",
+        tools_used=["legal_case_intelligence_brief"],
+        degradation_level="full",
+        degraded_reason="Template output validation failed",
+        raw_structured_data={"status": "failed", "raw_failed_response": malformed},
+        raw_response_text=None,
+    )
+
+    payload = payload_from_diagnostic(diagnostic)
+
+    assert payload == {
+        "status": "completed",
+        "matter_ai_summary": {"case_summary": "Alpha v Beta is pending."},
+    }
+
+
+def test_summary_parser_accepts_partial_useful_core_sections_and_defaults_optional_metadata():
+    service, *_ = build_service()
+
+    parsed = service._matter_ai_summary_from_ce_response(
+        {
+            "structured_data": {
+                "status": "partial",
+                "matter_ai_summary": {
+                    "summary_sections": {
+                        "case_overview": "Alpha v Beta remains pending based on checked court facts."
+                    }
+                },
+            },
+            "model_name": "unit-test-summary-model",
+            "token_usage": {"total": 120},
+        }
+    )
+
+    assert parsed["summary_sections"] == {
+        "case_overview": "Alpha v Beta remains pending based on checked court facts."
+    }
+    assert parsed["research_results"] == {}
+    assert parsed["research_manifest"] == {}
+    assert parsed["brief_change_summary"] == {}
+    assert parsed["warnings"] == []
+    assert parsed["model_metadata"]["tool_slug"] == "legal_case_intelligence_brief"
+
+
+def test_summary_parser_rejects_placeholder_only_sections():
+    service, *_ = build_service()
+
+    try:
+        service._matter_ai_summary_from_ce_response(
+            {
+                "structured_data": {
+                    "matter_ai_summary": {
+                        "summary_sections": {
+                            "case_overview": "Could not determine from returned content.",
+                            "key_issues": [],
+                            "lawyer_attention_points": [],
+                        }
+                    }
+                }
+            }
+        )
+    except LegalMatterSummarySchemaError as exc:
+        assert exc.code == "unrelated_or_unusable_content"
+    else:
+        raise AssertionError("Expected placeholder-only summary sections to be rejected")
+
+
+def test_summary_parser_accepts_legal_use_of_failed_or_error_words():
+    service, *_ = build_service()
+
+    parsed = service._matter_ai_summary_from_ce_response(
+        {
+            "structured_data": {
+                "matter_ai_summary": {
+                    "summary_sections": {
+                        "current_status": "The respondent failed to file objections as reflected in the checked order."
+                    }
+                }
+            }
+        }
+    )
+
+    assert parsed["summary_sections"]["current_status"].startswith("The respondent failed to file")
+
+
+def test_summary_parser_accepts_useful_status_with_not_available_phrase():
+    service, *_ = build_service()
+
+    parsed = service._matter_ai_summary_from_ce_response(
+        {
+            "structured_data": {
+                "matter_ai_summary": {
+                    "summary_sections": {
+                        "current_status": (
+                            "The matter remains pending; next date is not available in the checked source."
+                        )
+                    }
+                }
+            }
+        }
+    )
+
+    assert "not available" in parsed["summary_sections"]["current_status"]
+
+
+def test_summary_parser_accepts_one_line_takeaway_as_useful_core_content():
+    service, *_ = build_service()
+
+    parsed = service._matter_ai_summary_from_ce_response(
+        {
+            "structured_data": {
+                "matter_ai_summary": {
+                    "summary_sections": {
+                        "one_line_takeaway": "The matter is pending and needs latest order verification."
+                    }
+                }
+            }
+        }
+    )
+
+    assert parsed["summary_sections"]["one_line_takeaway"].startswith("The matter is pending")
 
 
 def test_initial_summary_generation_is_idempotent_and_uses_one_intelligence_tool_queue_path():
@@ -810,6 +947,39 @@ def test_delta_aware_worker_uses_minimal_context_schema_repair_for_malformed_use
     assert repair_packet["schema_error_code"] == "wrong_summary_sections_type"
 
 
+def test_delta_aware_worker_does_not_repair_generic_placeholder_content():
+    service, snapshot_repository, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    malformed = {
+        "matter_ai_summary": {
+            "headline": "Could not determine from returned content."
+        }
+    }
+    service.context_engine_adapter = _SummaryContextEngineAdapter([malformed, malformed])
+    matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
+    _completed_base_summary(
+        service,
+        matter["matter_id"],
+        source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
+    )
+    service.update_matter("business-1", matter["matter_id"], UpdateLegalMatterRequest(notes="Changed note."))
+    service.request_matter_intelligence_brief_refresh(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+
+    failed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
+
+    assert failed["status"] == "failed"
+    assert failed["model_metadata"]["schema_recovery"]["repair_attempts"] == 0
+    assert len(service.context_engine_adapter.calls) == 2
+
+
 def test_delta_aware_worker_records_unrecoverable_schema_repair_attempt():
     service, snapshot_repository, *_ = build_service()
     transport = FakeMatterAISummaryTransport()
@@ -1020,6 +1190,45 @@ def test_delta_aware_worker_stores_no_material_change_when_ce_reports_none():
     assert completed["status"] == "completed"
     assert completed["brief_change_summary"]["update_scope"] == "none"
     assert completed["summary_sections"]["case_overview"] == "Stable overview"
+
+
+def test_delta_aware_worker_fills_partial_brief_change_summary_metadata():
+    service, snapshot_repository, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    service.context_engine_adapter = _SummaryContextEngineAdapter(
+        _ce_summary_response(
+            summary_sections=_base_summary_sections(),
+            brief_change_summary={"headline": "Model only returned a headline."},
+        )
+    )
+    matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
+    _completed_base_summary(
+        service,
+        matter["matter_id"],
+        source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
+    )
+    service.update_matter(
+        "business-1",
+        matter["matter_id"],
+        UpdateLegalMatterRequest(notes="Changed note."),
+    )
+    service.request_matter_intelligence_brief_refresh(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+
+    completed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
+
+    assert completed["status"] == "completed"
+    assert completed["brief_change_summary"]["headline"] == "Model only returned a headline."
+    assert completed["brief_change_summary"]["update_scope"] == "material"
+    assert completed["brief_change_summary"]["changed_sections"]
+    assert "change_log" in completed["brief_change_summary"]
 
 
 def test_refresh_without_queue_or_local_worker_fails_visibly_not_pending_forever():

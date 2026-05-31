@@ -57,3 +57,24 @@ def test_create_or_reuse_honors_legacy_active_job_without_dedupe_key():
 
     assert created is False
     assert job["job_id"] == "legacy-job"
+
+
+def test_terminal_judge_jobs_expire_and_hard_delete_by_matter():
+    repo, collection, _mongo = _repo()
+    job, _created = repo.create_or_reuse(
+        business_id="business-1",
+        matter_id="matter-1",
+        summary_id="summary-1",
+        observation_id="observation-1",
+        generation_mode="initial",
+        research_policy="bounded_research",
+        source_packet_hash="hash-1",
+        judge_packet={},
+    )
+
+    completed = repo.mark_completed(job_id=job["job_id"])
+
+    assert completed["status"] == "completed"
+    assert completed["expires_at"] is not None
+    assert repo.hard_delete_by_matter("business-1", "matter-1") == 1
+    assert collection.rows == []

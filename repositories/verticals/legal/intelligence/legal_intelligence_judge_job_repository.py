@@ -7,7 +7,7 @@ truth remains in `vertical_legal_intelligence_observations`.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -26,6 +26,7 @@ class LegalIntelligenceJudgeJobRepository:
     """Stores async judge job state for completed Legal intelligence briefs."""
 
     COLLECTION_NAME = "vertical_legal_intelligence_judge_jobs"
+    RETENTION_DAYS = 14
 
     def __init__(self, mongodb: MongoDBAdapter):
         self.mongodb = mongodb
@@ -49,6 +50,7 @@ class LegalIntelligenceJudgeJobRepository:
                     {"keys": [("summary_id", 1), ("status", 1)], "unique": False},
                     {"keys": [("status", 1), ("queued_at", 1)], "unique": False},
                     {"keys": [("business_id", 1), ("matter_id", 1), ("queued_at", -1)], "unique": False},
+                    {"keys": [("expires_at", 1)], "unique": False, "expireAfterSeconds": 0},
                 ],
             )
             safe_create_index(
@@ -108,6 +110,7 @@ class LegalIntelligenceJudgeJobRepository:
             "started_at": None,
             "completed_at": None,
             "updated_at": now,
+            "expires_at": None,
             "failure_reason": None,
             "skip_reason": None,
         }
@@ -165,6 +168,7 @@ class LegalIntelligenceJudgeJobRepository:
             set_doc["attempt_count"] = 1
         if status in {"completed", "failed", "skipped"}:
             set_doc["completed_at"] = now
+            set_doc["expires_at"] = now + timedelta(days=self.RETENTION_DAYS)
         if status in TERMINAL_NON_DEDUPE_STATUSES:
             # Failed/skipped jobs are workflow attempts, not durable judge truth.
             # Releasing the active key lets a future explicit retry create a new
@@ -182,6 +186,13 @@ class LegalIntelligenceJudgeJobRepository:
         clean = dict(doc)
         clean.pop("_id", None)
         return clean
+
+    def hard_delete_by_matter(self, business_id: str, matter_id: str) -> int:
+        """Delete workflow-state judge jobs when a matter is hard-deleted."""
+
+        self._ensure_indexes()
+        result = self.collection.delete_many({"business_id": business_id, "matter_id": matter_id})
+        return int(result.deleted_count or 0)
 
 
 def _now() -> datetime:

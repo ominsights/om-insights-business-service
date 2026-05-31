@@ -524,17 +524,6 @@ class LegalMatterAISummaryRepository:
         response = dict(doc)
         response.pop("_id", None)
         response.setdefault("source_snapshot_id", None)
-        # New writes always provide `summary_source_hash`, but read-side
-        # reconciliation must not take a matter detail page down if a legacy or
-        # partially-written summary row is missing it. This is defensive
-        # repository normalization, not a second source-hash policy.
-        response.setdefault(
-            "summary_source_hash",
-            response.get("summary_input_hash")
-            or response.get("source_snapshot_id")
-            or response.get("summary_id")
-            or "",
-        )
         response.setdefault("summary_input_hash", response.get("summary_source_hash") or "")
         response.setdefault("generation_mode", "initial")
         response.setdefault("research_policy", "bounded_research")

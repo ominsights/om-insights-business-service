@@ -63,7 +63,7 @@ class LegalMatterAISummaryWorkerSupportMixin(LegalMatterAISummaryHostContract):
             source_delta = (source_context or {}).get("source_delta") if isinstance(source_context, dict) else {}
             expected = self._delta_refresh_summary_source_hash(
                 full_manifest=full_manifest,
-                source_delta_hash=(source_delta or {}).get("delta_hash"),
+                source_delta_fingerprint=(source_delta or {}).get("delta_hash"),
                 base_summary_id=summary.get("base_summary_id"),
             )
             return expected == summary.get("summary_source_hash")

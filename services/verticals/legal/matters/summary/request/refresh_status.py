@@ -96,7 +96,7 @@ class LegalMatterAISummaryRefreshStatusMixin(LegalMatterAISummaryHostContract):
         self,
         *,
         full_manifest: dict[str, Any],
-        source_delta_hash: str | None,
+        source_delta_fingerprint: str | None,
         base_summary_id: str | None,
     ) -> str:
         """Hash only stable source identity/fingerprint fields for one refresh run.
@@ -110,7 +110,7 @@ class LegalMatterAISummaryRefreshStatusMixin(LegalMatterAISummaryHostContract):
         return stable_hash(
             {
                 "source_manifest": self._source_manifest_hash_projection(full_manifest),
-                "source_delta_hash": source_delta_hash,
+                "source_delta_fingerprint": source_delta_fingerprint,
                 "base_summary_id": base_summary_id,
             }
         )

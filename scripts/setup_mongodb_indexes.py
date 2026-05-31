@@ -115,8 +115,11 @@ async def _create_or_replace_index(collection, keys, **kwargs):
         existing_unique = bool(existing.get("unique", False))
         requested_partial = kwargs.get("partialFilterExpression")
         existing_partial = existing.get("partialFilterExpression")
+        requested_expire_after = kwargs.get("expireAfterSeconds")
+        existing_expire_after = existing.get("expireAfterSeconds")
         if existing_key == requested_key and (
             existing_unique != requested_unique or existing_partial != requested_partial
+            or existing_expire_after != requested_expire_after
         ):
             print(f"   ⚠️ Replacing drifted index {collection.name}.{name}")
             await collection.drop_index(name)
@@ -299,6 +302,15 @@ async def setup_indexes():
     await legal_matters.create_index([("business_id", 1), ("cnr_number", 1), ("is_active", 1)])
     await legal_matters.create_index([("business_id", 1), ("is_active", 1), ("last_synced_at", 1)])
 
+    legal_deleted_matters = db["vertical_legal_deleted_matters"]
+    await legal_deleted_matters.create_index([("business_id", 1), ("cnr_number", 1)])
+    await _create_or_replace_index(
+        legal_deleted_matters,
+        [("expires_at", 1)],
+        name="expires_at_1",
+        expireAfterSeconds=0,
+    )
+
     legal_snapshots = db["vertical_legal_court_snapshots"]
     await legal_snapshots.create_index("snapshot_id", unique=True)
     await legal_snapshots.create_index([("business_id", 1), ("created_at", -1)])
@@ -312,7 +324,7 @@ async def setup_indexes():
             ("created_at", -1),
         ]
     )
-    await legal_snapshots.create_index([("expires_at", 1)], name="expires_at_1", expireAfterSeconds=0)
+    await _create_or_replace_index(legal_snapshots, [("expires_at", 1)], name="expires_at_1", expireAfterSeconds=0)
 
     legal_timeline = db["vertical_legal_matter_timeline"]
     await legal_timeline.create_index("event_id", unique=True)
@@ -332,6 +344,7 @@ async def setup_indexes():
     await legal_readiness.create_index("packet_id", unique=True)
     await legal_readiness.create_index([("business_id", 1), ("matter_id", 1), ("generated_at", -1)])
     await legal_readiness.create_index([("business_id", 1), ("matter_id", 1), ("status", 1)])
+    await _create_or_replace_index(legal_readiness, [("expires_at", 1)], name="expires_at_1", expireAfterSeconds=0)
 
     legal_ai_extraction_runs = db["vertical_legal_ai_extraction_runs"]
     try:
@@ -356,6 +369,80 @@ async def setup_indexes():
             ("document_scope_key", 1),
             ("started_at", -1),
         ]
+    )
+    await _create_or_replace_index(
+        legal_ai_extraction_runs,
+        [("expires_at", 1)],
+        name="expires_at_1",
+        expireAfterSeconds=0,
+    )
+
+    legal_ai_summaries = db["vertical_legal_matter_ai_summaries"]
+    await _create_or_replace_index(
+        legal_ai_summaries,
+        [("business_id", 1), ("matter_id", 1), ("summary_input_hash", 1)],
+        name="idx_legal_summary_input_hash",
+        unique=True,
+    )
+    await _create_or_replace_index(
+        legal_ai_summaries,
+        [("business_id", 1), ("summary_id", 1)],
+        name="idx_legal_summary_id",
+        unique=True,
+    )
+    await legal_ai_summaries.create_index(
+        [("business_id", 1), ("matter_id", 1), ("summary_source_hash", 1), ("status", 1)]
+    )
+    await legal_ai_summaries.create_index(
+        [("business_id", 1), ("matter_id", 1), ("generation_mode", 1), ("status", 1), ("completed_at", -1)]
+    )
+    await legal_ai_summaries.create_index([("business_id", 1), ("matter_id", 1), ("status", 1)])
+    await legal_ai_summaries.create_index([("business_id", 1), ("matter_id", 1), ("updated_at", -1)])
+
+    legal_source_ledger = db["vertical_legal_matter_source_ledger"]
+    await legal_source_ledger.create_index([("business_id", 1), ("matter_id", 1), ("linked_at", -1)])
+    await _create_or_replace_index(
+        legal_source_ledger,
+        [("business_id", 1), ("matter_id", 1), ("source_type", 1), ("source_id", 1)],
+        name="idx_legal_source_ledger_identity",
+        unique=True,
+    )
+    await legal_source_ledger.create_index([("business_id", 1), ("matter_id", 1), ("updated_at", -1)])
+
+    legal_intelligence_rules = db["vertical_legal_intelligence_rules"]
+    await _create_or_replace_index(
+        legal_intelligence_rules,
+        [("rule_id", 1)],
+        name="idx_legal_intelligence_rule_id",
+        unique=True,
+    )
+    await legal_intelligence_rules.create_index([("status", 1), ("disabled", 1)])
+    await legal_intelligence_rules.create_index([("updated_at", -1)])
+
+    legal_intelligence_observations = db["vertical_legal_intelligence_observations"]
+    await legal_intelligence_observations.create_index([("business_id", 1), ("matter_id", 1), ("created_at", -1)])
+    await legal_intelligence_observations.create_index([("summary_id", 1), ("workflow", 1)])
+    await legal_intelligence_observations.create_index([("review_status", 1), ("created_at", -1)])
+    await legal_intelligence_observations.create_index([("judge_verdict", 1), ("created_at", -1)])
+    await legal_intelligence_observations.create_index([("rule_hits.rule_id", 1), ("created_at", -1)])
+
+    legal_judge_jobs = db["vertical_legal_intelligence_judge_jobs"]
+    await _create_or_replace_index(
+        legal_judge_jobs,
+        [("job_id", 1)],
+        name="idx_legal_intelligence_judge_job_id",
+        unique=True,
+    )
+    await legal_judge_jobs.create_index([("summary_id", 1), ("status", 1)])
+    await legal_judge_jobs.create_index([("status", 1), ("queued_at", 1)])
+    await legal_judge_jobs.create_index([("business_id", 1), ("matter_id", 1), ("queued_at", -1)])
+    await _create_or_replace_index(legal_judge_jobs, [("expires_at", 1)], name="expires_at_1", expireAfterSeconds=0)
+    await _create_or_replace_index(
+        legal_judge_jobs,
+        [("judge_dedupe_key", 1)],
+        name="idx_legal_intelligence_judge_jobs_active_dedupe",
+        unique=True,
+        partialFilterExpression={"judge_dedupe_key": {"$type": "string"}},
     )
     print("   ✅ legal vertical indexes created")
 

@@ -444,6 +444,16 @@ COLLECTION_OWNERSHIP: tuple[CollectionOwnership, ...] = (
         "legal-service",
         "Observe-only Legal intelligence classification and validation telemetry.",
     ),
+    CollectionOwnership(
+        BUSINESS_DB,
+        "vertical_legal_intelligence_judge_jobs",
+        "verticals.legal",
+        "repositories.verticals.legal",
+        ("verticals.legal",),
+        ("verticals.legal",),
+        "legal-service",
+        "Short-lived async workflow state for observe-only Legal faithfulness judge jobs.",
+    ),
 )
 
 

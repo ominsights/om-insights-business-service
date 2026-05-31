@@ -1,4 +1,9 @@
-"""MongoDB repository for legal matters."""
+"""MongoDB repository for Legal matter timeline events.
+
+Timeline storage is array-first for linked documents and source order ids. The
+serializer may still expose singular convenience fields for API compatibility,
+but persistence should not need parallel single-value copies.
+"""
 
 from __future__ import annotations
 
@@ -68,6 +73,16 @@ class LegalTimelineRepository:
         for event in events:
             event_id = str(uuid4())
             event_doc = dict(event)
+            source_order_ids = _append_unique_strings(
+                event_doc.get("source_order_ids") or [event_doc.get("source_order_id")]
+            )
+            linked_document_ids = _append_unique_strings(
+                event_doc.get("linked_document_ids") or [event_doc.get("linked_document_id")]
+            )
+            event_doc["source_order_ids"] = source_order_ids
+            event_doc["linked_document_ids"] = linked_document_ids
+            event_doc.pop("source_order_id", None)
+            event_doc.pop("linked_document_id", None)
             source_type = (
                 "user_manual"
                 if event_doc.get("created_by") or event_doc.get("source_type") in {"lawyer_note", "post_hearing_note"}
@@ -193,10 +208,10 @@ class LegalTimelineRepository:
             },
             {
                 "$set": {
-                    "linked_document_id": current.get("linked_document_id") or document_id,
                     "linked_document_ids": linked_document_ids,
                     "updated_at": datetime.now(timezone.utc),
-                }
+                },
+                "$unset": {"linked_document_id": ""},
             },
             return_document=ReturnDocument.AFTER,
         )
@@ -246,11 +261,11 @@ class LegalTimelineRepository:
             },
             {
                 "$set": {
-                    "linked_document_id": (linked_document_ids[0] if linked_document_ids else None),
                     "linked_document_ids": linked_document_ids,
                     "note_document_ids": note_document_ids,
                     "updated_at": datetime.now(timezone.utc),
-                }
+                },
+                "$unset": {"linked_document_id": ""},
             },
             return_document=ReturnDocument.AFTER,
         )
@@ -329,16 +344,16 @@ class LegalTimelineRepository:
             order_id,
         )
         updates: dict[str, Any] = {
-            "linked_document_id": current.get("linked_document_id") or document_id,
             "linked_document_ids": linked_document_ids,
             "updated_at": now,
         }
+        unset_fields = {"linked_document_id": ""}
         if order_id:
-            updates["source_order_id"] = current.get("source_order_id") or order_id
             updates["source_order_ids"] = source_order_ids
+            unset_fields["source_order_id"] = ""
         result = self.collection.find_one_and_update(
             {"business_id": current["business_id"], "event_id": current["event_id"]},
-            {"$set": updates},
+            {"$set": updates, "$unset": unset_fields},
             return_document=ReturnDocument.AFTER,
         )
         if not result:
@@ -422,9 +437,23 @@ class LegalTimelineRepository:
             "trust_state",
         }
         clean_updates = {key: value for key, value in updates.items() if key in allowed and value not in (None, "")}
+        unset_fields: dict[str, str] = {}
+        if "source_order_id" in clean_updates:
+            clean_updates["source_order_ids"] = _append_unique_strings(
+                clean_updates.get("source_order_ids") or [clean_updates.pop("source_order_id")]
+            )
+            unset_fields["source_order_id"] = ""
+        if "linked_document_id" in clean_updates:
+            clean_updates["linked_document_ids"] = _append_unique_strings(
+                clean_updates.get("linked_document_ids") or [clean_updates.pop("linked_document_id")]
+            )
+            unset_fields["linked_document_id"] = ""
         if not clean_updates:
             return None
         clean_updates["updated_at"] = datetime.now(timezone.utc)
+        update_doc: dict[str, Any] = {"$set": clean_updates}
+        if unset_fields:
+            update_doc["$unset"] = unset_fields
         result = self.collection.find_one_and_update(
             {
                 "business_id": business_id,
@@ -432,7 +461,7 @@ class LegalTimelineRepository:
                 "event_id": event_id,
                 "is_active": True,
             },
-            {"$set": clean_updates},
+            update_doc,
             return_document=ReturnDocument.AFTER,
         )
         if not result:
@@ -470,10 +499,12 @@ class LegalTimelineRepository:
             "source_order_ids",
             _append_unique_strings([response.get("source_order_id")]),
         )
+        response.setdefault("source_order_id", (response.get("source_order_ids") or [None])[0])
         response.setdefault(
             "linked_document_ids",
             _append_unique_strings([response.get("linked_document_id")]),
         )
+        response.setdefault("linked_document_id", (response.get("linked_document_ids") or [None])[0])
         response.setdefault("importance", "normal")
         response.setdefault("context_reasons", [])
         response.setdefault("hearing_note", None)

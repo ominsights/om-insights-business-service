@@ -152,6 +152,13 @@ class LegalIntelligenceRepository:
         )
         return self._clean_doc(doc) if doc else None
 
+    def hard_delete_by_matter(self, business_id: str, matter_id: str) -> int:
+        """Delete observe-only QA rows for a hard-deleted pre-prod matter."""
+
+        self._ensure_indexes()
+        result = self.observations_collection.delete_many({"business_id": business_id, "matter_id": matter_id})
+        return int(result.deleted_count or 0)
+
     def _clean_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
         clean = dict(doc)
         clean.pop("_id", None)

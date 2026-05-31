@@ -5,7 +5,7 @@ safe updates or reviewable deltas. It is not a route layer and not a raw adapter
 
 Use this package for refresh orchestration, provider-to-model mapping, and
 diffing. Provider HTTP/auth details stay in adapters; matter merge/review
-actions stay in `matters.court_import`.
+actions stay in `matters.court_records`.
 
 Problem 3 risk map:
 - Solved: "Check for Updates" diffs canonical raw-source views, then updates

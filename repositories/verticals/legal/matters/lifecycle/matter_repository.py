@@ -31,7 +31,12 @@ class LegalMatterRepository(
     LegalMatterDocumentLinkMixin,
     LegalMatterCapacityMixin,
 ):
-    """Persistence boundary for legal matters."""
+    """Persistence boundary for lean Legal matter projections.
+
+    Matter rows are the lawyer-visible current-state projection. Raw court
+    evidence, source fingerprints, and generated summary history live in their
+    own Legal collections so this document stays readable and bounded.
+    """
 
     COLLECTION_NAME = "vertical_legal_matters"
 
@@ -85,12 +90,13 @@ class LegalMatterRepository(
         now = datetime.now(timezone.utc)
         matter_id = str(uuid4())
         serialized_payload = self._serialize_payload(matter_data)
+        document_links = self._default_document_links(serialized_payload.pop("linked_document_ids", None))
         matter = {
             "_id": matter_id,
             "matter_id": matter_id,
             "business_id": business_id,
             **serialized_payload,
-            "linked_document_links": self._default_document_links(serialized_payload.get("linked_document_ids")),
+            "linked_document_links": document_links,
             "next_date_source": "manual",
             "last_verified_at": None,
             "pending_brief_source_delta_count": 0,
@@ -120,12 +126,13 @@ class LegalMatterRepository(
         now = datetime.now(timezone.utc)
         matter_id = str(uuid4())
         serialized_payload = self._serialize_payload(matter_data)
+        document_links = self._default_document_links(serialized_payload.pop("linked_document_ids", None))
         matter = {
             "_id": matter_id,
             "matter_id": matter_id,
             "business_id": business_id,
             **serialized_payload,
-            "linked_document_links": self._default_document_links(serialized_payload.get("linked_document_ids")),
+            "linked_document_links": document_links,
             "next_date_source": provider,
             "last_verified_at": None,
             "import_snapshot_id": snapshot_id,
@@ -288,19 +295,30 @@ class LegalMatterRepository(
         self._ensure_indexes()
 
         updates = self._serialize_payload(update_data)
-        if "linked_document_ids" in updates and "linked_document_links" not in updates:
+        unset_fields: dict[str, str] = {}
+        requested_document_ids = updates.pop("linked_document_ids", None) if "linked_document_ids" in updates else None
+        if "linked_document_links" in updates:
+            updates["linked_document_links"] = self._normalize_legacy_document_links(
+                updates.get("linked_document_links") or []
+            )
+            unset_fields["linked_document_ids"] = ""
+        elif requested_document_ids is not None:
             current = self.collection.find_one({"business_id": business_id, "matter_id": matter_id, "is_active": True})
             updates["linked_document_links"] = self._preserve_document_roles(
                 current or {},
-                updates.get("linked_document_ids") or [],
+                requested_document_ids or [],
             )
+            unset_fields["linked_document_ids"] = ""
         now = datetime.now(timezone.utc)
         updates["updated_at"] = now
         if "next_date" in updates:
             updates["next_date_sort"] = self._next_date_sort_value(updates.get("next_date"))
+        update_doc: dict[str, Any] = {"$set": updates}
+        if unset_fields:
+            update_doc["$unset"] = unset_fields
         result = self.collection.find_one_and_update(
             {"business_id": business_id, "matter_id": matter_id, "is_active": True},
-            {"$set": updates},
+            update_doc,
             return_document=ReturnDocument.AFTER,
         )
         if not result:

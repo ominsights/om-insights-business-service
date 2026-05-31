@@ -50,7 +50,7 @@ def test_services_do_not_import_fastapi_or_transport_clients():
         # Dev-only process lock documented in the Legal order-PDF workflow.
         Path("services/verticals/legal/order_pdfs/local_guard.py"),
         # Dev-only launcher used only when strict environments are disabled.
-        Path("services/verticals/legal/matters/summary/local_worker.py"),
+        Path("services/verticals/legal/matters/summary/worker/local_worker.py"),
     }
     offenders: list[str] = []
     for path in _python_files("services"):
@@ -127,6 +127,20 @@ def test_collection_ownership_has_no_duplicates_and_names_split_targets():
     }
     assert required.issubset(set(ownership))
     assert all(entry.future_service for entry in COLLECTION_OWNERSHIP)
+
+
+def test_legal_collections_have_ownership_and_setup_index_coverage():
+    legal_collections = {
+        entry.collection
+        for entry in COLLECTION_OWNERSHIP
+        if entry.database == BUSINESS_DB and entry.collection.startswith("vertical_legal_")
+    }
+    setup_script = ROOT.joinpath("scripts", "setup_mongodb_indexes.py").read_text()
+    intentionally_runtime_only = set()
+
+    assert "vertical_legal_intelligence_judge_jobs" in legal_collections
+    missing_from_setup = sorted(collection for collection in legal_collections if collection not in setup_script)
+    assert missing_from_setup == sorted(intentionally_runtime_only)
 
 
 def test_vertical_dispatch_registry_rejects_duplicate_attention_domains(monkeypatch):

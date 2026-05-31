@@ -8,7 +8,7 @@ replaced a 4000-line matter god file. The tradeoff is worth it only because this
 file gives the map:
 - `support`: typed dependency bundles for the facade and mixins.
 - `lifecycle`: matter CRUD, archive/delete, scope/detail, and dashboard summary.
-- `court_import`: provider preview, confirm, refresh, and change-signal review.
+- `court_records`: provider preview, confirm, refresh, and change-signal review.
 - `timeline`: hearing outcomes, timeline events, obligations, and proof links.
 - `ai_extraction`: CE-backed obligation extraction, prompts, candidates, run
   state, and validation.

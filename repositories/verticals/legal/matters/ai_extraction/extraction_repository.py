@@ -1,9 +1,14 @@
-"""Persistence boundary for Legal AI extraction runs."""
+"""Persistence boundary for Legal AI extraction runs.
+
+Extraction runs are workflow state for candidate review, not permanent evidence.
+Terminal rows get an expiry timestamp so pre-prod experimentation does not leave
+unbounded run history in Mongo.
+"""
 
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -21,6 +26,7 @@ class LegalAIExtractionRunRepository:
     """Stores AI extraction attempts before candidates are accepted into matter state."""
 
     COLLECTION_NAME = "vertical_legal_ai_extraction_runs"
+    RETENTION_DAYS = 30
 
     def __init__(self, mongodb: MongoDBAdapter):
         self.mongodb = mongodb
@@ -56,6 +62,7 @@ class LegalAIExtractionRunRepository:
                     ],
                     "unique": False,
                 },
+                {"keys": [("expires_at", 1)], "unique": False, "expireAfterSeconds": 0},
             ],
         )
         self._indexes_ready = True
@@ -131,6 +138,7 @@ class LegalAIExtractionRunRepository:
             "started_at": now,
             "created_at": now,
             "completed_at": None,
+            "expires_at": None,
         }
         try:
             self.collection.insert_one(doc)
@@ -184,6 +192,7 @@ class LegalAIExtractionRunRepository:
                 "$set": {
                     "status": "superseded",
                     "completed_at": datetime.now(timezone.utc),
+                    "expires_at": self._terminal_expires_at(),
                 }
             },
             return_document=ReturnDocument.AFTER,
@@ -218,6 +227,7 @@ class LegalAIExtractionRunRepository:
                     "degradation_level": degradation_level,
                     "degraded_reason": degraded_reason,
                     "completed_at": datetime.now(timezone.utc),
+                    "expires_at": self._terminal_expires_at(),
                 }
             },
             return_document=ReturnDocument.AFTER,
@@ -237,4 +247,8 @@ class LegalAIExtractionRunRepository:
         response.pop("_id", None)
         response.pop("document_scope_key", None)
         response.pop("created_at", None)
+        response.pop("expires_at", None)
         return AIExtractionRun.model_validate(response).model_dump(mode="json")
+
+    def _terminal_expires_at(self) -> datetime:
+        return datetime.now(timezone.utc) + timedelta(days=self.RETENTION_DAYS)

@@ -162,6 +162,13 @@ class LegalMatterLifecycleMixin:
             "hard_delete_by_matter",
         ):
             self.matter_source_ledger_repository.hard_delete_by_matter(business_id, matter_id)
+        if self.legal_intelligence_repository and hasattr(self.legal_intelligence_repository, "hard_delete_by_matter"):
+            self.legal_intelligence_repository.hard_delete_by_matter(business_id, matter_id)
+        if self.legal_intelligence_judge_job_repository and hasattr(
+            self.legal_intelligence_judge_job_repository,
+            "hard_delete_by_matter",
+        ):
+            self.legal_intelligence_judge_job_repository.hard_delete_by_matter(business_id, matter_id)
 
         # Delete the matter's project and documents
         project_id = matter.get("linked_project_id")

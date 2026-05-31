@@ -94,7 +94,11 @@ class LegalReadinessWarningsMixin:
         matter: dict[str, Any],
         timeline: list[dict[str, Any]],
     ) -> list[str]:
-        text = court_signal_text(matter.get("status"))
+        text = court_signal_text(
+            matter.get("status"),
+            matter.get("court_stage"),
+            matter.get("current_purpose"),
+        )
         next_date = self._parse_date(matter.get("next_date"))
         next_date_text = next_date.isoformat() if next_date else None
         warnings: list[str] = []

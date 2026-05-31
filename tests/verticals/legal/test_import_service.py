@@ -3227,6 +3227,24 @@ def test_readiness_warnings_use_source_backed_practitioner_court_states():
     assert not any("Ex-parte event recorded" in warning for warning in restored_packet["warnings"])
 
 
+def test_readiness_practitioner_warnings_use_explicit_court_stage_and_purpose_hints():
+    service, *_ = build_service()
+
+    warnings = service.readiness_service._practitioner_readiness_warnings(
+        {"status": "active", "current_purpose": "FOR COMPLIANCE", "next_date": "2099-06-01"},
+        [],
+    )
+
+    assert any("Compliance listing on 2099-06-01" in warning for warning in warnings)
+
+    warnings = service.readiness_service._practitioner_readiness_warnings(
+        {"status": "active", "court_stage": "PART HEARD"},
+        [],
+    )
+
+    assert any("Part-heard matter has no next listing" in warning for warning in warnings)
+
+
 def test_import_payload_does_not_invent_stage_from_case_status():
     service, *_ = build_service()
     payload = service._matter_payload_from_import(

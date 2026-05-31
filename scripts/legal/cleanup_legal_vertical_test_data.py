@@ -40,12 +40,13 @@ LEGAL_COLLECTIONS = (
     "vertical_legal_intelligence_judge_jobs",
     "vertical_legal_deleted_matters",
 )
+# Keep this list to fields proven obsolete by Problems 3-5. Source-backed court
+# state hints such as court_stage/current_purpose are intentionally preserved
+# when present because readiness and lifecycle policy can use them safely.
 STALE_MATTER_FIELDS = (
     "summary_delta_status",
     "pending_summary_delta_count",
     "last_summary_enrichment_at",
-    "court_stage",
-    "current_purpose",
     "last_business_text",
     "stage_changed",
     "last_business_changed",

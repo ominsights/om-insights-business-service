@@ -1,7 +1,7 @@
 import pytest
 
 from repositories.knowledge_base import KnowledgeBaseRepository
-from tests.unit.fakes.mongo import FakeCursor, FakeMongo, FakeMongoCollection
+from tests.unit.support.fakes.mongo import FakeCursor, FakeMongo, FakeMongoCollection
 
 
 class _FakeKnowledgeBaseCollection(FakeMongoCollection):

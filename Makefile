@@ -9,10 +9,12 @@
 # Usage:
 #   make install          Install dependencies
 #   make run              Run locally with uvicorn
-#   make test             Run all tests
+#   make test             Run unit tests
 #   make test-unit        Run unit tests only
+#   make test-coverage    Run unit tests with line + branch coverage gate
+#   make test-hygiene     Check test tree naming/size/empty-dir hygiene
 #   make lint             Run linter
-#   make check            Lint + unit tests (CI gate)
+#   make check            Lint + unit tests + test hygiene (CI gate)
 #   make verify           Verify app loads and routes are intact
 #   make build            Build Mangum Lambda artifact
 #   make cdk-deploy       Deploy to AWS via CDK
@@ -35,6 +37,10 @@ CODEARTIFACT_DOMAIN ?= ominsights
 CODEARTIFACT_REPOSITORY ?= ominsights-python
 CODEARTIFACT_DOMAIN_OWNER ?= 119623945317
 LOAD_ENV := set -a; if [ -f ../.env.local ]; then source ../.env.local; elif [ -f .env ]; then source .env; fi; set +a
+COVERAGE_DIR ?= .coverage-reports
+COVERAGE_JSON ?= $(COVERAGE_DIR)/coverage.json
+COVERAGE_SOURCES := app_bootstrap api services repositories adapters models contracts config security lambda_handlers
+COVERAGE_ARGS := $(foreach source,$(COVERAGE_SOURCES),--cov=$(source))
 
 # Colors
 BLUE := \033[96m
@@ -84,13 +90,23 @@ test-unit: ## Run unit tests
 	@echo "$(BLUE)[*] Running unit tests$(RESET)"
 	@bash -lc 'export JWT_SECRET_KEY="$${JWT_SECRET_KEY:-replace-with-local-jwt-secret}"; export JWT_ALGORITHM="$${JWT_ALGORITHM:-HS256}"; $(PYTEST) tests/ -v -m "unit"'
 
+test-coverage: ## Run unit tests with line and branch coverage
+	@echo "$(BLUE)[*] Running unit tests with coverage$(RESET)"
+	@mkdir -p $(COVERAGE_DIR)
+	@bash -lc 'export JWT_SECRET_KEY="$${JWT_SECRET_KEY:-replace-with-local-jwt-secret}"; export JWT_ALGORITHM="$${JWT_ALGORITHM:-HS256}"; $(PYTEST) tests/ -q -m "unit" $(COVERAGE_ARGS) --cov-branch --cov-report=term-missing:skip-covered --cov-report=json:$(COVERAGE_JSON)'
+	@$(PYTHON) scripts/check_coverage_thresholds.py $(COVERAGE_JSON)
+
+test-hygiene: ## Check unit-test tree hygiene
+	@echo "$(BLUE)[*] Checking test tree hygiene$(RESET)"
+	@$(PYTHON) scripts/check_test_hygiene.py
+
 # ── Code Quality ──────────────────────────────────────────────────────
 lint: ## Run ruff linter
 	@echo "$(BLUE)[*] Linting$(RESET)"
-	@$(PYTHON) -m ruff check . --fix || true
+	@$(PYTHON) -m ruff check . --fix
 
 # ── CI Gate ───────────────────────────────────────────────────────────
-check: lint test-unit ## Lint + unit tests (CI gate)
+check: lint test-unit test-hygiene ## Lint + unit tests + test hygiene (CI gate)
 	@echo "$(GREEN)[✓] CI gate passed$(RESET)"
 
 # ── Verification ──────────────────────────────────────────────────────
@@ -123,8 +139,8 @@ cdk-diff: ## Show CDK diff
 # ── Cleanup ───────────────────────────────────────────────────────────
 clean: ## Remove build artifacts and caches
 	@echo "$(BLUE)[*] Cleaning$(RESET)"
-	@rm -rf build/ dist/ .pytest_cache __pycache__ .ruff_cache
+	@rm -rf build/ dist/ .pytest_cache __pycache__ .ruff_cache .coverage .coverage-reports htmlcov
 	@find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 	@find . -type f -name "*.pyc" -delete 2>/dev/null || true
 
-.PHONY: help bootstrap setup-codeartifact install install-dev install-local-shared run test test-unit lint check verify build cdk-synth cdk-deploy cdk-diff clean
+.PHONY: help bootstrap setup-codeartifact install install-dev install-local-shared run test test-unit test-coverage test-hygiene lint check verify build cdk-synth cdk-deploy cdk-diff clean

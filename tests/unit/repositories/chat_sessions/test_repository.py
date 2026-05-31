@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from repositories.chat_sessions import ChatSessionRepository
-from tests.unit.fakes.mongo import FakeMongo, FakeMongoCollection
+from tests.unit.support.fakes.mongo import FakeMongo, FakeMongoCollection
 
 
 def _mongo(rows=None):
@@ -213,6 +213,32 @@ def test_acquire_query_lock_rejects_active_lock():
     assert collection.rows[0]["query_lock"]["lock_id"] == "existing"
 
 
+def test_acquire_query_lock_replaces_expired_lock():
+    now = datetime(2026, 5, 30, tzinfo=timezone.utc)
+    client, collection = _mongo(
+        rows=[
+            {
+                "session_id": "s1",
+                "business_id": "biz",
+                "user_id": "u",
+                "query_lock": {"lock_id": "expired", "expires_at": now - timedelta(seconds=1)},
+            }
+        ]
+    )
+    repo = ChatSessionRepository(client)
+
+    assert repo.acquire_query_lock(
+        session_id="s1",
+        business_id="biz",
+        user_id="u",
+        lock_id="lock-2",
+        acquired_at=now,
+        expires_at=now + timedelta(minutes=2),
+    ) is True
+
+    assert collection.rows[0]["query_lock"]["lock_id"] == "lock-2"
+
+
 def test_release_query_lock_matches_lock_owner():
     client, collection = _mongo(
         rows=[
@@ -234,6 +260,29 @@ def test_release_query_lock_matches_lock_owner():
     ) is True
 
     assert "query_lock" not in collection.rows[0]
+
+
+def test_release_query_lock_does_not_clear_another_lock_owner():
+    client, collection = _mongo(
+        rows=[
+            {
+                "session_id": "s1",
+                "business_id": "biz",
+                "user_id": "u",
+                "query_lock": {"lock_id": "lock-current", "expires_at": "later"},
+            }
+        ]
+    )
+    repo = ChatSessionRepository(client)
+
+    assert repo.release_query_lock(
+        session_id="s1",
+        business_id="biz",
+        user_id="u",
+        lock_id="lock-stale",
+    ) is False
+
+    assert collection.rows[0]["query_lock"]["lock_id"] == "lock-current"
 
 
 def test_append_messages_once_short_circuits_without_messages():

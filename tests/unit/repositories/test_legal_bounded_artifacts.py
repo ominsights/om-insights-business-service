@@ -6,7 +6,7 @@ from repositories.verticals.legal.matters.ai_extraction.extraction_repository im
     LegalAIExtractionRunRepository,
 )
 from repositories.verticals.legal.readiness.readiness_repository import LegalReadinessPacketRepository
-from tests.unit.fakes.mongo import FakeMongo, FakeMongoCollection
+from tests.unit.support.fakes.mongo import FakeMongo, FakeMongoCollection
 
 
 def test_readiness_repository_stores_one_active_packet_and_derives_source_map():

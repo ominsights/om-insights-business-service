@@ -92,7 +92,13 @@ def confirm_import_from_cnr(
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     entitlement_scope = billing_scope(scope)
-    should_count_active_matter = request.matter is None or counts_against_active_matter_limit(request.matter.status)
+    try:
+        should_count_active_matter = container.service.import_confirm_requires_active_matter_capacity(
+            scope.business_id,
+            request.snapshot_id,
+        )
+    except LegalProviderError as exc:
+        raise provider_http_exception(exc) from exc
     if should_count_active_matter:
         check_entitlement(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=entitlement_scope)
     try:
@@ -103,7 +109,7 @@ def confirm_import_from_cnr(
         )
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
-    if counts_against_active_matter_limit(result.matter.status):
+    if result.created_new_matter and counts_against_active_matter_limit(result.matter.status):
         record_entitled_usage(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=entitlement_scope)
     return {"success": True, "data": result.model_dump(mode="json")}
 

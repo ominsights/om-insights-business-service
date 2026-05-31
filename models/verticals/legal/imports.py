@@ -337,6 +337,7 @@ class LegalMatterImportConfirmResponse(BaseModel):
     matter_id: str
     snapshot_id: str
     matter: LegalMatterResponse
+    created_new_matter: bool = False
     timeline_count: int
     obligation_count: int
     change_signal_count: int

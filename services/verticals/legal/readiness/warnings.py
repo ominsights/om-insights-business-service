@@ -79,7 +79,7 @@ class LegalReadinessWarningsMixin:
             warnings.append("Matter has no linked documents.")
         overdue_obligation = self._first_overdue_verified_obligation(obligations)
         if overdue_obligation:
-            warnings.append(f"Overdue verified obligation: {self._short_text(overdue_obligation.get('description'))}")
+            warnings.append(f"Checked direction past due: {self._short_text(overdue_obligation.get('description'))}")
         if matter.get("import_snapshot_id") and not snapshot:
             warnings.append("Matter court source snapshot metadata could not be read.")
         if snapshot and self.is_snapshot_expired(snapshot):

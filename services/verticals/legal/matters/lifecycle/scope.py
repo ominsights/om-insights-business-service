@@ -30,6 +30,13 @@ class LegalMatterScopeMixin:
             business_id=business_id,
             matter_id=matter_id,
         )
+        change_signals = reviewable_change_signals_for_matter(
+            matter,
+            self.change_signal_repository.list_by_matter(
+                business_id=business_id,
+                matter_id=matter_id,
+            ),
+        )
         lifecycle = build_case_lifecycle_signal(
             matter,
             timeline=timeline,
@@ -44,17 +51,30 @@ class LegalMatterScopeMixin:
             document_ids=all_document_ids,
         )
         recent_events = self._matter_ask_recent_events(timeline)
-        verified_obligations = self._matter_ask_verified_obligations(obligations)
+        checked_directions = self._matter_ask_checked_directions(obligations)
         source_coverage = {
             "linked_document_count": len(document_ids),
             "skipped_unready_document_count": len(skipped_document_ids),
             "timeline_event_count": len(timeline),
-            "verified_obligation_count": len(verified_obligations),
+            "checked_direction_count": len(checked_directions),
+            "pending_court_update_count": len(
+                [signal for signal in change_signals if signal.get("is_new_since_last_review") is True]
+            ),
         }
         source_blocks: list[dict[str, Any]] = []
         detail_block = self._matter_ask_detail_block(matter, lifecycle)
         if detail_block:
             source_blocks.append(detail_block)
+        pending_updates = self._matter_ask_pending_court_updates(change_signals)
+        if pending_updates:
+            source_blocks.append(
+                self._matter_ask_source_block(
+                    source_type="record_events",
+                    label="Pending checked court updates",
+                    lines=[f"- {item}" for item in pending_updates],
+                    count=len(pending_updates),
+                )
+            )
         if recent_events:
             source_blocks.append(
                 self._matter_ask_source_block(
@@ -67,13 +87,13 @@ class LegalMatterScopeMixin:
                     count=len(recent_events),
                 )
             )
-        if verified_obligations:
+        if checked_directions:
             source_blocks.append(
                 self._matter_ask_source_block(
                     source_type="record_actions",
-                    label="Verified directions",
-                    lines=[f"- {obligation['summary']}" for obligation in verified_obligations],
-                    count=len(verified_obligations),
+                    label="Checked directions",
+                    lines=[f"- {direction['summary']}" for direction in checked_directions],
+                    count=len(checked_directions),
                 )
             )
         if document_ids or skipped_document_ids:
@@ -230,8 +250,8 @@ class LegalMatterScopeMixin:
             ],
         }
 
-    def _matter_ask_verified_obligations(self, obligations: list[dict[str, Any]]) -> list[dict[str, str | None]]:
-        verified = [
+    def _matter_ask_checked_directions(self, obligations: list[dict[str, Any]]) -> list[dict[str, str | None]]:
+        checked = [
             obligation
             for obligation in obligations
             if obligation.get("review_status") in {"verified", "edited"}
@@ -239,7 +259,7 @@ class LegalMatterScopeMixin:
             and obligation.get("lifecycle_status", "open") in {"open", "in_progress"}
         ]
         ordered = sorted(
-            verified,
+            checked,
             key=lambda obligation: (
                 str(obligation.get("due_date") or "9999-12-31"),
                 str(obligation.get("created_at") or ""),
@@ -277,6 +297,9 @@ class LegalMatterScopeMixin:
         self._append_matter_fact(lines, "Limitation date", matter.get("limitation_date"))
         self._append_matter_fact(lines, "Lifecycle status", getattr(lifecycle, "state", None))
         self._append_matter_fact(lines, "Next action", getattr(lifecycle, "next_action", None))
+        notes = self._matter_ask_clip(matter.get("notes"), 600)
+        if notes:
+            lines.append(f"Lawyer notes: {notes}")
         lines.extend(self._numbered_party_lines("Petitioners", matter.get("petitioners") or []))
         lines.extend(self._numbered_party_lines("Respondents", matter.get("respondents") or []))
         if not lines:
@@ -339,12 +362,72 @@ class LegalMatterScopeMixin:
         if value in (None, "", [], {}):
             return ""
         if isinstance(value, str):
-            return self._truncate_text(value, limit)
+            return self._matter_ask_clip(value, limit) or ""
         try:
             text = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
         except TypeError:
             text = str(value)
-        return self._truncate_text(text, limit)
+        return self._matter_ask_clip(text, limit) or ""
+
+    def _matter_ask_recent_events(self, timeline: list[dict[str, Any]]) -> list[dict[str, str | None]]:
+        """Return capped event lines for record-scoped Ask AI working memory."""
+
+        ordered = sorted(
+            timeline,
+            key=lambda event: (
+                str(event.get("event_date") or ""),
+                str(event.get("created_at") or ""),
+            ),
+            reverse=True,
+        )
+        events: list[dict[str, str | None]] = []
+        for event in ordered[:3]:
+            summary = self._matter_ask_clip(
+                event.get("hearing_note")
+                or event.get("description")
+                or event.get("business")
+                or event.get("title")
+                or event.get("event_type"),
+                140,
+            )
+            if not summary:
+                continue
+            directions = [
+                self._matter_ask_clip(direction, 90)
+                for direction in (event.get("note_directions") or [])[:3]
+                if self._matter_ask_clip(direction, 90)
+            ]
+            if directions:
+                summary = f"{summary}; directions captured: {'; '.join(directions)}"
+            if event.get("next_hearing_date"):
+                summary = f"{summary}; next date captured: {event.get('next_hearing_date')}"
+            title = self._matter_ask_clip(event.get("title") or event.get("event_type"), 32)
+            events.append(
+                {
+                    "event_date": event.get("event_date"),
+                    "summary": (f"{title}: {summary}" if title and title != summary else summary),
+                }
+            )
+        return events
+
+    def _matter_ask_pending_court_updates(self, change_signals: list[dict[str, Any]]) -> list[str]:
+        """Return neutral checked-update lines without exposing source ids."""
+
+        pending = [
+            signal
+            for signal in change_signals
+            if signal.get("is_new_since_last_review") is True
+        ]
+        pending.sort(key=lambda signal: str(signal.get("detected_at") or ""), reverse=True)
+        updates: list[str] = []
+        for signal in pending[:3]:
+            title = self._matter_ask_clip(signal.get("title") or signal.get("change_kind"), 90)
+            description = self._matter_ask_clip(signal.get("description"), 140)
+            action_hint = self._matter_ask_clip(signal.get("action_hint"), 120)
+            pieces = [piece for piece in [title, description, action_hint] if piece]
+            if pieces:
+                updates.append(" | ".join(pieces))
+        return updates
 
     @staticmethod
     def _matter_ask_source_block(
@@ -391,3 +474,12 @@ class LegalMatterScopeMixin:
             label = "document is" if len(skipped_document_ids) == 1 else "documents are"
             lines.append(f"{len(skipped_document_ids)} linked {label} still processing or unavailable.")
         return lines
+
+    @staticmethod
+    def _matter_ask_clip(value: Any, max_length: int) -> str | None:
+        text = " ".join(str(value or "").split())
+        if not text:
+            return None
+        if len(text) <= max_length:
+            return text
+        return f"{text[: max_length - 3].rstrip()}..."

@@ -43,7 +43,7 @@ class LegalReadinessSectionsMixin:
         if next_date:
             days_until = (next_date - datetime.now(timezone.utc).date()).days
             if days_until < 0:
-                status = "overdue"
+                status = "past_listed_date"
             elif days_until == 0:
                 status = "today"
             else:
@@ -147,7 +147,7 @@ class LegalReadinessSectionsMixin:
             section_key="open_obligations",
             title="Open obligations",
             content=(
-                f"{len(verified_open)} verified obligation(s) are active. "
+                f"{len(verified_open)} checked direction(s) are active. "
                 f"{len(needs_review)} suggested obligation(s) need lawyer review."
             ),
             items=[

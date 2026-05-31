@@ -9,6 +9,8 @@ but may not send a custom matter payload that overrides provider facts.
 # ruff: noqa: F401,F403,F405
 from __future__ import annotations
 
+from urllib.parse import urlparse
+
 from services.verticals.legal.matters.support.dependencies import *
 
 
@@ -259,18 +261,24 @@ class LegalMatterImportConfirmMixin:
             )
 
         expired = self.readiness_service.is_snapshot_expired(snapshot)
+        normalized_payload = (
+            snapshot.get("normalized_payload") or {}
+            if expired
+            else self._normalized_payload_from_snapshot(snapshot)
+        )
+        if not isinstance(normalized_payload, dict):
+            normalized_payload = {}
+        normalized_payload = {key: value for key, value in normalized_payload.items() if key != "source_index"}
         safe_snapshot = {
-            **snapshot,
-            "raw_snapshot_id": snapshot.get("snapshot_id"),
-            "retained_until": snapshot.get("expires_at"),
-            "source_refs": self.readiness_service.source_refs_from_snapshot(snapshot, matter),
-            "source_index": self._redact_snapshot_value(snapshot.get("source_index") or {}),
-            "provider_transport": self._redact_snapshot_value(snapshot.get("provider_transport") or {}),
-            "quality": self._redact_snapshot_value(snapshot.get("quality") or {}),
-            "raw_payload": (None if expired else self._redact_snapshot_value(snapshot.get("raw_payload"))),
-            "normalized_payload": (
-                {} if expired else self._redact_snapshot_value(snapshot.get("normalized_payload")) or {}
+            "provider_label": self._source_snapshot_provider_label(snapshot.get("provider")),
+            "source_check_label": self._source_snapshot_kind_label(snapshot.get("request_kind")),
+            "expires_at": snapshot.get("expires_at"),
+            "warnings": self._source_snapshot_display_warnings(snapshot.get("warnings") or []),
+            "display_summary": self._source_snapshot_display_summary(
+                matter=matter,
+                normalized_payload=normalized_payload,
             ),
+            "orders": self._source_snapshot_display_orders(normalized_payload),
         }
         if expired:
             safe_snapshot["warnings"] = [
@@ -278,11 +286,148 @@ class LegalMatterImportConfirmMixin:
                 {
                     "code": "LEGAL_SOURCE_SNAPSHOT_EXPIRED",
                     "message": "Raw provider payload retention has expired; normalized matter state remains available.",
-                    "field": "raw_payload",
                     "trust_state": LegalProviderTrustState.cannot_determine.value,
                 },
             ]
         return LegalMatterSourceSnapshotResponse.model_validate(safe_snapshot)
+
+    def _source_snapshot_display_summary(
+        self,
+        *,
+        matter: dict[str, Any],
+        normalized_payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Build the browser-safe court-source summary without raw provider internals."""
+
+        facts = normalized_payload.get("court_record_facts")
+        facts = facts if isinstance(facts, dict) else {}
+        timeline_events = normalized_payload.get("timeline_events")
+        orders = normalized_payload.get("orders")
+        obligations = normalized_payload.get("obligation_candidates")
+        change_signals = normalized_payload.get("change_signals")
+        petitioners = self._display_string_list(facts.get("petitioners") or matter.get("petitioners"))
+        respondents = self._display_string_list(facts.get("respondents") or matter.get("respondents"))
+        parties_line = " vs ".join(
+            item for item in [self._first(petitioners), self._first(respondents)] if item
+        )
+        trust_state = facts.get("trust_state") or matter.get("trust_state") or "source_checked"
+        return {
+            "title": self._display_text(facts.get("title") or matter.get("title") or "Imported matter"),
+            "court_name": self._display_text(facts.get("court_name") or matter.get("court_name")),
+            "case_status": self._display_text(
+                facts.get("case_status_label")
+                or facts.get("case_status")
+                or matter.get("status")
+            ),
+            "parties_line": parties_line,
+            "petitioners": petitioners,
+            "respondents": respondents,
+            "cnr_number": self._display_text(facts.get("cnr_number") or matter.get("cnr_number")),
+            "case_number": self._display_text(facts.get("case_number") or matter.get("case_number")),
+            "filing_date": self._display_text(facts.get("filing_date") or matter.get("filing_date")),
+            "next_date": self._display_text(facts.get("next_date") or matter.get("next_date")),
+            "limitation_date": self._display_text(matter.get("limitation_date")),
+            "timeline_count": len(timeline_events) if isinstance(timeline_events, list) else 0,
+            "order_count": len(orders) if isinstance(orders, list) else 0,
+            "obligation_count": len(obligations) if isinstance(obligations, list) else 0,
+            "change_signal_count": len(change_signals) if isinstance(change_signals, list) else 0,
+            "trust_state": self._display_text(trust_state),
+        }
+
+    def _source_snapshot_display_orders(self, normalized_payload: dict[str, Any]) -> list[dict[str, Any]]:
+        """Return only order fields the UI can display without raw source paths."""
+
+        orders = normalized_payload.get("orders")
+        if not isinstance(orders, list):
+            return []
+        display_orders: list[dict[str, Any]] = []
+        for order in orders[:50]:
+            if not isinstance(order, dict):
+                continue
+            source_warnings = order.get("source_warnings") if isinstance(order.get("source_warnings"), list) else []
+            display_orders.append(
+                {
+                    "order_id": self._display_text(order.get("order_id")),
+                    "order_date": self._display_text(order.get("order_date")),
+                    "title": self._display_text(order.get("title")),
+                    "filename": self._display_text(order.get("filename")),
+                    "order_url": self._safe_display_order_url(order.get("order_url")),
+                    "pdf_status": self._display_text(order.get("pdf_status")),
+                    "document_id": self._display_text(order.get("document_id")),
+                    "text_available": bool(order.get("text_available")),
+                    "markdown_available": bool(order.get("markdown_available")),
+                    "warning_count": len(source_warnings),
+                }
+            )
+        return display_orders
+
+    @staticmethod
+    def _source_snapshot_display_warnings(warnings: list[Any]) -> list[dict[str, Any]]:
+        """Strip backend-only warning fields before returning source drawer data."""
+
+        safe_warnings: list[dict[str, Any]] = []
+        for warning in warnings:
+            if hasattr(warning, "model_dump"):
+                warning = warning.model_dump()
+            if not isinstance(warning, dict):
+                continue
+            code = str(warning.get("code") or "").strip()
+            message = str(warning.get("message") or "").strip()
+            if not code or not message:
+                continue
+            safe_warnings.append(
+                {
+                    "code": code,
+                    "message": message,
+                    "trust_state": warning.get("trust_state") or LegalProviderTrustState.cannot_determine.value,
+                }
+            )
+        return safe_warnings
+
+    @staticmethod
+    def _display_text(value: Any) -> str | None:
+        text = str(value or "").strip()
+        return text or None
+
+    @staticmethod
+    def _display_string_list(value: Any) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        return [str(item or "").strip() for item in value if str(item or "").strip()]
+
+    @staticmethod
+    def _first(values: list[str]) -> str | None:
+        return values[0] if values else None
+
+    @staticmethod
+    def _safe_display_order_url(value: Any) -> str | None:
+        text = str(value or "").strip()
+        if not text:
+            return None
+        try:
+            parsed = urlparse(text)
+        except ValueError:
+            return None
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            return None
+        is_ecourts_api_pdf = parsed.netloc.lower() == "webapi.ecourtsindia.com" and parsed.path.endswith(".pdf")
+        return None if is_ecourts_api_pdf else text
+
+    @staticmethod
+    def _source_snapshot_provider_label(provider: Any) -> str:
+        value = str(provider or "").strip().lower()
+        if value == LegalProviderSource.ecourts_india.value:
+            return "eCourts India"
+        return " ".join(str(provider or "Court data provider").replace("_", " ").split()).title()
+
+    @staticmethod
+    def _source_snapshot_kind_label(request_kind: Any) -> str:
+        value = str(request_kind or "").strip().lower()
+        if "refresh" in value:
+            return "Latest court check"
+        if "search" in value:
+            return "Search result"
+        return "Import baseline"
 
     def _dispatch_order_pdf_downloads_from_snapshot(
         self,

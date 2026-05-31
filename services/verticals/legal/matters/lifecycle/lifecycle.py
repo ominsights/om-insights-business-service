@@ -94,7 +94,7 @@ class LegalMatterLifecycleMixin:
         self._reconcile_matter_sources(business_id=business_id, matter=matter)
         matter = self.repository.find_by_id(business_id, matter_id) or matter
         matter = self._with_change_signal_counts(business_id, [matter])[0]
-        return self._with_case_lifecycle_signals(business_id, [matter], include_matter_graph=False)[0]
+        return self._with_case_lifecycle_signals(business_id, [matter], include_matter_graph=True)[0]
 
     def update_matter(
         self,

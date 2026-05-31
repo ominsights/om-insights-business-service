@@ -274,36 +274,6 @@ class LegalMatterTimelineMixin:
             obligation_candidates=obligation_candidates,
         )
 
-    def _matter_ask_recent_events(self, timeline: list[dict[str, Any]]) -> list[dict[str, str | None]]:
-        ordered = sorted(
-            timeline,
-            key=lambda event: (
-                str(event.get("event_date") or ""),
-                str(event.get("created_at") or ""),
-            ),
-            reverse=True,
-        )
-        events: list[dict[str, str | None]] = []
-        for event in ordered[:3]:
-            summary = self._truncate_text(
-                event.get("hearing_note")
-                or event.get("description")
-                or event.get("business")
-                or event.get("title")
-                or event.get("event_type"),
-                100,
-            )
-            if not summary:
-                continue
-            title = self._truncate_text(event.get("title") or event.get("event_type"), 32)
-            events.append(
-                {
-                    "event_date": event.get("event_date"),
-                    "summary": (f"{title}: {summary}" if title and title != summary else summary),
-                }
-            )
-        return events
-
     def _should_update_next_date_from_hearing_note(
         self,
         matter: dict[str, Any],

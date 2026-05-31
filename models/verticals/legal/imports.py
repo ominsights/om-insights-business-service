@@ -342,33 +342,34 @@ class LegalMatterImportConfirmResponse(BaseModel):
     change_signal_count: int
 
 
+class LegalMatterSourceSnapshotWarning(BaseModel):
+    """Browser-safe warning for source inspection.
+
+    Provider warning fields can include raw-path or parser-field hints that are
+    useful in backend logs, but not meaningful to lawyers. The source drawer only
+    needs the user-readable warning message and broad trust state.
+    """
+
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    code: str = Field(min_length=1, max_length=120)
+    message: str = Field(min_length=1, max_length=500)
+    trust_state: LegalProviderTrustState = LegalProviderTrustState.cannot_determine
+
+
 class LegalMatterSourceSnapshotResponse(BaseModel):
+    """Browser-safe projection of a retained provider snapshot.
+
+    Raw payloads, source indexes, provider transport, and quality diagnostics stay
+    in storage/corpus tooling. UI receives only readable court facts, friendly
+    source labels, warnings, and order display records.
+    """
+
     model_config = ConfigDict(use_enum_values=True)
 
-    snapshot_id: str
-    matter_id: str | None = None
-    provider: str
-    provider_request_id: str | None = None
-    request_kind: str
-    request_hash: str | None = None
-    status: str
-    redacted: bool = True
-    stored: bool = True
-    created_at: datetime
-    updated_at: datetime
+    provider_label: str
+    source_check_label: str
     expires_at: datetime | None = None
-    raw_payload_hash: str | None = None
-    source_view_version: str | None = None
-    source_view_hash: str | None = None
-    source_diff_summary: dict[str, Any] = Field(default_factory=dict)
-    retention_state: str | None = None
-    compacted_at: datetime | None = None
-    raw_snapshot_id: str | None = None
-    retained_until: datetime | None = None
-    warnings: list[LegalProviderWarning] = Field(default_factory=list)
-    source_refs: list[dict[str, Any]] = Field(default_factory=list)
-    source_index: dict[str, Any] = Field(default_factory=dict)
-    provider_transport: dict[str, Any] = Field(default_factory=dict)
-    quality: dict[str, Any] = Field(default_factory=dict)
-    normalized_payload: dict[str, Any] = Field(default_factory=dict)
-    raw_payload: dict[str, Any] | list[Any] | None = None
+    warnings: list[LegalMatterSourceSnapshotWarning] = Field(default_factory=list)
+    display_summary: dict[str, Any] = Field(default_factory=dict)
+    orders: list[dict[str, Any]] = Field(default_factory=list)

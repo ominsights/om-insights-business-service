@@ -2609,7 +2609,7 @@ def test_build_matter_record_ask_context_is_capped_prompt_visible_and_source_sco
         _snapshot_repository,
         timeline_repository,
         action_repository,
-        _change_signal_repository,
+        change_signal_repository,
         _readiness_repository,
     ) = build_service()
     matter = service.create_matter(
@@ -2623,6 +2623,7 @@ def test_build_matter_record_ask_context_is_capped_prompt_visible_and_source_sco
             petitioners=["Alpha Petitioner"],
             respondents=["Beta Respondent", "Gamma Respondent"],
             next_date="2026-06-15",
+            notes="Strategy note: focus on reply and interim stay.",
             linked_document_ids=["doc-1", "doc-2"],
         ),
     )
@@ -2642,6 +2643,9 @@ def test_build_matter_record_ask_context_is_capped_prompt_visible_and_source_sco
                 "event_date": "2026-04-20",
                 "title": "HEARING",
                 "description": "Petitioner directed to file reply by next date. Last opportunity.",
+                "hearing_note": "Hearing happened and reply was directed.",
+                "note_directions": ["File reply before next date", "Keep proof of service ready"],
+                "next_hearing_date": "2026-06-15",
                 "review_status": "verified",
                 "trust_state": "provider_verified",
             },
@@ -2668,6 +2672,25 @@ def test_build_matter_record_ask_context_is_capped_prompt_visible_and_source_sco
             },
         ],
     )
+    change_signal_repository.create_many(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        snapshot_id="snapshot-2",
+        changes=[
+            {
+                "change_kind": "next_date_changed",
+                "title": "Next listed date changed",
+                "description": "Court record now shows 2026-06-30.",
+                "detected_at": datetime.now(timezone.utc),
+                "source_type": "court_snapshot",
+                "trust_state": "provider_verified",
+                "severity": "medium",
+                "urgency": "informational",
+                "action_hint": "Check before relying on the old listed date.",
+                "is_new_since_last_review": True,
+            }
+        ],
+    )
 
     context = service.build_matter_record_ask_context("business-1", matter["matter_id"])
 
@@ -2676,15 +2699,25 @@ def test_build_matter_record_ask_context_is_capped_prompt_visible_and_source_sco
         "linked_document_count": 2,
         "skipped_unready_document_count": 0,
         "timeline_event_count": 2,
-        "verified_obligation_count": 1,
+        "checked_direction_count": 1,
+        "pending_court_update_count": 1,
     }
-    blocks = {block["source_type"]: block for block in context["source_blocks"]}
-    assert "Matter: Alpha vs Beta" in blocks["record_details"]["content"]
-    assert "Client: Alpha" in blocks["record_details"]["content"]
-    assert "Client role: petitioner" in blocks["record_details"]["content"]
-    assert "Respondents:\n1. Beta Respondent\n2. Gamma Respondent" in blocks["record_details"]["content"]
-    assert "File reply before next date (due 2026-06-10)" in blocks["record_actions"]["content"]
-    assert "AI suggestion should not enter verified context" not in blocks["record_actions"]["content"]
+    assert context["source_coverage"]["pending_court_update_count"] == 1
+    blocks = {block["label"]: block for block in context["source_blocks"]}
+    assert "Matter: Alpha vs Beta" in blocks["Matter details"]["content"]
+    assert "Client: Alpha" in blocks["Matter details"]["content"]
+    assert "Client role: petitioner" in blocks["Matter details"]["content"]
+    assert "Respondents:\n1. Beta Respondent\n2. Gamma Respondent" in blocks["Matter details"]["content"]
+    assert "Lawyer notes: Strategy note: focus on reply and interim stay." in blocks["Matter details"]["content"]
+    assert "Next listed date changed" in blocks["Pending checked court updates"]["content"]
+    assert "Court record now shows 2026-06-30." in blocks["Pending checked court updates"]["content"]
+    assert (
+        "directions captured: File reply before next date; Keep proof of service ready"
+        in blocks["Court timeline"]["content"]
+    )
+    assert "next date captured: 2026-06-15" in blocks["Court timeline"]["content"]
+    assert "File reply before next date (due 2026-06-10)" in blocks["Checked directions"]["content"]
+    assert "AI suggestion should not enter verified context" not in blocks["Checked directions"]["content"]
 
 
 def test_build_matter_record_ask_context_allows_read_only_plan_locked_matter():
@@ -2958,7 +2991,7 @@ def test_dashboard_summary_separates_stale_listings_from_overdue_obligations():
     alerts = service.list_dashboard_attention("business-1")
     assert "Overdue matter date" not in {alert["title"] for alert in alerts}
     assert any(alert["title"] == "Matter has past listed date" for alert in alerts)
-    assert any(alert["title"] == "Overdue court direction" for alert in alerts)
+    assert any(alert["title"] == "Checked direction past due" for alert in alerts)
 
 
 def test_dashboard_summary_includes_matters_beyond_first_page():
@@ -3164,7 +3197,7 @@ def test_readiness_warnings_are_lifecycle_and_overdue_aware():
         active["matter_id"],
         generated_by="user-1",
     )
-    assert any("Overdue verified obligation" in warning for warning in active_packet["warnings"])
+    assert any("Checked direction past due" in warning for warning in active_packet["warnings"])
 
 
 def test_readiness_warnings_use_source_backed_practitioner_court_states():
@@ -3534,6 +3567,9 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert snapshot["raw_payload"] == {"case": {"cnr": "DLHC010001232026", "next": "10/05/2026"}}
     assert snapshot["provider_transport"]["import_freshness"] == "refreshed_case_detail"
     snapshot["raw_payload"]["secret_token"] = "hidden"
+    snapshot["raw_payload"]["case"]["order_url"] = (
+        "https://webapi.ecourtsindia.com/api/partner/case/DLHC010001232026/order-md/order-1.pdf"
+    )
     assert snapshot["normalized_payload"]["court_record_facts"]["cnr_number"] == "DLHC010001232026"
     assert len(preview.obligation_candidates) == 1
 
@@ -3564,30 +3600,25 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert change_signal_repository.rows == []
 
     source_snapshot = service.get_source_snapshot("business-1", confirmed.matter_id)
-    assert source_snapshot.snapshot_id == preview.snapshot_id
-    assert source_snapshot.matter_id == confirmed.matter_id
-    assert source_snapshot.raw_payload == {"case": {"cnr": "DLHC010001232026", "next": "10/05/2026"}}
-    source_index = source_snapshot.source_index["cached-history-1"]
-    assert source_index["raw_path"] == "$.case.history[0]"
-    assert source_index["raw_value_excerpt"] == "Listed for arguments. Order available."
-    assert source_index["snapshot_id"] == preview.snapshot_id
-    assert source_index["raw_payload_retained"] is True
-    assert "retained_until" not in source_index
+    assert source_snapshot.provider_label == "eCourts India"
+    assert source_snapshot.source_check_label == "Import baseline"
+    assert source_snapshot.display_summary["cnr_number"] == "DLHC010001232026"
+    assert source_snapshot.display_summary["timeline_count"] == 1
+    assert source_snapshot.display_summary["order_count"] == 1
+    assert source_snapshot.orders[0]["order_id"] == "order-1"
+    assert source_snapshot.orders[0]["order_url"] is None
+    assert all(not hasattr(warning, "field") for warning in source_snapshot.warnings)
+    assert not hasattr(source_snapshot, "raw_payload")
+    assert not hasattr(source_snapshot, "source_index")
+    assert not hasattr(source_snapshot, "provider_transport")
+    assert not hasattr(source_snapshot, "quality")
+    assert not hasattr(source_snapshot, "snapshot_id")
+    assert not hasattr(source_snapshot, "raw_snapshot_id")
+    assert not hasattr(source_snapshot, "raw_payload_hash")
+    assert not hasattr(source_snapshot, "source_view_hash")
     runtime_payload = service._normalized_payload_from_snapshot(snapshot_repository.snapshots[preview.snapshot_id])
     assert runtime_payload["source_index"]["cached-history-1"]["raw_path"] == "$.case.history[0]"
     assert "source_index" not in snapshot_repository.snapshots[preview.snapshot_id]["normalized_payload"]
-    allowed_source_types = {
-        "matter_field",
-        "court_order",
-        "timeline_event",
-        "change_signal",
-        "uploaded_document",
-        "obligation",
-        "authority",
-        "court_record_fact",
-    }
-
-    assert {source["source_type"] for source in source_snapshot.source_refs} <= allowed_source_types
     assert len(service.matter_ai_summary_repository.rows) == 1
     summary = service.matter_ai_summary_repository.rows[0]
     assert summary["business_id"] == "business-1"
@@ -3874,6 +3905,16 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
         generated_by="user-1",
     )
 
+    allowed_source_types = {
+        "matter_field",
+        "court_order",
+        "timeline_event",
+        "change_signal",
+        "uploaded_document",
+        "obligation",
+        "authority",
+        "court_record_fact",
+    }
     section_keys = {section["section_key"] for section in packet["sections"]}
     assert "matter_facts" in section_keys
     assert "open_obligations" in section_keys

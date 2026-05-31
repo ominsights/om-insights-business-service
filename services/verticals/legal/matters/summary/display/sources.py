@@ -19,6 +19,7 @@ class LegalMatterIntelligenceSourcesDisplayMixin(LegalMatterAISummaryHostContrac
             "court_order": "court order",
             "uploaded_document": "uploaded file",
             "document": "document",
+            "hearing_outcome": "hearing outcome",
             "lawyer_note": "lawyer note",
             "note": "note",
         }
@@ -82,17 +83,31 @@ class LegalMatterIntelligenceSourcesDisplayMixin(LegalMatterAISummaryHostContrac
 
     def _matter_intelligence_source(self, value: Any) -> LegalMatterIntelligenceSource | None:
         if isinstance(value, dict):
+            source_type = self._clean_text(value.get("type") or value.get("source_type"))
             label = self._clean_text(
-                value.get("label") or value.get("title") or value.get("source_id") or value.get("url")
+                value.get("label")
+                or value.get("title")
+                or self._display_source_type_label(source_type)
+                or value.get("url")
             )
             if not label:
                 return None
             return LegalMatterIntelligenceSource(
                 label=label,
-                type=self._clean_text(value.get("type") or value.get("source_type")),
+                type=source_type,
                 source_id=self._clean_text(value.get("source_id") or value.get("document_id") or value.get("note_id")),
                 locator=self._clean_text(value.get("locator")),
                 url=self._safe_source_url(value.get("url")),
             )
         label = self._clean_text(value)
         return LegalMatterIntelligenceSource(label=label) if label else None
+
+    @staticmethod
+    def _display_source_type_label(source_type: str | None) -> str | None:
+        labels = {
+            "court_snapshot": "Court record",
+            "uploaded_document": "Checked document",
+            "lawyer_note": "Lawyer note",
+            "hearing_outcome": "Hearing outcome",
+        }
+        return labels.get(str(source_type or "").strip().lower()) or None

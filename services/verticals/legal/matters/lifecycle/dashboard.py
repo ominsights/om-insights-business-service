@@ -173,7 +173,7 @@ class LegalMatterDashboardMixin:
                 {
                     "id": f"legal:obligation:{item.get('action_id') or item.get('matter_id')}:overdue",
                     "type": "deadline",
-                    "title": "Overdue court direction",
+                    "title": "Checked direction past due",
                     "message": (f"{item.get('lawyer_action') or item.get('description')} ({item.get('matter_title')})"),
                     "actionLabel": "Open matter",
                     "actionRoute": f"/my/business/vertical/legal/matters/{item['matter_id']}",
@@ -188,8 +188,8 @@ class LegalMatterDashboardMixin:
                 {
                     "id": f"legal:matter:{matter['matter_id']}:today",
                     "type": "deadline",
-                    "title": "Matter listed today",
-                    "message": f"{matter.get('title', 'Matter')} is listed today. Prepare the file before court.",
+                    "title": "Court record lists matter today",
+                    "message": f"{matter.get('title', 'Matter')} appears in the checked court record for today.",
                     "actionLabel": "Prepare",
                     "actionRoute": f"/my/business/vertical/legal/matters/{matter['matter_id']}",
                     "timestamp": str(matter.get("next_date") or summary.get("as_of") or ""),
@@ -222,8 +222,8 @@ class LegalMatterDashboardMixin:
                 {
                     "id": f"legal:matter:{matter['matter_id']}:changes",
                     "type": "info",
-                    "title": "Matter has court updates",
-                    "message": f"{matter.get('title', 'Matter')} has court updates waiting for review.",
+                    "title": "Checked court updates available",
+                    "message": f"{matter.get('title', 'Matter')} has checked court updates waiting for review.",
                     "actionLabel": "Review updates",
                     "actionRoute": f"/my/business/vertical/legal/matters/{matter['matter_id']}",
                     "timestamp": str(matter.get("last_synced_at") or summary.get("as_of") or ""),

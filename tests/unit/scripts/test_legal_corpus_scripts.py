@@ -64,6 +64,11 @@ def test_cleanup_drops_only_empty_legal_collections():
     assert db["documents"].dropped is False
 
 
+def test_cleanup_stale_field_pruning_preserves_source_backed_court_state_hints():
+    assert "court_stage" not in cleanup.STALE_MATTER_FIELDS
+    assert "current_purpose" not in cleanup.STALE_MATTER_FIELDS
+
+
 def test_cleanup_manifest_rejects_current_raw_payload_not_exported(tmp_path):
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(

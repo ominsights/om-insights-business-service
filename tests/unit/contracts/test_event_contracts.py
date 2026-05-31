@@ -26,6 +26,18 @@ def test_event_catalog_has_unique_known_custom_tool_events():
     }
 
 
+def test_event_catalog_entries_are_complete_and_payloads_are_closed():
+    seen: set[str] = set()
+    for event_type, contract in EVENT_CONTRACTS.items():
+        assert event_type == contract.event_type
+        assert event_type not in seen
+        seen.add(event_type)
+        assert contract.owner.strip()
+        assert contract.aggregate_type.strip()
+        assert contract.payload_model is not None
+        assert contract.payload_model.model_config.get("extra") == "forbid"
+
+
 def test_build_event_envelope_validates_and_normalizes_payload():
     event = build_event_envelope(
         event_type="custom_tool.published",

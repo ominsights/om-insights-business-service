@@ -13,7 +13,7 @@ logger = StructuredLogger.get_logger("business-service.ask-ai-proxy")
 
 def _persist_successful_query_turn(
     *,
-    container: Any,
+    dependencies: Any,
     request: "AskAiRequest",
     ce_body: Dict[str, Any],
     payload: Dict[str, Any],
@@ -23,7 +23,7 @@ def _persist_successful_query_turn(
     """Best-effort server-side chat persistence for successful query responses."""
     if not user_id:
         return {"persisted": False, "reason": "missing_user_id"}
-    service = getattr(container, "chat_session_service", None)
+    service = getattr(dependencies, "chat_session_service", None)
     if service is None:
         return {"persisted": False, "reason": "missing_chat_session_service"}
 

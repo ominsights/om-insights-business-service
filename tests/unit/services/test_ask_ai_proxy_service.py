@@ -237,7 +237,7 @@ def _identity():
     )
 
 
-def _dependencies(context_engine, chat_session_service):
+def _dependencies(context_engine, chat_session_service, scope_context_builder=None):
     return AskAiDependencies(
         business_repo=_BusinessRepo(),
         document_repo=_DocumentRepo(),
@@ -247,6 +247,7 @@ def _dependencies(context_engine, chat_session_service):
         rate_limit_service=_RateLimitService(),
         usage_service=_UsageService(),
         chat_session_service=chat_session_service,
+        scope_context_builder=scope_context_builder,
     )
 
 
@@ -424,20 +425,23 @@ async def test_execute_query_invalidates_record_memory_when_ce_hot_packet_misses
     chat_service = _StoredRecordScopeSessionService()
     service = AskAiProxyService(
         settings=SimpleNamespace(effective_context_engine_query_timeout_seconds=45),
-        dependencies=_dependencies(context_engine, chat_service),
-        scope_context_builder=lambda **kwargs: {
-            "document_ids": ["doc-a"],
-            "source_blocks": [
-                {
-                    "source_type": "record_details",
-                    "label": "Matter details",
-                    "content": "Rebuilt matter details from Business Service.",
-                    "count": 1,
-                }
-            ],
-            "source_coverage": {"linked_document_count": 1},
-            "record": {"label": "Matter 1"},
-        },
+        dependencies=_dependencies(
+            context_engine,
+            chat_service,
+            scope_context_builder=lambda **kwargs: {
+                "document_ids": ["doc-a"],
+                "source_blocks": [
+                    {
+                        "source_type": "record_details",
+                        "label": "Matter details",
+                        "content": "Rebuilt matter details from Business Service.",
+                        "count": 1,
+                    }
+                ],
+                "source_coverage": {"linked_document_count": 1},
+                "record": {"label": "Matter 1"},
+            },
+        ),
     )
 
     result = await service.execute_query(
@@ -493,13 +497,13 @@ async def test_execute_query_empty_record_usage_is_not_document_scoped():
             rate_limit_service=_RateLimitService(),
             usage_service=usage_service,
             chat_session_service=_QuerySessionService(),
+            scope_context_builder=lambda **kwargs: {
+                "document_ids": [],
+                "source_blocks": [],
+                "source_coverage": {"linked_document_count": 0},
+                "record": {"label": "Matter 1"},
+            },
         ),
-        scope_context_builder=lambda **kwargs: {
-            "document_ids": [],
-            "source_blocks": [],
-            "source_coverage": {"linked_document_count": 0},
-            "record": {"label": "Matter 1"},
-        },
     )
 
     result = await service.execute_query(
@@ -535,7 +539,7 @@ def test_query_persistence_keeps_main_selected_document_chat_in_sidebar():
     )
 
     _persist_successful_query_turn(
-        container=SimpleNamespace(chat_session_service=chat_service),
+        dependencies=SimpleNamespace(chat_session_service=chat_service),
         request=request,
         ce_body={
             "session_id": "session_main",
@@ -566,7 +570,7 @@ def test_query_persistence_marks_document_modal_sessions_only_for_document_chat_
     )
 
     _persist_successful_query_turn(
-        container=SimpleNamespace(chat_session_service=chat_service),
+        dependencies=SimpleNamespace(chat_session_service=chat_service),
         request=request,
         ce_body={
             "session_id": "session_doc",

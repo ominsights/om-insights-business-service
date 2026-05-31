@@ -145,6 +145,35 @@ def test_extract_structured_extends_http_timeout_for_execution_policy(monkeypatc
     assert result["status"] == "completed"
 
 
+def test_extract_structured_bounds_request_id_in_payload_and_header(monkeypatch):
+    class OkResponse:
+        status_code = 200
+
+        def json(self):
+            return {"success": True, "data": {"status": "completed"}}
+
+    captured = {}
+
+    def fake_post(*args, **kwargs):
+        captured["json"] = kwargs["json"]
+        captured["headers"] = kwargs["headers"]
+        return OkResponse()
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    adapter = ContextEngineAdapter(FakeSettings())
+    raw_request_id = f"legal-matter-intelligence-brief-business-{'x' * 120}:schema-repair-1"
+    result = adapter.extract_structured(
+        {"query": "extract", "request_id": raw_request_id},
+        request_id=raw_request_id,
+    )
+
+    assert result["status"] == "completed"
+    assert captured["json"]["request_id"] == captured["headers"]["X-Correlation-Id"]
+    assert len(captured["json"]["request_id"]) <= 100
+    assert captured["json"]["request_id"].endswith(":schema-repair-1")
+
+
 def test_extract_structured_returns_success_false_data_for_vertical_handling(monkeypatch):
     class FailedEnvelopeResponse:
         status_code = 200

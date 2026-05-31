@@ -316,7 +316,8 @@ class LegalMatterAISummaryWorkerWorkflowMixin(
             ],
             model_metadata={
                 **parsed["model_metadata"],
-                "ce_request_id": run_id,
+                "ce_request_id": parsed["model_metadata"].get("ce_request_id") or run_id,
+                "ce_logical_run_id": run_id,
                 "summary_source_hash": summary.get("summary_source_hash"),
                 "summary_input_hash": summary.get("summary_input_hash"),
                 "legal_intelligence": self._legal_intelligence_metadata(

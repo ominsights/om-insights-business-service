@@ -6,6 +6,7 @@ headers, and transport error mapping for Context Engine calls.
 
 from __future__ import annotations
 
+import hashlib
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -22,6 +23,7 @@ from services.context_engine.errors import (
 from services.context_engine.ports import ContextEngineQueryPort, StructuredExtractionPort
 
 logger = StructuredLogger.get_logger("business-service")
+CE_REQUEST_ID_MAX_LENGTH = 100
 
 
 @dataclass(frozen=True)
@@ -150,12 +152,16 @@ class ContextEngineAdapter(StructuredExtractionPort, ContextEngineQueryPort):
         request_id: str | None = None,
     ) -> dict[str, Any]:
         """Generic structured extraction via CE pipeline."""
+        safe_request_id = self._ce_safe_request_id(request_id or payload.get("request_id"))
+        safe_payload = dict(payload)
+        if safe_request_id:
+            safe_payload["request_id"] = safe_request_id
         timeout_seconds = self._structured_request_timeout(payload)
         try:
             response = httpx.post(
                 f"{self._base_url}/v1/context-engine/extract",
-                json=payload,
-                headers=self._headers(request_id),
+                json=safe_payload,
+                headers=self._headers(safe_request_id),
                 timeout=timeout_seconds,
             )
             if response.status_code == 200:
@@ -250,8 +256,32 @@ class ContextEngineAdapter(StructuredExtractionPort, ContextEngineQueryPort):
     def _headers(self, request_id: str | None = None) -> dict[str, str]:
         headers = dict(self._settings.context_engine_auth_headers)
         if request_id:
-            headers["X-Correlation-Id"] = request_id
+            headers["X-Correlation-Id"] = self._ce_safe_request_id(request_id)
         return headers
+
+    @staticmethod
+    def _ce_safe_request_id(request_id: Any) -> str | None:
+        """Return a CE-compatible correlation id for outbound requests.
+
+        CE request models reject request_id values longer than 100 characters.
+        Keep this protection in the adapter so every structured-extraction
+        workflow gets the same boundary hardening, not only the Legal summary
+        worker that first exposed the issue.
+        """
+
+        if request_id in (None, ""):
+            return None
+        value = str(request_id)
+        if len(value) <= CE_REQUEST_ID_MAX_LENGTH:
+            return value
+        digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
+        suffix = ""
+        if ":" in value:
+            candidate_suffix = value.rsplit(":", 1)[-1]
+            if 0 < len(candidate_suffix) <= 32:
+                suffix = f":{candidate_suffix}"
+        head_length = CE_REQUEST_ID_MAX_LENGTH - len(digest) - 1 - len(suffix)
+        return f"{value[:head_length]}:{digest}{suffix}"
 
     @staticmethod
     def _http_result(response: httpx.Response) -> ContextEngineHttpResult:

@@ -9,6 +9,7 @@ fixing repeated MCP prompt failures.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timezone
 from typing import Any
 
@@ -30,6 +31,8 @@ from services.verticals.legal.matters.summary.schema_recovery.diagnostics import
     LegalMatterSummarySchemaDiagnostic,
     diagnostic_from_exception,
 )
+
+CE_REQUEST_ID_MAX_LENGTH = 100
 
 
 class LegalMatterAISummarySchemaRecoveryMixin(LegalMatterAISummaryHostContract):
@@ -55,17 +58,23 @@ class LegalMatterAISummarySchemaRecoveryMixin(LegalMatterAISummaryHostContract):
         last_diagnostic: LegalMatterSummarySchemaDiagnostic | None = None
 
         for attempt_index in range(full_retry_attempts + 1):
-            request_id = run_id if attempt_index == 0 else f"{run_id}:schema-retry-{attempt_index}"
-            ce_response = self.context_engine_adapter.extract_structured(payload, request_id=request_id)
+            request_id = self._bounded_ce_request_id(
+                run_id if attempt_index == 0 else f"{run_id}:schema-retry-{attempt_index}"
+            )
+            attempt_payload = {**payload, "request_id": request_id}
+            ce_response = self.context_engine_adapter.extract_structured(attempt_payload, request_id=request_id)
             try:
                 parsed = self._matter_ai_summary_from_ce_response(ce_response)
             except ValueError as exc:
                 diagnostic = diagnostic_from_exception(exc, ce_response)
-                attempts.append(diagnostic.metadata(attempt=attempt_index + 1))
+                attempt_metadata = diagnostic.metadata(attempt=attempt_index + 1)
+                attempt_metadata["request_id"] = request_id
+                attempts.append(attempt_metadata)
                 last_diagnostic = diagnostic
                 if attempt_index < full_retry_attempts and self._is_summary_schema_retryable(diagnostic):
                     continue
                 break
+            parsed.setdefault("model_metadata", {})["ce_request_id"] = request_id
             self._stamp_schema_recovery_metadata(
                 parsed,
                 status="not_needed",
@@ -95,6 +104,7 @@ class LegalMatterAISummarySchemaRecoveryMixin(LegalMatterAISummaryHostContract):
                     "tools_used": last_diagnostic.tools_used,
                 }
             )
+            parsed.setdefault("model_metadata", {})["ce_request_id"] = attempts[-1].get("request_id")
             self._stamp_schema_recovery_metadata(
                 parsed,
                 status="deterministic_recovered",
@@ -109,7 +119,7 @@ class LegalMatterAISummarySchemaRecoveryMixin(LegalMatterAISummaryHostContract):
         repair_attempts = 0
         if self._schema_repair_enabled() and diagnostic_has_repairable_content(last_diagnostic):
             repair_attempts = 1
-            repair_run_id = f"{run_id}:schema-repair-1"
+            repair_run_id = self._bounded_ce_request_id(f"{run_id}:schema-repair-1")
             repair_payload = build_schema_repair_payload(
                 business_id=business_id,
                 user_id=user_id,
@@ -164,6 +174,7 @@ class LegalMatterAISummarySchemaRecoveryMixin(LegalMatterAISummaryHostContract):
                             repair_method="llm_schema_repair",
                         ),
                     ) from exc
+                parsed.setdefault("model_metadata", {})["ce_request_id"] = repair_run_id
                 self._stamp_schema_recovery_metadata(
                     parsed,
                     status="llm_recovered",
@@ -184,6 +195,27 @@ class LegalMatterAISummarySchemaRecoveryMixin(LegalMatterAISummaryHostContract):
                 repair_method="llm_schema_repair" if repair_attempts else None,
             ),
         )
+
+    @staticmethod
+    def _bounded_ce_request_id(value: str) -> str:
+        """Return a CE-safe request id while preserving traceability.
+
+        CE rejects request_id values above 100 characters. Legal summary run ids
+        intentionally include operation, business id, and a UUID, so child retry
+        ids must be compacted before crossing the CE boundary.
+        """
+
+        request_id = str(value or "legal-summary")
+        if len(request_id) <= CE_REQUEST_ID_MAX_LENGTH:
+            return request_id
+        digest = hashlib.sha256(request_id.encode("utf-8")).hexdigest()[:16]
+        suffix = ""
+        if ":" in request_id:
+            candidate_suffix = request_id.rsplit(":", 1)[-1]
+            if 0 < len(candidate_suffix) <= 32:
+                suffix = f":{candidate_suffix}"
+        head_length = CE_REQUEST_ID_MAX_LENGTH - len(digest) - 1 - len(suffix)
+        return f"{request_id[:head_length]}:{digest}{suffix}"
 
     def _is_summary_schema_retryable(self, diagnostic: LegalMatterSummarySchemaDiagnostic) -> bool:
         return diagnostic.schema_error_code in {

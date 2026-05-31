@@ -41,7 +41,7 @@ class LegalMatterAISummaryWorkerResearchMixin(LegalMatterAISummaryHostContract):
 
         if research_policy not in {"bounded_research", "refresh_research"}:
             return {}
-        research_run_id = f"{run_id}:research"
+        research_run_id = self._bounded_ce_request_id(f"{run_id}:research")
         payload = self._matter_ai_summary_research_ce_payload(
             business_id=business_id,
             matter=matter,

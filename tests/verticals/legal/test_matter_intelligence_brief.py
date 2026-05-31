@@ -130,6 +130,47 @@ def test_latest_matter_intelligence_returns_completed_brief_without_storage_inte
     assert response["refresh"]["refresh_mode"] == "no_new_sources"
 
 
+def test_initial_matter_intelligence_does_not_project_section_baseline_as_changes():
+    service, *_ = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="Alpha v Beta", court_name="Delhi High Court", client_name="Alpha"),
+    )
+    pending, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        source_snapshot_id="snapshot-1",
+        summary_source_hash="source-hash",
+        generated_by="user-1",
+    )
+    service.matter_ai_summary_repository.mark_completed(
+        business_id="business-1",
+        summary_id=pending["summary_id"],
+        summary_sections={
+            "case_overview": "Alpha v Beta from checked court record.",
+            "current_status": "Matter is pending.",
+            "key_issues": [],
+        },
+        research_results={},
+        warnings=[],
+        model_metadata={},
+        brief_change_summary={
+            "update_scope": "initial",
+            "headline": "Initial matter intelligence brief generated.",
+            "changed_sections": ["case_overview", "current_status", "key_issues"],
+            "preserved_sections": [],
+        },
+    )
+
+    response = service.get_matter_ai_summary_latest(business_id="business-1", matter_id=matter["matter_id"])
+
+    assert response["brief"]["generation_mode"] == "initial"
+    assert response["brief"]["change_summary"]["update_scope"] == "initial"
+    assert response["brief"]["change_summary"]["total_changes"] == 0
+    assert response["brief"]["change_summary"]["changed_sections"] == []
+    assert response["brief"]["change_summary"]["stable_sections_preserved"] == []
+
+
 def test_matter_intelligence_sources_infer_manifest_source_types_and_dedupe_documents():
     service, *_ = build_service()
 

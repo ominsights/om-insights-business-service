@@ -94,6 +94,28 @@ def test_import_boilerplate_note_is_not_lawyer_note_source():
     assert note["title"] == "Matter notes"
 
 
+def test_initial_brief_change_summary_ignores_model_supplied_refresh_sections():
+    service, *_ = build_service()
+
+    summary = service._brief_change_summary(
+        parsed={
+            "brief_change_summary": {
+                "update_scope": "material",
+                "headline": "Initial legal matter intelligence brief generated.",
+                "changed_sections": ["case_overview", "current_status"],
+                "change_log": [{"section": "case_overview", "operation": "updated"}],
+            }
+        },
+        base_summary=None,
+        summary_sections={"case_overview": "Alpha v Beta", "current_status": "Pending"},
+    )
+
+    assert summary["update_scope"] == "initial"
+    assert summary["changed_sections"] == []
+    assert summary["change_log"] == []
+    assert summary["headline"] == "Initial legal matter intelligence brief generated."
+
+
 def test_schema_recovery_uses_raw_failed_tool_output_when_ce_returns_failure_wrapper():
     malformed = '{"status":"completed","matter_ai_summary":{"case_summary":"Alpha v Beta is pending."}}'
     diagnostic = LegalMatterSummarySchemaDiagnostic(
@@ -1373,7 +1395,7 @@ def _completed_base_summary(service, matter_id: str, *, source_manifest: dict | 
         brief_change_summary={
             "update_scope": "initial",
             "headline": "Initial matter intelligence brief generated.",
-            "changed_sections": sorted(_base_summary_sections()),
+            "changed_sections": [],
             "preserved_sections": [],
             "change_log": [],
         },

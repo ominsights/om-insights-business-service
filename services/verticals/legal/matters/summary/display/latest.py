@@ -116,20 +116,14 @@ class LegalMatterAISummaryDisplayMixin(
             generated_at=summary.get("completed_at"),
             generation_mode=summary.get("generation_mode") or "initial",
             refresh_reason=summary.get("refresh_reason") or "initial_import",
-            one_line_takeaway=self._clean_text(sections.get("one_line_takeaway") or sections.get("takeaway")),
+            one_line_takeaway=self._clean_text(sections.get("one_line_takeaway")),
             current_position=self._clean_text(sections.get("current_status")),
-            client_position=self._clean_text(
-                sections.get("client_position")
-                or sections.get("position_for_client")
-                or sections.get("client_side_position")
-            ),
+            client_position=self._clean_text(sections.get("client_position")),
             case_overview=self._clean_text(sections.get("case_overview")),
             key_issues=self._matter_intelligence_items(sections.get("key_issues")),
             risks_to_watch=self._matter_intelligence_items(sections.get("risk_flags")),
             lawyer_attention_points=self._matter_intelligence_items(sections.get("lawyer_attention_points")),
-            missing_materials=self._matter_intelligence_items(
-                sections.get("missing_materials") or sections.get("missing_documents")
-            ),
+            missing_materials=self._matter_intelligence_items(sections.get("missing_materials")),
             authorities_to_verify=self._matter_intelligence_authorities(
                 sections=sections,
                 research_results=summary.get("research_results"),

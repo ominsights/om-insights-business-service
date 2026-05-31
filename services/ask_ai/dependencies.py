@@ -49,14 +49,15 @@ class AskAiDependencies:
     ) -> "AskAiDependencies":
         """Build the narrow Ask AI bundle from the root application container."""
 
+        billing_entitlements = container.billing_entitlements
         return cls(
             business_repo=container.business_repo,
             document_repo=container.document_repo,
             project_repo=container.project_repo,
             context_engine_adapter=container.context_engine_adapter,
-            entitlement_service=container.billing_entitlements_entitlement_service,
-            rate_limit_service=container.billing_entitlements_rate_limit_service,
-            usage_service=container.billing_entitlements_usage_service,
+            entitlement_service=billing_entitlements.entitlement_service,
+            rate_limit_service=billing_entitlements.rate_limit_service,
+            usage_service=billing_entitlements.usage_service,
             chat_session_service=container.chat_session_service,
             knowledge_base_repo=container.knowledge_base_repo,
             scope_context_builder=scope_context_builder,

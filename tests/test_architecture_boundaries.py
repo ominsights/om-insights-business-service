@@ -110,7 +110,11 @@ def _repository_collections_from_subscript(
 
 
 def discover_repository_collection_names() -> set[tuple[str, str]]:
-    discovered: set[tuple[str, str]] = set()
+    return set(discover_repository_collection_sources())
+
+
+def discover_repository_collection_sources() -> dict[tuple[str, str], set[Path]]:
+    discovered: dict[tuple[str, str], set[Path]] = {}
     for path in _python_files("repositories"):
         if path.name == "ownership.py":
             continue
@@ -119,17 +123,49 @@ def discover_repository_collection_names() -> set[tuple[str, str]]:
         for name, values in assignments.items():
             if _is_collection_constant(name):
                 database = _repository_database_for_constant(path, name)
-                discovered.update((database, value) for value in values)
+                for value in values:
+                    discovered.setdefault((database, value), set()).add(path)
         for node in ast.walk(tree):
             if isinstance(node, ast.Subscript):
-                discovered.update(_repository_collections_from_subscript(node, assignments))
+                for database_collection in _repository_collections_from_subscript(node, assignments):
+                    discovered.setdefault(database_collection, set()).add(path)
             if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
                 continue
             if node.func.attr not in {"get_collection", "ensure_collection_exists"} or not node.args:
                 continue
             for collection in _string_values(node.args[0], assignments):
-                discovered.add((BUSINESS_DB, collection))
+                discovered.setdefault((BUSINESS_DB, collection), set()).add(path)
     return discovered
+
+
+def _expected_repository_package(path: Path) -> str:
+    rel = path.relative_to(ROOT)
+    parts = rel.parts
+    if parts[:3] == ("repositories", "verticals", "legal"):
+        return "repositories.verticals.legal"
+    if parts[:2] == ("repositories", "billing_entitlements"):
+        return "repositories.billing_entitlements"
+    if parts[:2] == ("repositories", "business_profile"):
+        return "repositories.business_profile"
+    if parts[:2] == ("repositories", "chat_sessions"):
+        return "repositories.chat_sessions"
+    if parts[:2] == ("repositories", "common"):
+        return "repositories.common"
+    if parts[:2] == ("repositories", "documents"):
+        return "repositories.documents"
+    if parts[:2] == ("repositories", "identity"):
+        return "repositories.identity"
+    if parts[:2] == ("repositories", "knowledge_base"):
+        return "repositories.knowledge_base"
+    if parts[:2] == ("repositories", "learning_observations"):
+        return "repositories.learning_observations"
+    if parts[:2] == ("repositories", "tools"):
+        return "repositories.tools"
+    return ".".join(parts[:-1])
+
+
+def _owner_token_matches(owner: str, token: str) -> bool:
+    return token == owner or token.startswith(f"{owner}.") or owner.startswith(f"{token}.")
 
 
 def test_repositories_do_not_import_service_layer():
@@ -226,10 +262,101 @@ def test_collection_ownership_has_no_duplicates_and_names_split_targets():
     assert all(entry.future_service for entry in COLLECTION_OWNERSHIP)
 
 
+def test_collection_ownership_entries_have_valid_metadata():
+    allowed_future_targets = {
+        "mcp-server",
+        "platform-event-bus",
+        "retrieval-store-or-file-processing-service",
+    }
+    for entry in COLLECTION_OWNERSHIP:
+        assert entry.database.strip()
+        assert entry.collection.strip()
+        assert entry.owner.strip()
+        assert entry.package.strip()
+        assert entry.allowed_writers
+        assert entry.allowed_readers
+        assert entry.future_service.strip()
+        assert " " not in entry.future_service
+        assert entry.future_service.endswith("-service") or entry.future_service in allowed_future_targets
+        assert all(token.strip() and token == token.strip() for token in entry.allowed_writers)
+        assert all(token.strip() and token == token.strip() for token in entry.allowed_readers)
+
+
 def test_repository_collection_names_are_registered_in_ownership_map():
     discovered = discover_repository_collection_names()
     registered = {(entry.database, entry.collection) for entry in COLLECTION_OWNERSHIP}
     assert discovered - registered == set()
+
+
+def test_collection_owner_package_matches_repository_location():
+    ownership = ownership_by_collection()
+    discovered_sources = discover_repository_collection_sources()
+    allowed_transitions = {
+        (BUSINESS_DB, "document_chunks"),
+        (MCP_DB, "tools"),
+    }
+    offenders: list[str] = []
+    for database_collection, paths in discovered_sources.items():
+        if database_collection in allowed_transitions:
+            continue
+        entry = ownership[database_collection]
+        expected_packages = {_expected_repository_package(path) for path in paths}
+        for expected_package in expected_packages:
+            if expected_package == "repositories.billing_entitlements":
+                if not entry.package.startswith(expected_package):
+                    offenders.append(f"{database_collection}:{entry.package}!~{expected_package}")
+            elif entry.package != expected_package:
+                offenders.append(f"{database_collection}:{entry.package}!={expected_package}")
+    assert offenders == []
+
+
+def test_collection_ownership_has_explicit_split_boundaries_for_core_query_and_legal():
+    ownership = ownership_by_collection()
+
+    for collection in {
+        "vertical_legal_action_ledger",
+        "vertical_legal_ai_extraction_runs",
+        "vertical_legal_change_signals",
+        "vertical_legal_court_snapshots",
+        "vertical_legal_deleted_matters",
+        "vertical_legal_intelligence_judge_jobs",
+        "vertical_legal_intelligence_observations",
+        "vertical_legal_intelligence_rules",
+        "vertical_legal_matter_ai_summaries",
+        "vertical_legal_matter_source_ledger",
+        "vertical_legal_matter_timeline",
+        "vertical_legal_matters",
+        "vertical_legal_readiness_packets",
+    }:
+        entry = ownership[(BUSINESS_DB, collection)]
+        assert entry.owner == "verticals.legal"
+        assert entry.package == "repositories.verticals.legal"
+        assert entry.future_service == "legal-service"
+
+    chat_sessions = ownership[(BUSINESS_DB, "chat_sessions")]
+    assert chat_sessions.owner == "chat_sessions"
+    assert "ask_ai" in chat_sessions.allowed_writers
+    assert chat_sessions.future_service == "chat-sessions-service"
+
+    for collection in ("documents", "projects"):
+        entry = ownership[(BUSINESS_DB, collection)]
+        assert entry.owner == "documents"
+        assert "ask_ai" in entry.allowed_readers
+        assert "legal" in entry.allowed_readers
+        assert "ask_ai" not in entry.allowed_writers
+        assert "legal" not in entry.allowed_writers
+
+
+def test_cross_owner_collection_access_is_named_not_wildcarded():
+    offenders: list[str] = []
+    for entry in COLLECTION_OWNERSHIP:
+        tokens = (*entry.allowed_writers, *entry.allowed_readers)
+        if any(token in {"*", "all", "any"} for token in tokens):
+            offenders.append(f"{entry.database}.{entry.collection}")
+        if not any(_owner_token_matches(entry.owner, writer) for writer in entry.allowed_writers):
+            if entry.collection != "outbox_events":
+                offenders.append(f"{entry.database}.{entry.collection}:missing-owner-writer")
+    assert offenders == []
 
 
 def test_legal_collections_have_ownership_and_setup_index_coverage():

@@ -1,8 +1,8 @@
 """FastAPI application factory.
 
-`app.py` imports this factory and exposes the concrete app object for uvicorn
-and Mangum. The factory keeps construction readable while preserving exactly one
-FastAPI app for the service.
+`app.py` imports this factory and exposes the default app object for uvicorn and
+Mangum. Route profiles let tests prove future same-repo HTTP runtime surfaces
+without changing the current production default.
 """
 
 from fastapi import FastAPI
@@ -17,6 +17,7 @@ from app_bootstrap.constants import (
 from app_bootstrap.exceptions import configure_exception_handlers
 from app_bootstrap.lifespan import lifespan
 from app_bootstrap.middleware import configure_middleware
+from app_bootstrap.route_profiles import RouteProfile
 from app_bootstrap.routes import include_api_routes
 from app_bootstrap.system_routes import include_system_routes
 from config.settings import get_settings
@@ -24,8 +25,9 @@ from config.settings import get_settings
 logger = StructuredLogger.get_logger(SERVICE_NAME)
 
 
-def create_app() -> FastAPI:
+def create_app(route_profile: RouteProfile | str = RouteProfile.FULL) -> FastAPI:
     """Create and configure the Business Service FastAPI app."""
+    profile = RouteProfile.normalize(route_profile)
     settings = get_settings()
     app = FastAPI(
         title=APP_TITLE,
@@ -37,6 +39,7 @@ def create_app() -> FastAPI:
     )
     configure_exception_handlers(app, settings=settings, logger=logger)
     configure_middleware(app, settings=settings)
-    include_api_routes(app)
-    include_system_routes(app)
+    include_api_routes(app, route_profile=profile)
+    if profile in {RouteProfile.FULL, RouteProfile.CORE}:
+        include_system_routes(app)
     return app

@@ -143,15 +143,7 @@ class LegalMatterExtractionCandidatesMixin:
             "client_safe_summary": None,
             "review_metadata": {
                 "extraction_run_id": run_id,
-                "reasoning_summary": candidate.get("reasoning_summary"),
                 "llm_relevance": llm_relevance,
-                "advisory": {
-                    "urgency_reason": urgency_reason,
-                    "non_compliance_risk": non_compliance_risk,
-                    "appears_repeated": appears_repeated,
-                    "likely_already_addressed": likely_already_addressed,
-                    "is_obligation": is_obligation,
-                },
             },
             "provenance": {
                 "source_type": "ai_extracted",
@@ -170,12 +162,6 @@ class LegalMatterExtractionCandidatesMixin:
                     "lawyer_action": lawyer_action,
                     "obligation_kind": obligation_kind,
                     "llm_relevance": llm_relevance,
-                    "urgency_reason": urgency_reason,
-                    "non_compliance_risk": non_compliance_risk,
-                    "appears_repeated": appears_repeated,
-                    "likely_already_addressed": likely_already_addressed,
-                    "is_obligation": is_obligation,
-                    "source_coverage": source_coverage.model_dump(mode="json"),
                 },
             },
         }

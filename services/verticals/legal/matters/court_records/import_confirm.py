@@ -77,7 +77,7 @@ class LegalMatterImportConfirmMixin:
             )
 
         self._ensure_import_snapshot_is_fresh(snapshot)
-        normalized = self._normalized_payload_from_snapshot(snapshot)
+        normalized, source_index = self._normalized_payload_and_source_index_from_snapshot(snapshot)
         court_record_facts = LegalCourtRecordFacts.model_validate(normalized.get("court_record_facts") or {})
         matter_payload = self._matter_payload_from_import(court_record_facts)
         matter_payload = matter_payload.model_copy(update={"client_role": payload.client_role})
@@ -123,7 +123,12 @@ class LegalMatterImportConfirmMixin:
                 delta=1,
                 source="vertical_legal_matter_import",
             )
-        self.snapshot_repository.mark_confirmed(business_id, payload.snapshot_id, matter_id)
+        self.snapshot_repository.mark_confirmed(
+            business_id,
+            payload.snapshot_id,
+            matter_id,
+            source_index=source_index,
+        )
         timeline = self.timeline_repository.create_many(
             business_id=business_id,
             matter_id=matter_id,
@@ -176,7 +181,14 @@ class LegalMatterImportConfirmMixin:
         project_id = self._ensure_matter_project(business_id=business_id, matter=matter)
         if project_id and matter.get("linked_project_id") != project_id:
             matter = self.repository.find_by_id(business_id, matter["matter_id"]) or matter
-        self.snapshot_repository.mark_confirmed(business_id, snapshot_id, matter["matter_id"])
+        snapshot = self.snapshot_repository.find_by_id(business_id, snapshot_id, include_expired=True) or {}
+        _, source_index = self._normalized_payload_and_source_index_from_snapshot(snapshot)
+        self.snapshot_repository.mark_confirmed(
+            business_id,
+            snapshot_id,
+            matter["matter_id"],
+            source_index=source_index,
+        )
         self._dispatch_order_pdf_downloads_from_snapshot(
             business_id=business_id,
             matter_id=matter["matter_id"],
@@ -417,12 +429,20 @@ class LegalMatterImportConfirmMixin:
         )
 
     def _normalized_payload_from_snapshot(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        normalized, _source_index = self._normalized_payload_and_source_index_from_snapshot(snapshot)
+        return normalized
+
+    def _normalized_payload_and_source_index_from_snapshot(
+        self,
+        snapshot: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Apply the current normalizer to retained raw provider payloads.
 
         This keeps stored previews useful after normalization fixes without
         spending another provider call, and prevents stale normalized snapshots
         from becoming the source of truth during confirm/replay.
         """
+        stored_source_index = snapshot.get("source_index") if isinstance(snapshot.get("source_index"), dict) else {}
         raw_payload = snapshot.get("raw_payload")
         normalizer = getattr(self.court_data_provider, "normalize_retained_case_detail", None)
         if isinstance(raw_payload, dict) and callable(normalizer):
@@ -432,7 +452,9 @@ class LegalMatterImportConfirmMixin:
                     request_kind=str(snapshot.get("request_kind") or "retained_case_detail"),
                 )
                 obligations = self._candidate_obligations_for_orders(result.get("orders") or [])
-                return self._normalized_import_payload(result, obligations)
+                source_index = result.get("source_index") or stored_source_index
+                normalized = self._normalized_import_payload(result, obligations)
+                return self._with_runtime_source_index(normalized, source_index), source_index
             except Exception as exc:
                 logger.warning(
                     "Stored legal court source snapshot re-normalization failed; using stored normalized payload",
@@ -442,7 +464,23 @@ class LegalMatterImportConfirmMixin:
                     snapshot_id=snapshot.get("snapshot_id"),
                     error=str(exc),
                 )
-        return snapshot.get("normalized_payload") or {}
+        normalized = snapshot.get("normalized_payload") or {}
+        return self._with_runtime_source_index(normalized, stored_source_index), stored_source_index
+
+    @staticmethod
+    def _with_runtime_source_index(
+        normalized_payload: dict[str, Any],
+        source_index: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Attach source-ref proof to runtime packets without duplicating storage.
+
+        Source indexes live as top-level snapshot metadata at rest so court fact
+        payloads stay lean. CE-facing packets still need the compact ref guide,
+        so hydrate it only when building runtime normalized payloads.
+        """
+        if not isinstance(normalized_payload, dict) or not isinstance(source_index, dict) or not source_index:
+            return normalized_payload
+        return {**normalized_payload, "source_index": source_index}
 
     def _matter_payload_from_import(self, facts: LegalCourtRecordFacts) -> CreateLegalMatterRequest:
         petitioner = facts.petitioners[0] if facts.petitioners else "Client"

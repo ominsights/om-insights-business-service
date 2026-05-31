@@ -186,7 +186,19 @@ class LegalReadinessAssemblyMixin:
             "latency_ms": latency_ms,
             "created_at": now,
         }
-        return self.readiness_repository.create(packet)
+        created = self.readiness_repository.create(packet)
+        self._log_readiness_packet_created(
+            packet=created,
+            matter=matter,
+            timeline=timeline,
+            obligations=obligations,
+            documents=documents,
+            change_signals=change_signals,
+            source_snapshot=source_snapshot,
+            source_coverage=source_coverage,
+            latency_ms=latency_ms,
+        )
+        return created
 
     def prepare_readiness_packet_with_ai(
         self,
@@ -250,6 +262,59 @@ class LegalReadinessAssemblyMixin:
         if expires_at.tzinfo is None:
             expires_at = expires_at.replace(tzinfo=timezone.utc)
         return expires_at <= datetime.now(timezone.utc)
+
+    def _log_readiness_packet_created(
+        self,
+        *,
+        packet: dict[str, Any],
+        matter: dict[str, Any],
+        timeline: list[dict[str, Any]],
+        obligations: list[dict[str, Any]],
+        documents: list[dict[str, Any]],
+        change_signals: list[dict[str, Any]],
+        source_snapshot: dict[str, Any] | None,
+        source_coverage: dict[str, Any],
+        latency_ms: int,
+    ) -> None:
+        """Emit one compact readiness event for production support debugging.
+
+        The packet itself remains the audit artifact. This log is only a
+        machine-readable pointer with counts and source-state flags, never raw
+        court text, document text, notes, or lawyer-entered descriptions.
+        """
+
+        source_hint_fields = [
+            field
+            for field in ("court_stage", "current_purpose")
+            if matter.get(field) not in (None, "", [], {})
+        ]
+        logger.info(
+            "Legal readiness packet created",
+            component="LegalReadinessService",
+            operation="readiness_packet_created",
+            business_id=packet.get("business_id"),
+            matter_id=packet.get("matter_id"),
+            packet_id=packet.get("packet_id"),
+            status=packet.get("status"),
+            ai_sections_included=packet.get("ai_sections_included"),
+            degradation_level=packet.get("degradation_level"),
+            degraded_sections=packet.get("degraded_sections") or [],
+            warning_count=len(packet.get("warnings") or []),
+            staleness_warning_count=len(packet.get("staleness_warnings") or []),
+            source_count=len(packet.get("source_list") or []),
+            section_count=len(packet.get("sections") or []),
+            timeline_event_count=len(timeline),
+            obligation_count=len(obligations),
+            document_count=len(documents),
+            change_signal_count=len(change_signals),
+            source_snapshot_available=source_snapshot is not None,
+            source_snapshot_id=(source_snapshot or {}).get("snapshot_id"),
+            source_hint_fields=source_hint_fields,
+            latest_hearing_missing_source=bool(source_coverage.get("latest_hearing_missing_source")),
+            orders_analyzed=source_coverage.get("orders_analyzed"),
+            orders_missing_pdf=source_coverage.get("orders_missing_pdf"),
+            latency_ms=latency_ms,
+        )
 
     def _trace_step(
         self,

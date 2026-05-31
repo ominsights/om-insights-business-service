@@ -160,26 +160,46 @@ class LegalCourtSnapshotRepository:
             return None
         return self._to_public_doc(doc)
 
-    def mark_confirmed(self, business_id: str, snapshot_id: str, matter_id: str) -> dict[str, Any] | None:
+    def mark_confirmed(
+        self,
+        business_id: str,
+        snapshot_id: str,
+        matter_id: str,
+        *,
+        source_index: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
         self._ensure_indexes()
 
+        query = {
+            "business_id": business_id,
+            "snapshot_id": snapshot_id,
+            "is_active": True,
+            "$or": self._not_expired_clause(),
+        }
+        existing = self.collection.find_one(query)
+        update_fields: dict[str, Any] = {
+            "matter_id": matter_id,
+            "status": "confirmed",
+            "retention_state": self.RETENTION_ACTIVE_SOURCE,
+            "expires_at": None,
+            "compacted_at": None,
+            "updated_at": datetime.now(timezone.utc),
+        }
+        existing_source_index = (
+            existing.get("source_index") if isinstance((existing or {}).get("source_index"), dict) else {}
+        )
+        next_source_index = source_index if source_index is not None else existing_source_index
+        if existing and next_source_index:
+            update_fields["source_index"] = self._with_source_index_snapshot_metadata(
+                next_source_index,
+                snapshot_id=snapshot_id,
+                retained_until=None,
+                raw_payload_retained=existing.get("raw_payload") is not None,
+            )
+
         result = self.collection.find_one_and_update(
-            {
-                "business_id": business_id,
-                "snapshot_id": snapshot_id,
-                "is_active": True,
-                "$or": self._not_expired_clause(),
-            },
-            {
-                "$set": {
-                    "matter_id": matter_id,
-                    "status": "confirmed",
-                    "retention_state": self.RETENTION_ACTIVE_SOURCE,
-                    "expires_at": None,
-                    "compacted_at": None,
-                    "updated_at": datetime.now(timezone.utc),
-                }
-            },
+            query,
+            {"$set": update_fields},
             return_document=ReturnDocument.AFTER,
         )
         if not result:
@@ -237,10 +257,10 @@ class LegalCourtSnapshotRepository:
                 "raw_payload": {"$ne": None},
                 "retention_state": self.RETENTION_ACTIVE_SOURCE,
             },
-            {"snapshot_id": 1},
+            {"snapshot_id": 1, "source_index": 1},
         ).sort([("created_at", -1)])
         kept_full = set()
-        compact_ids: list[str] = []
+        compact_docs: list[dict[str, Any]] = []
         for doc in cursor:
             snapshot_id = str(doc.get("snapshot_id") or "")
             if snapshot_id in keep_ids:
@@ -249,27 +269,38 @@ class LegalCourtSnapshotRepository:
             if len(kept_full) < max(keep_latest_full, 0):
                 kept_full.add(snapshot_id)
                 continue
-            compact_ids.append(snapshot_id)
-        if not compact_ids:
+            compact_docs.append(doc)
+        if not compact_docs:
             return 0
         now = datetime.now(timezone.utc)
-        result = self.collection.update_many(
-            {
-                "business_id": business_id,
-                "matter_id": matter_id,
-                "snapshot_id": {"$in": compact_ids},
-                "is_active": True,
-            },
-            {
-                "$set": {
-                    "raw_payload": None,
-                    "retention_state": self.RETENTION_COMPACTED_SOURCE,
-                    "compacted_at": now,
-                    "updated_at": now,
-                }
-            },
-        )
-        return result.modified_count
+        compacted = 0
+        for doc in compact_docs:
+            snapshot_id = str(doc.get("snapshot_id") or "")
+            update_fields: dict[str, Any] = {
+                "raw_payload": None,
+                "retention_state": self.RETENTION_COMPACTED_SOURCE,
+                "compacted_at": now,
+                "updated_at": now,
+            }
+            source_index = doc.get("source_index")
+            if isinstance(source_index, dict) and source_index:
+                update_fields["source_index"] = self._with_source_index_snapshot_metadata(
+                    source_index,
+                    snapshot_id=snapshot_id,
+                    retained_until=None,
+                    raw_payload_retained=False,
+                )
+            result = self.collection.update_one(
+                {
+                    "business_id": business_id,
+                    "matter_id": matter_id,
+                    "snapshot_id": snapshot_id,
+                    "is_active": True,
+                },
+                {"$set": update_fields},
+            )
+            compacted += result.modified_count
+        return compacted
 
     def _to_public_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
         response = dict(doc)
@@ -296,6 +327,7 @@ class LegalCourtSnapshotRepository:
                 "snapshot_id": snapshot_id,
                 "raw_payload_retained": raw_payload_retained,
             }
+            metadata.pop("retained_until", None)
             if retained_until_value:
                 metadata["retained_until"] = retained_until_value
             next_index[str(source_ref)] = metadata

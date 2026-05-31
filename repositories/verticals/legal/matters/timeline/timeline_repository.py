@@ -3,6 +3,10 @@
 Timeline storage is array-first for linked documents and source order ids. The
 serializer may still expose singular convenience fields for API compatibility,
 but persistence should not need parallel single-value copies.
+
+Raw provider path/debug fields belong in the court snapshot `source_index`, not
+on every durable timeline row. Timeline rows keep source refs and snapshot ids;
+the source index keeps the raw path, keys, and bounded excerpts for audit.
 """
 
 from __future__ import annotations
@@ -23,6 +27,13 @@ from repositories.verticals.legal.common._helpers import (
     _default_provenance,
     _review_state_from_provenance,
 )
+
+_SOURCE_INDEX_ONLY_FIELDS = {
+    "source_raw_path",
+    "source_raw_paths",
+    "source_raw_keys",
+    "source_value_excerpt",
+}
 
 
 class LegalTimelineRepository:
@@ -73,6 +84,8 @@ class LegalTimelineRepository:
         for event in events:
             event_id = str(uuid4())
             event_doc = dict(event)
+            for field in _SOURCE_INDEX_ONLY_FIELDS:
+                event_doc.pop(field, None)
             source_order_ids = _append_unique_strings(
                 event_doc.get("source_order_ids") or [event_doc.get("source_order_id")]
             )
@@ -423,10 +436,6 @@ class LegalTimelineRepository:
             "next_purpose",
             "next_hearing_date",
             "source_ref",
-            "source_raw_path",
-            "source_raw_paths",
-            "source_raw_keys",
-            "source_value_excerpt",
             "source_order_id",
             "source_order_ids",
             "linked_document_id",

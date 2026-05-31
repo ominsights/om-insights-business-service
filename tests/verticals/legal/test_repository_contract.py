@@ -35,6 +35,30 @@ def test_court_snapshot_repository_embeds_snapshot_metadata_in_source_index():
     assert "snapshot_id" not in payload["matter:cnr_number"]
 
 
+def test_court_snapshot_repository_rewrites_source_index_retention_metadata():
+    repository = LegalCourtSnapshotRepository.__new__(LegalCourtSnapshotRepository)
+    payload = {
+        "timeline:hearing-1": {
+            "source_ref": "timeline:hearing-1",
+            "raw_path": "$.data.history[0]",
+            "retained_until": "2026-08-12T00:00:00+00:00",
+            "raw_payload_retained": True,
+        }
+    }
+
+    updated = repository._with_source_index_snapshot_metadata(
+        payload,
+        snapshot_id="snapshot-1",
+        retained_until=None,
+        raw_payload_retained=False,
+    )
+
+    source = updated["timeline:hearing-1"]
+    assert source["snapshot_id"] == "snapshot-1"
+    assert source["raw_payload_retained"] is False
+    assert "retained_until" not in source
+
+
 class FakeCourtSnapshotCursor:
     def __init__(self, docs: list[dict[str, Any]]):
         self.docs = docs
@@ -143,6 +167,14 @@ def test_court_snapshot_compaction_keeps_current_and_previous_full_raw_snapshots
             "matter_id": "matter-1",
             "is_active": True,
             "raw_payload": {"index": index},
+            "source_index": {
+                f"timeline:hearing-{index}": {
+                    "source_ref": f"timeline:hearing-{index}",
+                    "raw_path": f"$.data.history[{index}]",
+                    "retained_until": "2026-08-12T00:00:00+00:00",
+                    "raw_payload_retained": True,
+                }
+            },
             "retention_state": LegalCourtSnapshotRepository.RETENTION_ACTIVE_SOURCE,
             "created_at": now.replace(day=20 + index),
         }
@@ -161,8 +193,14 @@ def test_court_snapshot_compaction_keeps_current_and_previous_full_raw_snapshots
     assert compacted == 2
     assert next(doc for doc in docs if doc["snapshot_id"] == "snapshot-4")["raw_payload"] == {"index": 4}
     assert next(doc for doc in docs if doc["snapshot_id"] == "snapshot-3")["raw_payload"] == {"index": 3}
-    assert next(doc for doc in docs if doc["snapshot_id"] == "snapshot-2")["raw_payload"] is None
-    assert next(doc for doc in docs if doc["snapshot_id"] == "snapshot-1")["raw_payload"] is None
+    snapshot_2 = next(doc for doc in docs if doc["snapshot_id"] == "snapshot-2")
+    snapshot_1 = next(doc for doc in docs if doc["snapshot_id"] == "snapshot-1")
+    assert snapshot_2["raw_payload"] is None
+    assert snapshot_1["raw_payload"] is None
+    assert snapshot_2["source_index"]["timeline:hearing-2"]["raw_payload_retained"] is False
+    assert snapshot_1["source_index"]["timeline:hearing-1"]["raw_payload_retained"] is False
+    assert "retained_until" not in snapshot_2["source_index"]["timeline:hearing-2"]
+    assert "retained_until" not in snapshot_1["source_index"]["timeline:hearing-1"]
 
 
 class FakeLegalMatterCollection:

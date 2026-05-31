@@ -411,6 +411,16 @@ class FakeCourtProvider:
             ],
             "change_signals": [],
             "warnings": [],
+            "source_index": {
+                "cached-history-1": {
+                    "source_ref": "cached-history-1",
+                    "source_type": "timeline_event",
+                    "raw_path": "$.case.history[0]",
+                    "raw_paths": ["$.case.history[0]"],
+                    "raw_keys": ["businessOnDate", "hearingDate"],
+                    "raw_value_excerpt": "Listed for arguments. Order available.",
+                }
+            },
             "snapshot": LegalCourtSnapshot(
                 provider=LegalProviderSource.ecourts_india,
                 provider_request_id="provider-req-1",
@@ -521,6 +531,11 @@ class FakeSnapshotRepository:
             "active_matter_source" if matter_id else "ephemeral_preview"
         )
         expires_at = None if retention_state == "active_matter_source" else now + timedelta(days=90)
+        source_index = self._with_source_index_snapshot_metadata(
+            kwargs.pop("source_index", {}) or {},
+            snapshot_id=snapshot_id,
+            raw_payload_retained=kwargs.get("raw_payload") is not None,
+        )
         snapshot = {
             "snapshot_id": snapshot_id,
             "business_id": kwargs["business_id"],
@@ -531,6 +546,7 @@ class FakeSnapshotRepository:
             "updated_at": now,
             "retention_state": retention_state,
             "compacted_at": None,
+            "source_index": source_index,
             **kwargs,
         }
         self.snapshots[snapshot_id] = snapshot
@@ -542,7 +558,7 @@ class FakeSnapshotRepository:
             return snapshot
         return None
 
-    def mark_confirmed(self, business_id: str, snapshot_id: str, matter_id: str):
+    def mark_confirmed(self, business_id: str, snapshot_id: str, matter_id: str, *, source_index: dict | None = None):
         snapshot = self.find_by_id(business_id, snapshot_id)
         if not snapshot:
             return None
@@ -550,7 +566,34 @@ class FakeSnapshotRepository:
         snapshot["status"] = "confirmed"
         snapshot["retention_state"] = "active_matter_source"
         snapshot["expires_at"] = None
+        next_source_index = source_index if source_index is not None else snapshot.get("source_index")
+        if next_source_index:
+            snapshot["source_index"] = self._with_source_index_snapshot_metadata(
+                next_source_index,
+                snapshot_id=snapshot_id,
+                raw_payload_retained=snapshot.get("raw_payload") is not None,
+            )
         return snapshot
+
+    def _with_source_index_snapshot_metadata(
+        self,
+        source_index: dict,
+        *,
+        snapshot_id: str,
+        raw_payload_retained: bool,
+    ):
+        next_index = {}
+        for source_ref, entry in source_index.items():
+            if not isinstance(entry, dict):
+                continue
+            metadata = {
+                **entry,
+                "snapshot_id": snapshot_id,
+                "raw_payload_retained": raw_payload_retained,
+            }
+            metadata.pop("retained_until", None)
+            next_index[str(source_ref)] = metadata
+        return next_index
 
     def soft_delete_by_matter(self, business_id: str, matter_id: str):
         count = 0
@@ -929,6 +972,13 @@ class FakeDocumentRepository:
 
 
 class FakeWorkflowRepository:
+    SOURCE_INDEX_ONLY_TIMELINE_FIELDS = {
+        "source_raw_path",
+        "source_raw_paths",
+        "source_raw_keys",
+        "source_value_excerpt",
+    }
+
     def __init__(self, id_key: str):
         self.id_key = id_key
         self.rows = []
@@ -938,6 +988,8 @@ class FakeWorkflowRepository:
         source = kwargs.get("events") or kwargs.get("actions") or kwargs.get("changes") or []
         created = []
         for row in source:
+            if self.id_key == "event_id":
+                row = {key: value for key, value in row.items() if key not in self.SOURCE_INDEX_ONLY_TIMELINE_FIELDS}
             item_id = str(uuid4())
             source_type = (row.get("provenance") or {}).get("source_type")
             if not source_type:
@@ -3434,6 +3486,7 @@ async def test_prepare_readiness_packet_returns_phase_3_ready_contract():
     assert packet["model_metadata"]["mode"] == "bs_deterministic_pre_phase_3"
     assert packet["model_metadata"]["ai_sections_included"] is False
     assert packet["model_metadata"]["degradation_level"] == "none"
+    assert "source_coverage" not in packet["model_metadata"]
     assert packet["degradation_level"] == "none"
     assert packet["degraded_sections"] == []
     assert packet["degraded_reason"] is None
@@ -3503,6 +3556,10 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert timeline_repository.rows[0]["source_snapshot_id"] == preview.snapshot_id
     assert timeline_repository.rows[0]["title"] == "Arguments from retained raw"
     assert timeline_repository.rows[0]["source_order_ids"] == ["order-1"]
+    assert "source_raw_path" not in timeline_repository.rows[0]
+    assert "source_raw_paths" not in timeline_repository.rows[0]
+    assert "source_raw_keys" not in timeline_repository.rows[0]
+    assert "source_value_excerpt" not in timeline_repository.rows[0]
     assert action_repository.rows[0]["source_snapshot_id"] == preview.snapshot_id
     assert change_signal_repository.rows == []
 
@@ -3510,6 +3567,15 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     assert source_snapshot.snapshot_id == preview.snapshot_id
     assert source_snapshot.matter_id == confirmed.matter_id
     assert source_snapshot.raw_payload == {"case": {"cnr": "DLHC010001232026", "next": "10/05/2026"}}
+    source_index = source_snapshot.source_index["cached-history-1"]
+    assert source_index["raw_path"] == "$.case.history[0]"
+    assert source_index["raw_value_excerpt"] == "Listed for arguments. Order available."
+    assert source_index["snapshot_id"] == preview.snapshot_id
+    assert source_index["raw_payload_retained"] is True
+    assert "retained_until" not in source_index
+    runtime_payload = service._normalized_payload_from_snapshot(snapshot_repository.snapshots[preview.snapshot_id])
+    assert runtime_payload["source_index"]["cached-history-1"]["raw_path"] == "$.case.history[0]"
+    assert "source_index" not in snapshot_repository.snapshots[preview.snapshot_id]["normalized_payload"]
     allowed_source_types = {
         "matter_field",
         "court_order",
@@ -4990,8 +5056,10 @@ def test_timeline_diff_refreshes_provider_fields_for_same_hearing_when_payload_g
     assert len(timeline_repository.rows) == 1
     hearing = timeline_repository.rows[0]
     assert hearing["next_purpose"] == "Further Consideration"
-    assert hearing["source_raw_path"] == "$.data.tribunalCaseData.historyOfCaseHearings[32]"
-    assert hearing["source_raw_keys"][-1] == "nextPurpose"
+    assert "source_raw_path" not in hearing
+    assert "source_raw_paths" not in hearing
+    assert "source_raw_keys" not in hearing
+    assert "source_value_excerpt" not in hearing
     assert hearing["linked_document_ids"] == ["lawyer-doc-1"]
     assert hearing["hearing_note"] == "Preserve lawyer note"
 
@@ -7114,6 +7182,9 @@ def test_extract_obligations_from_order_persists_validated_candidates_with_locke
     assert created["provenance"]["tool_slug"] == "legal_order_obligation_extraction"
     assert created["provenance"]["metadata"]["lawyer_action"] == "File reply within two weeks"
     assert created["provenance"]["metadata"]["llm_relevance"] == "our_side"
+    assert "source_coverage" not in created["provenance"]["metadata"]
+    assert "urgency_reason" not in created["provenance"]["metadata"]
+    assert "advisory" not in created["review_metadata"]
 
 
 def test_extract_obligations_truncates_lawyer_action_at_word_boundary():

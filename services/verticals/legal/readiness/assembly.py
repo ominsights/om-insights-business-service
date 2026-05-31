@@ -181,7 +181,6 @@ class LegalReadinessAssemblyMixin:
                 "ai_sections_included": ai_sections_included,
                 "degradation_level": degradation_level,
                 "degraded_reason": degraded_reason,
-                "source_coverage": source_coverage,
             },
             "latency_ms": latency_ms,
             "created_at": now,

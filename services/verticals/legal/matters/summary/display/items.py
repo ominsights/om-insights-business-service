@@ -86,6 +86,13 @@ class LegalMatterIntelligenceItemsDisplayMixin(LegalMatterAISummaryHostContract)
     def _matter_intelligence_change_summary(self, summary: dict[str, Any]) -> LegalMatterIntelligenceChangeSummary:
         brief_change_summary = summary.get("brief_change_summary")
         if isinstance(brief_change_summary, dict) and brief_change_summary:
+            update_scope = self._clean_text(brief_change_summary.get("update_scope"))
+            if update_scope == "initial":
+                return LegalMatterIntelligenceChangeSummary(
+                    update_scope=update_scope,
+                    headline=self._clean_text(brief_change_summary.get("headline")),
+                    total_changes=0,
+                )
             changed_sections = [
                 str(item) for item in brief_change_summary.get("changed_sections") or [] if str(item).strip()
             ]
@@ -93,7 +100,7 @@ class LegalMatterIntelligenceItemsDisplayMixin(LegalMatterAISummaryHostContract)
                 str(item) for item in brief_change_summary.get("preserved_sections") or [] if str(item).strip()
             ]
             return LegalMatterIntelligenceChangeSummary(
-                update_scope=self._clean_text(brief_change_summary.get("update_scope")),
+                update_scope=update_scope,
                 headline=self._clean_text(brief_change_summary.get("headline")),
                 total_changes=len(changed_sections),
                 risk_changes=1 if "risk_flags" in changed_sections else 0,

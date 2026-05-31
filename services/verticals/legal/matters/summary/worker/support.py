@@ -105,6 +105,13 @@ class LegalMatterAISummaryWorkerSupportMixin(LegalMatterAISummaryHostContract):
             summary_sections=summary_sections,
         )
         value = parsed.get("brief_change_summary")
+        if not base_summary:
+            # Initial generation creates the baseline; it is not a change story.
+            if isinstance(value, dict):
+                headline = str(value.get("headline") or "").strip()
+                if headline:
+                    fallback["headline"] = headline[:240]
+            return fallback
         if isinstance(value, dict) and value:
             return self._normalized_brief_change_summary(value, fallback=fallback)
         return fallback
@@ -119,7 +126,7 @@ class LegalMatterAISummaryWorkerSupportMixin(LegalMatterAISummaryHostContract):
             return {
                 "update_scope": "initial",
                 "headline": "Initial matter intelligence brief generated.",
-                "changed_sections": sorted(summary_sections),
+                "changed_sections": [],
                 "preserved_sections": [],
                 "change_log": [],
             }
@@ -150,6 +157,11 @@ class LegalMatterAISummaryWorkerSupportMixin(LegalMatterAISummaryHostContract):
         headline = str(value.get("headline") or "").strip()
         if headline:
             normalized["headline"] = headline[:240]
+        if normalized.get("update_scope") == "initial":
+            normalized["changed_sections"] = []
+            normalized["preserved_sections"] = []
+            normalized["change_log"] = []
+            return normalized
         for key in ("changed_sections", "preserved_sections"):
             if isinstance(value.get(key), list):
                 normalized[key] = [str(item) for item in value[key] if str(item).strip()][:12]

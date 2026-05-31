@@ -211,11 +211,10 @@ class FakeMongoCollection:
 
     def delete_many(self, filter_):
         self.calls.append(("delete_many", filter_))
-        target = list(filter_["_id"]["$in"]) if isinstance(filter_, dict) else []
         deleted = 0
         new_rows = []
         for doc in self.rows:
-            if doc.get("_id") in target:
+            if self._matches(doc, filter_ or {}):
                 deleted += 1
             else:
                 new_rows.append(doc)
@@ -224,7 +223,17 @@ class FakeMongoCollection:
 
     def update_many(self, query, update):
         self.calls.append(("update_many", query, update))
-        matched = len([doc for doc in self.rows if self._matches(doc, query)])
+        matched = 0
+        for idx, doc in enumerate(self.rows):
+            if not self._matches(doc, query):
+                continue
+            if "$set" in update and isinstance(update["$set"], dict):
+                doc.update(update["$set"])
+            if "$unset" in update and isinstance(update["$unset"], dict):
+                for field in update["$unset"]:
+                    doc.pop(field, None)
+            self.rows[idx] = doc
+            matched += 1
         return FakeUpdateResult(modified_count=matched)
 
 

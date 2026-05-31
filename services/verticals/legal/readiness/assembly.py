@@ -72,7 +72,7 @@ class LegalReadinessAssemblyMixin:
         )
         source_list = self._trace_step(
             step_trace,
-            "source_map_assembly",
+            "source_list_assembly",
             lambda: self._readiness_source_list(
                 matter,
                 timeline,

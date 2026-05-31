@@ -186,16 +186,16 @@ class LegalMatterAISummaryRequestWorkflowMixin(
                 research_recommendation=recommendation,
             )
 
-        source_delta_hash = str(source_delta.get("delta_hash") or stable_hash(full_manifest))
+        source_delta_fingerprint = str(source_delta.get("delta_hash") or stable_hash(full_manifest))
         summary_source_hash = self._delta_refresh_summary_source_hash(
             full_manifest=full_manifest,
-            source_delta_hash=source_delta_hash,
+            source_delta_fingerprint=source_delta_fingerprint,
             base_summary_id=base_summary.get("summary_id"),
         )
         summary_input_hash = matter_intelligence_summary_input_hash(
             generation_mode="delta_aware_refresh",
             research_policy=research_policy,
-            source_delta_hash=source_delta_hash,
+            source_delta_fingerprint=source_delta_fingerprint,
             base_summary_id=str(base_summary["summary_id"]),
         )
         self.matter_ai_summary_repository.supersede_pending_for_matter_except_hash(

@@ -75,7 +75,7 @@ def matter_intelligence_summary_input_hash(
     *,
     generation_mode: str,
     research_policy: str,
-    source_delta_hash: str | None = None,
+    source_delta_fingerprint: str | None = None,
     base_summary_id: str | None = None,
     source_snapshot_id: str | None = None,
     source_hash: str | None = None,
@@ -94,7 +94,7 @@ def matter_intelligence_summary_input_hash(
             "generation_mode": generation_mode,
             "research_policy": research_policy,
             "base_summary_id": base_summary_id,
-            "source_delta_hash": source_delta_hash,
+            "source_delta_fingerprint": source_delta_fingerprint,
             "source_snapshot_id": source_snapshot_id,
             "source_hash": source_hash,
         }

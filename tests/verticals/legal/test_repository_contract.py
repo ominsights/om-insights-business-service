@@ -193,6 +193,8 @@ class FakeLegalMatterCollection:
         for matter in self.matters:
             if self._matches(matter, query):
                 matter.update(update.get("$set", {}))
+                for field in update.get("$unset", {}) or {}:
+                    matter.pop(field, None)
                 return dict(matter)
         return None
 
@@ -209,6 +211,8 @@ class FakeLegalMatterCollection:
         for matter in self.matters:
             if self._matches(matter, query):
                 matter.update(update.get("$set", {}))
+                for field in update.get("$unset", {}) or {}:
+                    matter.pop(field, None)
                 return FakeUpdateResult(modified_count=1)
         return FakeUpdateResult(modified_count=0)
 
@@ -369,11 +373,13 @@ def test_link_documents_replaces_current_set_and_allows_clearing():
     assert updated["linked_document_ids"] == ["doc-2"]
     assert updated["linked_document_links"] == [{"document_id": "doc-2", "role": "evidence"}]
     assert "$addToSet" not in (collection.last_update or {})
+    assert "linked_document_ids" not in collection.matter
 
     cleared = repository.link_documents("business-1", "matter-1", [])
 
     assert cleared["linked_document_ids"] == []
     assert cleared["linked_document_links"] == []
+    assert "linked_document_ids" not in collection.matter
 
 
 def test_mark_checked_applies_provider_owned_display_fields():

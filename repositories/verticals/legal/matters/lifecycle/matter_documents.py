@@ -1,4 +1,9 @@
-"""Document-link persistence helpers for legal matters."""
+"""Document-link persistence helpers for legal matters.
+
+`linked_document_links` is the storage source of truth because role/context is
+what source-ledger and brief-refresh logic need. `linked_document_ids` is a
+response convenience derived by the matter serializer.
+"""
 
 from __future__ import annotations
 
@@ -22,15 +27,14 @@ class LegalMatterDocumentLinkMixin:
         self._ensure_indexes()
 
         document_links = self._normalize_document_links(linked_documents)
-        document_ids = [link["document_id"] for link in document_links]
         result = self.collection.find_one_and_update(
             {"business_id": business_id, "matter_id": matter_id, "is_active": True},
             {
                 "$set": {
-                    "linked_document_ids": document_ids,
                     "linked_document_links": document_links,
                     "updated_at": datetime.now(timezone.utc),
-                }
+                },
+                "$unset": {"linked_document_ids": ""},
             },
             return_document=ReturnDocument.AFTER,
         )

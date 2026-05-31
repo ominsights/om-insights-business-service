@@ -16,9 +16,9 @@ from services.verticals.legal.matters.ai_extraction.run_state import (
     LegalMatterExtractionRunStateMixin,
 )
 from services.verticals.legal.matters.ai_extraction.validator import LegalAIExtractionValidator
-from services.verticals.legal.matters.court_import.change_signals import LegalMatterChangeSignalsMixin
-from services.verticals.legal.matters.court_import.import_confirm import LegalMatterImportConfirmMixin
-from services.verticals.legal.matters.court_import.import_refresh import LegalMatterImportRefreshMixin
+from services.verticals.legal.matters.court_records.change_signals import LegalMatterChangeSignalsMixin
+from services.verticals.legal.matters.court_records.import_confirm import LegalMatterImportConfirmMixin
+from services.verticals.legal.matters.court_records.import_refresh import LegalMatterImportRefreshMixin
 from services.verticals.legal.matters.lifecycle.dashboard import LegalMatterDashboardMixin
 from services.verticals.legal.matters.lifecycle.lifecycle import LegalMatterLifecycleMixin
 from services.verticals.legal.matters.lifecycle.scope import LegalMatterScopeMixin

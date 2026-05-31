@@ -3245,6 +3245,51 @@ def test_readiness_practitioner_warnings_use_explicit_court_stage_and_purpose_hi
     assert any("Part-heard matter has no next listing" in warning for warning in warnings)
 
 
+def test_readiness_packet_log_preserves_safe_source_state_breadcrumbs(monkeypatch):
+    from services.verticals.legal.readiness import assembly as readiness_assembly
+
+    service, *_ = build_service()
+    logged: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        readiness_assembly.logger,
+        "info",
+        lambda message, **fields: logged.append((message, fields)),
+    )
+
+    service.readiness_service._log_readiness_packet_created(
+        packet={
+            "business_id": "business-1",
+            "matter_id": "matter-1",
+            "packet_id": "packet-1",
+            "status": "completed",
+            "warnings": ["Compliance listing on 2099-06-01."],
+            "staleness_warnings": [],
+            "source_list": [{"source_ref": "matter:court_record"}],
+            "sections": [{"section_key": "next_hearing_status"}],
+            "degradation_level": "none",
+        },
+        matter={"court_stage": "PART HEARD", "current_purpose": "FOR COMPLIANCE"},
+        timeline=[{"event_id": "event-1"}],
+        obligations=[{"action_id": "action-1"}],
+        documents=[{"document_id": "doc-1"}],
+        change_signals=[],
+        source_snapshot={"snapshot_id": "snapshot-1"},
+        source_coverage={"orders_analyzed": 1, "orders_missing_pdf": 0},
+        latency_ms=12,
+    )
+
+    assert logged
+    message, fields = logged[0]
+    assert message == "Legal readiness packet created"
+    assert fields["operation"] == "readiness_packet_created"
+    assert fields["packet_id"] == "packet-1"
+    assert fields["warning_count"] == 1
+    assert fields["source_count"] == 1
+    assert fields["source_snapshot_id"] == "snapshot-1"
+    assert fields["source_hint_fields"] == ["court_stage", "current_purpose"]
+    assert "FOR COMPLIANCE" not in str(fields)
+
+
 def test_import_payload_does_not_invent_stage_from_case_status():
     service, *_ = build_service()
     payload = service._matter_payload_from_import(

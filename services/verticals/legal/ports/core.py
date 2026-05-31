@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import TypeAlias
 
 from services.billing_entitlements.ports import ResourceCounterPort
+from services.context_engine.ports import StructuredExtractionPort
 from services.documents.ports import (
     DocumentLibraryPort,
     DocumentProcessingPort,
@@ -24,6 +25,7 @@ LegalDocumentMetadataPort: TypeAlias = QueryDocumentScopePort
 LegalProjectMetadataPort: TypeAlias = QueryProjectScopePort
 LegalProjectWorkspacePort: TypeAlias = ProjectWorkspacePort
 LegalResourceCounterPort: TypeAlias = ResourceCounterPort
+LegalStructuredExtractionPort: TypeAlias = StructuredExtractionPort
 
 __all__ = [
     "LegalDocumentLibraryPort",
@@ -32,4 +34,5 @@ __all__ = [
     "LegalProjectMetadataPort",
     "LegalProjectWorkspacePort",
     "LegalResourceCounterPort",
+    "LegalStructuredExtractionPort",
 ]

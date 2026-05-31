@@ -58,11 +58,11 @@ def _resolve_record_scope_context(
     *,
     business_id: str,
     selector: dict[str, str],
-    container: Any | None,
+    dependencies: Any | None,
     scope_context_builder: Any | None,
 ) -> dict[str, Any]:
     if selector["kind"] == WORKSPACE_PROJECT_KIND:
-        return _build_project_record_ask_context(container, business_id, selector["id"])
+        return _build_project_record_ask_context(dependencies, business_id, selector["id"])
 
     builder = scope_context_builder or build_record_scope_context
     try:
@@ -74,14 +74,14 @@ def _resolve_record_scope_context(
         ) from exc
 
 
-def _build_project_record_ask_context(container: Any | None, business_id: str, project_id: str) -> Dict[str, Any]:
+def _build_project_record_ask_context(dependencies: Any | None, business_id: str, project_id: str) -> Dict[str, Any]:
     """Resolve a workspace project into the same context shape verticals return."""
-    if container is None:
+    if dependencies is None:
         raise AskAiProxyServiceError(
             500,
             {"code": "QUERY_PROXY_MISCONFIGURED", "message": "Ask AI proxy is not configured"},
         )
-    project = container.project_repo.find_by_id(project_id, business_id)
+    project = dependencies.project_repo.find_by_id(project_id, business_id)
     if not project:
         raise AskAiProxyServiceError(
             404,
@@ -91,7 +91,7 @@ def _build_project_record_ask_context(container: Any | None, business_id: str, p
             },
         )
 
-    all_documents = container.document_repo.find_by_project(project_id, business_id)
+    all_documents = dependencies.document_repo.find_by_project(project_id, business_id)
     documents = _retrieval_ready_documents(all_documents)
     document_ids = _normalize_document_ids(document.get("document_id") or document.get("_id") for document in documents)
     filenames = [

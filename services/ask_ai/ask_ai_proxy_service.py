@@ -17,7 +17,7 @@ from shared_layer.logging import StructuredLogger
 from exceptions import EntitlementDeniedException
 from models.ask_ai.schemas import AskAiRequest
 from models.billing_entitlements.enums import ActionKey
-from services.ask_ai.dependencies import AskAiDependencies, RecordScopeBuilder
+from services.ask_ai.dependencies import AskAiDependencies
 from services.ask_ai.observability import (
     _ce_response_counts,
     _proxy_trace_headers,
@@ -232,25 +232,11 @@ class AskAiProxyService:
         self,
         *,
         settings: Any,
-        dependencies: AskAiDependencies | None = None,
-        container: Any | None = None,
-        scope_context_builder: RecordScopeBuilder | None = None,
+        dependencies: AskAiDependencies,
     ):
-        """Initialize with explicit dependencies from the application container."""
+        """Initialize with the explicit Ask AI dependency bundle."""
         self.settings = settings
-        if dependencies is None:
-            if container is None:
-                raise ValueError("AskAiProxyService requires dependencies")
-            dependencies = AskAiDependencies.from_container(
-                container,
-                scope_context_builder=scope_context_builder,
-            )
-        elif scope_context_builder is not None:
-            dependencies.scope_context_builder = scope_context_builder
         self.dependencies = dependencies
-        # Helper modules still expect a container-shaped object with only the
-        # Ask AI ports above; this is intentionally not the root app container.
-        self.container = dependencies
         self.context_engine_adapter = dependencies.context_engine_adapter
         self.scope_context_builder = dependencies.scope_context_builder or build_record_scope_context
 
@@ -261,7 +247,7 @@ class AskAiProxyService:
         metadata: dict[str, Any] | None,
     ) -> None:
         idempotency_key = str((metadata or {}).get("idempotency_key") or "").strip() or None
-        decision = self.container.billing_entitlements_entitlement_service.can_perform(
+        decision = self.dependencies.entitlement_service.can_perform(
             business_id=identity.business_id,
             user_id=identity.entitlement_user_id,
             user_role=identity.user_role,
@@ -270,7 +256,7 @@ class AskAiProxyService:
         )
         if not decision.allowed:
             raise EntitlementDeniedException(decision.denial_detail())
-        rate_decision = self.container.billing_entitlements_rate_limit_service.check_and_increment(
+        rate_decision = self.dependencies.rate_limit_service.check_and_increment(
             business_id=identity.business_id,
             user_id=identity.entitlement_user_id,
             action_key=ActionKey.QUERY.value,
@@ -290,11 +276,11 @@ class AskAiProxyService:
         *,
         metadata: dict[str, Any] | None,
     ) -> None:
-        plan_code, _, _, _ = self.container.billing_entitlements_entitlement_service.resolve_effective_plan(
+        plan_code, _, _, _ = self.dependencies.entitlement_service.resolve_effective_plan(
             identity.business_id,
             user_id=identity.entitlement_user_id,
         )
-        self.container.billing_entitlements_usage_service.record_usage(
+        self.dependencies.usage_service.record_usage(
             business_id=identity.business_id,
             user_id=identity.entitlement_user_id,
             action_key=ActionKey.QUERY.value,
@@ -364,7 +350,7 @@ class AskAiProxyService:
         query_usage_metadata = {"idempotency_key": request.idempotency_key} if request.idempotency_key else None
         self._check_query_entitlement(identity, metadata=query_usage_metadata)
 
-        chat_session_service = getattr(self.container, "chat_session_service", None)
+        chat_session_service = self.dependencies.chat_session_service
         session_id = request.session_id
         session_scope = default_session_scope()
         query_lock: dict[str, Any] | None = None
@@ -398,7 +384,7 @@ class AskAiProxyService:
             session_scope = apply_selected_context_mutation(
                 current_scope=session_scope,
                 mutation=request.selected_context,
-                container=self.container,
+                dependencies=self.dependencies,
                 business_id=business_id,
                 user_id=identity.ce_user_id,
             )
@@ -421,11 +407,11 @@ class AskAiProxyService:
                 ce_body["metadata"] = metadata
             ce_body["business_id"] = business_id
             ce_body["user_id"] = identity.ce_user_id
-            business = self.container.business_repo.get_by_id(business_id)
+            business = self.dependencies.business_repo.get_by_id(business_id)
             if business and getattr(business, "domain", None):
                 ce_body["domain"] = business.domain
             if business:
-                plan_code, _, _, _ = self.container.billing_entitlements_entitlement_service.resolve_effective_plan(
+                plan_code, _, _, _ = self.dependencies.entitlement_service.resolve_effective_plan(
                     business_id,
                     user_id=identity.entitlement_user_id,
                     legacy_plan=getattr(business, "plan", None),
@@ -437,7 +423,7 @@ class AskAiProxyService:
             base_ce_metadata = dict(ce_body.get("metadata") or {})
 
             resolved_scope = build_ce_scope_payload(
-                container=self.container,
+                dependencies=self.dependencies,
                 business_id=business_id,
                 session_scope=session_scope,
                 query=request.query,
@@ -468,7 +454,7 @@ class AskAiProxyService:
                 empty_payload["data"]["request_id"] = ce_body["request_id"]
                 append_active_context_to_payload(empty_payload, session_id=session_id, active_context=active_context)
                 outcome = _persist_successful_query_turn(
-                    container=self.container,
+                    dependencies=self.dependencies,
                     request=request,
                     ce_body=ce_body,
                     payload=empty_payload,
@@ -558,7 +544,7 @@ class AskAiProxyService:
                             )
                             if memory_source == "stored_session_scope" and ce_attempt == 0:
                                 resolved_scope = build_ce_scope_payload(
-                                    container=self.container,
+                                    dependencies=self.dependencies,
                                     business_id=business_id,
                                     session_scope=active_context,
                                     query=request.query,
@@ -592,7 +578,7 @@ class AskAiProxyService:
                                         active_context=active_context,
                                     )
                                     outcome = _persist_successful_query_turn(
-                                        container=self.container,
+                                        dependencies=self.dependencies,
                                         request=request,
                                         ce_body=ce_body,
                                         payload=empty_payload,
@@ -667,7 +653,7 @@ class AskAiProxyService:
                                 **counts,
                             )
                         outcome = _persist_successful_query_turn(
-                            container=self.container,
+                            dependencies=self.dependencies,
                             request=request,
                             ce_body=ce_body,
                             payload=payload,

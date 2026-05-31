@@ -18,6 +18,13 @@ from services.verticals.dispatch import registry
 from services.verticals.dispatch.registry import VerticalDispatchRegistration
 
 ROOT = Path(__file__).resolve().parents[1]
+_COLLECTION_CONSTANT_NAMES = {
+    "COLLECTION",
+    "COLLECTION_NAME",
+    "_COLLECTION_NAME",
+    "COUNTS",
+    "EVENTS",
+}
 
 
 def _python_files(*parts: str) -> list[Path]:
@@ -34,6 +41,95 @@ def _imports(path: Path) -> set[str]:
         elif isinstance(node, ast.ImportFrom) and node.module:
             names.add(node.module)
     return names
+
+
+def _string_assignments_by_name(tree: ast.AST) -> dict[str, set[str]]:
+    assignments: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        target_nodes: list[ast.expr] = []
+        value = None
+        if isinstance(node, ast.Assign):
+            target_nodes = list(node.targets)
+            value = node.value
+        elif isinstance(node, ast.AnnAssign):
+            target_nodes = [node.target]
+            value = node.value
+        if not isinstance(value, ast.Constant) or not isinstance(value.value, str):
+            continue
+        for target in target_nodes:
+            name = _assignment_name(target)
+            if name:
+                assignments.setdefault(name, set()).add(value.value)
+    return assignments
+
+
+def _assignment_name(target: ast.expr) -> str | None:
+    if isinstance(target, ast.Name):
+        return target.id
+    if isinstance(target, ast.Attribute):
+        return target.attr
+    return None
+
+
+def _string_values(node: ast.AST | None, assignments: dict[str, set[str]]) -> set[str]:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return {node.value}
+    if isinstance(node, ast.Name):
+        return set(assignments.get(node.id, set()))
+    if isinstance(node, ast.Attribute):
+        return set(assignments.get(node.attr, set()))
+    return set()
+
+
+def _is_collection_constant(name: str) -> bool:
+    return name in _COLLECTION_CONSTANT_NAMES or name.endswith("_COLLECTION") or name.endswith("_COLLECTION_NAME")
+
+
+def _repository_database_for_constant(path: Path, name: str) -> str:
+    if path.name.startswith("mcp_") and name.endswith("_COLLECTION"):
+        return MCP_DB
+    return BUSINESS_DB
+
+
+def _repository_collections_from_subscript(
+    node: ast.Subscript,
+    assignments: dict[str, set[str]],
+) -> set[tuple[str, str]]:
+    discovered: set[tuple[str, str]] = set()
+    if isinstance(node.value, ast.Attribute) and node.value.attr == "db":
+        for collection in _string_values(node.slice, assignments):
+            discovered.add((BUSINESS_DB, collection))
+        return discovered
+    if isinstance(node.value, ast.Subscript):
+        database_values = _string_values(node.value.slice, assignments)
+        if isinstance(node.value.value, ast.Attribute) and node.value.value.attr == "client":
+            for database in database_values:
+                for collection in _string_values(node.slice, assignments):
+                    discovered.add((database, collection))
+    return discovered
+
+
+def discover_repository_collection_names() -> set[tuple[str, str]]:
+    discovered: set[tuple[str, str]] = set()
+    for path in _python_files("repositories"):
+        if path.name == "ownership.py":
+            continue
+        tree = ast.parse(path.read_text(), filename=str(path))
+        assignments = _string_assignments_by_name(tree)
+        for name, values in assignments.items():
+            if _is_collection_constant(name):
+                database = _repository_database_for_constant(path, name)
+                discovered.update((database, value) for value in values)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Subscript):
+                discovered.update(_repository_collections_from_subscript(node, assignments))
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            if node.func.attr not in {"get_collection", "ensure_collection_exists"} or not node.args:
+                continue
+            for collection in _string_values(node.args[0], assignments):
+                discovered.add((BUSINESS_DB, collection))
+    return discovered
 
 
 def test_repositories_do_not_import_service_layer():
@@ -73,15 +169,16 @@ def test_service_emitted_outbox_events_are_registered_contracts():
     offenders: list[str] = []
     for path in _python_files("services"):
         tree = ast.parse(path.read_text(), filename=str(path))
+        assignments = _string_assignments_by_name(tree)
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
                 continue
             if node.func.attr not in {"record_event", "_record_custom_tool_event"}:
                 continue
             event_type = next((kw.value for kw in node.keywords if kw.arg == "event_type"), None)
-            if isinstance(event_type, ast.Constant) and isinstance(event_type.value, str):
-                if event_type.value not in EVENT_CONTRACTS:
-                    offenders.append(f"{path.relative_to(ROOT)}:{event_type.value}")
+            for value in _string_values(event_type, assignments):
+                if value not in EVENT_CONTRACTS:
+                    offenders.append(f"{path.relative_to(ROOT)}:{value}")
     assert offenders == []
 
 
@@ -127,6 +224,12 @@ def test_collection_ownership_has_no_duplicates_and_names_split_targets():
     }
     assert required.issubset(set(ownership))
     assert all(entry.future_service for entry in COLLECTION_OWNERSHIP)
+
+
+def test_repository_collection_names_are_registered_in_ownership_map():
+    discovered = discover_repository_collection_names()
+    registered = {(entry.database, entry.collection) for entry in COLLECTION_OWNERSHIP}
+    assert discovered - registered == set()
 
 
 def test_legal_collections_have_ownership_and_setup_index_coverage():

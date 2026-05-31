@@ -25,7 +25,7 @@ from services.documents.ports import QueryDocumentScopePort, QueryProjectScopePo
 RecordScopeBuilder = Callable[..., dict[str, Any]]
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class AskAiDependencies:
     """Ports consumed by the route-facing Ask AI proxy facade."""
 
@@ -39,21 +39,6 @@ class AskAiDependencies:
     chat_session_service: QueryTurnRecorderPort | None = None
     knowledge_base_repo: Any | None = None
     scope_context_builder: RecordScopeBuilder | None = None
-
-    # Compatibility aliases for helper modules that still use the old
-    # container-shaped names. The concrete root container is no longer passed
-    # into AskAiProxyService; only this narrow bundle is.
-    @property
-    def billing_entitlements_entitlement_service(self) -> EntitlementDecisionPort:
-        return self.entitlement_service
-
-    @property
-    def billing_entitlements_rate_limit_service(self) -> QueryRateLimitPort:
-        return self.rate_limit_service
-
-    @property
-    def billing_entitlements_usage_service(self) -> QueryUsageRecorderPort:
-        return self.usage_service
 
     @classmethod
     def from_container(

@@ -163,7 +163,7 @@ def apply_selected_context_mutation(
     *,
     current_scope: dict[str, Any] | None,
     mutation: SelectedContextMutation | None,
-    container: Any,
+    dependencies: Any,
     business_id: str,
     user_id: str | None,
 ) -> dict[str, Any]:
@@ -196,7 +196,7 @@ def apply_selected_context_mutation(
     if mutation.mode == PUBLIC_SCOPE_GENERAL:
         next_scope = default_session_scope(revision=int(scope.get("revision") or 0))
         next_scope["origin"] = origin
-        _apply_knowledge_change(next_scope, mutation, container, business_id)
+        _apply_knowledge_change(next_scope, mutation, dependencies, business_id)
         return _with_incremented_revision_if_changed(scope, next_scope)
 
     if mutation.mode == PUBLIC_SCOPE_WORKSPACE and mutation.action == "remove":
@@ -204,7 +204,7 @@ def apply_selected_context_mutation(
         next_scope["record"] = None
         next_scope["documents"] = {"ids": [], "labels": []}
         next_scope["origin"] = origin
-        _apply_knowledge_change(next_scope, mutation, container, business_id)
+        _apply_knowledge_change(next_scope, mutation, dependencies, business_id)
         return _with_incremented_revision_if_changed(scope, next_scope)
 
     if mutation.mode == PUBLIC_SCOPE_WORKSPACE:
@@ -213,7 +213,7 @@ def apply_selected_context_mutation(
         next_scope["documents"] = {"ids": [], "labels": []}
         next_scope["record"] = None
         next_scope["origin"] = origin
-        _apply_knowledge_change(next_scope, mutation, container, business_id)
+        _apply_knowledge_change(next_scope, mutation, dependencies, business_id)
         return _with_incremented_revision_if_changed(scope, next_scope)
 
     if mutation.record and mutation.mode == PUBLIC_SCOPE_RECORD:
@@ -228,11 +228,11 @@ def apply_selected_context_mutation(
         }
         next_scope["documents"] = {"ids": [], "labels": []}
         next_scope["origin"] = origin
-        _apply_knowledge_change(next_scope, mutation, container, business_id)
+        _apply_knowledge_change(next_scope, mutation, dependencies, business_id)
         return _with_incremented_revision_if_changed(scope, next_scope)
 
     if mutation.documents and mutation.documents.ids:
-        document_context = _resolve_document_context(container, business_id, mutation.documents.ids)
+        document_context = _resolve_document_context(dependencies, business_id, mutation.documents.ids)
         existing_ids = next_scope["documents"]["ids"] if mutation.action == "add" else []
         existing_labels = next_scope["documents"]["labels"] if mutation.action == "add" else []
         if mutation.action == "remove":
@@ -269,14 +269,14 @@ def apply_selected_context_mutation(
         next_scope["mode"] = PUBLIC_SCOPE_DOCUMENTS if next_scope["documents"]["ids"] else PUBLIC_SCOPE_GENERAL
         next_scope["origin"] = origin
 
-    _apply_knowledge_change(next_scope, mutation, container, business_id)
+    _apply_knowledge_change(next_scope, mutation, dependencies, business_id)
 
     return _with_incremented_revision_if_changed(scope, next_scope)
 
 
 def build_ce_scope_payload(
     *,
-    container: Any,
+    dependencies: Any,
     business_id: str,
     session_scope: dict[str, Any],
     query: str,
@@ -303,7 +303,7 @@ def build_ce_scope_payload(
         return ResolvedCeScopePayload(filters, metadata, None, active_context, SCOPE_MODE_WORKSPACE_SEARCH)
 
     if mode == PUBLIC_SCOPE_DOCUMENTS:
-        document_context = _resolve_document_context(container, business_id, scope.get("documents", {}).get("ids"))
+        document_context = _resolve_document_context(dependencies, business_id, scope.get("documents", {}).get("ids"))
         active_context["documents"] = document_context
         filters["document_ids"] = document_context["ids"]
         metadata["scope_mode"] = SCOPE_MODE_DOCUMENT
@@ -316,7 +316,7 @@ def build_ce_scope_payload(
             "id": str(scope["record"].get("id") or "").strip(),
         }
         explicit_document_context = _resolve_document_context(
-            container,
+            dependencies,
             business_id,
             scope.get("documents", {}).get("ids"),
             allow_empty=True,
@@ -366,7 +366,7 @@ def build_ce_scope_payload(
         scope_context = _resolve_record_scope_context(
             business_id=business_id,
             selector=selector,
-            container=container,
+            dependencies=dependencies,
             scope_context_builder=scope_context_builder,
         )
         record_document_ids = _normalize_document_ids(scope_context.get("document_ids"))
@@ -450,7 +450,7 @@ def append_active_context_to_payload(
 
 
 def _resolve_document_context(
-    container: Any,
+    dependencies: Any,
     business_id: str,
     document_ids: Any,
     *,
@@ -459,7 +459,7 @@ def _resolve_document_context(
     ids = _normalize_document_ids(document_ids)
     if not ids:
         return {"ids": [], "labels": []}
-    document_repo = getattr(container, "document_repo", None)
+    document_repo = getattr(dependencies, "document_repo", None)
     if document_repo is None:
         raise AskAiProxyServiceError(
             500,
@@ -575,11 +575,11 @@ def _stored_record_scope_metadata(
     }
 
 
-def _resolve_knowledge_context(container: Any, business_id: str, entry_ids: Any) -> dict[str, list[str]]:
+def _resolve_knowledge_context(dependencies: Any, business_id: str, entry_ids: Any) -> dict[str, list[str]]:
     ids = _normalize_string_values(entry_ids)
     if not ids:
         return {"entry_ids": [], "labels": []}
-    repo = getattr(container, "knowledge_base_repo", None)
+    repo = getattr(dependencies, "knowledge_base_repo", None)
     if repo is None:
         raise AskAiProxyServiceError(
             500,
@@ -606,12 +606,12 @@ def _resolve_knowledge_context(container: Any, business_id: str, entry_ids: Any)
 def _apply_knowledge_change(
     scope: dict[str, Any],
     mutation: SelectedContextMutation,
-    container: Any,
+    dependencies: Any,
     business_id: str,
 ) -> None:
     if not mutation.knowledge:
         return
-    next_knowledge = _resolve_knowledge_context(container, business_id, mutation.knowledge.entry_ids)
+    next_knowledge = _resolve_knowledge_context(dependencies, business_id, mutation.knowledge.entry_ids)
     current = scope.get("knowledge") if isinstance(scope.get("knowledge"), dict) else {"entry_ids": [], "labels": []}
     if mutation.action == "remove":
         remove_ids = set(next_knowledge["entry_ids"])

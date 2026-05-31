@@ -77,7 +77,7 @@ def test_document_replace_is_idempotent_when_scope_is_already_selected_document(
             documents={"ids": ["doc-1"]},
             knowledge={"entry_ids": []},
         ),
-        container=_container(docs={"doc-1": "Agreement.pdf"}),
+        dependencies=_container(docs={"doc-1": "Agreement.pdf"}),
         business_id="biz",
         user_id="user",
     )
@@ -103,7 +103,7 @@ def test_selected_document_replace_clears_previous_record_scope():
             documents={"ids": ["doc-2"]},
             knowledge={"entry_ids": []},
         ),
-        container=_container(docs={"doc-2": "Notice.pdf"}, entries={"kb-1": "Style"}),
+        dependencies=_container(docs={"doc-2": "Notice.pdf"}, entries={"kb-1": "Style"}),
         business_id="biz",
         user_id="user",
     )
@@ -148,7 +148,7 @@ def test_same_record_replace_does_not_increment_revision_when_only_labels_change
             record={"domain": "legal", "kind": "matter", "id": "matter-1"},
             knowledge={"entry_ids": ["kb-1"]},
         ),
-        container=_container(entries={"kb-1": "New KB label"}),
+        dependencies=_container(entries={"kb-1": "New KB label"}),
         business_id="biz",
         user_id="user",
     )
@@ -169,7 +169,7 @@ def test_selected_knowledge_replace_removes_unselected_entries_without_changing_
     next_scope = apply_selected_context_mutation(
         current_scope=scope,
         mutation=SelectedContextMutation(action="replace", knowledge={"entry_ids": ["kb-2"]}),
-        container=_container(entries={"kb-1": "Style", "kb-2": "Template"}),
+        dependencies=_container(entries={"kb-1": "Style", "kb-2": "Template"}),
         business_id="biz",
         user_id="user",
     )
@@ -190,7 +190,7 @@ def test_general_replace_with_knowledge_clears_primary_scope_but_keeps_selected_
     next_scope = apply_selected_context_mutation(
         current_scope=scope,
         mutation=SelectedContextMutation(action="replace", mode="general", knowledge={"entry_ids": ["kb-1"]}),
-        container=_container(entries={"kb-1": "Style guide"}),
+        dependencies=_container(entries={"kb-1": "Style guide"}),
         business_id="biz",
         user_id="user",
     )
@@ -211,7 +211,7 @@ def test_invalid_selected_document_is_rejected_before_ce_payload_build():
                 mode="documents",
                 documents={"ids": ["missing-doc"]},
             ),
-            container=_container(docs={}),
+            dependencies=_container(docs={}),
             business_id="biz",
             user_id="user",
         )
@@ -225,7 +225,7 @@ def test_invalid_selected_knowledge_entry_is_rejected_before_ce_payload_build():
         apply_selected_context_mutation(
             current_scope=default_session_scope(),
             mutation=SelectedContextMutation(action="replace", knowledge={"entry_ids": ["missing-kb"]}),
-            container=_container(entries={}),
+            dependencies=_container(entries={}),
             business_id="biz",
             user_id="user",
         )
@@ -236,7 +236,7 @@ def test_invalid_selected_knowledge_entry_is_rejected_before_ce_payload_build():
 
 def test_workspace_scope_payload_sets_ce_workspace_intent_from_stored_scope():
     resolved = build_ce_scope_payload(
-        container=_container(),
+        dependencies=_container(),
         business_id="biz",
         session_scope={
             **default_session_scope(revision=3),
@@ -276,7 +276,7 @@ def test_record_scope_payload_uses_stored_session_scope_not_session_id_conventio
         }
 
     resolved = build_ce_scope_payload(
-        container=_container(docs={"doc-extra": "Extra.pdf"}),
+        dependencies=_container(docs={"doc-extra": "Extra.pdf"}),
         business_id="biz",
         session_scope={
             **default_session_scope(revision=9),
@@ -326,7 +326,7 @@ def test_record_scope_followup_reuses_stored_context_hash_without_rebuilding_ful
         }
 
     first = build_ce_scope_payload(
-        container=_container(),
+        dependencies=_container(),
         business_id="biz",
         session_scope={
             **default_session_scope(revision=4),
@@ -339,7 +339,7 @@ def test_record_scope_followup_reuses_stored_context_hash_without_rebuilding_ful
         scope_context_builder=builder,
     )
     followup = build_ce_scope_payload(
-        container=_container(),
+        dependencies=_container(),
         business_id="biz",
         session_scope=first.active_context,
         query="Explain that in simpler terms",
@@ -376,7 +376,7 @@ def test_record_scope_freshness_query_rebuilds_even_when_hash_is_stored():
         }
 
     first = build_ce_scope_payload(
-        container=_container(),
+        dependencies=_container(),
         business_id="biz",
         session_scope={
             **default_session_scope(revision=4),
@@ -389,7 +389,7 @@ def test_record_scope_freshness_query_rebuilds_even_when_hash_is_stored():
         scope_context_builder=builder,
     )
     fresh = build_ce_scope_payload(
-        container=_container(),
+        dependencies=_container(),
         business_id="biz",
         session_scope=first.active_context,
         query="What is the latest next date?",
@@ -421,7 +421,7 @@ def test_record_scope_status_question_rebuilds_instead_of_reusing_stored_hash():
         }
 
     first = build_ce_scope_payload(
-        container=_container(),
+        dependencies=_container(),
         business_id="biz",
         session_scope={
             **default_session_scope(),
@@ -434,7 +434,7 @@ def test_record_scope_status_question_rebuilds_instead_of_reusing_stored_hash():
         scope_context_builder=builder,
     )
     fresh = build_ce_scope_payload(
-        container=_container(),
+        dependencies=_container(),
         business_id="biz",
         session_scope=first.active_context,
         query="What is the case status?",
@@ -466,7 +466,7 @@ def test_record_scope_indian_date_language_rebuilds_instead_of_reusing_stored_ha
         }
 
     first = build_ce_scope_payload(
-        container=_container(),
+        dependencies=_container(),
         business_id="biz",
         session_scope={
             **default_session_scope(),
@@ -479,7 +479,7 @@ def test_record_scope_indian_date_language_rebuilds_instead_of_reusing_stored_ha
         scope_context_builder=builder,
     )
     fresh = build_ce_scope_payload(
-        container=_container(),
+        dependencies=_container(),
         business_id="biz",
         session_scope=first.active_context,
         query="kal ki tarikh kya hai?",
@@ -515,7 +515,7 @@ def test_record_summary_is_a_supported_record_context_source_type():
 
 def test_project_record_scope_uses_generic_session_scope_contract():
     resolved = build_ce_scope_payload(
-        container=_container(
+        dependencies=_container(
             projects={"project-a": {"project_id": "project-a", "name": "Project A", "description": "Scoped project"}},
             project_docs={
                 "project-a": [
@@ -552,7 +552,7 @@ def test_record_scope_with_no_usable_context_returns_safe_payload():
         return {"document_ids": [], "source_blocks": [], "source_coverage": {}, "record": {"label": "Empty"}}
 
     resolved = build_ce_scope_payload(
-        container=_container(),
+        dependencies=_container(),
         business_id="biz",
         session_scope={
             **default_session_scope(),
@@ -586,7 +586,7 @@ def test_unsupported_generic_record_scope_is_rejected_before_ce_call():
 
     with pytest.raises(AskAiProxyServiceError) as exc:
         build_ce_scope_payload(
-            container=_container(),
+            dependencies=_container(),
             business_id="biz",
             session_scope={
                 **default_session_scope(),

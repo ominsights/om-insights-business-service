@@ -34,7 +34,9 @@ class ToolRequestRepository:
     - Aggregation for admin dashboard
     """
 
-    def __init__(self, mongodb: MongoDBAdapter, collection_name: str = "tool_requests"):
+    COLLECTION_NAME = "tool_requests"
+
+    def __init__(self, mongodb: MongoDBAdapter, collection_name: str | None = None):
         """
         Initialize repository.
 
@@ -43,7 +45,7 @@ class ToolRequestRepository:
                 collection_name: Collection name for tool requests
         """
         self._mongodb = mongodb
-        self._collection_name = collection_name
+        self._collection_name = collection_name or self.COLLECTION_NAME
         self._ensure_indexes()
 
     def _ensure_indexes(self) -> None:

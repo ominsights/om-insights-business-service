@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from repositories.verticals.legal.matters.summary.matter_ai_summary_repository import (
     LegalMatterAISummaryRepository,
 )
-from tests.unit.fakes.mongo import FakeMongo, FakeMongoCollection
+from tests.unit.support.fakes.mongo import FakeMongo, FakeMongoCollection
 
 
 def test_ai_summary_repository_requires_current_source_hash_contract():

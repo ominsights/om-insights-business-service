@@ -3,13 +3,7 @@ from datetime import datetime, timezone
 import pytest
 from pymongo.errors import DuplicateKeyError
 
-from services.chat_sessions.chat_session_service import (
-    ChatSessionService,
-    _message_to_doc,
-    _normalize_tool_names,
-    _preview_from_messages,
-    _title_from_query,
-)
+from services.chat_sessions.chat_session_service import ChatSessionService
 from services.chat_sessions.ports import (
     ChatSessionClientSessionRequiredError,
     ChatSessionInFlightError,
@@ -76,7 +70,7 @@ class _NoopRepo:
 
     def acquire_query_lock(self, **kwargs):
         self.calls.append(("acquire_query_lock", kwargs))
-        return kwargs["session_id"] != "busy"
+        return kwargs["session_id"] not in {"busy", "unknown_session"}
 
     def release_query_lock(self, **kwargs):
         self.calls.append(("release_query_lock", kwargs))
@@ -305,6 +299,27 @@ def test_acquire_query_lock_rejects_existing_inflight_query():
         service.acquire_query_lock(session_id="busy", business_id="biz", user_id="user_1")
 
 
+def test_acquire_query_lock_reports_deleted_session_when_lock_cannot_be_claimed():
+    repo = _NoopRepo()
+    service = ChatSessionService(repo)
+
+    with pytest.raises(ChatSessionNotFoundError):
+        service.acquire_query_lock(session_id="unknown_session", business_id="biz", user_id="user_1")
+
+    assert repo.calls[-2][0] == "acquire_query_lock"
+    assert repo.calls[-1][0] == "get_by_id"
+
+
+def test_release_query_lock_is_noop_without_full_lock_identity():
+    repo = _NoopRepo()
+    service = ChatSessionService(repo)
+
+    service.release_query_lock(session_id="", business_id="biz", user_id="user_1", lock_id="lock-1")
+    service.release_query_lock(session_id="sess_1", business_id="biz", user_id="user_1", lock_id="")
+
+    assert not any(call[0] == "release_query_lock" for call in repo.calls)
+
+
 def test_rename_session_updates_title_without_messages_payload():
     repo = _NoopRepo()
     service = ChatSessionService(repo)
@@ -391,6 +406,28 @@ def test_record_query_turn_records_document_id_for_document_scoped_session():
     assert args["messages"][1]["tools_used"] == ["doc_search", "search_tool"]
 
 
+def test_record_query_turn_never_sets_document_surface_for_main_ask_ai():
+    repo = _NoopRepo()
+    service = ChatSessionService(repo)
+
+    service.record_query_turn(
+        session_id="session_main",
+        business_id="biz",
+        user_id="u",
+        query="Summarize selected document",
+        response_payload={"data": {"response": "Done."}},
+        request_id="req-1",
+        trace_id="trace-1",
+        idempotency_key=None,
+        document_id="doc_1",
+        surface="ask_ai",
+    )
+
+    args = repo.calls[-1][1]
+    assert args["document_id"] is None
+    assert args["surface"] == "ask_ai"
+
+
 def test_record_query_turn_reports_missing_session_without_claiming_persistence():
     class _MissingAppendRepo(_NoopRepo):
         def append_messages_once(self, **kwargs):
@@ -426,34 +463,3 @@ def test_cleanup_empty_sessions_calls_repo_and_returns_summary():
     assert result["max_delete"] == 3
     assert result["older_than_hours"] == 2
     assert result["duration_ms"] >= 0
-
-
-def test_helper_title_from_query_truncates_and_defaults():
-    assert _title_from_query("") == "New Chat"
-    assert _title_from_query("a" * 40) == ("a" * 30) + "..."
-
-
-def test_helper_message_to_doc_strips_loading_and_passes_values():
-    msg = {
-        "id": "m1",
-        "role": "user",
-        "content": "x",
-        "isLoading": True,
-        "timestamp": datetime(2026, 1, 1, tzinfo=timezone.utc),
-    }
-    assert "isLoading" not in _message_to_doc(msg)
-
-
-def test_helper_normalize_tool_names_handles_various_shapes():
-    assert _normalize_tool_names(["a", {"tool_slug": "x"}, {"slug": "y"}, {"tool_name": "z"}, {"name": "k"}]) == [
-        "a",
-        "x",
-        "y",
-        "z",
-        "k",
-    ]
-
-
-def test_helper_preview_from_messages_uses_last_nonempty():
-    msgs = [{"content": ""}, {"content": "  "}, {"content": "final"}]
-    assert _preview_from_messages(msgs) == "final"

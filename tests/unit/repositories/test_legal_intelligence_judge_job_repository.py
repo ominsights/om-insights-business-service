@@ -1,7 +1,7 @@
 from repositories.verticals.legal.intelligence.legal_intelligence_judge_job_repository import (
     LegalIntelligenceJudgeJobRepository,
 )
-from tests.unit.fakes.mongo import FakeMongo, FakeMongoCollection
+from tests.unit.support.fakes.mongo import FakeMongo, FakeMongoCollection
 
 
 def _repo(rows=None):

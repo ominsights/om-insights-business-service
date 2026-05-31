@@ -5,7 +5,10 @@ from datetime import datetime, timezone
 from models.verticals.legal import CreateLegalMatterRequest, UpdateLegalMatterRequest
 from services.context_engine.errors import ContextEngineTimeoutError
 from services.verticals.legal.config import LegalVerticalSettings
-from services.verticals.legal.matters.source_context.fingerprint import LegalBriefSourceFingerprintBuilder
+from services.verticals.legal.matters.source_context.fingerprint import (
+    SYSTEM_GENERATED_IMPORT_NOTE,
+    LegalBriefSourceFingerprintBuilder,
+)
 from services.verticals.legal.matters.summary.schema_recovery.diagnostics import (
     LegalMatterSummarySchemaDiagnostic,
     LegalMatterSummarySchemaError,
@@ -413,6 +416,46 @@ def test_user_triggered_refresh_is_idempotent_for_same_delta_and_previous_summar
 
     assert first["summary_id"] == second["summary_id"]
     assert len(transport.messages) == 1
+
+
+def test_status_reports_available_source_delta_without_marking_refresh_active():
+    service, snapshot_repository, *_ = build_service()
+    matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
+    _completed_base_summary(
+        service,
+        matter["matter_id"],
+        source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
+    )
+    service.update_matter(
+        "business-1",
+        matter["matter_id"],
+        UpdateLegalMatterRequest(notes="Changed note after summary."),
+    )
+
+    status = service.get_matter_ai_summary_status(business_id="business-1", matter_id=matter["matter_id"])
+
+    assert status["refresh_status"] == "refresh_available"
+    assert status["brief_source_status"] == "refresh_available"
+    assert status["can_refresh"] is True
+    assert status["source_change_types"] == ["lawyer_note"]
+
+
+def test_legacy_import_boilerplate_note_removed_from_manifest_does_not_trigger_refresh():
+    service, snapshot_repository, *_ = build_service()
+    matter = _matter_with_snapshot(service, snapshot_repository, notes=SYSTEM_GENERATED_IMPORT_NOTE)
+    _completed_base_summary(
+        service,
+        matter["matter_id"],
+        source_manifest=_source_manifest(notes=[_legacy_import_note_manifest_item(matter["matter_id"])]),
+    )
+
+    status = service.get_matter_ai_summary_status(business_id="business-1", matter_id=matter["matter_id"])
+
+    assert status["refresh_status"] == "no_new_sources"
+    assert status["brief_source_status"] == "clean"
+    assert status["can_refresh"] is False
+    assert status["reviewable_source_delta_count"] == 0
+    assert status["source_change_types"] == []
 
 
 def test_delta_aware_worker_sends_previous_summary_delta_and_reuses_existing_research():
@@ -1506,3 +1549,15 @@ def _source_manifest(
 
 def _note_manifest_item(matter_id: str, text: str) -> dict:
     return LegalBriefSourceFingerprintBuilder().note_fingerprint(matter={"matter_id": matter_id, "notes": text})
+
+
+def _legacy_import_note_manifest_item(matter_id: str) -> dict:
+    return {
+        "source_type": "lawyer_note",
+        "source_id": f"matter:{matter_id}:notes",
+        "title": "Matter notes",
+        "source_hash": "legacy-import-note",
+        "change_relevant_hash": "legacy-import-note",
+        "fingerprint_version": "legal_brief_source_fingerprint_v1",
+        "metadata": {"text_excerpt": SYSTEM_GENERATED_IMPORT_NOTE},
+    }

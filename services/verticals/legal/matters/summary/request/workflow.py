@@ -312,7 +312,7 @@ class LegalMatterAISummaryRequestWorkflowMixin(
             full_manifest=full_manifest,
         )
         return self._refresh_status_payload(
-            refresh_status="no_new_sources" if count == 0 else "pending",
+            refresh_status="no_new_sources" if count == 0 else self._brief_source_status(source_delta),
             latest_summary=latest,
             summary=None,
             source_delta=source_delta,

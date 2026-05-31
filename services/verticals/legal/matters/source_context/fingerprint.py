@@ -43,6 +43,16 @@ def is_system_generated_import_note(notes: str) -> bool:
     return normalized == SYSTEM_GENERATED_IMPORT_NOTE.lower()
 
 
+def is_system_generated_import_note_source(value: Any) -> bool:
+    """Return true for legacy note source rows created from import boilerplate."""
+
+    if not isinstance(value, dict):
+        return False
+    metadata = value.get("metadata") if isinstance(value.get("metadata"), dict) else {}
+    note_text = metadata.get("text_excerpt") or value.get("text") or value.get("notes") or ""
+    return is_system_generated_import_note(str(note_text))
+
+
 class LegalBriefSourceFingerprintBuilder:
     """Build canonical source fingerprints used by the Legal source ledger."""
 

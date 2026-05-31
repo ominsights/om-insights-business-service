@@ -145,36 +145,79 @@ class LegalMatterLifecycleMixin:
         if not matter:
             return False
 
+        cascade_deleted_counts = {"vertical_legal_matters": 1}
+
         # Store lightweight tombstone for 60-day dedup safety
+        tombstone_created = False
         if matter.get("cnr_number"):
             self.repository.create_deletion_tombstone(business_id, matter)
+            tombstone_created = True
+        cascade_deleted_counts["vertical_legal_deleted_matters"] = int(tombstone_created)
 
         # Cascade hard-delete all associated data
-        self.timeline_repository.hard_delete_by_matter(business_id, matter_id)
-        self.action_repository.hard_delete_by_matter(business_id, matter_id)
-        self.change_signal_repository.hard_delete_by_matter(business_id, matter_id)
-        self.snapshot_repository.hard_delete_by_matter(business_id, matter_id)
-        self.readiness_repository.hard_delete_by_matter(business_id, matter_id)
+        cascade_deleted_counts["vertical_legal_matter_timeline"] = self.timeline_repository.hard_delete_by_matter(
+            business_id,
+            matter_id,
+        )
+        cascade_deleted_counts["vertical_legal_action_ledger"] = self.action_repository.hard_delete_by_matter(
+            business_id,
+            matter_id,
+        )
+        cascade_deleted_counts["vertical_legal_change_signals"] = self.change_signal_repository.hard_delete_by_matter(
+            business_id,
+            matter_id,
+        )
+        cascade_deleted_counts["vertical_legal_court_snapshots"] = self.snapshot_repository.hard_delete_by_matter(
+            business_id,
+            matter_id,
+        )
+        cascade_deleted_counts["vertical_legal_readiness_packets"] = self.readiness_repository.hard_delete_by_matter(
+            business_id,
+            matter_id,
+        )
         if self.matter_ai_summary_repository and hasattr(self.matter_ai_summary_repository, "hard_delete_by_matter"):
-            self.matter_ai_summary_repository.hard_delete_by_matter(business_id, matter_id)
+            cascade_deleted_counts["vertical_legal_matter_ai_summaries"] = (
+                self.matter_ai_summary_repository.hard_delete_by_matter(business_id, matter_id)
+            )
         if self.matter_source_ledger_repository and hasattr(
             self.matter_source_ledger_repository,
             "hard_delete_by_matter",
         ):
-            self.matter_source_ledger_repository.hard_delete_by_matter(business_id, matter_id)
+            cascade_deleted_counts["vertical_legal_matter_source_ledger"] = (
+                self.matter_source_ledger_repository.hard_delete_by_matter(business_id, matter_id)
+            )
         if self.legal_intelligence_repository and hasattr(self.legal_intelligence_repository, "hard_delete_by_matter"):
-            self.legal_intelligence_repository.hard_delete_by_matter(business_id, matter_id)
+            cascade_deleted_counts["vertical_legal_intelligence_observations"] = (
+                self.legal_intelligence_repository.hard_delete_by_matter(business_id, matter_id)
+            )
         if self.legal_intelligence_judge_job_repository and hasattr(
             self.legal_intelligence_judge_job_repository,
             "hard_delete_by_matter",
         ):
-            self.legal_intelligence_judge_job_repository.hard_delete_by_matter(business_id, matter_id)
+            cascade_deleted_counts["vertical_legal_intelligence_judge_jobs"] = (
+                self.legal_intelligence_judge_job_repository.hard_delete_by_matter(business_id, matter_id)
+            )
 
         # Delete the matter's project and documents
         project_id = matter.get("linked_project_id")
+        linked_project_document_count = None
         if project_id and self.project_service:
+            if hasattr(self.document_repository, "find_by_project"):
+                try:
+                    linked_project_document_count = len(
+                        self.document_repository.find_by_project(project_id, business_id)
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "legal_matter_project_document_count_failed",
+                        business_id=business_id,
+                        matter_id=matter_id,
+                        project_id=project_id,
+                        error=str(exc),
+                    )
             try:
-                self.project_service.delete_project(project_id, business_id)
+                project_deleted = self.project_service.delete_project(project_id, business_id)
+                cascade_deleted_counts["projects"] = int(bool(project_deleted))
             except Exception as exc:
                 logger.warning(
                     "legal_matter_project_delete_failed",
@@ -199,6 +242,9 @@ class LegalMatterLifecycleMixin:
             business_id=business_id,
             matter_id=matter_id,
             cnr_number=matter.get("cnr_number"),
+            linked_project_id=project_id,
+            linked_project_document_count=linked_project_document_count,
+            cascade_deleted_counts=cascade_deleted_counts,
         )
         return True
 

@@ -26,8 +26,9 @@ class LegalMatterAISummaryCEResponseMixin(LegalMatterAISummaryHostContract):
 
         CE may return either structured data or a raw JSON response string. This
         method accepts both shapes, but it requires `matter_ai_summary` and a
-        non-empty `summary_sections` object because those are the minimum product
-        value the persisted summary promises.
+        useful `summary_sections` object. Rich sections are optional because a
+        partial, source-backed brief is more valuable than a failed run; empty
+        placeholders are still rejected because they create false trust.
         """
         structured = ce_response.get("structured_data")
         if isinstance(structured, dict) and structured.get("matter_ai_summary") is not None:
@@ -86,6 +87,13 @@ class LegalMatterAISummaryCEResponseMixin(LegalMatterAISummaryHostContract):
             raise LegalMatterSummarySchemaError(
                 "empty_summary_sections",
                 "matter_ai_summary.summary_sections is required",
+                ce_response=ce_response,
+                raw_payload=payload,
+            )
+        if not self._has_useful_summary_content(summary_sections):
+            raise LegalMatterSummarySchemaError(
+                "unrelated_or_unusable_content",
+                "matter_ai_summary.summary_sections did not include useful matter-specific content",
                 ce_response=ce_response,
                 raw_payload=payload,
             )
@@ -194,3 +202,66 @@ class LegalMatterAISummaryCEResponseMixin(LegalMatterAISummaryHostContract):
             )
             return sections, next_warnings
         return sections, warnings
+
+    def _has_useful_summary_content(self, summary_sections: dict[str, Any]) -> bool:
+        """Whether the brief contains enough lawyer-facing value to persist.
+
+        This is intentionally a Business Service product gate, not MCP logic.
+        MCP validates schema shape generically; BS decides that at least one core
+        section must contain real matter-specific text before a summary can
+        become durable.
+        """
+
+        for key in ("one_line_takeaway", "case_overview", "current_status", "client_position"):
+            if self._summary_text_is_useful(summary_sections.get(key)):
+                return True
+        for key in ("key_issues", "lawyer_attention_points"):
+            if self._summary_collection_has_useful_text(summary_sections.get(key)):
+                return True
+        return False
+
+    def _summary_collection_has_useful_text(self, value: Any) -> bool:
+        if isinstance(value, list):
+            return any(self._summary_text_is_useful(item) for item in value)
+        if isinstance(value, dict):
+            return any(self._summary_text_is_useful(item) for item in value.values())
+        return self._summary_text_is_useful(value)
+
+    @staticmethod
+    def _summary_text_is_useful(value: Any) -> bool:
+        if isinstance(value, dict):
+            value = " ".join(str(item) for item in value.values())
+        if not isinstance(value, str):
+            return False
+        normalized = " ".join(value.split()).lower()
+        if len(normalized) < 12:
+            return False
+        low_value_exact = {
+            "unknown",
+            "not available",
+            "no information available",
+            "could not determine",
+            "cannot determine",
+            "insufficient information",
+            "not enough information",
+        }
+        low_value_prefixes = (
+            "as an ai",
+            "i cannot",
+            "i can't",
+            "sorry",
+            "could not determine",
+            "cannot determine",
+            "unable to determine",
+            "unable to provide",
+            "not enough information",
+            "insufficient information",
+            "no information available",
+            "no source-backed",
+            "an error occurred",
+            "failed to generate",
+            "tool failed",
+        )
+        if normalized in low_value_exact:
+            return False
+        return not any(normalized.startswith(phrase) for phrase in low_value_prefixes)

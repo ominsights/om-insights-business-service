@@ -100,9 +100,21 @@ class LegalMatterAISummaryWorkerSupportMixin(LegalMatterAISummaryHostContract):
         base_summary: dict[str, Any] | None,
         summary_sections: dict[str, Any],
     ) -> dict[str, Any]:
+        fallback = self._fallback_brief_change_summary(
+            base_summary=base_summary,
+            summary_sections=summary_sections,
+        )
         value = parsed.get("brief_change_summary")
         if isinstance(value, dict) and value:
-            return value
+            return self._normalized_brief_change_summary(value, fallback=fallback)
+        return fallback
+
+    def _fallback_brief_change_summary(
+        self,
+        *,
+        base_summary: dict[str, Any] | None,
+        summary_sections: dict[str, Any],
+    ) -> dict[str, Any]:
         if not base_summary:
             return {
                 "update_scope": "initial",
@@ -126,3 +138,21 @@ class LegalMatterAISummaryWorkerSupportMixin(LegalMatterAISummaryHostContract):
                 for section in sorted(changed)
             ],
         }
+
+    @staticmethod
+    def _normalized_brief_change_summary(value: dict[str, Any], *, fallback: dict[str, Any]) -> dict[str, Any]:
+        """Fill optional CE change metadata without trusting partial shapes."""
+
+        normalized = dict(fallback)
+        update_scope = str(value.get("update_scope") or "").strip()
+        if update_scope in {"initial", "none", "minor", "material", "major"}:
+            normalized["update_scope"] = update_scope
+        headline = str(value.get("headline") or "").strip()
+        if headline:
+            normalized["headline"] = headline[:240]
+        for key in ("changed_sections", "preserved_sections"):
+            if isinstance(value.get(key), list):
+                normalized[key] = [str(item) for item in value[key] if str(item).strip()][:12]
+        if isinstance(value.get("change_log"), list):
+            normalized["change_log"] = [item for item in value["change_log"] if isinstance(item, dict)][:12]
+        return normalized

@@ -121,7 +121,16 @@ def payload_from_diagnostic(diagnostic: LegalMatterSummarySchemaDiagnostic) -> A
     """Return the malformed structured object, parsing text only when possible."""
 
     if diagnostic.raw_structured_data is not None:
-        return diagnostic.raw_structured_data
+        raw = diagnostic.raw_structured_data
+        if isinstance(raw, dict) and raw.get("raw_failed_response") is not None:
+            failed_response = raw.get("raw_failed_response")
+            if isinstance(failed_response, str):
+                try:
+                    return json.loads(failed_response)
+                except (TypeError, json.JSONDecodeError):
+                    return failed_response
+            return failed_response
+        return raw
     if not diagnostic.raw_response_text:
         return None
     try:

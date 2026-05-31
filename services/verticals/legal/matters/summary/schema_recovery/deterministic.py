@@ -15,15 +15,32 @@ from services.verticals.legal.matters.summary.schema_recovery.diagnostics import
     payload_from_diagnostic,
 )
 
-GENERIC_FAILURE_PHRASES = (
+GENERIC_FAILURE_EXACT = {
+    "unknown",
+    "not available",
+    "no information available",
+    "could not determine",
+    "cannot determine",
+    "insufficient information",
+    "not enough information",
+}
+
+GENERIC_FAILURE_PREFIXES = (
     "i cannot",
     "i can't",
     "unable to",
+    "unable to determine",
+    "could not determine",
+    "cannot determine",
     "as an ai",
-    "error",
-    "failed",
+    "an error occurred",
+    "failed to generate",
+    "tool failed",
     "sorry",
     "no information available",
+    "not enough information",
+    "insufficient information",
+    "no source-backed",
 )
 
 
@@ -82,21 +99,29 @@ def diagnostic_has_repairable_content(diagnostic: LegalMatterSummarySchemaDiagno
     payload = payload_from_diagnostic(diagnostic)
     if isinstance(payload, dict):
         candidate = payload.get("matter_ai_summary") if isinstance(payload.get("matter_ai_summary"), dict) else payload
-        sections = candidate.get("summary_sections") or candidate.get("sections") if isinstance(candidate, dict) else {}
-        return _has_minimum_useful_sections(sections) or bool(_matter_specific_text(candidate))
+        sections = {}
+        if isinstance(candidate, dict):
+            sections = candidate.get("summary_sections") or candidate.get("sections") or {}
+        return _has_minimum_useful_sections(sections) or _is_matter_specific_text(_matter_specific_text(candidate))
     if isinstance(payload, str):
-        return bool(_matter_specific_text({"response": payload}))
+        return _is_matter_specific_text(_matter_specific_text({"response": payload}))
     return False
 
 
 def _has_minimum_useful_sections(sections: Any) -> bool:
     if not isinstance(sections, dict) or not sections:
         return False
-    for key in ("case_overview", "current_status"):
+    for key in ("one_line_takeaway", "case_overview", "current_status", "client_position"):
         value = sections.get(key)
         if isinstance(value, str) and _is_matter_specific_text(value):
             return True
         if isinstance(value, dict) and _is_matter_specific_text(" ".join(str(item) for item in value.values())):
+            return True
+    for key in ("key_issues", "lawyer_attention_points"):
+        value = sections.get(key)
+        if isinstance(value, list) and any(_is_matter_specific_text(str(item)) for item in value):
+            return True
+        if isinstance(value, dict) and any(_is_matter_specific_text(str(item)) for item in value.values()):
             return True
     return False
 
@@ -117,4 +142,6 @@ def _is_matter_specific_text(value: str) -> bool:
     normalized = " ".join(str(value or "").split()).lower()
     if len(normalized) < 12:
         return False
-    return not any(phrase in normalized for phrase in GENERIC_FAILURE_PHRASES)
+    if normalized in GENERIC_FAILURE_EXACT:
+        return False
+    return not any(normalized.startswith(phrase) for phrase in GENERIC_FAILURE_PREFIXES)

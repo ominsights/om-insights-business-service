@@ -17,6 +17,31 @@ from services.verticals.legal.matters.support.dependencies import *
 class LegalMatterImportConfirmMixin:
     """Internal workflow slice mixed into the Legal service facade."""
 
+    def import_confirm_requires_active_matter_capacity(
+        self,
+        business_id: str,
+        snapshot_id: str,
+    ) -> bool:
+        """Return whether confirming this trusted snapshot would consume capacity.
+
+        Routes must not infer this from browser payload. The confirm request only
+        carries `snapshot_id` and `client_role`; matter status is derived from the
+        retained provider snapshot inside the service trust boundary.
+        """
+
+        existing = self.repository.find_by_import_snapshot(business_id, snapshot_id)
+        if existing:
+            return False
+
+        snapshot = self._import_snapshot_or_error(business_id, snapshot_id)
+        self._ensure_import_snapshot_is_fresh(snapshot)
+        normalized, _source_index = self._normalized_payload_and_source_index_from_snapshot(snapshot)
+        court_record_facts = LegalCourtRecordFacts.model_validate(normalized.get("court_record_facts") or {})
+        matter_payload = self._matter_payload_from_import(court_record_facts)
+        if matter_payload.cnr_number and self.repository.find_active_by_cnr(business_id, matter_payload.cnr_number):
+            return False
+        return self._counts_against_active_matter_limit(matter_payload.status)
+
     def confirm_import_from_snapshot(
         self,
         business_id: str,
@@ -49,6 +74,7 @@ class LegalMatterImportConfirmMixin:
                 matter_id=existing["matter_id"],
                 snapshot_id=payload.snapshot_id,
                 matter=existing,
+                created_new_matter=False,
                 timeline_count=len(
                     self.timeline_repository.list_by_matter(
                         business_id=business_id,
@@ -69,14 +95,7 @@ class LegalMatterImportConfirmMixin:
                 ),
             )
 
-        snapshot = self.snapshot_repository.find_by_id(business_id, payload.snapshot_id)
-        if not snapshot:
-            raise LegalProviderError(
-                code="LEGAL_IMPORT_SNAPSHOT_NOT_FOUND",
-                message="The import preview was not found or has expired",
-                provider=LegalProviderSource.ecourts_india.value,
-                status_code=404,
-            )
+        snapshot = self._import_snapshot_or_error(business_id, payload.snapshot_id)
 
         self._ensure_import_snapshot_is_fresh(snapshot)
         normalized, source_index = self._normalized_payload_and_source_index_from_snapshot(snapshot)
@@ -167,6 +186,7 @@ class LegalMatterImportConfirmMixin:
             matter_id=matter_id,
             snapshot_id=payload.snapshot_id,
             matter=matter,
+            created_new_matter=True,
             timeline_count=len(timeline),
             obligation_count=len(obligations),
             change_signal_count=len(change_signals),
@@ -208,6 +228,7 @@ class LegalMatterImportConfirmMixin:
             matter_id=matter["matter_id"],
             snapshot_id=snapshot_id,
             matter=matter,
+            created_new_matter=False,
             timeline_count=len(
                 self.timeline_repository.list_by_matter(
                     business_id=business_id,
@@ -226,6 +247,17 @@ class LegalMatterImportConfirmMixin:
                     matter_id=matter["matter_id"],
                 )
             ),
+        )
+
+    def _import_snapshot_or_error(self, business_id: str, snapshot_id: str) -> dict[str, Any]:
+        snapshot = self.snapshot_repository.find_by_id(business_id, snapshot_id)
+        if snapshot:
+            return snapshot
+        raise LegalProviderError(
+            code="LEGAL_IMPORT_SNAPSHOT_NOT_FOUND",
+            message="The import preview was not found or has expired",
+            provider=LegalProviderSource.ecourts_india.value,
+            status_code=404,
         )
 
     def get_source_snapshot(

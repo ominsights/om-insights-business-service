@@ -5,12 +5,36 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 from api.verticals.legal import dependencies as legal_dependencies
+from api.verticals.legal.routes import import_routes
 from app_bootstrap.factory import create_app
+from services.verticals.legal.errors import LegalProviderError
+
+
+class FakeConfirmImportResult:
+    def __init__(self, *, snapshot_id: str, status: str, created_new_matter: bool):
+        self.matter = SimpleNamespace(status=status)
+        self.created_new_matter = created_new_matter
+        self.snapshot_id = snapshot_id
+
+    def model_dump(self, mode: str = "json"):
+        return {
+            "matter_id": "matter_imported",
+            "snapshot_id": self.snapshot_id,
+            "created_new_matter": self.created_new_matter,
+            "matter": {"matter_id": "matter_imported", "status": self.matter.status},
+            "timeline_count": 0,
+            "obligation_count": 0,
+            "change_signal_count": 0,
+        }
 
 
 class FakeLegalMatterService:
     def __init__(self):
         self.calls = []
+        self.import_requires_capacity = True
+        self.confirm_status = "active"
+        self.confirm_created_new_matter = True
+        self.import_capacity_error = None
 
     def list_matters(self, business_id, *, status=None, query_text=None, date_filter=None, page=1, page_size=25):
         self.calls.append(
@@ -25,6 +49,29 @@ class FakeLegalMatterService:
             )
         )
         return [{"matter_id": "matter_1", "title": "Matter One"}], 1
+
+    def import_confirm_requires_active_matter_capacity(self, business_id, snapshot_id):
+        self.calls.append(("import_confirm_requires_active_matter_capacity", business_id, snapshot_id))
+        if self.import_capacity_error:
+            raise self.import_capacity_error
+        return self.import_requires_capacity
+
+    def confirm_import_from_snapshot(self, business_id, payload, *, generated_by=None):
+        self.calls.append(
+            (
+                "confirm_import_from_snapshot",
+                business_id,
+                payload.snapshot_id,
+                payload.client_role,
+                hasattr(payload, "matter"),
+                generated_by,
+            )
+        )
+        return FakeConfirmImportResult(
+            snapshot_id=payload.snapshot_id,
+            status=self.confirm_status,
+            created_new_matter=self.confirm_created_new_matter,
+        )
 
     def get_latest_readiness_packet(self, business_id, matter_id):
         self.calls.append(("get_latest_readiness_packet", business_id, matter_id))
@@ -81,6 +128,115 @@ def test_legal_profile_executes_matter_list_route_through_service():
     assert response.status_code == 200
     assert response.json()["data"]["matters"] == [{"matter_id": "matter_1", "title": "Matter One"}]
     assert ("list_matters", "biz_1", None, None, None, 2, 10) in service.calls
+
+
+def test_legal_profile_confirm_import_route_uses_snapshot_contract_not_browser_matter(monkeypatch):
+    client, service = _client()
+    entitlement_calls = []
+    usage_calls = []
+    monkeypatch.setattr(
+        import_routes,
+        "check_entitlement",
+        lambda **kwargs: entitlement_calls.append(kwargs) or SimpleNamespace(current_plan="free"),
+    )
+    monkeypatch.setattr(
+        import_routes,
+        "record_entitled_usage",
+        lambda **kwargs: usage_calls.append(kwargs),
+    )
+
+    response = client.post(
+        "/v1/businesses/me/verticals/legal/matters/import-cnr/confirm",
+        json={"snapshot_id": "snapshot-1", "client_role": "petitioner"},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["data"]["created_new_matter"] is True
+    assert (
+        "import_confirm_requires_active_matter_capacity",
+        "biz_1",
+        "snapshot-1",
+    ) in service.calls
+    assert (
+        "confirm_import_from_snapshot",
+        "biz_1",
+        "snapshot-1",
+        "petitioner",
+        False,
+        "user_1",
+    ) in service.calls
+    assert len(entitlement_calls) == 1
+    assert len(usage_calls) == 1
+
+
+def test_legal_profile_confirm_import_replay_does_not_record_create_usage(monkeypatch):
+    client, service = _client()
+    service.import_requires_capacity = False
+    service.confirm_created_new_matter = False
+    entitlement_calls = []
+    usage_calls = []
+    monkeypatch.setattr(
+        import_routes,
+        "check_entitlement",
+        lambda **kwargs: entitlement_calls.append(kwargs) or SimpleNamespace(current_plan="free"),
+    )
+    monkeypatch.setattr(
+        import_routes,
+        "record_entitled_usage",
+        lambda **kwargs: usage_calls.append(kwargs),
+    )
+
+    response = client.post(
+        "/v1/businesses/me/verticals/legal/matters/import-cnr/confirm",
+        json={"snapshot_id": "snapshot-1", "client_role": "petitioner"},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["data"]["created_new_matter"] is False
+    assert entitlement_calls == []
+    assert usage_calls == []
+
+
+def test_legal_profile_confirm_import_rejects_removed_browser_matter_override():
+    client, service = _client()
+
+    response = client.post(
+        "/v1/businesses/me/verticals/legal/matters/import-cnr/confirm",
+        json={
+            "snapshot_id": "snapshot-1",
+            "client_role": "petitioner",
+            "matter": {"status": "active"},
+        },
+    )
+
+    assert response.status_code == 422
+    assert not any(call[0] == "confirm_import_from_snapshot" for call in service.calls)
+
+
+def test_legal_profile_confirm_import_translates_snapshot_errors_before_entitlement(monkeypatch):
+    client, service = _client()
+    service.import_capacity_error = LegalProviderError(
+        code="LEGAL_IMPORT_SNAPSHOT_NOT_FOUND",
+        message="The import preview was not found or has expired",
+        provider="ecourts_india",
+        status_code=404,
+    )
+    entitlement_calls = []
+    monkeypatch.setattr(
+        import_routes,
+        "check_entitlement",
+        lambda **kwargs: entitlement_calls.append(kwargs) or SimpleNamespace(current_plan="free"),
+    )
+
+    response = client.post(
+        "/v1/businesses/me/verticals/legal/matters/import-cnr/confirm",
+        json={"snapshot_id": "missing-snapshot", "client_role": "petitioner"},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "LEGAL_IMPORT_SNAPSHOT_NOT_FOUND"
+    assert entitlement_calls == []
+    assert not any(call[0] == "confirm_import_from_snapshot" for call in service.calls)
 
 
 def test_legal_profile_keeps_readiness_latest_empty_packet_shape():

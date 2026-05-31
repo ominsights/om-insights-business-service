@@ -3572,6 +3572,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     )
     assert snapshot["normalized_payload"]["court_record_facts"]["cnr_number"] == "DLHC010001232026"
     assert len(preview.obligation_candidates) == 1
+    assert service.import_confirm_requires_active_matter_capacity("business-1", preview.snapshot_id) is True
 
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
@@ -3579,6 +3580,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     )
 
     assert confirmed.snapshot_id == preview.snapshot_id
+    assert confirmed.created_new_matter is True
     assert confirmed.matter.import_snapshot_id == preview.snapshot_id
     assert confirmed.matter.petitioners == ["Alpha"]
     assert confirmed.matter.respondents == ["Beta"]
@@ -3634,6 +3636,8 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     )
 
     assert replay.matter_id == confirmed.matter_id
+    assert replay.created_new_matter is False
+    assert service.import_confirm_requires_active_matter_capacity("business-1", preview.snapshot_id) is False
     assert replay.matter.case_lifecycle is not None
     assert len(timeline_repository.rows) == 1
     assert len(action_repository.rows) == 1

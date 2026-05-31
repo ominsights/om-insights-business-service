@@ -26,6 +26,7 @@ from services.verticals.legal.matters.source_context.models import (
 
 COMPLETED_DOCUMENT_STATUSES = {"completed", "processed", "ready", "indexed"}
 FAILED_DOCUMENT_STATUSES = {"failed", "error", "cancelled", "canceled"}
+SYSTEM_GENERATED_IMPORT_NOTE = "Imported from court data. Review all imported fields before relying on them."
 
 
 def note_content_hash(notes: str) -> str:
@@ -33,6 +34,13 @@ def note_content_hash(notes: str) -> str:
 
     normalized = " ".join(str(notes or "").split()).lower()
     return stable_hash({"notes_normalized": normalized})
+
+
+def is_system_generated_import_note(notes: str) -> bool:
+    """Return true for legacy import boilerplate that is not lawyer-authored evidence."""
+
+    normalized = " ".join(str(notes or "").split()).lower()
+    return normalized == SYSTEM_GENERATED_IMPORT_NOTE.lower()
 
 
 class LegalBriefSourceFingerprintBuilder:
@@ -118,7 +126,7 @@ class LegalBriefSourceFingerprintBuilder:
 
     def note_fingerprint(self, *, matter: dict[str, Any]) -> dict[str, Any] | None:
         notes = str(matter.get("notes") or "").strip()
-        if not notes:
+        if not notes or is_system_generated_import_note(notes):
             return None
         source_id = f"matter:{matter.get('matter_id')}:notes"
         content_hash = note_content_hash(notes)

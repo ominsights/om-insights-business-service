@@ -3395,6 +3395,7 @@ def test_import_payload_does_not_invent_stage_from_case_status():
     )
 
     assert payload.status == "active"
+    assert payload.notes is None
     assert not hasattr(payload, "court_stage")
     assert not hasattr(payload, "current_purpose")
 

@@ -77,6 +77,23 @@ def test_summary_schema_recovery_bounds_child_ce_request_ids_to_ce_contract():
     assert bounded.rsplit(":", 1)[-1]
 
 
+def test_import_boilerplate_note_is_not_lawyer_note_source():
+    builder = LegalBriefSourceFingerprintBuilder()
+
+    assert builder.note_fingerprint(
+        matter={
+            "matter_id": "matter-1",
+            "notes": "Imported from court data. Review all imported fields before relying on them.",
+        }
+    ) is None
+
+    note = builder.note_fingerprint(matter={"matter_id": "matter-1", "notes": "Review IA papers before next date."})
+
+    assert note is not None
+    assert note["source_type"] == "lawyer_note"
+    assert note["title"] == "Matter notes"
+
+
 def test_schema_recovery_uses_raw_failed_tool_output_when_ce_returns_failure_wrapper():
     malformed = '{"status":"completed","matter_ai_summary":{"case_summary":"Alpha v Beta is pending."}}'
     diagnostic = LegalMatterSummarySchemaDiagnostic(

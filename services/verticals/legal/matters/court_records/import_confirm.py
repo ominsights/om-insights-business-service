@@ -694,7 +694,7 @@ class LegalMatterImportConfirmMixin:
             linked_project_id=None,
             linked_document_ids=[],
             practice_area=facts.case_type or None,
-            notes="Imported from court data. Review all imported fields before relying on them.",
+            notes=None,
             tags=["imported", "ecourts"],
             district=None,
             state=None,

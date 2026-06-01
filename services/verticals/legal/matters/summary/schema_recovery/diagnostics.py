@@ -101,6 +101,13 @@ def diagnostic_from_exception(
     response_text = str(response.get("response") or "").strip()
     code = getattr(exc, "code", None) or _infer_error_code(str(exc), structured, response_text)
     raw_payload = getattr(exc, "raw_payload", None)
+    raw_failed_response = _extract_raw_failed_response(raw_payload, structured, response)
+    raw_structured_data = raw_payload if raw_payload is not None else structured
+    if raw_failed_response is not None:
+        raw_structured_data = {
+            "status": "failed",
+            "raw_failed_response": raw_failed_response,
+        }
     return LegalMatterSummarySchemaDiagnostic(
         schema_error_code=str(code),
         error_message=str(exc),
@@ -112,7 +119,7 @@ def diagnostic_from_exception(
         tools_used=response.get("tools_used") if isinstance(response.get("tools_used"), list) else [],
         degradation_level=str(structured.get("degradation_level") or "") if isinstance(structured, dict) else None,
         degraded_reason=str(structured.get("degraded_reason") or "") if isinstance(structured, dict) else None,
-        raw_structured_data=raw_payload if raw_payload is not None else structured,
+        raw_structured_data=raw_structured_data,
         raw_response_text=response_text[:4000] or None,
     )
 
@@ -155,3 +162,37 @@ def _infer_error_code(error_message: str, structured: Any, response_text: str) -
     if "summary_sections" in reason:
         return "missing_summary_sections"
     return "unsupported_envelope"
+
+
+def _extract_raw_failed_response(*values: Any) -> str | None:
+    """Find malformed tool JSON preserved inside CE/MCP failure wrappers."""
+
+    for value in values:
+        result = _raw_failed_response_from_value(value)
+        if result:
+            return result[:4000]
+    return None
+
+
+def _raw_failed_response_from_value(value: Any, *, depth: int = 0) -> str | None:
+    if depth > 6:
+        return None
+    if isinstance(value, dict):
+        for key in ("raw_failed_response", "raw_output", "model_output", "failed_response"):
+            candidate = value.get(key)
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate.strip()
+        for key in ("details", "error", "tool_error", "cause", "metadata", "structured_data"):
+            nested = _raw_failed_response_from_value(value.get(key), depth=depth + 1)
+            if nested:
+                return nested
+        for key in ("tool_errors", "execution_records", "errors"):
+            nested = _raw_failed_response_from_value(value.get(key), depth=depth + 1)
+            if nested:
+                return nested
+    if isinstance(value, list):
+        for item in value:
+            nested = _raw_failed_response_from_value(item, depth=depth + 1)
+            if nested:
+                return nested
+    return None

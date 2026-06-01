@@ -12,6 +12,7 @@ MatterSourceType = Literal[
     "uploaded_document",
     "lawyer_note",
     "hearing_outcome",
+    "representation_context",
 ]
 
 

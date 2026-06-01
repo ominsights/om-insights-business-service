@@ -45,6 +45,8 @@ class MatterAISummaryRefreshStatus(BaseModel):
         "failed",
         "no_new_sources",
         "evidence_pending",
+        "initial_import_settling",
+        "initial_import_material_ready",
     ]
     latest_summary_id: str | None = None
     summary_id: str | None = None
@@ -55,7 +57,14 @@ class MatterAISummaryRefreshStatus(BaseModel):
     refresh_mode: MatterAISummaryRefreshMode = "no_new_sources"
     generation_mode: Literal["initial", "delta_aware_refresh"] | None = None
     research_policy: Literal["bounded_research", "reuse_existing", "refresh_research", "no_research"] | None = None
-    brief_source_status: Literal["clean", "refresh_available", "refresh_required", "evidence_pending"] = "clean"
+    brief_source_status: Literal[
+        "clean",
+        "refresh_available",
+        "refresh_required",
+        "evidence_pending",
+        "initial_import_settling",
+        "initial_import_material_ready",
+    ] = "clean"
     source_delta_summary: dict[str, Any] = Field(default_factory=dict)
     research_recommendation: dict[str, Any] = Field(default_factory=dict)
     brief_change_summary: dict[str, Any] | None = None

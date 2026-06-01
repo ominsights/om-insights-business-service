@@ -33,8 +33,14 @@ class LegalMatterAISummaryRefreshStatusMixin(LegalMatterAISummaryHostContract):
         return summary if isinstance(summary, dict) else empty_source_delta_summary()
 
     def _brief_source_status(self, source_delta: dict[str, Any]) -> str:
+        if court_signal_count(source_delta):
+            return "refresh_required"
+        if self._source_delta_has_change_class(source_delta, "initial_import_material_ready"):
+            return "initial_import_material_ready"
         if self._reviewable_source_delta_count(source_delta) > 0:
-            return "refresh_required" if court_signal_count(source_delta) else "refresh_available"
+            return "refresh_available"
+        if self._source_delta_has_change_class(source_delta, "initial_import_settling"):
+            return "initial_import_settling"
         if self._source_delta_has_change_class(source_delta, "evidence_pending"):
             return "evidence_pending"
         return "clean"

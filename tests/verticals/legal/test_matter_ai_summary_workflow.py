@@ -870,6 +870,37 @@ def test_delta_aware_worker_with_research_fails_when_research_returns_no_artifac
     assert len(service.context_engine_adapter.calls) == 1
 
 
+def test_research_response_distinguishes_no_authorities_from_provider_failure():
+    service, *_ = build_service()
+
+    research = service._research_from_ce_response(
+        {
+            "structured_data": {
+                "status": "failed",
+                "artifact_outputs": {
+                    "authority_results": {
+                        "status": "no_results",
+                        "results": [],
+                        "warnings": [
+                            {"code": "NO_RESULTS", "message": "No legal authority results were returned"}
+                        ],
+                    }
+                },
+            }
+        }
+    )
+
+    assert research["warnings"] == [
+        {
+            "code": "LEGAL_MATTER_INTELLIGENCE_RESEARCH_NO_AUTHORITIES",
+            "message": "Provider-backed legal research returned no usable authorities for this brief run.",
+        }
+    ]
+    assert service._research_failure_reason(research) == (
+        "Provider-backed legal research returned no usable authorities"
+    )
+
+
 def test_delta_aware_worker_with_research_keeps_failed_brief_separate_from_successful_research():
     service, snapshot_repository, *_ = build_service()
     transport = FakeMatterAISummaryTransport()

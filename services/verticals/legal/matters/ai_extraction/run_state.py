@@ -199,7 +199,7 @@ class LegalMatterExtractionRunStateMixin:
             return "No directions found in the analyzed source. Review the original order for completeness."
         return (
             f"{candidates_produced} possible direction(s) found. "
-            "Review them against the original order before relying on this for hearing preparation."
+            "Review them against the original order for hearing preparation."
         )
 
     def _supersede_ai_suggested_candidates_from_prior_run(

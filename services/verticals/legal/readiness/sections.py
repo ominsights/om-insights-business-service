@@ -81,7 +81,7 @@ class LegalReadinessSectionsMixin:
         if status == "no_cnr":
             warnings.append("Court sync is unavailable until a CNR is linked.")
         if unreviewed:
-            warnings.append("Review court change signals before relying on packet facts.")
+            warnings.append("Review court change signals for the latest packet facts.")
         return LegalReadinessSection(
             section_key="court_sync_status",
             title="Court sync status",
@@ -162,7 +162,7 @@ class LegalReadinessSectionsMixin:
             ],
             source_refs=[self._obligation_source_ref(item) for item in open_items],
             trust_state="unreviewed" if needs_review else "user_verified",
-            warnings=([] if not needs_review else ["Suggested obligations need lawyer review before relying."]),
+            warnings=([] if not needs_review else ["Suggested obligations need lawyer review."]),
         )
 
     def _hearing_notes_section(self, timeline: list[dict[str, Any]]) -> LegalReadinessSection:

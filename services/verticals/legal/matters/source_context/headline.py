@@ -27,7 +27,7 @@ def brief_source_delta_headline(summary: dict[str, Any]) -> str:
         parts.append("document context changed")
     if not parts:
         return "Brief is current."
-    return ". ".join(parts) + ". Refresh before relying."
+    return ". ".join(parts) + ". Update available."
 
 
 def _count_label(count: int, singular: str) -> str:

@@ -26,7 +26,10 @@ from services.verticals.legal.matters.source_context.models import (
 
 COMPLETED_DOCUMENT_STATUSES = {"completed", "processed", "ready", "indexed"}
 FAILED_DOCUMENT_STATUSES = {"failed", "error", "cancelled", "canceled"}
-SYSTEM_GENERATED_IMPORT_NOTE = "Imported from court data. Review all imported fields before relying on them."
+SYSTEM_GENERATED_IMPORT_NOTE = "Imported from court data. Review imported fields."
+LEGACY_SYSTEM_GENERATED_IMPORT_NOTES = (
+    "Imported from court data. Review all imported fields before " "relying on them.",
+)
 
 
 def note_content_hash(notes: str) -> str:
@@ -40,7 +43,8 @@ def is_system_generated_import_note(notes: str) -> bool:
     """Return true for legacy import boilerplate that is not lawyer-authored evidence."""
 
     normalized = " ".join(str(notes or "").split()).lower()
-    return normalized == SYSTEM_GENERATED_IMPORT_NOTE.lower()
+    system_notes = (SYSTEM_GENERATED_IMPORT_NOTE, *LEGACY_SYSTEM_GENERATED_IMPORT_NOTES)
+    return normalized in {" ".join(note.split()).lower() for note in system_notes}
 
 
 def is_system_generated_import_note_source(value: Any) -> bool:

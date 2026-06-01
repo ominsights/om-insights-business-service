@@ -58,13 +58,13 @@ _BASE_SEVERITY_BY_KIND: dict[str, str] = {
 
 _ACTION_HINT_BY_KIND: dict[str, str] = {
     "next_date_changed": "Verify the new listing date and update hearing preparation.",
-    "next_date_cleared": "Verify the listing status before relying on the old listed date.",
+    "next_date_cleared": "Verify the listing status for the old listed date.",
     "status_changed": "Review the lifecycle impact before treating the matter as unchanged.",
     "last_hearing_changed": "Check what happened at the latest hearing before the next appearance.",
     "new_timeline_events": "Review the new court activity and decide whether it changes preparation.",
     "new_order_records": "Open the new order source and check for directions, costs, or deadlines.",
     "order_content_changed": "Re-open the changed order source and check for updated directions or deadlines.",
-    "new_order_pdf_available": "Read the newly available order PDF before relying on preparation notes.",
+    "new_order_pdf_available": "Read the newly available order PDF for preparation notes.",
     "bench_changed": "Note the bench change before appearance or argument preparation.",
     "new_application_records": "Review the new application or IA record and decide if it affects preparation.",
     "process_service_update": "Check the service/process status before the next listing.",

@@ -2785,7 +2785,7 @@ def test_build_matter_record_ask_context_is_capped_prompt_visible_and_source_sco
                 "trust_state": "provider_verified",
                 "severity": "medium",
                 "urgency": "informational",
-                "action_hint": "Check before relying on the old listed date.",
+                "action_hint": "Check the old listed date.",
                 "is_new_since_last_review": True,
             }
         ],
@@ -4458,7 +4458,7 @@ async def test_matter_ai_summary_worker_builds_intelligence_packet_and_stores_co
             "matter_ai_summary": {
                 "summary_sections": {
                     "case_overview": "Alpha challenges Beta's action.",
-                    "precedents": "Provider-backed authorities were considered.",
+                    "precedents": "Legal authorities were considered.",
                     "risks": ["Limitation and maintainability need review."],
                     "lawyer_watchouts": ["Verify court order text before filing."],
                 },

@@ -9,6 +9,45 @@ from services.verticals.legal.matters.support.dependencies import *
 class LegalMatterExtractionOrchestrationMixin:
     """Internal workflow slice mixed into LegalMatterService."""
 
+    def obligation_extraction_rate_idempotency_key(
+        self,
+        business_id: str,
+        matter_id: str,
+        payload: ExtractLegalObligationsRequest,
+    ) -> str | None:
+        """Return the stable extraction intent key used for route-level billing checks.
+
+        Routes need to rate-check before starting CE work, but replayed
+        extraction requests must not burn another rate-limit slot. This helper
+        performs the same cheap preflight as extraction and returns the canonical
+        idempotency key for non-force requests. Force reruns intentionally do not
+        dedupe because each click asks for a fresh AI attempt.
+        """
+
+        _matter, ready_document_ids, _skipped_document_ids = self._obligation_extraction_preflight(
+            business_id=business_id,
+            matter_id=matter_id,
+            payload=payload,
+        )
+        if payload.force_rerun:
+            return None
+        if payload.idempotency_key:
+            return str(payload.idempotency_key)
+        scope_key = self.extraction_run_repository.document_scope_key(ready_document_ids)
+        idempotency_key = f"legal_order_obligation_extraction:{matter_id}:{scope_key}"
+        existing = self.extraction_run_repository.find_by_idempotency_key(business_id, idempotency_key)
+        if existing and existing.get("status") in {"failed", "superseded"}:
+            replay = self._latest_replayable_extraction_run(
+                business_id=business_id,
+                matter_id=matter_id,
+                tool_slug="legal_order_obligation_extraction",
+                document_ids=ready_document_ids,
+                excluded_run_id=existing.get("run_id"),
+            )
+            if not replay:
+                return None
+        return idempotency_key
+
     def extract_obligations_from_orders(
         self,
         business_id: str,
@@ -19,45 +58,11 @@ class LegalMatterExtractionOrchestrationMixin:
         plan_code: PlanCode | str,
     ) -> LegalObligationExtractionRunResponse:
         started_at = perf_counter()
-        self._ensure_matter_editable(business_id, matter_id)
-        matter = self._get_matter_or_raise(business_id, matter_id)
-        if not self.context_engine_adapter:
-            raise LegalProviderError(
-                code="LEGAL_AI_EXTRACTION_NOT_CONFIGURED",
-                message="Legal obligation extraction is not configured",
-                provider="legal",
-                status_code=503,
-            )
-        if not self.extraction_run_repository:
-            raise LegalProviderError(
-                code="LEGAL_AI_EXTRACTION_REPOSITORY_NOT_CONFIGURED",
-                message="Legal AI extraction is not configured",
-                provider="legal",
-                status_code=503,
-            )
-
-        document_ids = self._resolve_extraction_document_ids(matter, payload.document_ids)
-        document_scope = set(self.get_matter_document_scope(business_id, matter_id))
-        out_of_scope = [document_id for document_id in document_ids if document_id not in document_scope]
-        if out_of_scope:
-            raise LegalProviderError(
-                code="LEGAL_AI_DOCUMENT_SCOPE_VIOLATION",
-                message="AI extraction can only use documents linked to this matter",
-                provider="legal",
-                status_code=400,
-            )
-
-        ready_document_ids, skipped_document_ids = self._ready_document_ids_for_extraction(
+        matter, ready_document_ids, skipped_document_ids = self._obligation_extraction_preflight(
             business_id=business_id,
-            document_ids=document_ids,
+            matter_id=matter_id,
+            payload=payload,
         )
-        if not ready_document_ids:
-            raise LegalProviderError(
-                code="LEGAL_ORDER_DOCUMENTS_NOT_READY",
-                message="No linked order documents are ready for obligation extraction",
-                provider="legal",
-                status_code=409,
-            )
 
         tool_slug = "legal_order_obligation_extraction"
         scope_key = self.extraction_run_repository.document_scope_key(ready_document_ids)
@@ -299,6 +304,54 @@ class LegalMatterExtractionOrchestrationMixin:
             skipped_document_ids=skipped_document_ids,
             source_coverage=coverage,
         )
+
+    def _obligation_extraction_preflight(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        payload: ExtractLegalObligationsRequest,
+    ) -> tuple[dict[str, Any], list[str], list[str]]:
+        self._ensure_matter_editable(business_id, matter_id)
+        matter = self._get_matter_or_raise(business_id, matter_id)
+        if not self.context_engine_adapter:
+            raise LegalProviderError(
+                code="LEGAL_AI_EXTRACTION_NOT_CONFIGURED",
+                message="Legal obligation extraction is not configured",
+                provider="legal",
+                status_code=503,
+            )
+        if not self.extraction_run_repository:
+            raise LegalProviderError(
+                code="LEGAL_AI_EXTRACTION_REPOSITORY_NOT_CONFIGURED",
+                message="Legal AI extraction is not configured",
+                provider="legal",
+                status_code=503,
+            )
+
+        document_ids = self._resolve_extraction_document_ids(matter, payload.document_ids)
+        document_scope = set(self.get_matter_document_scope(business_id, matter_id))
+        out_of_scope = [document_id for document_id in document_ids if document_id not in document_scope]
+        if out_of_scope:
+            raise LegalProviderError(
+                code="LEGAL_AI_DOCUMENT_SCOPE_VIOLATION",
+                message="AI extraction can only use documents linked to this matter",
+                provider="legal",
+                status_code=400,
+            )
+
+        ready_document_ids, skipped_document_ids = self._ready_document_ids_for_extraction(
+            business_id=business_id,
+            document_ids=document_ids,
+        )
+        if not ready_document_ids:
+            raise LegalProviderError(
+                code="LEGAL_ORDER_DOCUMENTS_NOT_READY",
+                message="No linked order documents are ready for obligation extraction",
+                provider="legal",
+                status_code=409,
+            )
+        return matter, ready_document_ids, skipped_document_ids
 
     def _resolve_extraction_document_ids(
         self,

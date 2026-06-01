@@ -67,6 +67,18 @@ def augment_matter_readiness_packet(
         )
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
+    packet_id = packet.get("packet_id") or request.base_packet_id
+    record_entitled_usage(
+        action_key=ActionKey.GENERATE_HEARING_PACKET.value,
+        scope=entitlement_scope,
+        metadata={
+            "operation": "legal_readiness_packet_augment",
+            "matter_id": matter_id,
+            "base_packet_id": request.base_packet_id,
+            "packet_id": packet.get("packet_id"),
+            "idempotency_key": f"legal_readiness_packet_augment:{packet_id}",
+        },
+    )
     return {"success": True, "data": {"packet": packet}}
 
 

@@ -5,7 +5,13 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 from api.verticals.legal import dependencies as legal_dependencies
-from api.verticals.legal.routes import import_routes
+from api.verticals.legal.routes import (
+    import_routes,
+    matter_routes,
+    obligation_routes,
+    readiness_routes,
+    timeline_routes,
+)
 from app_bootstrap.factory import create_app
 from services.verticals.legal.errors import LegalProviderError
 
@@ -35,6 +41,37 @@ class FakeLegalMatterService:
         self.confirm_status = "active"
         self.confirm_created_new_matter = True
         self.import_capacity_error = None
+        self.obligation_rate_key = "legal_order_obligation_extraction:matter_1:doc-scope"
+        self.extraction_run_id = "extraction-run-1"
+        self.extraction_status = "completed"
+        self.refresh_status_payload = {
+            "refresh_status": "refresh_available",
+            "latest_summary_id": "summary-old",
+            "summary_id": None,
+            "base_summary_id": "summary-old",
+            "source_delta_count": 1,
+            "source_change_types": ["court_snapshot"],
+            "can_refresh": True,
+            "refresh_mode": "delta_aware_refresh",
+            "generation_mode": None,
+            "research_policy": None,
+            "brief_source_status": "refresh_available",
+            "source_delta_summary": {"changed": 1},
+            "research_recommendation": {"show_option": False},
+            "brief_change_summary": None,
+            "court_signal_count": 0,
+            "highest_signal_severity": None,
+            "reviewable_source_delta_count": 1,
+        }
+        self.refresh_result = {
+            "refresh_status": "pending",
+            "refresh_mode": "delta_aware_refresh",
+            "summary_id": "summary-pending",
+            "research_policy": "reuse_existing",
+            "source_delta_count": 1,
+            "source_change_types": ["court_snapshot"],
+            "can_refresh": True,
+        }
 
     def list_matters(self, business_id, *, status=None, query_text=None, date_filter=None, page=1, page_size=25):
         self.calls.append(
@@ -78,6 +115,46 @@ class FakeLegalMatterService:
         self.calls.append(("get_latest_readiness_packet", business_id, matter_id))
         return None
 
+    def link_documents(self, business_id, matter_id, payload):
+        normalized_links = payload.normalized_links()
+        self.calls.append(
+            (
+                "link_documents",
+                business_id,
+                matter_id,
+                tuple(
+                    (link.document_id, str(getattr(link.role, "value", link.role))) for link in normalized_links
+                ),
+            )
+        )
+        return {"matter_id": matter_id, "linked_document_ids": [link.document_id for link in normalized_links]}
+
+    def link_timeline_document(self, business_id, matter_id, event_id, payload):
+        self.calls.append(
+            (
+                "link_timeline_document",
+                business_id,
+                matter_id,
+                event_id,
+                payload.document_id,
+                str(getattr(payload.role, "value", payload.role)),
+            )
+        )
+        return {"event_id": event_id, "linked_document_id": payload.document_id}
+
+    def augment_readiness_packet(self, business_id, matter_id, payload, *, generated_by, plan_code):
+        self.calls.append(
+            (
+                "augment_readiness_packet",
+                business_id,
+                matter_id,
+                payload.base_packet_id,
+                generated_by,
+                plan_code,
+            )
+        )
+        return {"packet_id": "packet-augmented-1", "matter_id": matter_id, "base_packet_id": payload.base_packet_id}
+
     def submit_readiness_packet_feedback(
         self,
         business_id,
@@ -107,6 +184,65 @@ class FakeLegalMatterService:
                 "captured_by": feedback_by,
             },
         }
+
+    def obligation_extraction_rate_idempotency_key(self, business_id, matter_id, payload):
+        self.calls.append(
+            (
+                "obligation_extraction_rate_idempotency_key",
+                business_id,
+                matter_id,
+                tuple(payload.document_ids or []),
+                payload.idempotency_key,
+                payload.force_rerun,
+            )
+        )
+        return self.obligation_rate_key
+
+    def extract_obligations_from_orders(self, business_id, matter_id, payload, *, requested_by, plan_code):
+        self.calls.append(
+            (
+                "extract_obligations_from_orders",
+                business_id,
+                matter_id,
+                tuple(payload.document_ids or []),
+                payload.idempotency_key,
+                payload.force_rerun,
+                requested_by,
+                plan_code,
+            )
+        )
+        return SimpleNamespace(
+            run_id=self.extraction_run_id,
+            status=self.extraction_status,
+            model_dump=lambda mode="json": {
+                "run_id": self.extraction_run_id,
+                "status": self.extraction_status,
+                "document_ids": payload.document_ids or [],
+            },
+        )
+
+    def get_matter_ai_summary_status(self, *, business_id, matter_id):
+        self.calls.append(("get_matter_ai_summary_status", business_id, matter_id))
+        return dict(self.refresh_status_payload)
+
+    def request_matter_intelligence_brief_refresh(
+        self,
+        *,
+        business_id,
+        matter_id,
+        generated_by,
+        include_research=False,
+    ):
+        self.calls.append(
+            (
+                "request_matter_intelligence_brief_refresh",
+                business_id,
+                matter_id,
+                generated_by,
+                include_research,
+            )
+        )
+        return dict(self.refresh_result)
 
 
 def _client():
@@ -180,6 +316,16 @@ def test_legal_profile_confirm_import_route_uses_snapshot_contract_not_browser_m
     ) in service.calls
     assert len(entitlement_calls) == 1
     assert len(usage_calls) == 1
+    assert entitlement_calls[0]["metadata"] == {
+        "operation": "legal_cnr_import_confirm",
+        "snapshot_id": "snapshot-1",
+        "idempotency_key": "legal_cnr_import_confirm:snapshot-1",
+    }
+    assert usage_calls[0]["metadata"] == {
+        "operation": "legal_cnr_import_confirm",
+        "snapshot_id": "snapshot-1",
+        "idempotency_key": "legal_cnr_import_confirm:snapshot-1",
+    }
 
 
 def test_legal_profile_confirm_import_accepts_large_all_on_side_selection(monkeypatch):
@@ -303,6 +449,277 @@ def test_legal_profile_confirm_import_translates_snapshot_errors_before_entitlem
     assert response.json()["error"]["code"] == "LEGAL_IMPORT_SNAPSHOT_NOT_FOUND"
     assert entitlement_calls == []
     assert not any(call[0] == "confirm_import_from_snapshot" for call in service.calls)
+
+
+def test_legal_profile_obligation_extraction_billing_is_idempotent_by_intent_and_run(monkeypatch):
+    client, service = _client()
+    entitlement_calls = []
+    usage_calls = []
+    monkeypatch.setattr(
+        obligation_routes,
+        "check_entitlement",
+        lambda **kwargs: entitlement_calls.append(kwargs) or SimpleNamespace(current_plan="growth"),
+    )
+    monkeypatch.setattr(
+        obligation_routes,
+        "record_entitled_usage",
+        lambda **kwargs: usage_calls.append(kwargs),
+    )
+
+    response = client.post(
+        "/v1/businesses/me/verticals/legal/matters/matter_1/obligations/extract",
+        json={"document_ids": ["doc_1"]},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["extraction_run"]["run_id"] == "extraction-run-1"
+    assert (
+        "obligation_extraction_rate_idempotency_key",
+        "biz_1",
+        "matter_1",
+        ("doc_1",),
+        None,
+        False,
+    ) in service.calls
+    assert (
+        "extract_obligations_from_orders",
+        "biz_1",
+        "matter_1",
+        ("doc_1",),
+        None,
+        False,
+        "user_1",
+        "growth",
+    ) in service.calls
+    assert entitlement_calls[0]["metadata"]["idempotency_key"] == service.obligation_rate_key
+    assert entitlement_calls[0]["metadata"]["operation"] == "legal_order_obligation_extraction"
+    assert usage_calls[0]["metadata"]["idempotency_key"] == "legal_order_obligation_extraction_run:extraction-run-1"
+    assert usage_calls[0]["metadata"]["run_id"] == "extraction-run-1"
+    assert usage_calls[0]["metadata"]["status"] == "completed"
+
+
+def test_legal_profile_obligation_extraction_preflight_errors_do_not_charge(monkeypatch):
+    client, service = _client()
+    entitlement_calls = []
+    usage_calls = []
+    service.obligation_rate_key = None
+
+    def _raise_scope_error(*args, **kwargs):
+        raise LegalProviderError(
+            code="LEGAL_AI_DOCUMENT_SCOPE_VIOLATION",
+            message="AI extraction can only use documents linked to this matter",
+            provider="legal",
+            status_code=400,
+        )
+
+    service.obligation_extraction_rate_idempotency_key = _raise_scope_error
+    monkeypatch.setattr(
+        obligation_routes,
+        "check_entitlement",
+        lambda **kwargs: entitlement_calls.append(kwargs) or SimpleNamespace(current_plan="growth"),
+    )
+    monkeypatch.setattr(
+        obligation_routes,
+        "record_entitled_usage",
+        lambda **kwargs: usage_calls.append(kwargs),
+    )
+
+    response = client.post(
+        "/v1/businesses/me/verticals/legal/matters/matter_1/obligations/extract",
+        json={"document_ids": ["foreign_doc"]},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "LEGAL_AI_DOCUMENT_SCOPE_VIOLATION"
+    assert entitlement_calls == []
+    assert usage_calls == []
+    assert not any(call[0] == "extract_obligations_from_orders" for call in service.calls)
+
+
+def test_legal_profile_brief_refresh_rate_check_is_idempotent_for_same_visible_state(monkeypatch):
+    client, service = _client()
+    entitlement_calls = []
+    usage_calls = []
+    monkeypatch.setattr(
+        matter_routes,
+        "check_entitlement",
+        lambda **kwargs: entitlement_calls.append(kwargs) or SimpleNamespace(current_plan="growth"),
+    )
+    monkeypatch.setattr(
+        matter_routes,
+        "record_entitled_usage",
+        lambda **kwargs: usage_calls.append(kwargs),
+    )
+
+    response = client.post(
+        "/v1/businesses/me/verticals/legal/matters/matter_1/intelligence-brief/refresh",
+        json={},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["refresh_status"] == "pending"
+    assert len(entitlement_calls) == 1
+    metadata = entitlement_calls[0]["metadata"]
+    assert metadata["operation"] == "legal_case_intelligence_brief_refresh"
+    assert metadata["matter_id"] == "matter_1"
+    assert metadata["idempotency_key"].startswith("legal_case_intelligence_brief_refresh:")
+    assert usage_calls == []
+    assert (
+        "request_matter_intelligence_brief_refresh",
+        "biz_1",
+        "matter_1",
+        "user_1",
+        False,
+    ) in service.calls
+
+
+def test_legal_profile_brief_refresh_records_usage_by_created_summary_id(monkeypatch):
+    client, service = _client()
+    service.refresh_result = {
+        **service.refresh_result,
+        "refresh_status": "queued",
+        "summary_id": "summary-new",
+        "research_policy": "refresh_research",
+    }
+    entitlement_calls = []
+    usage_calls = []
+    monkeypatch.setattr(
+        matter_routes,
+        "check_entitlement",
+        lambda **kwargs: entitlement_calls.append(kwargs) or SimpleNamespace(current_plan="growth"),
+    )
+    monkeypatch.setattr(
+        matter_routes,
+        "record_entitled_usage",
+        lambda **kwargs: usage_calls.append(kwargs),
+    )
+
+    response = client.post(
+        "/v1/businesses/me/verticals/legal/matters/matter_1/intelligence-brief/refresh",
+        json={"include_research": True},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["refresh_status"] == "queued"
+    assert entitlement_calls[0]["metadata"]["idempotency_key"].startswith(
+        "legal_case_intelligence_brief_refresh:"
+    )
+    assert usage_calls[0]["metadata"]["idempotency_key"] == "legal_case_intelligence_brief_refresh_run:summary-new"
+    assert usage_calls[0]["metadata"]["summary_id"] == "summary-new"
+    assert usage_calls[0]["metadata"]["research_policy"] == "refresh_research"
+
+
+def test_legal_profile_link_matter_documents_billing_uses_request_idempotency(monkeypatch):
+    client, service = _client()
+    entitlement_calls = []
+    usage_calls = []
+    monkeypatch.setattr(
+        matter_routes,
+        "check_entitlement",
+        lambda **kwargs: entitlement_calls.append(kwargs) or SimpleNamespace(current_plan="growth"),
+    )
+    monkeypatch.setattr(
+        matter_routes,
+        "record_entitled_usage",
+        lambda **kwargs: usage_calls.append(kwargs),
+    )
+
+    response = client.post(
+        "/v1/businesses/me/verticals/legal/matters/matter_1/documents/link",
+        json={"linked_documents": [{"document_id": "doc_1", "role": "order"}]},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["matter"]["linked_document_ids"] == ["doc_1"]
+    metadata = entitlement_calls[0]["metadata"]
+    assert metadata["operation"] == "legal_matter_document_link"
+    assert metadata["matter_id"] == "matter_1"
+    assert metadata["idempotency_key"].startswith("legal_matter_document_link:")
+    assert usage_calls[0]["metadata"] == metadata
+    assert (
+        "link_documents",
+        "biz_1",
+        "matter_1",
+        (("doc_1", "order"),),
+    ) in service.calls
+
+
+def test_legal_profile_link_timeline_document_billing_uses_request_idempotency(monkeypatch):
+    client, service = _client()
+    entitlement_calls = []
+    usage_calls = []
+    monkeypatch.setattr(
+        timeline_routes,
+        "check_entitlement",
+        lambda **kwargs: entitlement_calls.append(kwargs) or SimpleNamespace(current_plan="growth"),
+    )
+    monkeypatch.setattr(
+        timeline_routes,
+        "record_entitled_usage",
+        lambda **kwargs: usage_calls.append(kwargs),
+    )
+
+    response = client.post(
+        "/v1/businesses/me/verticals/legal/matters/matter_1/timeline/event_1/document",
+        json={"document_id": "doc_1", "role": "order"},
+    )
+
+    assert response.status_code == 200
+    metadata = entitlement_calls[0]["metadata"]
+    assert metadata["operation"] == "legal_timeline_document_link"
+    assert metadata["matter_id"] == "matter_1"
+    assert metadata["event_id"] == "event_1"
+    assert metadata["document_id"] == "doc_1"
+    assert metadata["idempotency_key"].startswith("legal_timeline_document_link:")
+    assert usage_calls[0]["metadata"] == metadata
+    assert (
+        "link_timeline_document",
+        "biz_1",
+        "matter_1",
+        "event_1",
+        "doc_1",
+        "order",
+    ) in service.calls
+
+
+def test_legal_profile_readiness_augment_records_usage_after_success(monkeypatch):
+    client, service = _client()
+    entitlement_calls = []
+    usage_calls = []
+    monkeypatch.setattr(
+        readiness_routes,
+        "check_entitlement",
+        lambda **kwargs: entitlement_calls.append(kwargs) or SimpleNamespace(current_plan="growth"),
+    )
+    monkeypatch.setattr(
+        readiness_routes,
+        "record_entitled_usage",
+        lambda **kwargs: usage_calls.append(kwargs),
+    )
+
+    response = client.post(
+        "/v1/businesses/me/verticals/legal/matters/matter_1/readiness/augment",
+        json={"base_packet_id": "packet-base-1"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["packet"]["packet_id"] == "packet-augmented-1"
+    assert len(entitlement_calls) == 1
+    assert usage_calls[0]["metadata"] == {
+        "operation": "legal_readiness_packet_augment",
+        "matter_id": "matter_1",
+        "base_packet_id": "packet-base-1",
+        "packet_id": "packet-augmented-1",
+        "idempotency_key": "legal_readiness_packet_augment:packet-augmented-1",
+    }
+    assert (
+        "augment_readiness_packet",
+        "biz_1",
+        "matter_1",
+        "packet-base-1",
+        "user_1",
+        "growth",
+    ) in service.calls
 
 
 def test_legal_profile_keeps_readiness_latest_empty_packet_shape():

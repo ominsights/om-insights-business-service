@@ -28,9 +28,54 @@ from models.verticals.legal import (
     MatterStatus,
     UpdateLegalMatterRequest,
 )
+from models.verticals.legal.fingerprints import stable_hash
 from services.verticals.legal.errors import LegalProviderError
 
 router = APIRouter()
+
+
+def _brief_refresh_rate_idempotency_key(
+    *,
+    matter_id: str,
+    include_research: bool,
+    current_status: dict,
+) -> str:
+    """Build a route-level idempotency key for identical refresh clicks.
+
+    The durable run id is only known after the service creates or reuses a
+    summary row. This key protects the rate limiter from rapid repeat clicks
+    against the same visible source state while still changing when the latest
+    completed summary, source delta, or research option changes.
+    """
+
+    return "legal_case_intelligence_brief_refresh:" + stable_hash(
+        {
+            "matter_id": matter_id,
+            "include_research": include_research,
+            "latest_summary_id": current_status.get("latest_summary_id"),
+            "summary_id": current_status.get("summary_id"),
+            "refresh_status": current_status.get("refresh_status"),
+            "refresh_mode": current_status.get("refresh_mode"),
+            "brief_source_status": current_status.get("brief_source_status"),
+            "source_delta_count": current_status.get("source_delta_count"),
+            "reviewable_source_delta_count": current_status.get("reviewable_source_delta_count"),
+            "source_change_types": current_status.get("source_change_types"),
+            "source_delta_summary": current_status.get("source_delta_summary"),
+            "court_signal_count": current_status.get("court_signal_count"),
+            "highest_signal_severity": current_status.get("highest_signal_severity"),
+        }
+    )
+
+
+def _matter_document_link_idempotency_key(*, matter_id: str, request: LinkLegalMatterDocumentsRequest) -> str:
+    links = [
+        {
+            "document_id": link.document_id,
+            "role": getattr(link.role, "value", link.role),
+        }
+        for link in request.normalized_links()
+    ]
+    return "legal_matter_document_link:" + stable_hash({"matter_id": matter_id, "links": links})
 
 
 @router.get("/matters")
@@ -163,14 +208,27 @@ def link_matter_documents(
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     entitlement_scope = billing_scope(scope)
-    check_entitlement(action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=entitlement_scope)
+    billing_metadata = {
+        "operation": "legal_matter_document_link",
+        "matter_id": matter_id,
+        "idempotency_key": _matter_document_link_idempotency_key(matter_id=matter_id, request=request),
+    }
+    check_entitlement(
+        action_key=ActionKey.LINK_MATTER_DOCUMENT.value,
+        scope=entitlement_scope,
+        metadata=billing_metadata,
+    )
     try:
         matter = container.service.link_documents(scope.business_id, matter_id, request)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
-    record_entitled_usage(action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=entitlement_scope)
+    record_entitled_usage(
+        action_key=ActionKey.LINK_MATTER_DOCUMENT.value,
+        scope=entitlement_scope,
+        metadata=billing_metadata,
+    )
     return {"success": True, "data": {"matter": matter}}
 
 
@@ -189,11 +247,20 @@ def refresh_matter_intelligence_brief(
             business_id=scope.business_id,
             matter_id=matter_id,
         )
+        billing_metadata = {
+            "operation": "legal_case_intelligence_brief_refresh",
+            "matter_id": matter_id,
+            "idempotency_key": _brief_refresh_rate_idempotency_key(
+                matter_id=matter_id,
+                include_research=bool(refresh_request.include_research),
+                current_status=current_status,
+            ),
+        }
         if current_status.get("can_refresh") or refresh_request.include_research:
             check_entitlement(
                 action_key=ActionKey.QUERY.value,
                 scope=entitlement_scope,
-                metadata={"operation": "legal_case_intelligence_brief_refresh", "matter_id": matter_id},
+                metadata=billing_metadata,
             )
         refresh = container.service.request_matter_intelligence_brief_refresh(
             business_id=scope.business_id,
@@ -206,15 +273,16 @@ def refresh_matter_intelligence_brief(
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
     if refresh.get("refresh_status") == "queued":
+        summary_usage_key = refresh.get("summary_id") or billing_metadata["idempotency_key"]
         record_entitled_usage(
             action_key=ActionKey.QUERY.value,
             scope=entitlement_scope,
             metadata={
-                "operation": "legal_case_intelligence_brief_refresh",
+                **billing_metadata,
                 "research_policy": refresh.get("research_policy"),
-                "matter_id": matter_id,
                 "summary_id": refresh.get("summary_id"),
                 "source_delta_count": refresh.get("source_delta_count"),
+                "idempotency_key": f"legal_case_intelligence_brief_refresh_run:{summary_usage_key}",
             },
         )
     return {"success": True, "data": refresh}

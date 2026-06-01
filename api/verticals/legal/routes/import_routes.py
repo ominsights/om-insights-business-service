@@ -92,6 +92,11 @@ def confirm_import_from_cnr(
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     entitlement_scope = billing_scope(scope)
+    billing_metadata = {
+        "operation": "legal_cnr_import_confirm",
+        "snapshot_id": request.snapshot_id,
+        "idempotency_key": f"legal_cnr_import_confirm:{request.snapshot_id}",
+    }
     try:
         should_count_active_matter = container.service.import_confirm_requires_active_matter_capacity(
             scope.business_id,
@@ -100,7 +105,11 @@ def confirm_import_from_cnr(
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
     if should_count_active_matter:
-        check_entitlement(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=entitlement_scope)
+        check_entitlement(
+            action_key=ActionKey.CREATE_LEGAL_MATTER.value,
+            scope=entitlement_scope,
+            metadata=billing_metadata,
+        )
     try:
         result = container.service.confirm_import_from_snapshot(
             scope.business_id,
@@ -110,7 +119,11 @@ def confirm_import_from_cnr(
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
     if result.created_new_matter and counts_against_active_matter_limit(result.matter.status):
-        record_entitled_usage(action_key=ActionKey.CREATE_LEGAL_MATTER.value, scope=entitlement_scope)
+        record_entitled_usage(
+            action_key=ActionKey.CREATE_LEGAL_MATTER.value,
+            scope=entitlement_scope,
+            metadata=billing_metadata,
+        )
     return {"success": True, "data": result.model_dump(mode="json")}
 
 

@@ -95,6 +95,7 @@ class MatterSourcePacketBuilder:
                 "delta_document_count": len(source_delta["documents"]),
                 "delta_note_count": len(source_delta["lawyer_notes"]),
                 "delta_hearing_outcome_count": len(source_delta.get("hearing_outcomes") or []),
+                "delta_representation_context_count": len(source_delta.get("representation_context") or []),
                 "delta_court_snapshot_count": len(source_delta["court_snapshot_changes"]),
                 "delta_court_signal_count": court_signal_count(source_delta),
                 "highest_signal_severity": highest_signal_severity(source_delta),
@@ -136,6 +137,9 @@ class MatterSourcePacketBuilder:
         court_snapshot = (sources.get("court_snapshot") or [None])[0]
         return {
             "court_snapshot": self._manifest_item(court_snapshot) if court_snapshot else None,
+            "representation_context": [
+                self._manifest_item(item) for item in sources.get("representation_context") or []
+            ],
             "documents": [self._manifest_item(item) for item in sources.get("uploaded_document") or []],
             "notes": [self._manifest_item(item) for item in sources.get("lawyer_note") or []],
             "hearing_outcomes": [
@@ -272,11 +276,20 @@ class MatterSourcePacketBuilder:
         hearing_outcomes = (
             manifest.get("hearing_outcomes") if isinstance(manifest.get("hearing_outcomes"), list) else []
         )
+        representation_context = (
+            manifest.get("representation_context")
+            if isinstance(manifest.get("representation_context"), list)
+            else []
+        )
         return {
             "court_snapshot": manifest.get("court_snapshot"),
+            "representation_context_count": len(representation_context),
             "document_count": len(documents),
             "note_count": len(notes),
             "hearing_outcome_count": len(hearing_outcomes),
+            "representation_source_ids_sample": [
+                item.get("source_id") for item in representation_context[:5] if isinstance(item, dict)
+            ],
             "document_source_ids_sample": [item.get("source_id") for item in documents[:30] if isinstance(item, dict)],
             "note_source_ids_sample": [item.get("source_id") for item in notes[:10] if isinstance(item, dict)],
             "hearing_outcome_source_ids_sample": [
@@ -326,6 +339,16 @@ class MatterSourcePacketBuilder:
             for item in full_manifest.get("hearing_outcomes") or []
             if isinstance(item, dict) and item.get("source_id")
         }
+        base_representation_context = {
+            str(item.get("source_id")): dict(item)
+            for item in base_manifest.get("representation_context") or []
+            if isinstance(item, dict) and item.get("source_id")
+        }
+        full_representation_context = {
+            str(item.get("source_id")): dict(item)
+            for item in full_manifest.get("representation_context") or []
+            if isinstance(item, dict) and item.get("source_id")
+        }
         for item in source_delta.get("documents") or []:
             if isinstance(item, dict) and item.get("document_id") in full_documents:
                 base_documents[str(item["document_id"])] = full_documents[str(item["document_id"])]
@@ -335,6 +358,11 @@ class MatterSourcePacketBuilder:
         for item in source_delta.get("hearing_outcomes") or []:
             if isinstance(item, dict) and item.get("outcome_id") in full_hearing_outcomes:
                 base_hearing_outcomes[str(item["outcome_id"])] = full_hearing_outcomes[str(item["outcome_id"])]
+        for item in source_delta.get("representation_context") or []:
+            if isinstance(item, dict) and item.get("source_id") in full_representation_context:
+                base_representation_context[str(item["source_id"])] = full_representation_context[
+                    str(item["source_id"])
+                ]
         court_snapshot = base_manifest.get("court_snapshot")
         full_court_snapshot = full_manifest.get("court_snapshot") or {}
         for item in source_delta.get("court_snapshot_changes") or []:
@@ -350,11 +378,17 @@ class MatterSourcePacketBuilder:
                 base_notes.pop(source_id, None)
             elif item.get("source_type") == "hearing_outcome":
                 base_hearing_outcomes.pop(source_id, None)
+            elif item.get("source_type") == "representation_context":
+                base_representation_context.pop(source_id, None)
             elif item.get("source_type") == "court_snapshot":
                 court_snapshot = None
 
         return {
             "court_snapshot": court_snapshot,
+            "representation_context": sorted(
+                base_representation_context.values(),
+                key=lambda item: str(item.get("source_id") or ""),
+            ),
             "documents": sorted(base_documents.values(), key=lambda item: str(item.get("source_id") or "")),
             "notes": sorted(base_notes.values(), key=lambda item: str(item.get("source_id") or "")),
             "hearing_outcomes": sorted(
@@ -415,6 +449,7 @@ class MatterSourcePacketBuilder:
             ("documents", "document_id"),
             ("lawyer_notes", "note_id"),
             ("hearing_outcomes", "outcome_id"),
+            ("representation_context", "source_id"),
             ("court_snapshot_changes", "snapshot_id"),
             ("removed_sources", "source_id"),
         ):
@@ -428,6 +463,7 @@ class MatterSourcePacketBuilder:
         summary_signals = metadata.get("summary_relevant_signals")
         item = {
             "source_id": entry.get("source_id"),
+            "source_type": entry.get("source_type"),
             "source_hash": entry.get("source_hash"),
             "change_relevant_hash": entry.get("change_relevant_hash"),
             "content_hash": entry.get("content_hash"),
@@ -465,6 +501,7 @@ class MatterSourcePacketBuilder:
             "client_name",
             "client_role",
             "opponent_name",
+            "representation_context",
             "petitioners",
             "respondents",
             "next_date",
@@ -529,5 +566,13 @@ class MatterSourcePacketBuilder:
                 "trust": "provider_backed",
                 "verified": True,
                 "source_type": "court_snapshot",
+            }
+        for entry in sources.get("representation_context") or []:
+            metadata = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+            states[str(entry.get("source_id"))] = {
+                "trust": "lawyer_confirmed",
+                "verified": metadata.get("status") == "confirmed",
+                "source_type": "representation_context",
+                "status": metadata.get("status"),
             }
         return states

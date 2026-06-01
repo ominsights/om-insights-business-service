@@ -87,6 +87,7 @@ class LegalMatterIntelligencePacketMixin(
                     "client_role": matter.get("client_role"),
                     "client_name": matter.get("client_name"),
                     "opponent_name": matter.get("opponent_name"),
+                    "representation_context": matter.get("representation_context"),
                     "petitioners": matter.get("petitioners") or source_matter.get("petitioners"),
                     "respondents": matter.get("respondents") or source_matter.get("respondents"),
                     "advocates": matter.get("advocates") or source_matter.get("advocates"),

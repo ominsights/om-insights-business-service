@@ -76,6 +76,11 @@ from services.verticals.legal.matters.ai_extraction.validator import (
     LegalAIExtractionValidator,
     ValidationOutcome,
 )
+from services.verticals.legal.matters.representation import (
+    build_import_party_selection_options,
+    build_representation_context,
+    reconcile_representation_context_after_refresh,
+)
 from services.verticals.legal.policies.case_lifecycle import build_case_lifecycle_signal
 from services.verticals.legal.policies.change_signal_policy import (
     reviewable_change_signals_for_matter,

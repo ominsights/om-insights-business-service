@@ -284,7 +284,14 @@ class LegalMatterSourceRecordingMixin:
     def _source_record_count(self, source_delta: dict[str, Any]) -> int:
         return sum(
             len(source_delta.get(key) or [])
-            for key in ("documents", "lawyer_notes", "hearing_outcomes", "court_snapshot_changes", "removed_sources")
+            for key in (
+                "documents",
+                "lawyer_notes",
+                "hearing_outcomes",
+                "representation_context",
+                "court_snapshot_changes",
+                "removed_sources",
+            )
         )
 
     def _source_delta_types(self, source_delta: dict[str, Any]) -> list[str]:
@@ -295,6 +302,8 @@ class LegalMatterSourceRecordingMixin:
             types.append("lawyer_note")
         if source_delta.get("hearing_outcomes"):
             types.append("hearing_outcome")
+        if source_delta.get("representation_context"):
+            types.append("representation_context")
         if source_delta.get("court_snapshot_changes"):
             types.append("court_snapshot")
         if source_delta.get("removed_sources"):
@@ -310,7 +319,7 @@ class LegalMatterSourceRecordingMixin:
         include_court: bool = True,
     ) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
-        keys = ["documents", "lawyer_notes", "hearing_outcomes", "removed_sources"]
+        keys = ["documents", "lawyer_notes", "hearing_outcomes", "representation_context", "removed_sources"]
         if include_court:
             keys.append("court_snapshot_changes")
         for key in keys:

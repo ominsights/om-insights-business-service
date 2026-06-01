@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
+from services.verticals.legal.matters.summary.source_hash import matter_summary_source_hash
 
 
 class LegalMatterAISummaryWorkerSupportMixin(LegalMatterAISummaryHostContract):
@@ -67,7 +68,15 @@ class LegalMatterAISummaryWorkerSupportMixin(LegalMatterAISummaryHostContract):
                 base_summary_id=summary.get("base_summary_id"),
             )
             return expected == summary.get("summary_source_hash")
-        source_hash = self.matter_ai_summary_repository.summary_source_hash_for_payload(normalized_payload)
+        matter = self.repository.find_by_id(
+            business_id=str(summary.get("business_id") or ""),
+            matter_id=str(summary.get("matter_id") or ""),
+        )
+        source_hash = matter_summary_source_hash(
+            summary_repository=self.matter_ai_summary_repository,
+            normalized_payload=normalized_payload,
+            matter=matter,
+        )
         return source_hash == summary.get("summary_source_hash")
 
     def _research_output_for_policy(

@@ -62,7 +62,8 @@ class FakeLegalMatterService:
                 "confirm_import_from_snapshot",
                 business_id,
                 payload.snapshot_id,
-                payload.client_role,
+                payload.representation.represented_side,
+                tuple(payload.representation.selected_party_refs),
                 hasattr(payload, "matter"),
                 generated_by,
             )
@@ -120,6 +121,17 @@ def _client():
     return TestClient(app), service
 
 
+def _confirm_payload():
+    return {
+        "snapshot_id": "snapshot-1",
+        "representation": {
+            "represented_side": "petitioner",
+            "selected_party_refs": ["petitioner:0"],
+            "selection_mode": "single",
+        },
+    }
+
+
 def test_legal_profile_executes_matter_list_route_through_service():
     client, service = _client()
 
@@ -147,7 +159,7 @@ def test_legal_profile_confirm_import_route_uses_snapshot_contract_not_browser_m
 
     response = client.post(
         "/v1/businesses/me/verticals/legal/matters/import-cnr/confirm",
-        json={"snapshot_id": "snapshot-1", "client_role": "petitioner"},
+        json=_confirm_payload(),
     )
 
     assert response.status_code == 201
@@ -162,11 +174,46 @@ def test_legal_profile_confirm_import_route_uses_snapshot_contract_not_browser_m
         "biz_1",
         "snapshot-1",
         "petitioner",
+        ("petitioner:0",),
         False,
         "user_1",
     ) in service.calls
     assert len(entitlement_calls) == 1
     assert len(usage_calls) == 1
+
+
+def test_legal_profile_confirm_import_accepts_large_all_on_side_selection(monkeypatch):
+    client, service = _client()
+    monkeypatch.setattr(
+        import_routes,
+        "check_entitlement",
+        lambda **kwargs: SimpleNamespace(current_plan="free"),
+    )
+    monkeypatch.setattr(import_routes, "record_entitled_usage", lambda **kwargs: None)
+    selected_refs = [f"respondent:{index}" for index in range(30)]
+
+    response = client.post(
+        "/v1/businesses/me/verticals/legal/matters/import-cnr/confirm",
+        json={
+            "snapshot_id": "snapshot-large-side",
+            "representation": {
+                "represented_side": "respondent",
+                "selected_party_refs": selected_refs,
+                "selection_mode": "all_on_side",
+            },
+        },
+    )
+
+    assert response.status_code == 201
+    assert (
+        "confirm_import_from_snapshot",
+        "biz_1",
+        "snapshot-large-side",
+        "respondent",
+        tuple(selected_refs),
+        False,
+        "user_1",
+    ) in service.calls
 
 
 def test_legal_profile_confirm_import_replay_does_not_record_create_usage(monkeypatch):
@@ -188,7 +235,7 @@ def test_legal_profile_confirm_import_replay_does_not_record_create_usage(monkey
 
     response = client.post(
         "/v1/businesses/me/verticals/legal/matters/import-cnr/confirm",
-        json={"snapshot_id": "snapshot-1", "client_role": "petitioner"},
+        json=_confirm_payload(),
     )
 
     assert response.status_code == 201
@@ -204,9 +251,25 @@ def test_legal_profile_confirm_import_rejects_removed_browser_matter_override():
         "/v1/businesses/me/verticals/legal/matters/import-cnr/confirm",
         json={
             "snapshot_id": "snapshot-1",
-            "client_role": "petitioner",
+            "representation": {
+                "represented_side": "petitioner",
+                "selected_party_refs": ["petitioner:0"],
+                "selection_mode": "single",
+            },
             "matter": {"status": "active"},
         },
+    )
+
+    assert response.status_code == 422
+    assert not any(call[0] == "confirm_import_from_snapshot" for call in service.calls)
+
+
+def test_legal_profile_confirm_import_rejects_legacy_role_only_payload():
+    client, service = _client()
+
+    response = client.post(
+        "/v1/businesses/me/verticals/legal/matters/import-cnr/confirm",
+        json={"snapshot_id": "snapshot-1", "client_role": "petitioner"},
     )
 
     assert response.status_code == 422
@@ -230,7 +293,10 @@ def test_legal_profile_confirm_import_translates_snapshot_errors_before_entitlem
 
     response = client.post(
         "/v1/businesses/me/verticals/legal/matters/import-cnr/confirm",
-        json={"snapshot_id": "missing-snapshot", "client_role": "petitioner"},
+        json={
+            **_confirm_payload(),
+            "snapshot_id": "missing-snapshot",
+        },
     )
 
     assert response.status_code == 404

@@ -53,6 +53,11 @@ class MatterSourceDeltaClassifier:
             base_manifest.get("hearing_outcomes"),
             delta_builder=self._hearing_outcome_delta,
         )
+        representation_context = self._changed_sources(
+            current_sources.get("representation_context") or [],
+            base_manifest.get("representation_context"),
+            delta_builder=self._representation_context_delta,
+        )
         court_changes = self._court_snapshot_changes(
             current_sources=current_sources,
             base_manifest=base_manifest,
@@ -72,6 +77,7 @@ class MatterSourceDeltaClassifier:
             "documents": documents,
             "lawyer_notes": notes,
             "hearing_outcomes": hearing_outcomes,
+            "representation_context": representation_context,
             "court_snapshot_changes": court_changes,
             "removed_sources": removed_sources,
             "quiet_changes": quiet_changes,
@@ -82,6 +88,7 @@ class MatterSourceDeltaClassifier:
             *documents,
             *notes,
             *hearing_outcomes,
+            *representation_context,
             *court_changes,
             *removed_sources,
         ]:
@@ -191,6 +198,26 @@ class MatterSourceDeltaClassifier:
             "metadata": item.get("metadata") or {},
         }
 
+    def _representation_context_delta(
+        self, item: dict[str, Any], previous: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        change_class = self._text_source_change_class(item, previous)
+        if not change_class:
+            return None
+        source_id = item.get("source_id")
+        metadata = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+        return {
+            "source_type": "representation_context",
+            "source_id": source_id,
+            "title": item.get("title"),
+            "source_hash": item.get("source_hash"),
+            "change_relevant_hash": item.get("change_relevant_hash"),
+            "change_class": "context_changed" if change_class in {"source_added", "content_changed"} else change_class,
+            "updated_at": item.get("updated_at"),
+            "source_refs": [{"type": "representation_context", "source_id": source_id, "label": item.get("title")}],
+            "metadata": metadata,
+        }
+
     def _text_source_change_class(self, item: dict[str, Any], previous: dict[str, Any] | None) -> str | None:
         if not previous:
             return "source_added"
@@ -263,6 +290,7 @@ class MatterSourceDeltaClassifier:
             ("documents", "uploaded_document"),
             ("notes", "lawyer_note"),
             ("hearing_outcomes", "hearing_outcome"),
+            ("representation_context", "representation_context"),
         ):
             removed.extend(
                 self._removed_manifest_items(
@@ -315,6 +343,7 @@ class MatterSourceDeltaClassifier:
             *delta.get("documents", []),
             *delta.get("lawyer_notes", []),
             *delta.get("hearing_outcomes", []),
+            *delta.get("representation_context", []),
             *delta.get("court_snapshot_changes", []),
             *delta.get("removed_sources", []),
             *delta.get("quiet_changes", []),
@@ -384,6 +413,7 @@ class MatterSourceDeltaClassifier:
                     "documents",
                     "lawyer_notes",
                     "hearing_outcomes",
+                    "representation_context",
                     "court_snapshot_changes",
                     "removed_sources",
                     "quiet_changes",

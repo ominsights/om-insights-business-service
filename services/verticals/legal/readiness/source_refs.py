@@ -37,6 +37,13 @@ class LegalReadinessSourceRefsMixin:
             return None
 
     def _matter_parties(self, matter: dict[str, Any]) -> str:
+        representation = matter.get("representation_context") or {}
+        if isinstance(representation, dict):
+            display = representation.get("display") or {}
+            client = display.get("client_name") or matter.get("client_name")
+            opponent = display.get("opponent_name") or matter.get("opponent_name")
+            if client:
+                return f"{client} vs {opponent}" if opponent else str(client)
         petitioners = matter.get("petitioners") or []
         respondents = matter.get("respondents") or []
         client = petitioners[0] if petitioners else matter.get("client_name") or "Client"

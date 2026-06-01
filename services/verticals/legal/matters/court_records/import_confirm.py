@@ -1,15 +1,18 @@
 """Legal matter import confirmation and snapshot normalization methods.
 
 Confirm is the final trust boundary in the CNR import flow. It accepts only a
-ready import snapshot backed by refreshed Case Detail, then derives the persisted
-matter from `court_record_facts`. The caller may choose the represented side,
-but may not send a custom matter payload that overrides provider facts.
+ready import snapshot backed by refreshed Case Detail, then derives court facts
+from `court_record_facts` and lawyer/workspace representation from an exact
+party selection. The browser may not send a custom matter payload that overrides
+provider facts.
 """
 
 # ruff: noqa: F401,F403,F405
 from __future__ import annotations
 
 from urllib.parse import urlparse
+
+from pymongo.errors import DuplicateKeyError
 
 from services.verticals.legal.matters.support.dependencies import *
 
@@ -25,8 +28,9 @@ class LegalMatterImportConfirmMixin:
         """Return whether confirming this trusted snapshot would consume capacity.
 
         Routes must not infer this from browser payload. The confirm request only
-        carries `snapshot_id` and `client_role`; matter status is derived from the
-        retained provider snapshot inside the service trust boundary.
+        carries `snapshot_id` and exact representation selection; matter status
+        is derived from the retained provider snapshot inside the service trust
+        boundary.
         """
 
         existing = self.repository.find_by_import_snapshot(business_id, snapshot_id)
@@ -37,7 +41,7 @@ class LegalMatterImportConfirmMixin:
         self._ensure_import_snapshot_is_fresh(snapshot)
         normalized, _source_index = self._normalized_payload_and_source_index_from_snapshot(snapshot)
         court_record_facts = LegalCourtRecordFacts.model_validate(normalized.get("court_record_facts") or {})
-        matter_payload = self._matter_payload_from_import(court_record_facts)
+        matter_payload = self._court_matter_payload_from_import(court_record_facts)
         if matter_payload.cnr_number and self.repository.find_active_by_cnr(business_id, matter_payload.cnr_number):
             return False
         return self._counts_against_active_matter_limit(matter_payload.status)
@@ -100,8 +104,7 @@ class LegalMatterImportConfirmMixin:
         self._ensure_import_snapshot_is_fresh(snapshot)
         normalized, source_index = self._normalized_payload_and_source_index_from_snapshot(snapshot)
         court_record_facts = LegalCourtRecordFacts.model_validate(normalized.get("court_record_facts") or {})
-        matter_payload = self._matter_payload_from_import(court_record_facts)
-        matter_payload = matter_payload.model_copy(update={"client_role": payload.client_role})
+        matter_payload = self._court_matter_payload_from_import(court_record_facts)
         if matter_payload.cnr_number:
             duplicate = self.repository.find_active_by_cnr(business_id, matter_payload.cnr_number)
             if duplicate:
@@ -112,7 +115,7 @@ class LegalMatterImportConfirmMixin:
                     generated_by=generated_by,
                 )
 
-            # Check if this CNR was recently deleted — warn but allow re-import
+            # Check if this CNR was recently deleted — warn but allow re-import.
             tombstone = self.repository.find_deleted_by_cnr(business_id, matter_payload.cnr_number)
             if tombstone:
                 logger.info(
@@ -124,12 +127,40 @@ class LegalMatterImportConfirmMixin:
                     deleted_at=tombstone.get("deleted_at"),
                 )
 
-        matter = self.repository.create_from_import(
-            business_id,
-            matter_payload.model_dump(mode="json"),
-            snapshot_id=payload.snapshot_id,
-            provider=snapshot["provider"],
+        representation_context = build_representation_context(
+            court_record_facts,
+            payload.representation,
+            source_snapshot_id=payload.snapshot_id,
+            provider_evidence=normalized,
         )
+        matter_payload = matter_payload.model_copy(
+            update={
+                "client_name": representation_context.display.client_name,
+                "client_role": representation_context.display.client_role,
+                "opponent_name": representation_context.display.opponent_name,
+                "representation_context": representation_context,
+            }
+        )
+
+        try:
+            matter = self.repository.create_from_import(
+                business_id,
+                matter_payload.model_dump(mode="json"),
+                snapshot_id=payload.snapshot_id,
+                provider=snapshot["provider"],
+            )
+        except DuplicateKeyError:
+            existing = self.repository.find_by_import_snapshot(business_id, payload.snapshot_id)
+            if not existing and matter_payload.cnr_number:
+                existing = self.repository.find_active_by_cnr(business_id, matter_payload.cnr_number)
+            if existing:
+                return self._confirm_existing_matter_for_snapshot(
+                    business_id=business_id,
+                    matter=existing,
+                    snapshot_id=payload.snapshot_id,
+                    generated_by=generated_by,
+                )
+            raise
         matter_id = matter["matter_id"]
         project_id = self._ensure_matter_project(
             business_id=business_id,
@@ -659,8 +690,11 @@ class LegalMatterImportConfirmMixin:
             return normalized_payload
         return {**normalized_payload, "source_index": source_index}
 
-    def _matter_payload_from_import(self, facts: LegalCourtRecordFacts) -> CreateLegalMatterRequest:
-        petitioner = facts.petitioners[0] if facts.petitioners else "Client"
+    def _court_matter_payload_from_import(self, facts: LegalCourtRecordFacts) -> CreateLegalMatterRequest:
+        # Representation is deliberately filled later from validated lawyer
+        # selection. This placeholder must never become the persisted client lens
+        # for imported matters.
+        placeholder_client = facts.title or facts.cnr_number or "Representation pending"
         respondent = facts.respondents[0] if facts.respondents else None
         status = self._matter_status_from_import(facts.case_status)
         return CreateLegalMatterRequest(
@@ -676,7 +710,7 @@ class LegalMatterImportConfirmMixin:
             cnr_number=facts.cnr_number,
             filing_number=facts.filing_number or None,
             registration_number=facts.registration_number,
-            client_name=self._clip(petitioner, 200),
+            client_name=self._clip(placeholder_client, 200) or "Representation pending",
             client_role="petitioner",
             opponent_name=self._clip(respondent, 200) if respondent else None,
             petitioners=facts.petitioners,

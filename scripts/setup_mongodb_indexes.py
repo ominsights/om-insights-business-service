@@ -298,8 +298,18 @@ async def setup_indexes():
     await legal_matters.create_index([("business_id", 1), ("is_active", 1), ("next_date_sort", 1), ("updated_at", -1)])
     await legal_matters.create_index([("business_id", 1), ("is_active", 1), ("status", 1)])
     await legal_matters.create_index("matter_id", unique=True)
-    await legal_matters.create_index([("business_id", 1), ("import_snapshot_id", 1)])
-    await legal_matters.create_index([("business_id", 1), ("cnr_number", 1), ("is_active", 1)])
+    await _create_or_replace_index(
+        legal_matters,
+        [("business_id", 1), ("import_snapshot_id", 1)],
+        unique=True,
+        partialFilterExpression={"import_snapshot_id": {"$type": "string"}},
+    )
+    await _create_or_replace_index(
+        legal_matters,
+        [("business_id", 1), ("cnr_number", 1), ("is_active", 1)],
+        unique=True,
+        partialFilterExpression={"cnr_number": {"$type": "string"}, "is_active": True},
+    )
     await legal_matters.create_index([("business_id", 1), ("is_active", 1), ("last_synced_at", 1)])
 
     legal_deleted_matters = db["vertical_legal_deleted_matters"]

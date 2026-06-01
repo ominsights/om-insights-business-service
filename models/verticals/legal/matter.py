@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -47,6 +47,57 @@ class ClientRole(str, Enum):
     other = "other"
 
 
+LegalRepresentationSide = Literal["petitioner", "respondent"]
+LegalRepresentationSelectionMode = Literal["single", "multiple", "all_on_side"]
+LegalRepresentationSource = Literal["court_record_selection", "manual"]
+LegalRepresentationStatus = Literal["confirmed", "needs_review"]
+
+
+class LegalMatterPartyRef(BaseModel):
+    """Compact pointer to a party exactly as the court record listed it."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    party_ref: str = Field(min_length=1, max_length=80)
+    side: LegalRepresentationSide
+    ordinal: int = Field(ge=1, le=200)
+    name: str = Field(min_length=1, max_length=600)
+    source_party_key: str | None = Field(default=None, max_length=120)
+    serial: str | None = Field(default=None, max_length=80)
+
+
+class LegalRepresentationDisplay(BaseModel):
+    """Display projection derived from representation context, not court truth."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    client_name: str = Field(min_length=1, max_length=200)
+    client_role: ClientRole = ClientRole.petitioner
+    opponent_name: str | None = Field(default=None, max_length=200)
+
+
+class LegalMatterRepresentationContext(BaseModel):
+    """Who this workspace represents inside a provider-backed Legal matter.
+
+    Court parties remain provider facts. This object is lawyer/workspace state
+    and is the source of truth for AI lensing on imported matters.
+    """
+
+    model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
+
+    source: LegalRepresentationSource = "court_record_selection"
+    status: LegalRepresentationStatus = "confirmed"
+    represented_side: LegalRepresentationSide
+    selection_mode: LegalRepresentationSelectionMode
+    represented_parties: list[LegalMatterPartyRef] = Field(default_factory=list, min_length=1, max_length=200)
+    display: LegalRepresentationDisplay
+    confirmed_at: datetime | None = None
+    updated_at: datetime | None = None
+    source_snapshot_id: str | None = Field(default=None, max_length=120)
+    version: str = "legal_representation_context_v1"
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
 class LegalMatterBase(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
 
@@ -66,8 +117,9 @@ class LegalMatterBase(BaseModel):
     client_name: str = Field(min_length=1, max_length=200)
     client_role: ClientRole = ClientRole.petitioner
     opponent_name: str | None = Field(default=None, max_length=200)
-    petitioners: list[str] = Field(default_factory=list, max_length=24)
-    respondents: list[str] = Field(default_factory=list, max_length=24)
+    representation_context: LegalMatterRepresentationContext | None = None
+    petitioners: list[str] = Field(default_factory=list, max_length=200)
+    respondents: list[str] = Field(default_factory=list, max_length=200)
     advocates: list[str] = Field(default_factory=list, max_length=50)
     respondent_advocates: list[str] = Field(default_factory=list, max_length=50)
 
@@ -142,8 +194,9 @@ class UpdateLegalMatterRequest(BaseModel):
     client_name: str | None = Field(default=None, min_length=1, max_length=200)
     client_role: ClientRole | None = None
     opponent_name: str | None = Field(default=None, max_length=200)
-    petitioners: list[str] | None = Field(default=None, max_length=24)
-    respondents: list[str] | None = Field(default=None, max_length=24)
+    representation_context: LegalMatterRepresentationContext | None = None
+    petitioners: list[str] | None = Field(default=None, max_length=200)
+    respondents: list[str] | None = Field(default=None, max_length=200)
 
     next_date: date | None = None
     limitation_date: date | None = None
@@ -224,6 +277,7 @@ class LegalMatterResponse(BaseModel):
     client_name: str
     client_role: str
     opponent_name: str | None = None
+    representation_context: LegalMatterRepresentationContext | None = None
     petitioners: list[str] = Field(default_factory=list)
     respondents: list[str] = Field(default_factory=list)
     advocates: list[str] = Field(default_factory=list)

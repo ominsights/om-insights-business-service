@@ -13,6 +13,7 @@ class MatterSourceRefResolver:
         "lawyer_note",
         "hearing_outcome",
         "court_snapshot",
+        "representation_context",
         "indian_kanoon_authority",
     }
 
@@ -100,6 +101,20 @@ class MatterSourceRefResolver:
                 **structured,
                 "title": label or "Hearing outcome",
                 "url": f"/matters/timeline#{event_id}",
+                "available": True,
+            }
+        if source_type == "representation_context":
+            if self.allowed_ref_keys and ref_key not in self.allowed_ref_keys:
+                return {**structured, "available": False, "reason": "representation_context_not_in_source_packet"}
+            matter_id = (
+                source_id.split(":", 2)[1]
+                if source_id.startswith("matter:") and ":" in source_id
+                else source_id
+            )
+            return {
+                **structured,
+                "title": label or "Representation context",
+                "url": f"/matters/{matter_id}#representation",
                 "available": True,
             }
         if self.allowed_ref_keys and ref_key not in self.allowed_ref_keys:

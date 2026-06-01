@@ -19,7 +19,11 @@ from models.verticals.legal.enums import (
     LegalTimelineImportance,
     normalize_cnr_number,
 )
-from models.verticals.legal.matter import ClientRole, LegalMatterResponse
+from models.verticals.legal.matter import (
+    LegalMatterResponse,
+    LegalRepresentationSelectionMode,
+    LegalRepresentationSide,
+)
 from models.verticals.legal.providers import LegalProviderWarning
 from models.verticals.legal.validators import (
     _normalize_document_ids,
@@ -293,11 +297,40 @@ class LegalMatterImportCandidate(BaseModel):
     judges: list[str] = Field(default_factory=list)
 
 
+class LegalMatterImportPartyOption(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    party_ref: str = Field(min_length=1, max_length=80)
+    ordinal: int = Field(ge=1, le=200)
+    name: str = Field(min_length=1, max_length=600)
+    serial: str | None = Field(default=None, max_length=80)
+
+
+class LegalMatterImportPartySelectionOptions(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    petitioners: list[LegalMatterImportPartyOption] = Field(default_factory=list)
+    respondents: list[LegalMatterImportPartyOption] = Field(default_factory=list)
+    recommended_side: LegalRepresentationSide | None = None
+    warnings: list[str] = Field(default_factory=list, max_length=8)
+
+
+class LegalMatterRepresentationSelectionRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    represented_side: LegalRepresentationSide
+    selected_party_refs: list[str] = Field(min_length=1, max_length=200)
+    selection_mode: LegalRepresentationSelectionMode
+
+    _normalize_selected_party_refs = field_validator("selected_party_refs", mode="before")(_normalize_string_list)
+    _trim_unique_selected_party_refs = field_validator("selected_party_refs")(_trim_unique_string_list)
+
+
 class ConfirmLegalMatterImportRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     snapshot_id: str = Field(min_length=1, max_length=120)
-    client_role: ClientRole
+    representation: LegalMatterRepresentationSelectionRequest
 
 
 class LegalMatterImportPreviewResponse(BaseModel):
@@ -309,6 +342,9 @@ class LegalMatterImportPreviewResponse(BaseModel):
     provider: LegalProviderSource
     checked_at: datetime
     court_record_facts: LegalCourtRecordFacts
+    party_selection_options: LegalMatterImportPartySelectionOptions = Field(
+        default_factory=LegalMatterImportPartySelectionOptions
+    )
     timeline_events: list[LegalTimelineEventDraft] = Field(default_factory=list)
     orders: list[LegalCourtOrderDraft] = Field(default_factory=list)
     obligation_candidates: list[LegalObligationCandidateDraft] = Field(default_factory=list)

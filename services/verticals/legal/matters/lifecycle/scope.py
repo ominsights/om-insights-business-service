@@ -126,6 +126,7 @@ class LegalMatterScopeMixin:
                 "client_role": matter.get("client_role"),
                 "client_name": matter.get("client_name"),
                 "opponent_name": matter.get("opponent_name"),
+                "representation_context": matter.get("representation_context"),
                 "petitioners": matter.get("petitioners") or [],
                 "respondents": matter.get("respondents") or [],
                 "next_date": matter.get("next_date"),
@@ -169,6 +170,7 @@ class LegalMatterScopeMixin:
                 "client_role": matter.get("client_role"),
                 "client_name": matter.get("client_name"),
                 "opponent_name": matter.get("opponent_name"),
+                "representation_context": matter.get("representation_context"),
                 "petitioners": matter.get("petitioners") or [],
                 "respondents": matter.get("respondents") or [],
                 "next_date": matter.get("next_date"),
@@ -293,6 +295,19 @@ class LegalMatterScopeMixin:
         self._append_matter_fact(lines, "Client", matter.get("client_name"))
         self._append_matter_fact(lines, "Client role", matter.get("client_role"))
         self._append_matter_fact(lines, "Opponent display name", matter.get("opponent_name"))
+        representation = matter.get("representation_context") or {}
+        if isinstance(representation, dict):
+            represented = representation.get("represented_parties") or []
+            if represented:
+                labels = [
+                    f"{'P' if item.get('side') == 'petitioner' else 'R'}{item.get('ordinal')}: {item.get('name')}"
+                    for item in represented
+                    if isinstance(item, dict) and item.get("name")
+                ]
+                if labels:
+                    self._append_matter_fact(lines, "Represented parties", "; ".join(labels))
+            if representation.get("status") and representation.get("status") != "confirmed":
+                self._append_matter_fact(lines, "Representation status", representation.get("status"))
         self._append_matter_fact(lines, "Provider listed date", matter.get("next_date"))
         self._append_matter_fact(lines, "Limitation date", matter.get("limitation_date"))
         self._append_matter_fact(lines, "Lifecycle status", getattr(lifecycle, "state", None))

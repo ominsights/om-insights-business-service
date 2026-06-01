@@ -8,6 +8,7 @@ from typing import Any
 from uuid import uuid4
 
 from pymongo import ReturnDocument
+from pymongo.errors import OperationFailure
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 
 from models.verticals.legal import normalize_cnr_number
@@ -70,19 +71,62 @@ class LegalMatterRepository(
                 "unique": False,
             },
             {"keys": [("matter_id", 1)], "unique": True},
-            {"keys": [("business_id", 1), ("import_snapshot_id", 1)], "unique": False},
-            {
-                "keys": [("business_id", 1), ("cnr_number", 1), ("is_active", 1)],
-                "unique": False,
-            },
             {
                 "keys": [("business_id", 1), ("is_active", 1), ("last_synced_at", 1)],
                 "unique": False,
             },
         ]
         self.mongodb.ensure_collection_exists(self.COLLECTION_NAME, indexes)
+        self._ensure_unique_import_snapshot_index()
+        self._ensure_unique_active_cnr_index()
         self._ensure_deletion_tombstone_indexes()
         self._indexes_ready = True
+
+    def _ensure_unique_import_snapshot_index(self) -> None:
+        """Make import confirmation replay-safe at the persistence boundary."""
+
+        keys = [("business_id", 1), ("import_snapshot_id", 1)]
+        self._ensure_unique_partial_index(
+            keys,
+            partial_filter={"import_snapshot_id": {"$type": "string"}},
+        )
+
+    def _ensure_unique_active_cnr_index(self) -> None:
+        """Prevent two active matters in one business from representing one CNR."""
+
+        keys = [("business_id", 1), ("cnr_number", 1), ("is_active", 1)]
+        self._ensure_unique_partial_index(
+            keys,
+            partial_filter={
+                "cnr_number": {"$type": "string"},
+                "is_active": True,
+            },
+        )
+
+    def _ensure_unique_partial_index(self, keys: list[tuple[str, int]], *, partial_filter: dict[str, Any]) -> None:
+        for index in list(self.collection.list_indexes()):
+            if list(index.get("key", {}).items()) != keys:
+                continue
+            if index.get("unique") and index.get("partialFilterExpression") == partial_filter:
+                return
+            self.collection.drop_index(index["name"])
+        try:
+            self.collection.create_index(
+                keys,
+                unique=True,
+                partialFilterExpression=partial_filter,
+            )
+        except OperationFailure as exc:
+            if "already exists with different options" not in str(exc):
+                raise
+            for index in list(self.collection.list_indexes()):
+                if list(index.get("key", {}).items()) == keys:
+                    self.collection.drop_index(index["name"])
+            self.collection.create_index(
+                keys,
+                unique=True,
+                partialFilterExpression=partial_filter,
+            )
 
     def create(self, business_id: str, matter_data: dict[str, Any]) -> dict[str, Any]:
         self._ensure_indexes()
@@ -426,6 +470,7 @@ class LegalMatterRepository(
                 "state",
                 "petitioners",
                 "respondents",
+                "representation_context",
                 "judges",
                 "advocates",
                 "respondent_advocates",

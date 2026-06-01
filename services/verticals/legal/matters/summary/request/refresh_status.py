@@ -56,7 +56,14 @@ class LegalMatterAISummaryRefreshStatusMixin(LegalMatterAISummaryHostContract):
     def _source_delta_count(self, source_delta: dict[str, Any]) -> int:
         return sum(
             len(source_delta.get(key) or [])
-            for key in ("documents", "lawyer_notes", "hearing_outcomes", "court_snapshot_changes", "removed_sources")
+            for key in (
+                "documents",
+                "lawyer_notes",
+                "hearing_outcomes",
+                "representation_context",
+                "court_snapshot_changes",
+                "removed_sources",
+            )
         )
 
     def _source_delta_types(self, source_delta: dict[str, Any]) -> list[str]:
@@ -67,6 +74,8 @@ class LegalMatterAISummaryRefreshStatusMixin(LegalMatterAISummaryHostContract):
             types.append("lawyer_note")
         if source_delta.get("hearing_outcomes"):
             types.append("hearing_outcome")
+        if source_delta.get("representation_context"):
+            types.append("representation_context")
         if source_delta.get("court_snapshot_changes"):
             types.append("court_snapshot")
         if source_delta.get("removed_sources"):
@@ -82,7 +91,7 @@ class LegalMatterAISummaryRefreshStatusMixin(LegalMatterAISummaryHostContract):
         include_court: bool = True,
     ) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
-        keys = ["documents", "lawyer_notes", "hearing_outcomes", "removed_sources"]
+        keys = ["documents", "lawyer_notes", "hearing_outcomes", "representation_context", "removed_sources"]
         if include_court:
             keys.append("court_snapshot_changes")
         for key in keys:
@@ -151,6 +160,10 @@ class LegalMatterAISummaryRefreshStatusMixin(LegalMatterAISummaryHostContract):
             ),
             "hearing_outcomes": sorted(
                 [item_projection(item) for item in manifest.get("hearing_outcomes") or []],
+                key=lambda item: (str(item.get("source_type") or ""), str(item.get("source_id") or "")),
+            ),
+            "representation_context": sorted(
+                [item_projection(item) for item in manifest.get("representation_context") or []],
                 key=lambda item: (str(item.get("source_type") or ""), str(item.get("source_id") or "")),
             ),
         }

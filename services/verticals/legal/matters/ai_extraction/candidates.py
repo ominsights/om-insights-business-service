@@ -82,6 +82,8 @@ class LegalMatterExtractionCandidatesMixin:
         mapped_relevance = self._relevance_for_responsible_party(
             responsible_party=responsible_party,
             client_role=matter.get("client_role"),
+            representation_context=matter.get("representation_context"),
+            matter=matter,
         )
         llm_relevance = self._normalized_llm_relevance(candidate.get("relevance"))
         if not matter.get("client_role") and llm_relevance in {
@@ -272,6 +274,8 @@ class LegalMatterExtractionCandidatesMixin:
         *,
         responsible_party: Any,
         client_role: Any,
+        representation_context: Any = None,
+        matter: dict[str, Any] | None = None,
     ) -> str:
         party = str(responsible_party or "").strip().lower()
         role = str(client_role or "").strip().lower()
@@ -279,6 +283,13 @@ class LegalMatterExtractionCandidatesMixin:
             return LegalObligationRelevance.unknown.value
         if any(marker in party for marker in ("both", "all parties", "parties")):
             return LegalObligationRelevance.both.value
+        representation_relevance = self._representation_relevance_for_party(
+            party=party,
+            representation_context=representation_context,
+            matter=matter,
+        )
+        if representation_relevance:
+            return representation_relevance
         role_aliases = self._role_aliases(role)
         if any(alias in party for alias in role_aliases):
             return LegalObligationRelevance.our_side.value
@@ -286,6 +297,93 @@ class LegalMatterExtractionCandidatesMixin:
         if any(alias in party for alias in opponent_aliases):
             return LegalObligationRelevance.opponent_side.value
         return LegalObligationRelevance.unknown.value
+
+    def _representation_relevance_for_party(
+        self,
+        *,
+        party: str,
+        representation_context: Any,
+        matter: dict[str, Any] | None = None,
+    ) -> str | None:
+        if not isinstance(representation_context, dict):
+            return None
+        represented = [
+            item for item in representation_context.get("represented_parties") or [] if isinstance(item, dict)
+        ]
+        if not represented:
+            return None
+        for item in represented:
+            if self._party_item_matches(party, item):
+                return LegalObligationRelevance.our_side.value
+        represented_side = str(representation_context.get("represented_side") or "").strip().lower()
+        if represented_side:
+            for item in self._opposing_party_items_from_matter(matter=matter, represented_side=represented_side):
+                if self._party_item_matches(party, item):
+                    return LegalObligationRelevance.opponent_side.value
+            represented_side_total = int(
+                (representation_context.get("metadata") or {}).get("party_count_on_represented_side") or 0
+            )
+            represents_whole_side = (
+                representation_context.get("selection_mode") == "all_on_side"
+                or (represented_side_total > 0 and len(represented) == represented_side_total)
+            )
+            if any(alias in party for alias in self._role_aliases(represented_side)):
+                if represents_whole_side:
+                    return LegalObligationRelevance.our_side.value
+                return LegalObligationRelevance.unknown.value
+            opponent_side = "respondent" if represented_side == "petitioner" else "petitioner"
+            if any(alias in party for alias in self._role_aliases(opponent_side)):
+                return LegalObligationRelevance.opponent_side.value
+        return None
+
+    def _opposing_party_items_from_matter(
+        self,
+        *,
+        matter: dict[str, Any] | None,
+        represented_side: str,
+    ) -> list[dict[str, Any]]:
+        if not isinstance(matter, dict):
+            return []
+        opposing_side = "respondent" if represented_side == "petitioner" else "petitioner"
+        names = matter.get("respondents") if opposing_side == "respondent" else matter.get("petitioners")
+        if not isinstance(names, list):
+            return []
+        return [
+            {
+                "party_ref": f"{opposing_side}:{index}",
+                "side": opposing_side,
+                "ordinal": index + 1,
+                "name": str(name or "").strip(),
+            }
+            for index, name in enumerate(names)
+            if str(name or "").strip()
+        ]
+
+    def _party_item_matches(self, party: str, item: dict[str, Any]) -> bool:
+        name = " ".join(str(item.get("name") or "").split()).lower()
+        if name and len(name) >= 4 and name in party:
+            return True
+        side = str(item.get("side") or "").strip().lower()
+        ordinal = int(item.get("ordinal") or 0)
+        if not side or ordinal <= 0:
+            return False
+        return any(re.search(pattern, party) for pattern in self._party_ordinal_patterns(side, ordinal))
+
+    def _party_ordinal_patterns(self, side: str, ordinal: int) -> list[str]:
+        label = "petitioner" if side == "petitioner" else "respondent"
+        abbr = "p" if side == "petitioner" else "r"
+        suffix = "th"
+        if ordinal % 10 == 1 and ordinal % 100 != 11:
+            suffix = "st"
+        elif ordinal % 10 == 2 and ordinal % 100 != 12:
+            suffix = "nd"
+        elif ordinal % 10 == 3 and ordinal % 100 != 13:
+            suffix = "rd"
+        return [
+            rf"\b{abbr}\s*[-.]?\s*{ordinal}\b",
+            rf"\b{label}s?\s*(no\.?|number)?\s*[-:]?\s*{ordinal}\b",
+            rf"\b{ordinal}{suffix}\s+{label}\b",
+        ]
 
     def _role_aliases(self, role: str) -> set[str]:
         aliases = {

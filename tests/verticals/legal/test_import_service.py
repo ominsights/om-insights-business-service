@@ -10,6 +10,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from pydantic import ValidationError
+from pymongo.errors import DuplicateKeyError
 
 from adapters.context_engine_adapter import ContextEngineUnavailableError
 from adapters.verticals.legal.order_pdf_adapter import LegalOrderPdfTransportAdapter
@@ -54,6 +55,7 @@ from services.verticals.legal.matters.ai_extraction.validator import (
     LegalAIExtractionValidator,
     ValidationOutcome,
 )
+from services.verticals.legal.matters.representation import reconcile_representation_context_after_refresh
 from services.verticals.legal.matters.support.facade_dependencies import (
     LegalMatterCollaborators,
     LegalMatterDependencies,
@@ -78,6 +80,65 @@ def test_import_preview_request_enforces_provider_cnr_shape():
         ImportLegalMatterPreviewRequest(cnr_number="ABCD01001566202X")
 
 
+def test_generic_matter_create_rejects_browser_authored_representation_context():
+    service, *_ = build_service()
+
+    with pytest.raises(ValueError, match="import confirmation"):
+        service.create_matter(
+            "business-1",
+            CreateLegalMatterRequest(
+                title="Manual matter",
+                court_name="Test Court",
+                client_name="Alpha",
+                client_role="petitioner",
+                representation_context={
+                    "source": "manual",
+                    "status": "confirmed",
+                    "represented_side": "petitioner",
+                    "selection_mode": "single",
+                    "represented_parties": [
+                        {
+                            "party_ref": "petitioner:0",
+                            "side": "petitioner",
+                            "ordinal": 1,
+                            "name": "Alpha",
+                        }
+                    ],
+                    "display": {
+                        "client_name": "Alpha",
+                        "client_role": "petitioner",
+                        "opponent_name": None,
+                    },
+                },
+            ),
+        )
+
+
+def test_generic_matter_create_rejects_duplicate_active_cnr():
+    service, *_ = build_service()
+    payload = CreateLegalMatterRequest(
+        title="Manual matter",
+        court_name="Test Court",
+        client_name="Alpha",
+        client_role="petitioner",
+        cnr_number="DLHC010001232026",
+    )
+
+    service.create_matter("business-1", payload)
+
+    with pytest.raises(ValueError, match="CNR already exists"):
+        service.create_matter(
+            "business-1",
+            CreateLegalMatterRequest(
+                title="Duplicate manual matter",
+                court_name="Test Court",
+                client_name="Alpha",
+                client_role="petitioner",
+                cnr_number="DLHC010001232026",
+            ),
+        )
+
+
 def _normalized_action_text(value) -> str:
     return re.sub(r"\s+", " ", str(value or "").strip().lower())
 
@@ -88,13 +149,15 @@ def _fake_court_record_facts(
     case_status: str = "PENDING",
     next_date: str | None = "10/05/2026",
     title: str = "Alpha vs Beta",
+    petitioners: list[str] | None = None,
+    respondents: list[str] | None = None,
 ) -> LegalCourtRecordFacts:
     return LegalCourtRecordFacts(
         cnr_number=cnr_number,
         case_status=case_status,
         case_status_label=case_status.title(),
-        petitioners=["Alpha"],
-        respondents=["Beta"],
+        petitioners=petitioners or ["Alpha"],
+        respondents=respondents or ["Beta"],
         case_type="Writ Petition",
         case_type_label="Writ Petition",
         court_name="Delhi High Court",
@@ -109,6 +172,23 @@ def _fake_court_record_facts(
         judges=[],
         title=title,
         trust_state=LegalProviderTrustState.provider_verified,
+    )
+
+
+def _confirm_request(
+    snapshot_id: str,
+    *,
+    represented_side: str = "petitioner",
+    selected_party_refs: list[str] | None = None,
+    selection_mode: str = "single",
+) -> ConfirmLegalMatterImportRequest:
+    return ConfirmLegalMatterImportRequest(
+        snapshot_id=snapshot_id,
+        representation={
+            "represented_side": represented_side,
+            "selected_party_refs": selected_party_refs or [f"{represented_side}:0"],
+            "selection_mode": selection_mode,
+        },
     )
 
 
@@ -370,12 +450,15 @@ class FakeCourtProvider:
         }
 
     def normalize_retained_case_detail(self, raw: dict, *, request_kind: str = "retained_case_detail"):
-        cnr_number = (raw.get("case") or {}).get("cnr") or "DLHC010001232026"
-        next_date = (raw.get("case") or {}).get("next") or "04/05/2026"
+        case = raw.get("case") or {}
+        cnr_number = case.get("cnr") or "DLHC010001232026"
+        next_date = case.get("next") or "04/05/2026"
         now = datetime.now(timezone.utc)
         court_record_facts = _fake_court_record_facts(
             cnr_number=cnr_number,
             next_date=next_date,
+            petitioners=case.get("petitioners") or None,
+            respondents=case.get("respondents") or None,
         )
         return {
             "court_record_facts": court_record_facts,
@@ -655,6 +738,7 @@ class FakeSnapshotRepository:
 class FakeMatterRepository:
     def __init__(self):
         self.matters = {}
+        self.raise_duplicate_snapshot_once: str | None = None
 
     def find_by_import_snapshot(self, business_id: str, snapshot_id: str):
         return next(
@@ -781,6 +865,15 @@ class FakeMatterRepository:
         snapshot_id: str,
         provider: str,
     ):
+        if self.raise_duplicate_snapshot_once == snapshot_id:
+            self.raise_duplicate_snapshot_once = None
+            self.create_from_import(
+                business_id,
+                payload,
+                snapshot_id=snapshot_id,
+                provider=provider,
+            )
+            raise DuplicateKeyError("duplicate import_snapshot_id")
         now = datetime.now(timezone.utc)
         matter_id = str(uuid4())
         matter = {
@@ -3377,7 +3470,7 @@ def test_readiness_packet_log_preserves_safe_source_state_breadcrumbs(monkeypatc
 
 def test_import_payload_does_not_invent_stage_from_case_status():
     service, *_ = build_service()
-    payload = service._matter_payload_from_import(
+    payload = service._court_matter_payload_from_import(
         LegalCourtRecordFacts(
             cnr_number="DLHC010001232026",
             case_status="ADJOURNED SINE DIE",
@@ -3417,7 +3510,7 @@ async def test_check_updates_marks_provider_unavailable_without_throwing():
     )
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        _confirm_request(preview.snapshot_id),
     )
     previous_synced_at = confirmed.matter.last_synced_at
     service.sync_service.court_data_provider = None
@@ -3448,10 +3541,7 @@ async def test_check_updates_records_refresh_requested_when_detail_not_ready():
     )
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(
-            snapshot_id=preview.snapshot_id,
-            client_role="petitioner",
-        ),
+        _confirm_request(preview.snapshot_id),
     )
     provider = PendingRefreshDetailCourtProvider()
     service.court_data_provider = provider
@@ -3486,7 +3576,7 @@ async def test_prepare_readiness_packet_returns_phase_3_ready_contract():
     )
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        _confirm_request(preview.snapshot_id),
     )
     service.link_documents(
         "business-1",
@@ -3573,11 +3663,13 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     )
     assert snapshot["normalized_payload"]["court_record_facts"]["cnr_number"] == "DLHC010001232026"
     assert len(preview.obligation_candidates) == 1
+    assert preview.party_selection_options.petitioners[0].party_ref == "petitioner:0"
+    assert preview.party_selection_options.respondents[0].party_ref == "respondent:0"
     assert service.import_confirm_requires_active_matter_capacity("business-1", preview.snapshot_id) is True
 
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        _confirm_request(preview.snapshot_id),
     )
 
     assert confirmed.snapshot_id == preview.snapshot_id
@@ -3633,7 +3725,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
 
     replay = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        _confirm_request(preview.snapshot_id),
     )
 
     assert replay.matter_id == confirmed.matter_id
@@ -3953,6 +4045,336 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
 
 
 @pytest.mark.asyncio
+async def test_confirm_import_uses_exact_respondent_representation_context():
+    (
+        service,
+        snapshot_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+
+    confirmed = service.confirm_import_from_snapshot(
+        "business-1",
+        _confirm_request(
+            preview.snapshot_id,
+            represented_side="respondent",
+            selected_party_refs=["respondent:0"],
+        ),
+    )
+
+    assert confirmed.matter.client_name == "Beta"
+    assert confirmed.matter.client_role == "respondent"
+    assert confirmed.matter.opponent_name == "Alpha"
+    assert confirmed.matter.representation_context is not None
+    assert confirmed.matter.representation_context.represented_side == "respondent"
+    assert confirmed.matter.representation_context.represented_parties[0].party_ref == "respondent:0"
+    assert confirmed.matter.representation_context.represented_parties[0].name == "Beta"
+    assert set(confirmed.matter.representation_context.model_dump(mode="json")) == {
+        "source",
+        "status",
+        "represented_side",
+        "selection_mode",
+        "represented_parties",
+        "display",
+        "confirmed_at",
+        "updated_at",
+        "source_snapshot_id",
+        "version",
+        "metadata",
+    }
+    snapshot = snapshot_repository.find_by_id("business-1", preview.snapshot_id, include_expired=True)
+    normalized = service._normalized_payload_from_snapshot(snapshot)
+    court_source_hash = stable_normalized_payload_hash(normalized)
+    pending_summary = service.matter_ai_summary_repository.rows[0]
+    assert pending_summary["summary_source_hash"] != court_source_hash
+    assert pending_summary["source_manifest"]["court_snapshot"]["source_hash"] == court_source_hash
+    assert pending_summary["source_manifest"]["representation_context"][0]["source_type"] == "representation_context"
+    assert (
+        pending_summary["source_manifest"]["representation_context"][0]["metadata"]["represented_side"]
+        == "respondent"
+    )
+    ledger = service.matter_source_ledger_repository.list_for_matter(
+        business_id="business-1",
+        matter_id=confirmed.matter_id,
+    )
+    court_ledger = next(item for item in ledger if item["source_type"] == "court_snapshot")
+    assert court_ledger["source_hash"] == court_source_hash
+
+
+@pytest.mark.asyncio
+async def test_confirm_import_supports_multiple_represented_parties_without_guessing_client():
+    (
+        service,
+        snapshot_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+    snapshot_repository.snapshots[preview.snapshot_id]["raw_payload"]["case"]["respondents"] = [
+        "Respondent One",
+        "Respondent Two",
+        "Respondent Three",
+    ]
+
+    confirmed = service.confirm_import_from_snapshot(
+        "business-1",
+        _confirm_request(
+            preview.snapshot_id,
+            represented_side="respondent",
+            selected_party_refs=["respondent:0", "respondent:2"],
+            selection_mode="multiple",
+        ),
+    )
+
+    assert confirmed.matter.client_name == "Respondent One, Respondent Three"
+    assert confirmed.matter.opponent_name == "Alpha"
+    represented = confirmed.matter.representation_context.represented_parties
+    assert [party.party_ref for party in represented] == ["respondent:0", "respondent:2"]
+    assert [party.name for party in represented] == ["Respondent One", "Respondent Three"]
+
+
+@pytest.mark.asyncio
+async def test_confirm_import_all_on_side_supports_large_party_sets():
+    (
+        service,
+        snapshot_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+    respondents = [f"Government Respondent {index}" for index in range(1, 31)]
+    snapshot_repository.snapshots[preview.snapshot_id]["raw_payload"]["case"]["respondents"] = respondents
+
+    confirmed = service.confirm_import_from_snapshot(
+        "business-1",
+        _confirm_request(
+            preview.snapshot_id,
+            represented_side="respondent",
+            selected_party_refs=[f"respondent:{index}" for index in range(len(respondents))],
+            selection_mode="all_on_side",
+        ),
+    )
+
+    assert confirmed.matter.client_name == "All respondents"
+    assert confirmed.matter.respondents == respondents
+    assert confirmed.matter.representation_context.selection_mode == "all_on_side"
+    assert len(confirmed.matter.representation_context.represented_parties) == len(respondents)
+
+
+@pytest.mark.asyncio
+async def test_confirm_import_duplicate_snapshot_race_returns_existing_matter():
+    (
+        service,
+        snapshot_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+    service.repository.raise_duplicate_snapshot_once = preview.snapshot_id
+
+    confirmed = service.confirm_import_from_snapshot(
+        "business-1",
+        _confirm_request(preview.snapshot_id),
+    )
+
+    assert confirmed.created_new_matter is False
+    assert confirmed.snapshot_id == preview.snapshot_id
+    assert snapshot_repository.snapshots[preview.snapshot_id]["matter_id"] == confirmed.matter_id
+    assert len(service.repository.matters) == 1
+
+
+@pytest.mark.asyncio
+async def test_confirm_import_duplicate_cnr_does_not_validate_new_representation_selection():
+    (
+        service,
+        _snapshot_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    first_preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+    first = service.confirm_import_from_snapshot(
+        "business-1",
+        _confirm_request(first_preview.snapshot_id),
+    )
+
+    duplicate_preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+    duplicate = service.confirm_import_from_snapshot(
+        "business-1",
+        _confirm_request(
+            duplicate_preview.snapshot_id,
+            represented_side="respondent",
+            selected_party_refs=["petitioner:0"],
+        ),
+    )
+
+    assert duplicate.created_new_matter is False
+    assert duplicate.matter_id == first.matter_id
+    assert len(service.repository.matters) == 1
+
+
+@pytest.mark.asyncio
+async def test_confirm_import_rejects_invalid_representation_selection():
+    (
+        service,
+        _snapshot_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+
+    with pytest.raises(LegalProviderError) as exc:
+        service.confirm_import_from_snapshot(
+            "business-1",
+            _confirm_request(
+                preview.snapshot_id,
+                represented_side="respondent",
+                selected_party_refs=["petitioner:0"],
+            ),
+        )
+
+    assert exc.value.code == "LEGAL_IMPORT_REPRESENTATION_INVALID"
+    assert exc.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_provider_refresh_marks_representation_needs_review_when_party_changes():
+    (
+        service,
+        snapshot_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+
+    preview = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+    snapshot_repository.snapshots[preview.snapshot_id]["raw_payload"]["case"]["respondents"] = [
+        "Respondent One",
+        "Respondent Two",
+    ]
+    confirmed = service.confirm_import_from_snapshot(
+        "business-1",
+        _confirm_request(
+            preview.snapshot_id,
+            represented_side="respondent",
+            selected_party_refs=["respondent:1"],
+        ),
+    )
+
+    updated = reconcile_representation_context_after_refresh(
+        confirmed.matter.representation_context,
+        _fake_court_record_facts(
+            respondents=[
+                "Respondent One",
+                "Different Respondent Two",
+            ]
+        ),
+    )
+
+    assert updated is not None
+    assert updated["status"] == "needs_review"
+    mismatch = updated["metadata"]["refresh_reconciliation"]["mismatches"][0]
+    assert mismatch["party_ref"] == "respondent:1"
+    assert mismatch["reason"] == "party_name_changed_after_refresh"
+
+
+def test_obligation_relevance_uses_exact_partial_representation_before_role_aliases():
+    service, *_ = build_service()
+    matter = {
+        "petitioners": ["Alpha"],
+        "respondents": ["Beta One", "Beta Two", "Beta Three"],
+    }
+    representation_context = {
+        "represented_side": "respondent",
+        "selection_mode": "single",
+        "represented_parties": [
+            {"party_ref": "respondent:1", "side": "respondent", "ordinal": 2, "name": "Beta Two"},
+        ],
+        "metadata": {"party_count_on_represented_side": 3},
+    }
+
+    assert (
+        service._relevance_for_responsible_party(
+            responsible_party="R2",
+            client_role="respondent",
+            representation_context=representation_context,
+            matter=matter,
+        )
+        == "our_side"
+    )
+    assert (
+        service._relevance_for_responsible_party(
+            responsible_party="Respondents",
+            client_role="respondent",
+            representation_context=representation_context,
+            matter=matter,
+        )
+        == "unknown"
+    )
+    assert (
+        service._relevance_for_responsible_party(
+            responsible_party="Petitioner",
+            client_role="respondent",
+            representation_context=representation_context,
+            matter=matter,
+        )
+        == "opponent_side"
+    )
+    assert (
+        service._relevance_for_responsible_party(
+            responsible_party="Alpha",
+            client_role="respondent",
+            representation_context=representation_context,
+            matter=matter,
+        )
+        == "opponent_side"
+    )
+
+
+@pytest.mark.asyncio
 async def test_import_confirm_queues_matter_ai_summary_when_worker_queue_is_configured():
     (
         service,
@@ -3974,7 +4396,7 @@ async def test_import_confirm_queues_matter_ai_summary_when_worker_queue_is_conf
     )
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        _confirm_request(preview.snapshot_id),
         generated_by="user-1",
     )
 
@@ -4006,7 +4428,7 @@ async def test_import_confirm_marks_matter_ai_summary_failed_in_strict_runtime_w
     )
     service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        _confirm_request(preview.snapshot_id),
         generated_by="user-1",
     )
 
@@ -4055,7 +4477,7 @@ async def test_matter_ai_summary_worker_builds_intelligence_packet_and_stores_co
     )
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        _confirm_request(preview.snapshot_id),
         generated_by="user-1",
     )
     pending = service.matter_ai_summary_repository.rows[0]
@@ -4156,7 +4578,7 @@ async def test_matter_ai_summary_worker_observes_unsupported_legal_claims_withou
 
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        _confirm_request(preview.snapshot_id),
         generated_by="user-1",
     )
     pending = service.matter_ai_summary_repository.rows[0]
@@ -5351,7 +5773,7 @@ async def test_check_updates_uses_raw_baseline_for_review_signals():
         normalized_payload={"court_record_facts": baseline_facts.model_dump(mode="json")},
         warnings=[],
     )
-    matter_payload = service._matter_payload_from_import(baseline_facts).model_dump(mode="json")
+    matter_payload = service._court_matter_payload_from_import(baseline_facts).model_dump(mode="json")
     matter = service.repository.create_from_import(
         "business-1",
         matter_payload,
@@ -5476,7 +5898,7 @@ async def test_check_updates_uses_raw_payload_hash_fast_path_for_unchanged_sourc
     )
     matter = service.repository.create_from_import(
         "business-1",
-        service._matter_payload_from_import(facts).model_dump(mode="json"),
+        service._court_matter_payload_from_import(facts).model_dump(mode="json"),
         snapshot_id=baseline_snapshot["snapshot_id"],
         provider=LegalProviderSource.ecourts_india.value,
     )
@@ -6188,7 +6610,7 @@ async def test_confirm_import_creates_matter_project_and_dispatches_order_pdf_do
 
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        _confirm_request(preview.snapshot_id),
     )
 
     assert confirmed.matter.linked_project_id == "proj-1"
@@ -6207,7 +6629,7 @@ async def test_confirm_import_creates_matter_project_and_dispatches_order_pdf_do
 
     replay = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        _confirm_request(preview.snapshot_id),
     )
 
     assert replay.matter_id == confirmed.matter_id
@@ -6232,7 +6654,7 @@ async def test_reimport_after_delete_creates_fresh_project():
     )
     first = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=first_preview.snapshot_id, client_role="petitioner"),
+        _confirm_request(first_preview.snapshot_id),
     )
 
     assert first.matter.linked_project_id == "proj-1"
@@ -6245,7 +6667,7 @@ async def test_reimport_after_delete_creates_fresh_project():
     )
     second = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=second_preview.snapshot_id, client_role="petitioner"),
+        _confirm_request(second_preview.snapshot_id),
     )
 
     assert second.matter_id != first.matter_id
@@ -6271,7 +6693,7 @@ async def test_check_updates_dispatches_newly_available_existing_order_pdf():
     service.snapshot_repository.snapshots[preview.snapshot_id]["raw_payload"]["case"]["no_order_filename"] = True
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        _confirm_request(preview.snapshot_id),
     )
     assert action_repository.rows[0]["source_order_pdf_status"] == "unavailable"
 
@@ -6345,7 +6767,7 @@ async def test_link_timeline_document_updates_event_and_matter_document_role():
     )
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        _confirm_request(preview.snapshot_id),
     )
     event_id = timeline_repository.rows[0]["event_id"]
 
@@ -6541,7 +6963,11 @@ def test_confirm_import_request_rejects_custom_matter_payload():
     with pytest.raises(ValidationError) as exc:
         ConfirmLegalMatterImportRequest(
             snapshot_id="snapshot-1",
-            client_role="petitioner",
+            representation={
+                "represented_side": "petitioner",
+                "selected_party_refs": ["petitioner:0"],
+                "selection_mode": "single",
+            },
             matter={"title": "Caller supplied title"},
         )
 
@@ -6594,10 +7020,7 @@ async def test_confirm_rejects_refresh_request_snapshot_without_case_detail():
     with pytest.raises(LegalProviderError) as exc:
         service.confirm_import_from_snapshot(
             "business-1",
-            ConfirmLegalMatterImportRequest(
-                snapshot_id=result.refresh_snapshot_id,
-                client_role="petitioner",
-            ),
+            _confirm_request(result.refresh_snapshot_id),
         )
 
     assert exc.value.code == "LEGAL_IMPORT_SNAPSHOT_NOT_READY"
@@ -6650,10 +7073,7 @@ async def test_confirm_rejects_missing_or_unknown_import_freshness(provider_tran
     with pytest.raises(LegalProviderError) as exc:
         service.confirm_import_from_snapshot(
             "business-1",
-            ConfirmLegalMatterImportRequest(
-                snapshot_id=snapshot["snapshot_id"],
-                client_role="petitioner",
-            ),
+            _confirm_request(snapshot["snapshot_id"]),
         )
 
     assert exc.value.code == "LEGAL_IMPORT_REFRESH_REQUIRED"
@@ -6782,10 +7202,7 @@ async def test_confirm_rejects_non_refreshed_case_detail_preview():
     with pytest.raises(LegalProviderError) as exc:
         service.confirm_import_from_snapshot(
             "business-1",
-            ConfirmLegalMatterImportRequest(
-                snapshot_id=stale_snapshot["snapshot_id"],
-                client_role="petitioner",
-            )
+            _confirm_request(stale_snapshot["snapshot_id"])
         )
 
     assert exc.value.code == "LEGAL_IMPORT_REFRESH_REQUIRED"
@@ -6808,7 +7225,7 @@ async def test_pre_ce_provenance_defaults_and_review_lifecycle():
     )
     confirmed = service.confirm_import_from_snapshot(
         "business-1",
-        ConfirmLegalMatterImportRequest(snapshot_id=preview.snapshot_id, client_role="petitioner"),
+        _confirm_request(preview.snapshot_id),
     )
 
     provider_event = timeline_repository.rows[0]

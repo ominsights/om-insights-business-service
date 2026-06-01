@@ -56,6 +56,62 @@ def is_system_generated_import_note_source(value: Any) -> bool:
 class LegalBriefSourceFingerprintBuilder:
     """Build canonical source fingerprints used by the Legal source ledger."""
 
+    def representation_context_hash(self, *, matter: dict[str, Any]) -> str | None:
+        """Hash the lawyer/workspace representation lens for brief meaning.
+
+        Court facts answer who the record lists. Representation context answers
+        who this workspace represents. The brief changes meaning when that lens
+        changes, so source hashes must include it without duplicating opposing
+        party arrays.
+        """
+
+        context = matter.get("representation_context") if isinstance(matter, dict) else None
+        if not isinstance(context, dict) or not context.get("represented_parties"):
+            return None
+        return stable_hash(
+            {
+                "version": context.get("version") or "legal_representation_context_v1",
+                "status": context.get("status"),
+                "represented_side": context.get("represented_side"),
+                "selection_mode": context.get("selection_mode"),
+                "represented_parties": [
+                    {
+                        "party_ref": item.get("party_ref"),
+                        "side": item.get("side"),
+                        "ordinal": item.get("ordinal"),
+                        "name": item.get("name"),
+                        "serial": item.get("serial"),
+                    }
+                    for item in context.get("represented_parties") or []
+                    if isinstance(item, dict)
+                ],
+            }
+        )
+
+    def representation_fingerprint(self, *, matter: dict[str, Any]) -> dict[str, Any] | None:
+        context_hash = self.representation_context_hash(matter=matter)
+        matter_id = str(matter.get("matter_id") or "").strip() if isinstance(matter, dict) else ""
+        if not context_hash or not matter_id:
+            return None
+        context = matter.get("representation_context") if isinstance(matter, dict) else {}
+        metadata = {
+            "status": context.get("status"),
+            "represented_side": context.get("represented_side"),
+            "selection_mode": context.get("selection_mode"),
+            "represented_party_count": len(context.get("represented_parties") or []),
+        }
+        return LegalBriefSourceFingerprint(
+            source_type="representation_context",
+            source_id=f"matter:{matter_id}:representation",
+            title="Representation context",
+            source_hash=context_hash,
+            change_relevant_hash=context_hash,
+            content_hash=context_hash,
+            linked_at=context.get("confirmed_at") or matter.get("created_at"),
+            updated_at=context.get("updated_at") or matter.get("updated_at"),
+            metadata={key: value for key, value in metadata.items() if value not in (None, "", [], {})},
+        ).model_dump(mode="json")
+
     def document_fingerprint(
         self,
         *,

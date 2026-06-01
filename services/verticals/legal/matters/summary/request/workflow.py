@@ -24,6 +24,7 @@ from services.verticals.legal.matters.summary.request.run_repair import LegalMat
 from services.verticals.legal.matters.summary.request.source_packet_context import (
     LegalMatterAISummarySourcePacketContextMixin,
 )
+from services.verticals.legal.matters.summary.source_hash import matter_summary_source_hash
 
 logger = StructuredLogger.get_logger("business-service")
 
@@ -72,16 +73,21 @@ class LegalMatterAISummaryRequestWorkflowMixin(
             raise ValueError("Initial summary generation is the only automatic Legal intelligence path")
 
         matter = self.repository.find_by_id(business_id, matter_id)
-        source_hash = self.matter_ai_summary_repository.summary_source_hash_for_payload(normalized_payload)
+        court_source_hash = self.matter_ai_summary_repository.summary_source_hash_for_payload(normalized_payload)
+        summary_source_hash = matter_summary_source_hash(
+            summary_repository=self.matter_ai_summary_repository,
+            normalized_payload=normalized_payload,
+            matter=matter,
+        )
         summary_input_hash = matter_intelligence_summary_input_hash(
             generation_mode="initial",
             research_policy="bounded_research",
             source_snapshot_id=snapshot_id,
-            source_hash=source_hash,
+            source_hash=summary_source_hash,
         )
         source_manifest = self._initial_source_manifest(
             snapshot_id=snapshot_id,
-            source_hash=source_hash,
+            source_hash=court_source_hash,
             matter=matter,
             title="Court source snapshot",
             court_source_metadata={"refresh_reason": refresh_reason},
@@ -92,8 +98,8 @@ class LegalMatterAISummaryRequestWorkflowMixin(
                 matter_id=matter_id,
                 source_type="court_snapshot",
                 source_id=snapshot_id,
-                source_hash=source_hash,
-                change_relevant_hash=source_hash,
+                source_hash=court_source_hash,
+                change_relevant_hash=court_source_hash,
                 fingerprint_version=self._legal_brief_source_fingerprint_version(),
                 title="Court source snapshot",
                 metadata={"refresh_reason": refresh_reason},
@@ -106,13 +112,13 @@ class LegalMatterAISummaryRequestWorkflowMixin(
         self.matter_ai_summary_repository.mark_stale_for_matter(
             business_id=business_id,
             matter_id=matter_id,
-            except_source_hash=source_hash,
+            except_source_hash=summary_source_hash,
         )
         summary, created = self.matter_ai_summary_repository.create_or_get_pending(
             business_id=business_id,
             matter_id=matter_id,
             source_snapshot_id=snapshot_id,
-            summary_source_hash=source_hash,
+            summary_source_hash=summary_source_hash,
             generated_by=generated_by,
             generation_mode="initial",
             research_policy="bounded_research",

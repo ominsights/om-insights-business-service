@@ -350,6 +350,72 @@ def test_user_triggered_refresh_queues_delta_aware_complete_brief_without_resear
     assert len(transport.messages) == 1
 
 
+def test_representation_context_change_is_refresh_relevant_source_delta():
+    service, snapshot_repository, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    matter = _matter_with_snapshot(service, snapshot_repository)
+    old_context = _representation_context(
+        represented_side="respondent",
+        selected=[("respondent:0", 1, "Beta One")],
+    )
+    service.repository.update(
+        "business-1",
+        matter["matter_id"],
+        {
+            "client_name": "Beta One",
+            "client_role": "respondent",
+            "opponent_name": "Alpha",
+            "petitioners": ["Alpha"],
+            "respondents": ["Beta One", "Beta Two"],
+            "representation_context": old_context,
+        },
+    )
+    matter = service.repository.find_by_id("business-1", matter["matter_id"])
+    old_representation_source = LegalBriefSourceFingerprintBuilder().representation_fingerprint(matter=matter)
+    _completed_base_summary(
+        service,
+        matter["matter_id"],
+        source_manifest=_source_manifest(representation_context=[old_representation_source]),
+    )
+
+    new_context = _representation_context(
+        represented_side="respondent",
+        selected=[("respondent:1", 2, "Beta Two")],
+    )
+    service.repository.update(
+        "business-1",
+        matter["matter_id"],
+        {
+            "client_name": "Beta Two",
+            "representation_context": new_context,
+        },
+    )
+
+    refresh = service.request_matter_intelligence_brief_refresh(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+    queued = service.matter_ai_summary_repository.find_by_id(
+        business_id="business-1",
+        summary_id=refresh["summary_id"],
+    )
+
+    assert refresh["brief_source_status"] == "refresh_available"
+    assert refresh["reviewable_source_delta_count"] == 1
+    assert refresh["source_delta_count"] == 1
+    assert refresh["source_change_types"] == ["representation_context"]
+    assert queued["source_manifest"]["representation_context"][0]["source_type"] == "representation_context"
+    assert (
+        queued["source_manifest"]["representation_context"][0]["source_hash"]
+        != old_representation_source["source_hash"]
+    )
+
+
 def test_user_triggered_refresh_with_research_sets_explicit_research_policy():
     service, snapshot_repository, *_ = build_service()
     transport = FakeMatterAISummaryTransport()
@@ -1562,6 +1628,7 @@ def _source_manifest(
     documents: list[dict] | None = None,
     notes: list[dict] | None = None,
     hearing_outcomes: list[dict] | None = None,
+    representation_context: list[dict] | None = None,
 ) -> dict:
     return {
         "court_snapshot": {
@@ -1572,9 +1639,36 @@ def _source_manifest(
             "fingerprint_version": "legal_brief_source_fingerprint_v1",
             "title": "Court source snapshot",
         },
+        "representation_context": representation_context or [],
         "documents": documents or [],
         "notes": notes or [],
         "hearing_outcomes": hearing_outcomes or [],
+    }
+
+
+def _representation_context(*, represented_side: str, selected: list[tuple[str, int, str]]) -> dict:
+    return {
+        "source": "court_record_selection",
+        "status": "confirmed",
+        "represented_side": represented_side,
+        "selection_mode": "single" if len(selected) == 1 else "multiple",
+        "represented_parties": [
+            {
+                "party_ref": party_ref,
+                "side": represented_side,
+                "ordinal": ordinal,
+                "name": name,
+            }
+            for party_ref, ordinal, name in selected
+        ],
+        "display": {
+            "client_name": ", ".join(name for _party_ref, _ordinal, name in selected),
+            "client_role": represented_side,
+            "opponent_name": "Alpha" if represented_side == "respondent" else "Beta One",
+        },
+        "source_snapshot_id": "snapshot-base",
+        "version": "legal_representation_context_v1",
+        "metadata": {"party_count_on_represented_side": 2},
     }
 
 

@@ -306,6 +306,10 @@ class LegalMatterImportRefreshMixin:
             provider=LegalProviderSource.ecourts_india,
             checked_at=snapshot["created_at"],
             court_record_facts=court_record_facts,
+            party_selection_options=build_import_party_selection_options(
+                court_record_facts,
+                provider_evidence=result,
+            ),
             timeline_events=result.get("timeline_events") or [],
             orders=result.get("orders") or [],
             obligation_candidates=obligations,

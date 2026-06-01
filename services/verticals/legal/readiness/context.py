@@ -60,6 +60,7 @@ class LegalReadinessContextMixin:
                     "client_role": matter.get("client_role"),
                     "client_name": matter.get("client_name"),
                     "opponent_name": matter.get("opponent_name"),
+                    "representation_context": matter.get("representation_context"),
                     "next_date": matter.get("next_date"),
                     "limitation_date": matter.get("limitation_date"),
                     "sync_status": matter.get("sync_status"),

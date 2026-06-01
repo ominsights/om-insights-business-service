@@ -27,6 +27,7 @@ from repositories.verticals.legal import (
     LegalTimelineRepository,
 )
 from services.verticals.legal.errors import LegalProviderError
+from services.verticals.legal.matters.representation import reconcile_representation_context_after_refresh
 from services.verticals.legal.policies.case_lifecycle import build_case_lifecycle_signal
 from services.verticals.legal.ports.outbound import LegalCourtDataProvider
 from services.verticals.legal.providers.ecourts_india.source_view import EcourtsIndiaSourceViewBuilder

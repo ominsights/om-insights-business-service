@@ -68,6 +68,8 @@ class LegalMatterLifecycleMixin:
         return self._next_month_start(day) - timedelta(days=1)
 
     def create_matter(self, business_id: str, payload: CreateLegalMatterRequest) -> dict[str, Any]:
+        self._validate_user_supplied_representation_context(payload.representation_context)
+        self._validate_active_cnr_uniqueness(business_id, payload.cnr_number)
         self._validate_links(
             business_id,
             linked_project_id=payload.linked_project_id,
@@ -105,6 +107,14 @@ class LegalMatterLifecycleMixin:
         self._ensure_matter_editable(business_id, matter_id)
         current_matter = self.repository.find_by_id(business_id, matter_id)
         values = payload.model_dump(exclude_unset=True)
+        if "representation_context" in values:
+            self._validate_user_supplied_representation_context(values.get("representation_context"))
+        if "cnr_number" in values:
+            self._validate_active_cnr_uniqueness(
+                business_id,
+                values.get("cnr_number"),
+                current_matter_id=matter_id,
+            )
         if "linked_document_ids" in values:
             requested_links = self._document_links_for_requested_ids(
                 current_matter or {},
@@ -136,6 +146,33 @@ class LegalMatterLifecycleMixin:
             source="vertical_legal_matter_status_update",
         )
         return self._enrich_matter_for_detail(business_id, matter_id) or updated_matter
+
+    def _validate_user_supplied_representation_context(self, context: Any) -> None:
+        """Keep provider-backed representation inside import confirm.
+
+        Manual matters can still describe their represented party in
+        `client_name/client_role/opponent_name`. A future explicit edit workflow
+        can create validated representation context, but generic matter create or
+        patch must not author this AI-facing lens.
+        """
+
+        if not context:
+            return
+        raise ValueError("Representation context can only be set through import confirmation.")
+
+    def _validate_active_cnr_uniqueness(
+        self,
+        business_id: str,
+        cnr_number: Any,
+        *,
+        current_matter_id: str | None = None,
+    ) -> None:
+        cnr_value = str(cnr_number or "").strip()
+        if not cnr_value:
+            return
+        duplicate = self.repository.find_active_by_cnr(business_id, cnr_value)
+        if duplicate and duplicate.get("matter_id") != current_matter_id:
+            raise ValueError("An active Legal matter with this CNR already exists.")
 
     def delete_matter(self, business_id: str, matter_id: str) -> bool:
         """Hard-delete a matter and all its associated data."""

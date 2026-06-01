@@ -141,9 +141,11 @@ class LegalMatterAISummarySourcePacketContextMixin(LegalMatterAISummaryHostContr
         court_source_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         note_items = []
-        note_source = MatterSourceCollector().fingerprints.note_fingerprint(matter=matter or {})
+        fingerprints = MatterSourceCollector().fingerprints
+        note_source = fingerprints.note_fingerprint(matter=matter or {})
         if note_source:
             note_items.append(self._manifest_item_from_source(note_source))
+        representation_source = fingerprints.representation_fingerprint(matter=matter or {})
         court_snapshot = {
             "source_id": snapshot_id,
             "source_type": "court_snapshot",
@@ -158,6 +160,9 @@ class LegalMatterAISummarySourcePacketContextMixin(LegalMatterAISummaryHostContr
         }
         return {
             "court_snapshot": court_snapshot,
+            "representation_context": (
+                [self._manifest_item_from_source(representation_source)] if representation_source else []
+            ),
             "documents": [],
             "notes": note_items,
             "hearing_outcomes": [],

@@ -205,6 +205,9 @@ def _slim_context(
             "client_role": matter.get("client_role"),
             "client_name": matter.get("client_name"),
             "opponent_name": matter.get("opponent_name"),
+            "representation_context": matter.get("representation_context"),
+            "petitioners": matter.get("petitioners") or [],
+            "respondents": matter.get("respondents") or [],
             "next_date": matter.get("next_date"),
             "limitation_date": matter.get("limitation_date"),
         },
@@ -232,6 +235,24 @@ def _clip(value: Any, limit: int) -> str | None:
 
 
 def _party_role_guidance(matter: dict[str, Any]) -> str:
+    representation = matter.get("representation_context") or {}
+    if isinstance(representation, dict) and representation.get("represented_parties"):
+        represented = []
+        for item in representation.get("represented_parties") or []:
+            if not isinstance(item, dict):
+                continue
+            prefix = "P" if item.get("side") == "petitioner" else "R"
+            represented.append(f"{prefix}{item.get('ordinal')}: {item.get('name')}")
+        if represented:
+            side = representation.get("represented_side") or matter.get("client_role")
+            mode = representation.get("selection_mode") or "selected"
+            return (
+                f"Represented parties are {', '.join(represented)} on the {side} side "
+                f"({mode}). Mark directions to these exact parties as our_side. "
+                "Directions to all parties are both. If an order says only a generic side "
+                "such as respondent while only some parties on that side are represented, "
+                "use unclear unless the exact represented party is identifiable."
+            )
     role = str(matter.get("client_role") or "").strip()
     if not role:
         return "Client side is not set. Mark relevance as unclear unless the order clearly applies to all parties."

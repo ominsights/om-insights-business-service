@@ -43,10 +43,14 @@ class MatterSourceCollector:
             "uploaded_document": [],
             "lawyer_note": [],
             "hearing_outcome": [],
+            "representation_context": [],
         }
         court_snapshot = self._court_snapshot_source(matter=matter, ledger_entries=ledger_entries)
         if court_snapshot:
             grouped["court_snapshot"].append(court_snapshot)
+        representation_source = self.fingerprints.representation_fingerprint(matter=matter)
+        if representation_source:
+            grouped["representation_context"].append(representation_source)
 
         document_contexts = self._document_contexts(
             matter=matter,

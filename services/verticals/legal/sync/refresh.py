@@ -267,6 +267,12 @@ class LegalMatterSyncRefreshMixin:
             provider_state,
             fresh_facts,
         )
+        reconciled_representation = reconcile_representation_context_after_refresh(
+            matter.get("representation_context"),
+            fresh_facts,
+        )
+        if reconciled_representation:
+            provider_state["representation_context"] = reconciled_representation
         matter_state_changed = self._matter_state_changed(matter, provider_state)
         material_matter_state_changed = self._material_matter_state_changed(matter, provider_state)
         changed = bool(created_signals)

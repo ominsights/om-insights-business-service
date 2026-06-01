@@ -76,7 +76,7 @@ class LegalMatterAISummaryWorkerResearchMixin(LegalMatterAISummaryHostContract):
         if research_policy == "refresh_research" and research.get("research_status") in {"failed", "error"}:
             return {
                 "blocked": True,
-                "failure_reason": "Provider-backed legal research failed",
+                "failure_reason": self._research_failure_reason(research),
                 "warnings": research.get("warnings") or [],
             }
         if (
@@ -86,8 +86,12 @@ class LegalMatterAISummaryWorkerResearchMixin(LegalMatterAISummaryHostContract):
         ):
             return {
                 "blocked": True,
-                "failure_reason": "Provider-backed legal research returned no usable artifacts",
-                "warnings": [
+                "failure_reason": self._research_failure_reason(
+                    research,
+                    default="Provider-backed legal research returned no usable artifacts",
+                ),
+                "warnings": research.get("warnings")
+                or [
                     {
                         "code": "LEGAL_MATTER_INTELLIGENCE_RESEARCH_EMPTY",
                         "message": "Provider-backed legal research returned no usable artifacts for this brief run.",
@@ -128,8 +132,11 @@ class LegalMatterAISummaryWorkerResearchMixin(LegalMatterAISummaryHostContract):
 
         structured = ce_response.get("structured_data")
         structured = structured if isinstance(structured, dict) else {}
-        artifact_outputs = ce_response.get("artifact_outputs")
-        artifact_outputs = artifact_outputs if isinstance(artifact_outputs, dict) else {}
+        artifact_outputs = self._first_dict(
+            ce_response.get("artifact_outputs"),
+            structured.get("artifact_outputs"),
+            self._nested_dict(structured, "data", "artifact_outputs"),
+        )
         status = str(structured.get("status") or ce_response.get("status") or "").strip().lower()
 
         research_results = self._first_dict(
@@ -143,9 +150,21 @@ class LegalMatterAISummaryWorkerResearchMixin(LegalMatterAISummaryHostContract):
             structured.get("research_manifest"),
             self._nested_dict(structured, "data", "research_manifest"),
         )
+        authority_results = self._first_dict(
+            artifact_outputs.get("authority_results"),
+            structured.get("authority_results"),
+            self._nested_dict(structured, "data", "authority_results"),
+        )
         warnings = structured.get("warnings") if isinstance(structured.get("warnings"), list) else []
         if not warnings and isinstance(research_results.get("warnings"), list):
             warnings = research_results.get("warnings") or []
+        if not warnings and self._authority_results_have_no_results(authority_results):
+            warnings = [
+                {
+                    "code": "LEGAL_MATTER_INTELLIGENCE_RESEARCH_NO_AUTHORITIES",
+                    "message": "Provider-backed legal research returned no usable authorities for this brief run.",
+                }
+            ]
         if status in {"failed", "error"} and not warnings:
             warnings = [
                 {
@@ -159,3 +178,36 @@ class LegalMatterAISummaryWorkerResearchMixin(LegalMatterAISummaryHostContract):
             "research_manifest": research_manifest,
             "warnings": warnings,
         }
+
+    @staticmethod
+    def _authority_results_have_no_results(authority_results: dict[str, Any]) -> bool:
+        status = str(authority_results.get("status") or "").strip().lower()
+        if status in {"no_results", "empty"}:
+            return True
+        results = authority_results.get("results")
+        warnings = authority_results.get("warnings")
+        return (
+            isinstance(results, list)
+            and not results
+            and isinstance(warnings, list)
+            and any(
+                str(item.get("code") or "").upper() == "NO_RESULTS"
+                for item in warnings
+                if isinstance(item, dict)
+            )
+        )
+
+    @staticmethod
+    def _research_failure_reason(
+        research: dict[str, Any],
+        *,
+        default: str = "Provider-backed legal research failed",
+    ) -> str:
+        warning_codes = {
+            str(item.get("code") or "").upper()
+            for item in research.get("warnings") or []
+            if isinstance(item, dict)
+        }
+        if "LEGAL_MATTER_INTELLIGENCE_RESEARCH_NO_AUTHORITIES" in warning_codes:
+            return "Provider-backed legal research returned no usable authorities"
+        return default

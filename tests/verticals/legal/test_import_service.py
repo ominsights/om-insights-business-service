@@ -1880,6 +1880,12 @@ class FakeExtractionRunRepository:
         self.runs.append(run)
         return dict(run), True
 
+    def find_by_idempotency_key(self, business_id: str, idempotency_key: str):
+        for run in self.runs:
+            if run["business_id"] == business_id and run["idempotency_key"] == idempotency_key:
+                return dict(run)
+        return None
+
     def find_latest_for_scope(
         self,
         *,
@@ -7648,6 +7654,148 @@ def test_extract_obligations_from_order_persists_validated_candidates_with_locke
     assert "source_coverage" not in created["provenance"]["metadata"]
     assert "urgency_reason" not in created["provenance"]["metadata"]
     assert "advisory" not in created["review_metadata"]
+
+
+def test_obligation_extraction_rate_idempotency_key_matches_default_run_intent():
+    (
+        service,
+        _snapshot_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    service.extraction_run_repository = FakeExtractionRunRepository()
+    service.context_engine_adapter = FakeContextEngineAdapter()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Manual matter",
+            court_name="District Court",
+            client_name="Alpha",
+            client_role="respondent",
+        ),
+    )
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_documents=[{"document_id": "doc-1", "role": "order"}]),
+    )
+
+    rate_key = service.obligation_extraction_rate_idempotency_key(
+        "business-1",
+        matter["matter_id"],
+        ExtractLegalObligationsRequest(),
+    )
+    first = service.extract_obligations_from_orders(
+        "business-1",
+        matter["matter_id"],
+        ExtractLegalObligationsRequest(),
+        requested_by="user-1",
+        plan_code=PlanCode.FREE,
+    )
+    replay = service.extract_obligations_from_orders(
+        "business-1",
+        matter["matter_id"],
+        ExtractLegalObligationsRequest(),
+        requested_by="user-1",
+        plan_code=PlanCode.FREE,
+    )
+
+    assert rate_key == f"legal_order_obligation_extraction:{matter['matter_id']}:doc-1"
+    assert first.run_id == replay.run_id
+
+
+def test_obligation_extraction_force_rerun_has_no_rate_idempotency_key():
+    (
+        service,
+        _snapshot_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    service.extraction_run_repository = FakeExtractionRunRepository()
+    service.context_engine_adapter = FakeContextEngineAdapter()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Manual matter",
+            court_name="District Court",
+            client_name="Alpha",
+            client_role="respondent",
+        ),
+    )
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_documents=[{"document_id": "doc-1", "role": "order"}]),
+    )
+
+    rate_key = service.obligation_extraction_rate_idempotency_key(
+        "business-1",
+        matter["matter_id"],
+        ExtractLegalObligationsRequest(force_rerun=True),
+    )
+
+    assert rate_key is None
+
+
+def test_obligation_extraction_failed_default_retry_does_not_reuse_rate_idempotency_key():
+    (
+        service,
+        _snapshot_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    service.extraction_run_repository = FakeExtractionRunRepository()
+    service.context_engine_adapter = FakeContextEngineAdapter(
+        {
+            "status": "failed",
+            "degradation_level": "full",
+            "degraded_reason": "Structured extraction failed",
+            "tokens_used": 0,
+            "candidates": [],
+        }
+    )
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Manual matter",
+            court_name="District Court",
+            client_name="Alpha",
+            client_role="respondent",
+        ),
+    )
+    service.link_documents(
+        "business-1",
+        matter["matter_id"],
+        LinkLegalMatterDocumentsRequest(linked_documents=[{"document_id": "doc-1", "role": "order"}]),
+    )
+
+    first_rate_key = service.obligation_extraction_rate_idempotency_key(
+        "business-1",
+        matter["matter_id"],
+        ExtractLegalObligationsRequest(),
+    )
+    failed = service.extract_obligations_from_orders(
+        "business-1",
+        matter["matter_id"],
+        ExtractLegalObligationsRequest(),
+        requested_by="user-1",
+        plan_code=PlanCode.FREE,
+    )
+    retry_rate_key = service.obligation_extraction_rate_idempotency_key(
+        "business-1",
+        matter["matter_id"],
+        ExtractLegalObligationsRequest(),
+    )
+
+    assert first_rate_key == f"legal_order_obligation_extraction:{matter['matter_id']}:doc-1"
+    assert failed.status == "failed"
+    assert retry_rate_key is None
 
 
 def test_extract_obligations_truncates_lawyer_action_at_word_boundary():

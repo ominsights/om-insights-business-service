@@ -59,7 +59,25 @@ def extract_matter_obligations(
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     entitlement_scope = billing_scope(scope)
-    decision = check_entitlement(action_key=ActionKey.EXTRACT_LEGAL_OBLIGATIONS.value, scope=entitlement_scope)
+    try:
+        rate_idempotency_key = container.service.obligation_extraction_rate_idempotency_key(
+            scope.business_id,
+            matter_id,
+            request,
+        )
+    except LegalProviderError as exc:
+        raise provider_http_exception(exc) from exc
+    billing_metadata = {
+        "operation": "legal_order_obligation_extraction",
+        "matter_id": matter_id,
+    }
+    if rate_idempotency_key:
+        billing_metadata["idempotency_key"] = rate_idempotency_key
+    decision = check_entitlement(
+        action_key=ActionKey.EXTRACT_LEGAL_OBLIGATIONS.value,
+        scope=entitlement_scope,
+        metadata=billing_metadata,
+    )
     try:
         result = container.service.extract_obligations_from_orders(
             scope.business_id,
@@ -73,6 +91,12 @@ def extract_matter_obligations(
     record_entitled_usage(
         action_key=ActionKey.EXTRACT_LEGAL_OBLIGATIONS.value,
         scope=entitlement_scope,
+        metadata={
+            **billing_metadata,
+            "run_id": result.run_id,
+            "idempotency_key": f"legal_order_obligation_extraction_run:{result.run_id}",
+            "status": result.status,
+        },
     )
     return {"success": True, "data": {"extraction_run": result.model_dump(mode="json")}}
 

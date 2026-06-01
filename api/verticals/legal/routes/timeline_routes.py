@@ -21,9 +21,26 @@ from models.verticals.legal import (
     LinkLegalTimelineDocumentRequest,
     LogLegalHearingOutcomeRequest,
 )
+from models.verticals.legal.fingerprints import stable_hash
 from services.verticals.legal.errors import LegalProviderError
 
 router = APIRouter()
+
+
+def _timeline_document_link_idempotency_key(
+    *,
+    matter_id: str,
+    event_id: str,
+    request: LinkLegalTimelineDocumentRequest,
+) -> str:
+    return "legal_timeline_document_link:" + stable_hash(
+        {
+            "matter_id": matter_id,
+            "event_id": event_id,
+            "document_id": request.document_id,
+            "role": getattr(request.role, "value", request.role),
+        }
+    )
 
 
 @router.get("/matters/{matter_id}/timeline")
@@ -50,12 +67,31 @@ def link_timeline_document(
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     entitlement_scope = billing_scope(scope)
-    check_entitlement(action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=entitlement_scope)
+    billing_metadata = {
+        "operation": "legal_timeline_document_link",
+        "matter_id": matter_id,
+        "event_id": event_id,
+        "document_id": request.document_id,
+        "idempotency_key": _timeline_document_link_idempotency_key(
+            matter_id=matter_id,
+            event_id=event_id,
+            request=request,
+        ),
+    }
+    check_entitlement(
+        action_key=ActionKey.LINK_MATTER_DOCUMENT.value,
+        scope=entitlement_scope,
+        metadata=billing_metadata,
+    )
     try:
         event = container.service.link_timeline_document(scope.business_id, matter_id, event_id, request)
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
-    record_entitled_usage(action_key=ActionKey.LINK_MATTER_DOCUMENT.value, scope=entitlement_scope)
+    record_entitled_usage(
+        action_key=ActionKey.LINK_MATTER_DOCUMENT.value,
+        scope=entitlement_scope,
+        metadata=billing_metadata,
+    )
     return {"success": True, "data": {"timeline_event": event}}
 
 

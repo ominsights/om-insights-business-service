@@ -58,7 +58,7 @@ def active_practitioner_signal(
                 )
         else:
             next_action = (
-                "Court record shows compliance stage. Verify the direction " "and proof before relying on readiness."
+                "Court record shows compliance stage. Verify the direction and proof for preparation."
             )
         return LegalCaseLifecycleSignal(
             state="active",
@@ -124,7 +124,7 @@ def active_practitioner_signal(
         elif _listed_date_is_past(next_date, today=today):
             next_action = (
                 f"Judgment/order is reserved, but the provider still reports an old listed date ({next_date}). "
-                "Verify pronouncement and the latest cause-list update before relying."
+                "Verify pronouncement and the latest cause-list update."
             )
         else:
             next_action = (
@@ -147,7 +147,7 @@ def active_practitioner_signal(
         elif _listed_date_is_past(next_date, today=today):
             next_action = (
                 f"Matter is marked adjourned sine die, but the provider still reports an old listed date "
-                f"({next_date}). Verify the revival or listing basis before relying."
+                f"({next_date}). Verify the revival or listing basis."
             )
         else:
             next_action = (

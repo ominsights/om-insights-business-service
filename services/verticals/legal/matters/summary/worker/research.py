@@ -58,7 +58,7 @@ class LegalMatterAISummaryWorkerResearchMixin(LegalMatterAISummaryHostContract):
         ) as exc:
             warning = {
                 "code": "LEGAL_MATTER_INTELLIGENCE_RESEARCH_UNAVAILABLE",
-                "message": "Provider-backed legal research was unavailable for this brief run.",
+                "message": "Legal authority research was unavailable for this brief run.",
             }
             if research_policy == "refresh_research":
                 return {
@@ -88,13 +88,13 @@ class LegalMatterAISummaryWorkerResearchMixin(LegalMatterAISummaryHostContract):
                 "blocked": True,
                 "failure_reason": self._research_failure_reason(
                     research,
-                    default="Provider-backed legal research returned no usable artifacts",
+                    default="Legal authority research returned no usable artifacts",
                 ),
                 "warnings": research.get("warnings")
                 or [
                     {
                         "code": "LEGAL_MATTER_INTELLIGENCE_RESEARCH_EMPTY",
-                        "message": "Provider-backed legal research returned no usable artifacts for this brief run.",
+                        "message": "Legal authority research returned no usable artifacts for this brief run.",
                     }
                 ],
             }
@@ -162,14 +162,14 @@ class LegalMatterAISummaryWorkerResearchMixin(LegalMatterAISummaryHostContract):
             warnings = [
                 {
                     "code": "LEGAL_MATTER_INTELLIGENCE_RESEARCH_NO_AUTHORITIES",
-                    "message": "Provider-backed legal research returned no usable authorities for this brief run.",
+                    "message": "Legal authority research returned no usable authorities for this brief run.",
                 }
             ]
         if status in {"failed", "error"} and not warnings:
             warnings = [
                 {
                     "code": "LEGAL_MATTER_INTELLIGENCE_RESEARCH_FAILED",
-                    "message": "Provider-backed legal research failed for this brief run.",
+                    "message": "Legal authority research failed for this brief run.",
                 }
             ]
         return {
@@ -201,7 +201,7 @@ class LegalMatterAISummaryWorkerResearchMixin(LegalMatterAISummaryHostContract):
     def _research_failure_reason(
         research: dict[str, Any],
         *,
-        default: str = "Provider-backed legal research failed",
+        default: str = "Legal authority research failed",
     ) -> str:
         warning_codes = {
             str(item.get("code") or "").upper()
@@ -209,5 +209,5 @@ class LegalMatterAISummaryWorkerResearchMixin(LegalMatterAISummaryHostContract):
             if isinstance(item, dict)
         }
         if "LEGAL_MATTER_INTELLIGENCE_RESEARCH_NO_AUTHORITIES" in warning_codes:
-            return "Provider-backed legal research returned no usable authorities"
+            return "Legal authority research returned no usable authorities"
         return default

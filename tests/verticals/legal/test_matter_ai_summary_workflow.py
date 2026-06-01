@@ -87,7 +87,13 @@ def test_import_boilerplate_note_is_not_lawyer_note_source():
     assert builder.note_fingerprint(
         matter={
             "matter_id": "matter-1",
-            "notes": "Imported from court data. Review all imported fields before relying on them.",
+            "notes": "Imported from court data. Review imported fields.",
+        }
+    ) is None
+    assert builder.note_fingerprint(
+        matter={
+            "matter_id": "matter-1",
+            "notes": "Imported from court data. Review all imported fields before " "relying on them.",
         }
     ) is None
 
@@ -1031,7 +1037,7 @@ def test_delta_aware_worker_with_research_fails_when_research_provider_fails():
     failed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
 
     assert failed["status"] == "failed"
-    assert failed["failure_reason"] == "Provider-backed legal research failed"
+    assert failed["failure_reason"] == "Legal authority research failed"
     assert len(service.context_engine_adapter.calls) == 1
 
 
@@ -1064,7 +1070,7 @@ def test_delta_aware_worker_with_research_fails_when_research_returns_no_artifac
     failed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
 
     assert failed["status"] == "failed"
-    assert failed["failure_reason"] == "Provider-backed legal research returned no usable artifacts"
+    assert failed["failure_reason"] == "Legal authority research returned no usable artifacts"
     assert failed["warnings"][0]["code"] == "LEGAL_MATTER_INTELLIGENCE_RESEARCH_EMPTY"
     assert len(service.context_engine_adapter.calls) == 1
 
@@ -1092,11 +1098,11 @@ def test_research_response_distinguishes_no_authorities_from_provider_failure():
     assert research["warnings"] == [
         {
             "code": "LEGAL_MATTER_INTELLIGENCE_RESEARCH_NO_AUTHORITIES",
-            "message": "Provider-backed legal research returned no usable authorities for this brief run.",
+            "message": "Legal authority research returned no usable authorities for this brief run.",
         }
     ]
     assert service._research_failure_reason(research) == (
-        "Provider-backed legal research returned no usable authorities"
+        "Legal authority research returned no usable authorities"
     )
 
 
@@ -1727,7 +1733,7 @@ def _ce_summary_response(
         "key_issues": ["Maintainability"],
         "precedent_summary": "Stable precedents",
         "risk_flags": [],
-        "lawyer_attention_points": ["Review the changed hearing note before relying."],
+        "lawyer_attention_points": ["Review the changed hearing note."],
         "source_refs": [],
     }
     return {

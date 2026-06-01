@@ -59,7 +59,7 @@ def test_latest_matter_intelligence_returns_completed_brief_without_storage_inte
                     "severity": "medium",
                 }
             ],
-            "precedent_summary": "Provider-backed authorities need lawyer verification before relying.",
+            "precedent_summary": "Legal authorities need lawyer verification.",
             "risk_flags": [
                 {
                     "label": "Limitation check",
@@ -95,7 +95,7 @@ def test_latest_matter_intelligence_returns_completed_brief_without_storage_inte
             "source_refs": [{"type": "uploaded_document", "source_id": "doc-1", "label": "Plaint"}],
         },
         research_results={"key_precedents": [{"title": "A v B"}]},
-        warnings=[{"message": "Verify authorities before relying."}],
+        warnings=[{"message": "Verify authorities."}],
         model_metadata={"model_name": "unit-test"},
     )
 

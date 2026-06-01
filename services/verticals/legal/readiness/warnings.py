@@ -58,11 +58,11 @@ class LegalReadinessWarningsMixin:
         if limitation_date:
             days_until_limitation = (limitation_date - datetime.now(timezone.utc).date()).days
             if days_until_limitation < 0:
-                warnings.append("Limitation date appears overdue. Verify the basis before relying on readiness.")
+                warnings.append("Limitation date appears overdue. Verify the basis.")
             elif days_until_limitation <= 30:
                 warnings.append(
                     f"Limitation date is {days_until_limitation} day(s) away. "
-                    "Verify the basis before relying on readiness."
+                    "Verify the basis."
                 )
         if not timeline:
             warnings.append("Matter has no timeline events.")

@@ -12,9 +12,6 @@ from services.verticals.legal.matters.trust_notices.codes import (
     LEGAL_MATTER_INTELLIGENCE_SOURCE_CHANGED,
     LEGAL_MATTER_SUMMARY_STALE,
     LEGAL_SUMMARY_DELTA_DOCUMENT_EVIDENCE_NOT_COVERED,
-    LEGAL_SUMMARY_OVERDUE_LISTING_GUARD_APPLIED,
-    LEGAL_SUMMARY_PAST_SOURCE_LISTING_GUARD_APPLIED,
-    LEGAL_SUMMARY_TEMPORAL_GUARD_APPLIED,
 )
 from services.verticals.legal.matters.trust_notices.models import LegalUserNotice
 
@@ -49,7 +46,7 @@ _PUBLIC_WARNING_NOTICES: dict[str, LegalUserNotice] = {
     LEGAL_MATTER_SUMMARY_STALE: LegalUserNotice(
         code=LEGAL_MATTER_SUMMARY_STALE,
         severity="warning",
-        message="This brief is from an earlier court snapshot. Update it before relying on new court material.",
+        message="New checked material is available for this brief.",
         action="retry",
     ),
     LEGAL_SUMMARY_DELTA_DOCUMENT_EVIDENCE_NOT_COVERED: LegalUserNotice(
@@ -67,43 +64,25 @@ _PUBLIC_WARNING_NOTICES: dict[str, LegalUserNotice] = {
     LEGAL_MATTER_INTELLIGENCE_RESEARCH_UNAVAILABLE: LegalUserNotice(
         code=LEGAL_MATTER_INTELLIGENCE_RESEARCH_UNAVAILABLE,
         severity="warning",
-        message="Legal research could not be included. The matter record remains available.",
+        message="Legal authorities were not updated. Try research refresh when needed.",
         action="retry",
     ),
     LEGAL_MATTER_INTELLIGENCE_RESEARCH_EMPTY: LegalUserNotice(
         code=LEGAL_MATTER_INTELLIGENCE_RESEARCH_EMPTY,
         severity="info",
-        message="Legal research did not return usable authority material for this brief.",
+        message="No matching legal authorities were added.",
         action="review_sources",
     ),
     LEGAL_MATTER_INTELLIGENCE_RESEARCH_FAILED: LegalUserNotice(
         code=LEGAL_MATTER_INTELLIGENCE_RESEARCH_FAILED,
         severity="warning",
-        message="Legal research could not be included. The matter record remains available.",
+        message="Legal authorities were not updated. Try research refresh when needed.",
         action="retry",
     ),
     LEGAL_MATTER_INTELLIGENCE_RESEARCH_NO_AUTHORITIES: LegalUserNotice(
         code=LEGAL_MATTER_INTELLIGENCE_RESEARCH_NO_AUTHORITIES,
         severity="info",
-        message="No usable authorities were added from legal research.",
-        action="review_sources",
-    ),
-    LEGAL_SUMMARY_TEMPORAL_GUARD_APPLIED: LegalUserNotice(
-        code=LEGAL_SUMMARY_TEMPORAL_GUARD_APPLIED,
-        severity="info",
-        message="Court-date wording was adjusted to match the checked record.",
-        action="review_sources",
-    ),
-    LEGAL_SUMMARY_OVERDUE_LISTING_GUARD_APPLIED: LegalUserNotice(
-        code=LEGAL_SUMMARY_OVERDUE_LISTING_GUARD_APPLIED,
-        severity="info",
-        message="Listing-date wording was adjusted because the checked date is already past.",
-        action="review_sources",
-    ),
-    LEGAL_SUMMARY_PAST_SOURCE_LISTING_GUARD_APPLIED: LegalUserNotice(
-        code=LEGAL_SUMMARY_PAST_SOURCE_LISTING_GUARD_APPLIED,
-        severity="info",
-        message="Listing-date wording was adjusted because the source-listed date is historical.",
+        message="No matching legal authorities were added.",
         action="review_sources",
     ),
 }
@@ -137,7 +116,7 @@ def legal_public_notice_from_failure(reason: Any) -> dict[str, str] | None:
         return _notice(
             code="LEGAL_MATTER_INTELLIGENCE_RESEARCH_NOT_INCLUDED",
             severity="warning",
-            message="Legal research could not be included. The matter record remains available.",
+            message="Legal authorities were not updated. Try research refresh when needed.",
             action="retry",
         )
     if "timed out" in lower or "timeout" in lower or "unavailable" in lower or "adapter" in lower:
@@ -181,9 +160,9 @@ def legal_public_readiness_warning(warning: Any) -> str | None:
     if "ai enhancement" in lower or "ai readiness" in lower or "readiness augmentation" in lower:
         return "Preparation detail is limited. The court-record checklist is still available."
     if "ai-suggested" in lower:
-        return "Suggested directions need lawyer review before relying."
+        return "Suggested directions need lawyer review."
     if "rejected" in lower and "downgraded" in lower:
-        return "Some preparation items need review before relying."
+        return "Some preparation items need review."
     return text
 
 

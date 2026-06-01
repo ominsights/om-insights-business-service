@@ -207,7 +207,7 @@ class LegalMatterDashboardMixin:
                     "title": "Matter has past listed date",
                     "message": (
                         f"{matter.get('title', 'Matter')} still shows {listed_date}. "
-                        "Sync before relying on the listed date."
+                        "Sync for the latest listed date."
                     ),
                     "actionLabel": "Sync matter",
                     "actionRoute": f"/my/business/vertical/legal/matters/{matter['matter_id']}",

@@ -181,7 +181,7 @@ class LegalMatterAISummaryCEResponseMixin(LegalMatterAISummaryHostContract):
             moved_count += 1
             detail = str(risk.get("detail") or risk.get("label") or "").strip()
             if detail:
-                point = f"Verify source evidence before relying on this risk assessment: {detail}"
+                point = f"Review source evidence for this risk assessment: {detail}"
                 if point not in attention_points:
                     attention_points.append(point)
 

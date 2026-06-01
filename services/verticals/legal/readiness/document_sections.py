@@ -33,7 +33,7 @@ class LegalReadinessDocumentSectionsMixin:
                 items.append(
                     {
                         "kind": "order_pdf_not_analyzed",
-                        "message": "Order PDF is linked but not yet analyzed by File Processing.",
+                        "message": "Order PDF is linked, but its text is not ready yet.",
                         "document_id": document.get("document_id"),
                         "filename": document.get("filename"),
                         "status": document.get("status"),

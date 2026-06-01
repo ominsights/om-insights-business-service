@@ -190,7 +190,7 @@ class LegalMatterExtractionRunStateMixin:
 
     def _extraction_message(self, status: str, candidates_produced: int) -> str:
         if status == "failed":
-            return "Extraction failed. The AI service was temporarily unavailable. Try again later."
+            return "Could not prepare directions from the checked order. Try again."
         if status == "superseded":
             return "A newer extraction run replaced this result."
         if status == "partial":

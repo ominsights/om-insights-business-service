@@ -1190,7 +1190,7 @@ def test_delta_aware_worker_recovers_top_level_summary_sections_without_repair_t
     assert completed["status"] == "completed"
     assert completed["summary_sections"]["case_overview"] == "Stable overview"
     assert completed["model_metadata"]["schema_recovery"]["status"] == "deterministic_recovered"
-    assert completed["warnings"][-1]["code"] == "LEGAL_SUMMARY_SCHEMA_RECOVERED"
+    assert completed["warnings"] == []
     assert all(
         call["payload"]["active_tools"] == ["legal_case_intelligence_brief"]
         for call in service.context_engine_adapter.calls

@@ -27,6 +27,8 @@ LegalMatterAISummaryRefreshReason = Literal[
     "manual_research_refresh",
 ]
 LegalMatterIntelligenceRunStatus = Literal["none", "queued", "pending", "completed", "failed"]
+LegalMatterUserNoticeSeverity = Literal["info", "warning", "high"]
+LegalMatterUserNoticeAction = Literal["retry", "wait", "review_sources", "none"]
 
 
 class LegalMatterAISummaryRecord(BaseModel):
@@ -103,6 +105,21 @@ class LegalMatterIntelligenceSource(BaseModel):
     source_id: str | None = None
     locator: str | None = None
     url: str | None = None
+
+
+class LegalMatterUserNotice(BaseModel):
+    """Browser-safe Legal trust notice.
+
+    Raw worker, Context Engine, MCP, schema, and parser diagnostics are stored in
+    repository rows or metadata. This model is the public copy boundary.
+    """
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    code: str
+    severity: LegalMatterUserNoticeSeverity = "info"
+    message: str
+    action: LegalMatterUserNoticeAction = "none"
 
 
 class LegalMatterIntelligenceAuthority(BaseModel):
@@ -189,8 +206,8 @@ class LegalMatterIntelligenceStatus(BaseModel):
     latest_summary_id: str | None = None
     active_summary_id: str | None = None
     active_run_status: LegalMatterIntelligenceRunStatus | None = None
-    failure_reason: str | None = None
-    refresh_failure_reason: str | None = None
+    failure_notice: LegalMatterUserNotice | None = None
+    refresh_failure_notice: LegalMatterUserNotice | None = None
     refresh_failed_at: datetime | None = None
     queued_at: datetime | None = None
     started_at: datetime | None = None

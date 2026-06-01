@@ -41,7 +41,11 @@ class MatterSourceDeltaClassifier:
         documents = self._changed_sources(
             current_sources.get("uploaded_document") or [],
             base_manifest.get("documents"),
-            delta_builder=self._document_delta,
+            delta_builder=lambda item, previous: self._document_delta(
+                item,
+                previous,
+                base_summary=base_summary,
+            ),
         )
         notes = self._changed_sources(
             current_sources.get("lawyer_note") or [],
@@ -119,8 +123,14 @@ class MatterSourceDeltaClassifier:
         result.sort(key=lambda value: str(value.get("source_id") or value.get("document_id") or ""))
         return result
 
-    def _document_delta(self, item: dict[str, Any], previous: dict[str, Any] | None) -> dict[str, Any] | None:
-        change_class = self._document_change_class(item, previous)
+    def _document_delta(
+        self,
+        item: dict[str, Any],
+        previous: dict[str, Any] | None,
+        *,
+        base_summary: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        change_class = self._document_change_class(item, previous, base_summary=base_summary)
         if not change_class:
             return None
         source_id = item.get("source_id")
@@ -138,14 +148,21 @@ class MatterSourceDeltaClassifier:
             "metadata": item.get("metadata") or {},
         }
 
-    def _document_change_class(self, item: dict[str, Any], previous: dict[str, Any] | None) -> str | None:
+    def _document_change_class(
+        self,
+        item: dict[str, Any],
+        previous: dict[str, Any] | None,
+        *,
+        base_summary: dict[str, Any],
+    ) -> str | None:
         state = ((item.get("metadata") or {}).get("processing_state") or "").strip()
+        same_import_material = self._is_initial_import_provider_material(item, base_summary=base_summary)
         if state == "pending" and not previous:
-            return "evidence_pending"
+            return "initial_import_settling" if same_import_material else "evidence_pending"
         if state in {"failed", "completed_without_chunks"} and not previous:
             return None
         if not previous:
-            return "source_added"
+            return "initial_import_material_ready" if same_import_material else "source_added"
         version_delta = self._version_delta(item, previous)
         if version_delta:
             return version_delta
@@ -155,8 +172,8 @@ class MatterSourceDeltaClassifier:
             if state in {"failed", "completed_without_chunks"}:
                 return None
             if state == "searchable":
-                return "processing_enriched"
-            return "evidence_pending"
+                return "initial_import_material_ready" if same_import_material else "processing_enriched"
+            return "initial_import_settling" if same_import_material else "evidence_pending"
         if item.get("context_hash") != previous.get("context_hash"):
             return "context_changed"
         if item.get("content_hash") != previous.get("content_hash"):
@@ -354,6 +371,8 @@ class MatterSourceDeltaClassifier:
             content_changed_count=self._count(flat, "content_changed"),
             context_changed_count=self._count(flat, "context_changed"),
             processing_enriched_count=self._count(flat, "processing_enriched"),
+            initial_import_settling_count=self._count(flat, "initial_import_settling"),
+            initial_import_material_ready_count=self._count(flat, "initial_import_material_ready"),
             quiet_count=self._count(flat, "quiet_metadata_changed"),
             court_signal_count=court_signal_count(delta),
         ).model_dump(mode="json")
@@ -365,6 +384,12 @@ class MatterSourceDeltaClassifier:
     def _headline_for_summary(self, summary: dict[str, Any], flat: list[dict[str, Any]]) -> str:
         if any(item.get("change_class") == "policy_reclassified" for item in flat):
             return "Brief analysis rules improved. Refresh recommended."
+        if int(summary.get("court_signal_count") or 0):
+            return brief_source_delta_headline(summary)
+        if any(item.get("change_class") == "initial_import_material_ready" for item in flat):
+            return "Imported court order text is ready to add to this brief."
+        if any(item.get("change_class") == "initial_import_settling" for item in flat):
+            return "Imported court material is still being incorporated."
         if any(item.get("change_class") == "evidence_pending" for item in flat) and not self._reviewable_count(flat):
             return "Linked document text is still being prepared."
         return brief_source_delta_headline(summary)
@@ -372,11 +397,13 @@ class MatterSourceDeltaClassifier:
     def _primary_change_type(self, flat: list[dict[str, Any]]) -> str | None:
         for change_type in (
             "court_record_changed",
+            "initial_import_material_ready",
             "processing_enriched",
             "content_changed",
             "source_added",
             "source_removed",
             "context_changed",
+            "initial_import_settling",
             "evidence_pending",
             "policy_reclassified",
         ):
@@ -387,7 +414,7 @@ class MatterSourceDeltaClassifier:
     def _attention_level(self, flat: list[dict[str, Any]]) -> str:
         if any(item.get("change_class") in REFRESH_RELEVANT_CHANGE_CLASSES for item in flat):
             return "action"
-        if any(item.get("change_class") == "evidence_pending" for item in flat):
+        if any(item.get("change_class") in {"evidence_pending", "initial_import_settling"} for item in flat):
             return "info"
         return "none"
 
@@ -465,6 +492,44 @@ class MatterSourceDeltaClassifier:
             for item in items
             if isinstance(item, dict) and item.get("source_id")
         }
+
+    def _is_initial_import_provider_material(
+        self,
+        item: dict[str, Any],
+        *,
+        base_summary: dict[str, Any],
+    ) -> bool:
+        """Whether a document belongs to the same provider import as the base brief.
+
+        This is the trust-boundary distinction the UI cannot safely infer. A
+        court order PDF downloaded during import is part of the initial import
+        settling lifecycle; a later lawyer upload or later provider material is
+        normal source drift and should keep the stronger refresh language.
+        """
+
+        metadata = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+        source = str(metadata.get("source") or "").strip()
+        origin = str(metadata.get("source_origin") or metadata.get("legal_source_origin") or "").strip()
+        provider = str(metadata.get("source_provider") or "").strip()
+        item_snapshot_id = str(metadata.get("source_snapshot_id") or metadata.get("import_snapshot_id") or "").strip()
+        base_snapshot_id = self._base_import_snapshot_id(base_summary)
+        if not item_snapshot_id or not base_snapshot_id or item_snapshot_id != base_snapshot_id:
+            return False
+        if source == "provider_auto_download":
+            return True
+        return origin == "provider_import" and provider in {"ecourts_india", ""}
+
+    def _base_import_snapshot_id(self, base_summary: dict[str, Any]) -> str:
+        direct = str(base_summary.get("source_snapshot_id") or "").strip()
+        if direct:
+            return direct
+        manifest = base_summary.get("source_manifest") if isinstance(base_summary.get("source_manifest"), dict) else {}
+        court_snapshot = manifest.get("court_snapshot") if isinstance(manifest.get("court_snapshot"), dict) else {}
+        source_id = str(court_snapshot.get("source_id") or "").strip()
+        if source_id:
+            return source_id
+        metadata = court_snapshot.get("metadata") if isinstance(court_snapshot.get("metadata"), dict) else {}
+        return str(metadata.get("source_snapshot_id") or metadata.get("import_snapshot_id") or "").strip()
 
     def _court_signal_keys(self, entry: dict[str, Any]) -> set[str]:
         metadata = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}

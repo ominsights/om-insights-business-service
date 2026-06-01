@@ -7587,6 +7587,8 @@ def test_readiness_packet_degrades_to_deterministic_when_ce_unavailable():
     assert degraded["degradation_level"] == "full"
     assert degraded["degraded_sections"] == ["ai_enhancement"]
     assert degraded["degraded_reason"] == "AI enhancement unavailable"
+    assert "AI enhancement unavailable" not in degraded["warnings"]
+    assert "Preparation detail is limited. The court-record checklist is still available." in degraded["warnings"]
     assert degraded["model_metadata"]["ce_invoked"] is False
     assert degraded["model_metadata"]["mcp_invoked"] is False
 
@@ -7795,6 +7797,8 @@ def test_obligation_extraction_failed_default_retry_does_not_reuse_rate_idempote
 
     assert first_rate_key == f"legal_order_obligation_extraction:{matter['matter_id']}:doc-1"
     assert failed.status == "failed"
+    assert failed.message == "Could not prepare directions from the checked order. Try again."
+    assert failed.degraded_reason == "Context Engine extraction failed"
     assert retry_rate_key is None
 
 
@@ -8041,6 +8045,8 @@ def test_extract_obligations_auto_retries_failed_auto_idempotency_key():
     )
 
     assert failed.status == "failed"
+    assert failed.message == "Could not prepare directions from the checked order. Try again."
+    assert failed.degraded_reason == "Context Engine extraction failed"
     assert retried.status == "completed"
     assert retried.message == "No directions found in the analyzed source. Review the original order for completeness."
     assert failed.run_id != retried.run_id

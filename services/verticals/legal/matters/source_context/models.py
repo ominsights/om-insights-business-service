@@ -28,6 +28,8 @@ LegalBriefSourceChangeClass = Literal[
     "content_changed",
     "context_changed",
     "processing_enriched",
+    "initial_import_settling",
+    "initial_import_material_ready",
     "court_record_changed",
     "evidence_pending",
     "quiet_metadata_changed",
@@ -39,6 +41,8 @@ LegalBriefSourceStatus = Literal[
     "refresh_available",
     "refresh_required",
     "evidence_pending",
+    "initial_import_settling",
+    "initial_import_material_ready",
 ]
 
 REFRESH_RELEVANT_CHANGE_CLASSES = {
@@ -47,6 +51,7 @@ REFRESH_RELEVANT_CHANGE_CLASSES = {
     "content_changed",
     "context_changed",
     "processing_enriched",
+    "initial_import_material_ready",
     "court_record_changed",
     "policy_reclassified",
 }
@@ -65,6 +70,8 @@ class LegalBriefSourceDeltaSummary(BaseModel):
     content_changed_count: int = 0
     context_changed_count: int = 0
     processing_enriched_count: int = 0
+    initial_import_settling_count: int = 0
+    initial_import_material_ready_count: int = 0
     quiet_count: int = 0
     court_signal_count: int = 0
 

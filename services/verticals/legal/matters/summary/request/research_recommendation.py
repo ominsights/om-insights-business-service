@@ -33,9 +33,11 @@ class LegalMatterAISummaryResearchRecommendationMixin(LegalMatterAISummaryHostCo
         reason_codes: list[str] = []
         research_results = base_summary.get("research_results")
         research_manifest = base_summary.get("research_manifest")
-        if not isinstance(research_results, dict) or not research_results:
+        has_research_results = isinstance(research_results, dict) and bool(research_results)
+        has_research_manifest = isinstance(research_manifest, dict) and bool(research_manifest)
+        if not has_research_results:
             reason_codes.append("previous_brief_has_no_research")
-        if not isinstance(research_manifest, dict) or not research_manifest:
+        if not has_research_results and not has_research_manifest:
             reason_codes.append("previous_research_manifest_missing")
 
         document_delta_count = len(source_delta.get("documents") or [])

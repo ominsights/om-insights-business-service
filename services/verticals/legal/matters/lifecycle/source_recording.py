@@ -256,10 +256,14 @@ class LegalMatterSourceRecordingMixin:
         )
 
     def _brief_source_status(self, source_delta: dict[str, Any]) -> str:
+        if self._court_signal_count_for_source_delta(source_delta):
+            return "refresh_required"
+        if self._source_delta_has_change_class(source_delta, "initial_import_material_ready"):
+            return "initial_import_material_ready"
         if self._reviewable_source_delta_count(source_delta) > 0:
-            if self._court_signal_count_for_source_delta(source_delta):
-                return "refresh_required"
             return "refresh_available"
+        if self._source_delta_has_change_class(source_delta, "initial_import_settling"):
+            return "initial_import_settling"
         if self._source_delta_has_change_class(source_delta, "evidence_pending"):
             return "evidence_pending"
         return "clean"

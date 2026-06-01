@@ -127,6 +127,7 @@ def test_latest_matter_intelligence_returns_completed_brief_without_storage_inte
     assert response["brief"]["sources_checked"][0]["label"] == "Plaint"
     assert response["brief"]["change_log"] == []
     assert response["brief"]["change_summary"]["total_changes"] == 0
+    assert response["brief"]["warnings"] == []
     assert "model_metadata" not in response["brief"]
     assert response["refresh"]["refresh_mode"] == "no_new_sources"
 
@@ -453,8 +454,11 @@ def test_latest_matter_intelligence_keeps_completed_brief_when_refresh_fails():
     assert response["status"]["run_status"] == "completed"
     assert response["status"]["active_run_status"] == "failed"
     assert response["status"]["active_summary_id"] == failed["summary_id"]
-    assert response["status"]["failure_reason"] is None
-    assert response["status"]["refresh_failure_reason"] == "CE response did not include matter_ai_summary"
+    assert response["status"]["failure_notice"] is None
+    assert response["status"]["refresh_failure_notice"]["code"] == "LEGAL_MATTER_INTELLIGENCE_PREPARATION_FAILED"
+    assert response["status"]["refresh_failure_notice"]["message"] == (
+        "The brief could not be prepared from the latest material. Try again."
+    )
     assert response["refresh"]["latest_summary_id"] == completed["summary_id"]
 
 

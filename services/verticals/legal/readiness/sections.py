@@ -162,7 +162,7 @@ class LegalReadinessSectionsMixin:
             ],
             source_refs=[self._obligation_source_ref(item) for item in open_items],
             trust_state="unreviewed" if needs_review else "user_verified",
-            warnings=([] if not needs_review else ["AI-suggested obligations are not trusted facts until reviewed."]),
+            warnings=([] if not needs_review else ["Suggested obligations need lawyer review before relying."]),
         )
 
     def _hearing_notes_section(self, timeline: list[dict[str, Any]]) -> LegalReadinessSection:

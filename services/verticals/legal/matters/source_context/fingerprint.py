@@ -120,6 +120,7 @@ class LegalBriefSourceFingerprintBuilder:
         existing: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         document_id = str(document.get("document_id") or "").strip()
+        document_metadata = document.get("metadata") if isinstance(document.get("metadata"), dict) else {}
         title = self.document_title(document, document_id)
         status = self._document_status(document)
         chunks_count = self._chunks_count(document)
@@ -173,6 +174,7 @@ class LegalBriefSourceFingerprintBuilder:
             "project_id": document.get("project_id"),
             "contexts": metadata_context,
             "content_hash_present": bool(content_hash),
+            **self._document_source_metadata(document_metadata),
         }
         return LegalBriefSourceFingerprint(
             source_type="uploaded_document",
@@ -189,6 +191,38 @@ class LegalBriefSourceFingerprintBuilder:
             updated_at=document.get("updated_at") or (existing or {}).get("updated_at") or context.get("updated_at"),
             metadata={key: value for key, value in metadata.items() if value not in (None, "", [], {})},
         ).model_dump(mode="json")
+
+    def _document_source_metadata(self, metadata: dict[str, Any]) -> dict[str, Any]:
+        """Carry compact source-origin facts needed for Legal source trust.
+
+        Provider auto-downloaded court orders are not lawyer uploads. The source
+        delta layer needs their import snapshot identity to avoid labeling same
+        import material as post-import drift, but it must not persist raw provider
+        payloads or debug paths in the source ledger.
+        """
+
+        allowed_keys = (
+            "document_type",
+            "source",
+            "source_origin",
+            "legal_source_origin",
+            "source_provider",
+            "source_cnr_number",
+            "source_snapshot_id",
+            "import_snapshot_id",
+            "source_material_phase",
+            "source_order_id",
+            "source_order_filename",
+            "source_order_key",
+            "order_date",
+            "order_number",
+            "source_ref",
+        )
+        return {
+            key: metadata.get(key)
+            for key in allowed_keys
+            if metadata.get(key) not in (None, "", [], {})
+        }
 
     def note_fingerprint(self, *, matter: dict[str, Any]) -> dict[str, Any] | None:
         notes = str(matter.get("notes") or "").strip()

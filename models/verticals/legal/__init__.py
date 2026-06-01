@@ -10,7 +10,7 @@ Mental model:
 - `matter_summary`: AI-generated matter summary records owned by Legal.
 - `imports`: court-provider preview/confirm/refresh drafts and snapshots.
 - `timeline`: hearing events and timeline document links.
-- `obligations`: AI-suggested action items, review, restore, and proof links.
+- `obligations`: suggested action items, review, restore, and proof links.
 - `change_signals`: provider-detected changes that need lawyer review.
 - `readiness`: matter-readiness packet, source limits, AI augmentation, feedback.
 - `authority`: legal research/citation result contracts.
@@ -150,6 +150,7 @@ from models.verticals.legal.matter_summary import (
     LegalMatterIntelligenceRunStatus,
     LegalMatterIntelligenceSource,
     LegalMatterIntelligenceStatus,
+    LegalMatterUserNotice,
 )
 from models.verticals.legal.matter_summary_refresh import (
     LegalMatterIntelligenceRefreshRequest,
@@ -247,6 +248,7 @@ __all__ = [
     "LegalMatterIntelligenceBrief",
     "LegalMatterIntelligenceStatus",
     "LegalMatterIntelligenceResponse",
+    "LegalMatterUserNotice",
     "MatterSourceLedgerEntry",
     "MatterSourcePacket",
     "MatterSourceRef",

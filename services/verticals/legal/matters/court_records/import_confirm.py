@@ -348,7 +348,10 @@ class LegalMatterImportConfirmMixin:
                 *(safe_snapshot.get("warnings") or []),
                 {
                     "code": "LEGAL_SOURCE_SNAPSHOT_EXPIRED",
-                    "message": "Raw provider payload retention has expired; normalized matter state remains available.",
+                    "message": (
+                        "The original provider snapshot is no longer available. "
+                        "Saved court facts remain available."
+                    ),
                     "trust_state": LegalProviderTrustState.cannot_determine.value,
                 },
             ]

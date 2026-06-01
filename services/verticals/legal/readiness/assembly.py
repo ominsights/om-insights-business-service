@@ -3,6 +3,7 @@
 # ruff: noqa: F401,F403,F405
 from __future__ import annotations
 
+from services.verticals.legal.matters.trust_notices import legal_public_readiness_warning
 from services.verticals.legal.readiness.dependencies import *
 
 
@@ -142,8 +143,15 @@ class LegalReadinessAssemblyMixin:
             degraded_reason = None
         elif not degraded_sections:
             degraded_sections = ["ai_enhancement"]
-        if degraded_reason and degraded_reason not in warnings:
-            warnings.append(degraded_reason)
+        warnings = [
+            safe_warning
+            for warning in warnings
+            if (safe_warning := legal_public_readiness_warning(warning))
+        ]
+        if degraded_reason:
+            degraded_warning = legal_public_readiness_warning(degraded_reason)
+            if degraded_warning and degraded_warning not in warnings:
+                warnings.append(degraded_warning)
 
         packet = {
             "packet_id": str(uuid4()),

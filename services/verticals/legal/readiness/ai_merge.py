@@ -3,6 +3,7 @@
 # ruff: noqa: F401,F403,F405
 from __future__ import annotations
 
+from services.verticals.legal.matters.trust_notices import legal_public_readiness_warning
 from services.verticals.legal.readiness.dependencies import *
 
 
@@ -32,14 +33,17 @@ class LegalReadinessAiMergeMixin:
         ]
         warnings = list(
             dict.fromkeys(
-                [
+                safe_warning
+                for warning in [
                     *(base_packet.get("warnings") or []),
                     *(section_warning for section in ai_sections for section_warning in section.warnings),
                 ]
+                if (safe_warning := legal_public_readiness_warning(warning))
             )
         )
-        if result.degraded_reason and result.degraded_reason not in warnings:
-            warnings.append(result.degraded_reason)
+        degraded_warning = legal_public_readiness_warning(result.degraded_reason)
+        if degraded_warning and degraded_warning not in warnings:
+            warnings.append(degraded_warning)
         step_trace = list(base_packet.get("step_trace") or [])
         step_trace.append(
             {

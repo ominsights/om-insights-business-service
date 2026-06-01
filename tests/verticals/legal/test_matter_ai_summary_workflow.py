@@ -12,6 +12,7 @@ from services.verticals.legal.matters.source_context.fingerprint import (
 from services.verticals.legal.matters.summary.schema_recovery.diagnostics import (
     LegalMatterSummarySchemaDiagnostic,
     LegalMatterSummarySchemaError,
+    diagnostic_from_exception,
     payload_from_diagnostic,
 )
 from services.verticals.legal.matters.summary.schema_recovery.workflow import (
@@ -120,7 +121,7 @@ def test_initial_brief_change_summary_ignores_model_supplied_refresh_sections():
 
 
 def test_schema_recovery_uses_raw_failed_tool_output_when_ce_returns_failure_wrapper():
-    malformed = '{"status":"completed","matter_ai_summary":{"case_summary":"Alpha v Beta is pending."}}'
+    malformed = '{"status":"completed","matter_ai_summary":{"unexpected_model_field":"Alpha v Beta is pending."}}'
     diagnostic = LegalMatterSummarySchemaDiagnostic(
         schema_error_code="tool_status_failed",
         error_message="Tool failed schema validation",
@@ -140,7 +141,30 @@ def test_schema_recovery_uses_raw_failed_tool_output_when_ce_returns_failure_wra
 
     assert payload == {
         "status": "completed",
-        "matter_ai_summary": {"case_summary": "Alpha v Beta is pending."},
+        "matter_ai_summary": {"unexpected_model_field": "Alpha v Beta is pending."},
+    }
+
+
+def test_schema_recovery_extracts_raw_output_from_nested_ce_failure_details():
+    malformed = '{"status":"completed","matter_ai_summary":{"summary_sections":{"case_overview":"Alpha pending."}}}'
+    exc = LegalMatterSummarySchemaError(
+        "tool_status_failed",
+        "CE matter summary tool returned failed status",
+        raw_payload={
+            "status": "failed",
+            "error": {
+                "details": {
+                    "raw_output": malformed,
+                }
+            },
+        },
+    )
+
+    diagnostic = diagnostic_from_exception(exc, {"structured_data": exc.raw_payload})
+
+    assert payload_from_diagnostic(diagnostic) == {
+        "status": "completed",
+        "matter_ai_summary": {"summary_sections": {"case_overview": "Alpha pending."}},
     }
 
 
@@ -504,6 +528,115 @@ def test_status_reports_available_source_delta_without_marking_refresh_active():
     assert status["brief_source_status"] == "refresh_available"
     assert status["can_refresh"] is True
     assert status["source_change_types"] == ["lawyer_note"]
+
+
+def test_status_treats_same_import_pending_order_pdf_as_initial_import_settling():
+    service, snapshot_repository, *_ = build_service()
+    matter = _matter_with_snapshot(service, snapshot_repository)
+    _completed_base_summary(service, matter["matter_id"], source_manifest=_source_manifest())
+    service.document_repository.documents["order-doc"] = _provider_order_document(
+        document_id="order-doc",
+        status="processing",
+        chunks_count=0,
+        source_snapshot_id="snapshot-base",
+    )
+    service.repository.update(
+        "business-1",
+        matter["matter_id"],
+        {
+            "linked_document_ids": ["order-doc"],
+            "linked_document_links": [{"document_id": "order-doc", "role": "order"}],
+        },
+    )
+
+    status = service.get_matter_ai_summary_status(business_id="business-1", matter_id=matter["matter_id"])
+    stored_matter = service.repository.find_by_id("business-1", matter["matter_id"])
+
+    assert status["refresh_status"] == "no_new_sources"
+    assert status["brief_source_status"] == "initial_import_settling"
+    assert status["can_refresh"] is False
+    assert status["reviewable_source_delta_count"] == 0
+    assert status["source_delta_summary"]["primary_change_type"] == "initial_import_settling"
+    assert status["source_delta_summary"]["headline"] == "Imported court material is still being incorporated."
+    assert stored_matter["brief_source_status"] == "initial_import_settling"
+    assert stored_matter["pending_brief_source_delta_count"] == 0
+
+
+def test_status_treats_same_import_searchable_order_pdf_as_initial_import_material_ready():
+    service, snapshot_repository, *_ = build_service()
+    matter = _matter_with_snapshot(service, snapshot_repository)
+    _completed_base_summary(service, matter["matter_id"], source_manifest=_source_manifest())
+    service.document_repository.documents["order-doc"] = _provider_order_document(
+        document_id="order-doc",
+        status="processed",
+        chunks_count=1,
+        source_snapshot_id="snapshot-base",
+    )
+    service.repository.update(
+        "business-1",
+        matter["matter_id"],
+        {
+            "linked_document_ids": ["order-doc"],
+            "linked_document_links": [{"document_id": "order-doc", "role": "order"}],
+        },
+    )
+
+    status = service.get_matter_ai_summary_status(business_id="business-1", matter_id=matter["matter_id"])
+    stored_matter = service.repository.find_by_id("business-1", matter["matter_id"])
+
+    assert status["refresh_status"] == "initial_import_material_ready"
+    assert status["brief_source_status"] == "initial_import_material_ready"
+    assert status["can_refresh"] is True
+    assert status["reviewable_source_delta_count"] == 1
+    assert status["source_delta_summary"]["primary_change_type"] == "initial_import_material_ready"
+    assert status["source_delta_summary"]["headline"] == "Imported court order text is ready to add to this brief."
+    assert stored_matter["brief_source_status"] == "initial_import_material_ready"
+    assert stored_matter["pending_brief_source_delta_count"] == 1
+
+
+def test_status_treats_later_user_document_as_normal_source_delta():
+    service, snapshot_repository, *_ = build_service()
+    matter = _matter_with_snapshot(service, snapshot_repository)
+    _completed_base_summary(service, matter["matter_id"], source_manifest=_source_manifest())
+    service.document_repository.documents["user-doc"] = {
+        "document_id": "user-doc",
+        "business_id": "business-1",
+        "status": "processed",
+        "chunks_count": 1,
+        "content_sha256": "user-doc-content",
+        "metadata": {"document_type": "uploaded_document"},
+    }
+    service.repository.update(
+        "business-1",
+        matter["matter_id"],
+        {
+            "linked_document_ids": ["user-doc"],
+            "linked_document_links": [{"document_id": "user-doc", "role": "other"}],
+        },
+    )
+
+    status = service.get_matter_ai_summary_status(business_id="business-1", matter_id=matter["matter_id"])
+
+    assert status["refresh_status"] == "refresh_available"
+    assert status["brief_source_status"] == "refresh_available"
+    assert status["can_refresh"] is True
+    assert status["source_delta_summary"]["primary_change_type"] == "source_added"
+
+
+def test_research_recommendation_does_not_prompt_when_results_exist_but_manifest_is_missing():
+    service, *_ = build_service()
+
+    recommendation = service._research_recommendation(
+        base_summary={
+            "research_results": {"key_precedents": [{"title": "Existing authority"}]},
+            "research_manifest": {},
+        },
+        source_delta={},
+        full_manifest={},
+    )
+
+    assert recommendation["show_option"] is False
+    assert recommendation["reason_codes"] == []
 
 
 def test_legacy_import_boilerplate_note_removed_from_manifest_does_not_trigger_refresh():
@@ -1057,7 +1190,7 @@ def test_delta_aware_worker_recovers_top_level_summary_sections_without_repair_t
     assert completed["status"] == "completed"
     assert completed["summary_sections"]["case_overview"] == "Stable overview"
     assert completed["model_metadata"]["schema_recovery"]["status"] == "deterministic_recovered"
-    assert completed["warnings"][-1]["code"] == "LEGAL_SUMMARY_SCHEMA_RECOVERED"
+    assert completed["warnings"] == []
     assert all(
         call["payload"]["active_tools"] == ["legal_case_intelligence_brief"]
         for call in service.context_engine_adapter.calls
@@ -1643,6 +1776,33 @@ def _source_manifest(
         "documents": documents or [],
         "notes": notes or [],
         "hearing_outcomes": hearing_outcomes or [],
+    }
+
+
+def _provider_order_document(
+    *,
+    document_id: str,
+    status: str,
+    chunks_count: int,
+    source_snapshot_id: str,
+) -> dict:
+    return {
+        "document_id": document_id,
+        "business_id": "business-1",
+        "status": status,
+        "chunks_count": chunks_count,
+        "content_sha256": f"{document_id}-content",
+        "metadata": {
+            "document_type": "court_order",
+            "source": "provider_auto_download",
+            "source_origin": "provider_import",
+            "legal_source_origin": "provider_import",
+            "source_provider": "ecourts_india",
+            "source_snapshot_id": source_snapshot_id,
+            "import_snapshot_id": source_snapshot_id,
+            "source_material_phase": "initial_import",
+            "source_order_id": f"{document_id}-order",
+        },
     }
 
 

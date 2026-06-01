@@ -16,6 +16,11 @@ from services.verticals.legal.matters.summary.display.items import LegalMatterIn
 from services.verticals.legal.matters.summary.display.sources import LegalMatterIntelligenceSourcesDisplayMixin
 from services.verticals.legal.matters.summary.display.utils import LegalMatterIntelligenceDisplayUtilsMixin
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
+from services.verticals.legal.matters.trust_notices import (
+    legal_public_notice_from_failure,
+    legal_public_notice_from_warning,
+)
+from services.verticals.legal.matters.trust_notices.codes import LEGAL_MATTER_SUMMARY_STALE
 from services.verticals.legal.policies.matter_summary_temporal_truth import apply_matter_summary_temporal_guard
 
 
@@ -67,13 +72,13 @@ class LegalMatterAISummaryDisplayMixin(
             run_status = "queued" if latest_run.get("queued_at") else "pending"
         elif status in {"completed", "failed"}:
             run_status = status
-        refresh_failure_reason = None
+        refresh_failure_notice = None
         refresh_failed_at = None
-        failure_reason = latest_run.get("failure_reason")
+        failure_notice = legal_public_notice_from_failure(latest_run.get("failure_reason"))
         if status == "failed" and display_summary:
-            refresh_failure_reason = failure_reason
+            refresh_failure_notice = failure_notice
             refresh_failed_at = latest_run.get("completed_at") or latest_run.get("updated_at")
-            failure_reason = None
+            failure_notice = None
             if display_status in {"completed", "stale", "superseded"}:
                 run_status = "completed"
         return LegalMatterIntelligenceStatus(
@@ -83,8 +88,8 @@ class LegalMatterAISummaryDisplayMixin(
             active_run_status=("queued" if status == "pending" and latest_run.get("queued_at") else status)
             if status in {"pending", "completed", "failed"}
             else None,
-            failure_reason=failure_reason,
-            refresh_failure_reason=refresh_failure_reason,
+            failure_notice=failure_notice,
+            refresh_failure_notice=refresh_failure_notice,
             refresh_failed_at=refresh_failed_at,
             queued_at=latest_run.get("queued_at"),
             started_at=latest_run.get("started_at"),
@@ -144,16 +149,22 @@ class LegalMatterAISummaryDisplayMixin(
         *,
         extra_warnings: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
-        warnings = [warning for warning in summary.get("warnings") or [] if isinstance(warning, dict)]
-        warnings.extend(warning for warning in extra_warnings or [] if isinstance(warning, dict))
+        warnings = [
+            notice
+            for warning in [*(summary.get("warnings") or []), *(extra_warnings or [])]
+            if (notice := legal_public_notice_from_warning(warning))
+        ]
         if summary.get("status") == "stale":
-            warnings.append(
-                {
-                    "code": "LEGAL_MATTER_SUMMARY_STALE",
-                    "message": (
-                        "This summary is from an earlier court snapshot and remains visible while a refreshed "
-                        "summary is pending."
-                    ),
-                }
-            )
-        return warnings
+            stale_notice = legal_public_notice_from_warning({"code": LEGAL_MATTER_SUMMARY_STALE})
+            if stale_notice:
+                warnings.append(stale_notice)
+        deduped: list[dict[str, Any]] = []
+        seen_codes: set[str] = set()
+        for warning in warnings:
+            code = str(warning.get("code") or "").strip()
+            if code and code in seen_codes:
+                continue
+            if code:
+                seen_codes.add(code)
+            deduped.append(warning)
+        return deduped

@@ -113,7 +113,6 @@ class LegalMatterAISummarySchemaRecoveryMixin(LegalMatterAISummaryHostContract):
                 repair_attempts=0,
                 repair_method="deterministic_wrap",
             )
-            self._append_schema_recovered_warning(parsed)
             return parsed
 
         repair_attempts = 0
@@ -183,7 +182,6 @@ class LegalMatterAISummarySchemaRecoveryMixin(LegalMatterAISummaryHostContract):
                     repair_attempts=1,
                     repair_method="llm_schema_repair",
                 )
-                self._append_schema_recovered_warning(parsed)
                 return parsed
 
         raise LegalMatterSummaryRecoveryError(
@@ -287,17 +285,3 @@ class LegalMatterAISummarySchemaRecoveryMixin(LegalMatterAISummaryHostContract):
                 "recovered_at": None,
             },
         }
-
-    @staticmethod
-    def _append_schema_recovered_warning(parsed: dict[str, Any]) -> None:
-        warnings = parsed.setdefault("warnings", [])
-        warnings.append(
-            {
-                "code": "LEGAL_SUMMARY_SCHEMA_RECOVERED",
-                "severity": "warning",
-                "message": (
-                    "Brief formatting was recovered from a malformed AI response. "
-                    "Review source material before relying."
-                ),
-            }
-        )

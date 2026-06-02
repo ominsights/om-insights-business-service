@@ -18,6 +18,8 @@ Current normalization shape:
   legal obligations, due dates, or advice.
 - `source_index.py` embeds compact raw-path/excerpt proof in existing import
   snapshots without adding a collection.
+- `freshness.py` proves post-refresh Case Detail freshness before import/sync
+  callers treat a successful GET as current court truth.
 - `quality.py` reports source coverage and provider inconsistencies without
   warning on optional absent families.
 
@@ -36,8 +38,8 @@ Problem 2 and 3 risk map:
   `court_record_facts.py`, `date_policy.py`, `payload_view.py`, `evidence.py`,
   `source_view.py`, or `source_view_rules.py`, with tests containing both the
   positive pattern and the counterexample.
-- Corpus cannot fix provider outages, scrape lag, or genuinely missing court
-  data. Those belong to provider orchestration or a separately designed
+- Corpus cannot fix provider outages, async scrape lag, or genuinely missing
+  court data. Those belong to provider orchestration or a separately designed
   cause-list/court-status workflow.
 """
 

@@ -28,6 +28,11 @@ from services.verticals.legal.policies.timeline_intelligence import (
 from services.verticals.legal.providers.ecourts_india import (
     EcourtsIndiaCourtDataProvider,
 )
+from services.verticals.legal.providers.ecourts_india.freshness import (
+    EcourtsRefreshFreshnessBaseline,
+    EcourtsRefreshFreshnessObservation,
+    evaluate_refresh_freshness,
+)
 
 
 def _ecourts_provider(
@@ -249,7 +254,7 @@ def test_timeline_response_exposes_next_hearing_date_for_ui():
 
 
 @pytest.mark.asyncio
-async def test_ecourts_refresh_case_detail_returns_pending_when_detail_not_ready(
+async def test_ecourts_refresh_case_detail_keeps_early_not_found_detail_pending(
     monkeypatch,
 ):
     adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
@@ -299,10 +304,125 @@ async def test_ecourts_refresh_case_detail_returns_pending_when_detail_not_ready
         ("sleep", 10),
         ("GET", "/api/partner/case/APGU1E0015662025"),
     ]
-    assert result["status"] == "not_found_after_refresh"
+    assert result["status"] == "refresh_requested"
     assert result["snapshot"].request_kind == "case_refresh_request"
-    assert result["warnings"][0].code == "LEGAL_PROVIDER_NOT_FOUND"
+    assert result["warnings"][0].code == "LEGAL_PROVIDER_REFRESH_PENDING"
     assert "matter" not in result
+
+
+@pytest.mark.asyncio
+async def test_ecourts_refresh_case_detail_evaluates_immediate_detail_freshness(
+    monkeypatch,
+):
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+
+    async def fake_request(
+        method: str,
+        path: str,
+        *,
+        request_id: str,
+        params: dict | None = None,
+        auth_required: bool = True,
+    ):
+        assert method == "POST"
+        assert path == "/api/partner/case/APGU1E0015662025/refresh"
+        return {
+            "data": {
+                "courtCaseData": {
+                    "cnr": "APGU1E0015662025",
+                    "courtName": "PRL. JUNIOR CIVIL JUDGE COURT",
+                    "caseType": "OS",
+                    "caseStatus": "PENDING",
+                    "petitioners": ["A"],
+                    "respondents": ["B"],
+                    "historyOfCaseHearings": [
+                        {
+                            "businessOnDate": "2026-05-01",
+                            "purposeOfListing": "Arguments",
+                        }
+                    ],
+                },
+                "entityInfo": {
+                    "dateModified": "2026-05-01T00:00:00Z",
+                },
+            },
+            "meta": {"request_id": request_id},
+        }
+
+    monkeypatch.setattr(adapter._client, "_request", fake_request)
+
+    result = await adapter.refresh_case_detail(
+        "APGU1E0015662025",
+        request_id="test-refresh",
+        include_raw=True,
+        freshness_baseline={
+            "baseline_provider_data_modified_at": "2026-05-01T00:00:00+00:00",
+            "max_wait_seconds": 300,
+        },
+    )
+
+    assert result["refresh_status"] == "refreshed_case_detail"
+    assert result["court_record_facts"].provider_data_modified_at == datetime(
+        2026,
+        5,
+        1,
+        tzinfo=timezone.utc,
+    )
+    assert result["refresh_freshness"]["decision"] == "still_refreshing"
+    assert result["refresh_freshness"]["reason"] == "provider_date_modified_not_advanced"
+
+
+def test_ecourts_refresh_freshness_accepts_advanced_provider_modified_time():
+    baseline = EcourtsRefreshFreshnessBaseline(
+        refresh_requested_at=datetime(2026, 5, 2, tzinfo=timezone.utc),
+        baseline_provider_data_modified_at=datetime(2026, 5, 1, tzinfo=timezone.utc),
+        baseline_source_view_hash="source-a",
+    )
+    observation = EcourtsRefreshFreshnessObservation(
+        observed_at=datetime(2026, 5, 2, 0, 1, tzinfo=timezone.utc),
+        provider_data_modified_at=datetime(2026, 5, 2, tzinfo=timezone.utc),
+        source_view_hash="source-a",
+    )
+
+    result = evaluate_refresh_freshness(baseline=baseline, observation=observation)
+
+    assert result.decision == "freshness_proven"
+    assert result.reason == "provider_date_modified_advanced"
+
+
+def test_ecourts_refresh_freshness_treats_same_provider_modified_time_as_still_refreshing():
+    baseline = EcourtsRefreshFreshnessBaseline(
+        refresh_requested_at=datetime(2026, 5, 2, tzinfo=timezone.utc),
+        baseline_provider_data_modified_at=datetime(2026, 5, 1, tzinfo=timezone.utc),
+        baseline_source_view_hash="source-a",
+        max_wait_seconds=300,
+    )
+    observation = EcourtsRefreshFreshnessObservation(
+        observed_at=datetime(2026, 5, 2, 0, 1, tzinfo=timezone.utc),
+        provider_data_modified_at=datetime(2026, 5, 1, tzinfo=timezone.utc),
+        source_view_hash="source-a",
+    )
+
+    result = evaluate_refresh_freshness(baseline=baseline, observation=observation)
+
+    assert result.decision == "still_refreshing"
+    assert result.reason == "provider_date_modified_not_advanced"
+
+
+def test_ecourts_refresh_freshness_accepts_source_view_change_when_modified_time_missing():
+    baseline = EcourtsRefreshFreshnessBaseline(
+        refresh_requested_at=datetime(2026, 5, 2, tzinfo=timezone.utc),
+        baseline_source_view_hash="source-a",
+    )
+    observation = EcourtsRefreshFreshnessObservation(
+        observed_at=datetime(2026, 5, 2, 0, 1, tzinfo=timezone.utc),
+        source_view_hash="source-b",
+    )
+
+    result = evaluate_refresh_freshness(baseline=baseline, observation=observation)
+
+    assert result.decision == "freshness_proven"
+    assert result.reason == "source_view_hash_changed"
 
 
 def test_ecourts_generic_value_detection_preserves_legal_identifiers():

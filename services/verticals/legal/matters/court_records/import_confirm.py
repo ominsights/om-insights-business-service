@@ -726,7 +726,7 @@ class LegalMatterImportConfirmMixin:
             decision_date=self._safe_date(facts.decision_date),
             first_hearing_date=self._safe_date(facts.first_hearing_date),
             last_hearing_date=self._safe_date(facts.last_hearing_date),
-            provider_data_modified_at=None,
+            provider_data_modified_at=facts.provider_data_modified_at,
             limitation_date=None,
             linked_project_id=None,
             linked_document_ids=[],

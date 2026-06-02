@@ -16,6 +16,9 @@ UI feel faster; that would undo the import trust boundary.
 from __future__ import annotations
 
 from services.verticals.legal.matters.support.dependencies import *
+from services.verticals.legal.providers.ecourts_india.freshness import (
+    merge_provider_freshness,
+)
 
 
 class LegalMatterImportRefreshMixin:
@@ -166,6 +169,10 @@ class LegalMatterImportRefreshMixin:
                 cnr_number,
                 request_id=request_id,
                 include_raw=True,
+                freshness_baseline=self._import_refresh_freshness_baseline(
+                    refresh_snapshot,
+                    max_wait_seconds=max_wait_seconds,
+                ),
             )
         except LegalProviderError as exc:
             log_provider_failure(
@@ -182,13 +189,13 @@ class LegalMatterImportRefreshMixin:
                     return self._cnr_import_refresh_response_from_snapshot(
                         snapshot=refresh_snapshot,
                         status="not_found_after_refresh",
-                        message="Fresh court lookup completed, but no case detail was returned for this CNR.",
+                        message="No matching court record was found after checking the provider.",
                         warning=exc,
                     )
                 return self._cnr_import_refresh_response_from_snapshot(
                     snapshot=refresh_snapshot,
                     status="refreshing",
-                    message="Court refresh is still preparing the latest record.",
+                    message="Court record is still updating. We will check again shortly.",
                     warning=exc,
                 )
             if exc.status_code == 202 or exc.code == "LEGAL_PROVIDER_REFRESH_PENDING":
@@ -196,19 +203,37 @@ class LegalMatterImportRefreshMixin:
                     return self._cnr_import_refresh_response_from_snapshot(
                         snapshot=refresh_snapshot,
                         status="refresh_timeout",
-                        message="Court refresh is taking longer than expected. Try checking again in a minute.",
+                        message="Court record is still updating. Try again later.",
                         warning=exc,
                     )
                 return self._cnr_import_refresh_response_from_snapshot(
                     snapshot=refresh_snapshot,
                     status="refreshing",
-                    message="Court refresh is still preparing the latest record.",
+                    message="Court record is still updating. We will check again shortly.",
                     warning=exc,
                 )
             return self._cnr_import_terminal_refresh_status(
                 cnr_number=cnr_number,
                 error=exc,
                 refresh_snapshot=refresh_snapshot,
+            )
+        freshness = result.get("refresh_freshness")
+        if isinstance(freshness, dict) and freshness.get("decision") != "freshness_proven":
+            self._record_import_refresh_freshness(
+                business_id=business_id,
+                refresh_snapshot=refresh_snapshot,
+                provider_freshness=freshness,
+            )
+            if freshness.get("decision") == "refresh_timeout" or elapsed_seconds >= max_wait_seconds:
+                return self._cnr_import_refresh_response_from_snapshot(
+                    snapshot=refresh_snapshot,
+                    status="refresh_timeout",
+                    message="Court record is still updating. Try again later.",
+                )
+            return self._cnr_import_refresh_response_from_snapshot(
+                snapshot=refresh_snapshot,
+                status="refreshing",
+                message="Court record is still updating. We will check again shortly.",
             )
         return self._store_cnr_import_preview(
             business_id=business_id,
@@ -297,6 +322,17 @@ class LegalMatterImportRefreshMixin:
                 "refreshed_case_detail": True,
             },
         )
+        freshness = provider_transport.get("provider_freshness") if isinstance(provider_transport, dict) else None
+        log_provider_freshness(
+            operation="legal_provider_refresh_freshness_proven",
+            business_id=business_id,
+            provider=LegalProviderSource.ecourts_india.value,
+            request_kind="import_cnr_preview",
+            request_id=request_id,
+            snapshot_id=snapshot["snapshot_id"],
+            cnr_hash=stable_log_id(cnr_number),
+            provider_freshness=freshness if isinstance(freshness, dict) else {},
+        )
         court_record_facts = result["court_record_facts"].model_copy(
             update={"raw_snapshot_id": snapshot["snapshot_id"]}
         )
@@ -367,6 +403,16 @@ class LegalMatterImportRefreshMixin:
                 "retry_after_seconds": normalized_payload["retry_after_seconds"],
             },
         )
+        log_provider_freshness(
+            operation="legal_provider_refresh_requested",
+            business_id=business_id,
+            provider=LegalProviderSource.ecourts_india.value,
+            request_kind="import_refresh_request",
+            request_id=request_id,
+            snapshot_id=snapshot["snapshot_id"],
+            cnr_hash=stable_log_id(cnr_number),
+            provider_freshness={},
+        )
         return LegalMatterImportRefreshResponse(
             status="refreshing",
             cnr_number=cnr_number,
@@ -422,7 +468,7 @@ class LegalMatterImportRefreshMixin:
     ) -> LegalMatterImportRefreshResponse:
         if error.code == "LEGAL_PROVIDER_NOT_FOUND":
             status = "not_found_after_refresh"
-            message = "Fresh court lookup completed, but no case detail was returned for this CNR."
+            message = "No matching court record was found after checking the provider."
         elif error.code in {"LEGAL_PROVIDER_TIMEOUT", "LEGAL_PROVIDER_UNAVAILABLE", "LEGAL_PROVIDER_RATE_LIMITED"}:
             status = "provider_unavailable"
             message = "Court data provider is unavailable. Try again shortly."
@@ -547,7 +593,66 @@ class LegalMatterImportRefreshMixin:
             seconds = int(value)
         except (TypeError, ValueError):
             seconds = CNR_IMPORT_REFRESH_MAX_WAIT_SECONDS
-        return max(10, min(seconds, 120))
+        return max(10, min(seconds, CNR_IMPORT_REFRESH_MAX_WAIT_SECONDS))
+
+    def _import_refresh_freshness_baseline(
+        self,
+        refresh_snapshot: dict[str, Any],
+        *,
+        max_wait_seconds: int,
+    ) -> dict[str, Any]:
+        provider_transport = refresh_snapshot.get("provider_transport") or {}
+        provider_freshness = (
+            provider_transport.get("provider_freshness")
+            if isinstance(provider_transport, dict)
+            else None
+        )
+        baseline: dict[str, Any] = {
+            "refresh_requested_at": refresh_snapshot.get("created_at"),
+            "max_wait_seconds": max_wait_seconds,
+        }
+        if isinstance(provider_freshness, dict):
+            baseline["baseline_provider_data_modified_at"] = provider_freshness.get(
+                "baseline_provider_data_modified_at"
+            )
+            baseline["baseline_raw_payload_hash"] = provider_freshness.get("baseline_raw_payload_hash")
+            baseline["baseline_source_view_hash"] = provider_freshness.get("baseline_source_view_hash")
+        return baseline
+
+    def _record_import_refresh_freshness(
+        self,
+        *,
+        business_id: str,
+        refresh_snapshot: dict[str, Any],
+        provider_freshness: dict[str, Any],
+    ) -> None:
+        provider_transport = refresh_snapshot.get("provider_transport") or {}
+        existing = (
+            provider_transport.get("provider_freshness")
+            if isinstance(provider_transport, dict)
+            else {}
+        )
+        merged = merge_provider_freshness(existing if isinstance(existing, dict) else {}, provider_freshness)
+        snapshot_id = refresh_snapshot.get("snapshot_id")
+        if snapshot_id:
+            self.snapshot_repository.update_provider_freshness(
+                business_id,
+                str(snapshot_id),
+                merged,
+            )
+            decision = merged.get("decision")
+            log_provider_freshness(
+                operation=(
+                    "legal_provider_refresh_timeout"
+                    if decision == "refresh_timeout"
+                    else "legal_provider_refresh_still_pending"
+                ),
+                business_id=business_id,
+                provider=LegalProviderSource.ecourts_india.value,
+                request_kind="import_refresh_check",
+                snapshot_id=str(snapshot_id),
+                provider_freshness=merged,
+            )
 
     def _first_present_value(self, data: dict[str, Any], keys: list[str]) -> Any:
         for key in keys:

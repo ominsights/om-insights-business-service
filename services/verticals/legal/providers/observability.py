@@ -86,3 +86,46 @@ def log_provider_failure(
         error_status_code=getattr(error, "status_code", None),
         error_message=str(getattr(error, "message", None) or error),
     )
+
+
+def log_provider_freshness(
+    *,
+    operation: str,
+    business_id: str,
+    provider: str,
+    request_kind: str,
+    request_id: str | None = None,
+    matter_id: str | None = None,
+    snapshot_id: str | None = None,
+    cnr_hash: str | None = None,
+    provider_freshness: dict[str, Any] | None = None,
+) -> None:
+    """Log refresh freshness decisions without exposing raw Case Detail payloads."""
+
+    freshness = provider_freshness if isinstance(provider_freshness, dict) else {}
+    logger.info(
+        "Legal provider refresh freshness observed",
+        component="LegalProviderObservability",
+        operation=operation,
+        business_id=business_id,
+        matter_id=matter_id,
+        provider=provider,
+        request_kind=request_kind,
+        request_id=request_id,
+        snapshot_id=snapshot_id,
+        cnr_hash=cnr_hash,
+        freshness_decision=freshness.get("decision"),
+        freshness_reason=freshness.get("reason"),
+        refresh_requested_at=freshness.get("refresh_requested_at"),
+        baseline_provider_data_modified_at=freshness.get("baseline_provider_data_modified_at"),
+        latest_observed_provider_data_modified_at=freshness.get(
+            "latest_observed_provider_data_modified_at"
+        ),
+        poll_attempts=freshness.get("poll_attempts"),
+        elapsed_seconds=freshness.get("elapsed_seconds"),
+        detail_request_ids=(freshness.get("detail_request_ids") or [])[:8],
+        baseline_raw_payload_hash=freshness.get("baseline_raw_payload_hash"),
+        observed_raw_payload_hash=freshness.get("observed_raw_payload_hash"),
+        baseline_source_view_hash=freshness.get("baseline_source_view_hash"),
+        observed_source_view_hash=freshness.get("observed_source_view_hash"),
+    )

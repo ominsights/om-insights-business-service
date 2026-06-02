@@ -58,6 +58,7 @@ class EcourtsIndiaCourtRecordFactsMixin:
             last_hearing_date=self._last_hearing_date(data),
             decision_date=self._string(self._first_present(data, ["decisionDate", "decision_date", "disposalDate"])),
             next_date=self._next_date(data),
+            provider_data_modified_at=self._provider_data_modified_at(data),
             advocates=self._court_value_string_list(self._first_present(data, ["petitionerAdvocates"])),
             judges=self._court_value_string_list(self._first_present(data, ["judges"])),
             title=self._court_record_title(data, petitioners=petitioners, respondents=respondents),

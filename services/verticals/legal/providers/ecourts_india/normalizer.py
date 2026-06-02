@@ -160,6 +160,9 @@ class EcourtsIndiaCaseNormalizer(
     def positive_int(self, *args: Any, **kwargs: Any) -> int | None:
         return self._positive_int(*args, **kwargs)
 
+    def string(self, value: Any) -> str:
+        return self._string(value)
+
     def provider_request_id(self, *args: Any, **kwargs: Any) -> str | None:
         return self._provider_request_id(*args, **kwargs)
 

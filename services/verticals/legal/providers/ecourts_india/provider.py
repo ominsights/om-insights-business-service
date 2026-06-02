@@ -8,13 +8,23 @@ replaceable while all provider meaning stays in the Legal service boundary.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 from typing import Any
 
 from models.verticals.legal import LegalProviderSource
 from services.verticals.legal.errors import LegalProviderError
 from services.verticals.legal.ports.outbound import EcourtsIndiaRawClientPort
+from services.verticals.legal.providers.ecourts_india.freshness import (
+    EcourtsRefreshFreshnessBaseline,
+    EcourtsRefreshFreshnessObservation,
+    EcourtsRefreshFreshnessResult,
+    evaluate_refresh_freshness,
+)
 from services.verticals.legal.providers.ecourts_india.normalizer import (
     EcourtsIndiaCaseNormalizer,
+)
+from services.verticals.legal.providers.ecourts_india.source_view import (
+    EcourtsIndiaSourceViewBuilder,
 )
 
 
@@ -109,6 +119,7 @@ class EcourtsIndiaCourtDataProvider:
         *,
         request_id: str,
         include_raw: bool = False,
+        freshness_baseline: dict[str, Any] | EcourtsRefreshFreshnessBaseline | None = None,
     ) -> dict[str, Any]:
         """Request provider refresh, then normalize the refreshed Case Detail.
 
@@ -122,18 +133,25 @@ class EcourtsIndiaCourtDataProvider:
             cnr_number,
             request_id=request_id,
         )
+        refresh_requested_at = datetime.now(timezone.utc)
         data = self._response_data(raw)
         if self._is_refresh_ack(data):
+            baseline = self._freshness_baseline(
+                freshness_baseline,
+                refresh_requested_at=refresh_requested_at,
+            )
             refresh_request = self._refresh_request_result(
                 raw=raw,
                 cnr_number=cnr_number,
                 include_raw=include_raw,
+                freshness_baseline=baseline,
             )
             try:
                 result = await self._fetch_after_refresh_ack(
                     cnr_number,
                     request_id=request_id,
                     include_raw=include_raw,
+                    freshness_baseline=baseline,
                 )
             except LegalProviderError as exc:
                 if exc.code in {
@@ -141,15 +159,23 @@ class EcourtsIndiaCourtDataProvider:
                     "LEGAL_PROVIDER_UNAVAILABLE",
                     "LEGAL_PROVIDER_REFRESH_PENDING",
                 }:
-                    status = (
-                        "not_found_after_refresh" if exc.code == "LEGAL_PROVIDER_NOT_FOUND" else "refresh_requested"
-                    )
+                    provider_freshness = getattr(exc, "provider_freshness", None)
+                    status = "refresh_requested"
+                    if exc.code == "LEGAL_PROVIDER_NOT_FOUND":
+                        status = "not_found_after_refresh"
+                    elif (
+                        isinstance(provider_freshness, dict)
+                        and provider_freshness.get("decision") == "refresh_timeout"
+                    ):
+                        status = "refresh_timeout"
                     return self._refresh_request_result(
                         raw=raw,
                         cnr_number=cnr_number,
                         include_raw=include_raw,
                         status=status,
                         warning=exc,
+                        freshness_baseline=baseline,
+                        provider_freshness=provider_freshness,
                     )
                 raise
             result["refresh_status"] = "refreshed_case_detail"
@@ -161,6 +187,16 @@ class EcourtsIndiaCourtDataProvider:
             include_raw=include_raw,
         )
         result["refresh_status"] = "refreshed_case_detail"
+        baseline = self._freshness_baseline(
+            freshness_baseline,
+            refresh_requested_at=refresh_requested_at,
+        )
+        if baseline:
+            result = self._with_refresh_freshness(
+                result,
+                baseline=baseline,
+                detail_request_id=request_id,
+            )
         return result
 
     async def request_case_refresh(
@@ -195,6 +231,7 @@ class EcourtsIndiaCourtDataProvider:
         *,
         request_id: str,
         include_raw: bool = False,
+        freshness_baseline: dict[str, Any] | EcourtsRefreshFreshnessBaseline | None = None,
     ) -> dict[str, Any]:
         """Fetch Case Detail after an import refresh request has been accepted."""
         raw = await self._client.fetch_case_by_cnr_raw(
@@ -207,6 +244,13 @@ class EcourtsIndiaCourtDataProvider:
             include_raw=include_raw,
         )
         result["refresh_status"] = "refreshed_case_detail"
+        baseline = self._freshness_baseline(freshness_baseline)
+        if baseline:
+            result = self._with_refresh_freshness(
+                result,
+                baseline=baseline,
+                detail_request_id=request_id,
+            )
         return result
 
     def _refresh_request_result(
@@ -217,6 +261,8 @@ class EcourtsIndiaCourtDataProvider:
         include_raw: bool,
         status: str = "refresh_requested",
         warning: LegalProviderError | None = None,
+        freshness_baseline: EcourtsRefreshFreshnessBaseline | None = None,
+        provider_freshness: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         data = self._response_data(raw)
         retry_after_seconds = (
@@ -240,6 +286,12 @@ class EcourtsIndiaCourtDataProvider:
                     data,
                     ["estimatedTime", "estimated_time", "eta"],
                 ),
+                "refresh_requested_at": (
+                    freshness_baseline.refresh_requested_at.isoformat()
+                    if freshness_baseline and freshness_baseline.refresh_requested_at
+                    else None
+                ),
+                "provider_freshness": provider_freshness or {},
             },
         }
         warnings = (
@@ -349,31 +401,46 @@ class EcourtsIndiaCourtDataProvider:
         *,
         request_id: str,
         include_raw: bool,
+        freshness_baseline: EcourtsRefreshFreshnessBaseline,
     ) -> dict[str, Any]:
         """Poll case detail after the provider accepts an async refresh request."""
         last_error: LegalProviderError | None = None
+        last_freshness: dict[str, Any] | None = None
         for attempt in range(self.REFRESH_POLL_ATTEMPTS):
             await asyncio.sleep(self.REFRESH_POLL_DELAY_SECONDS)
+            detail_request_id = f"{request_id}-detail-{attempt + 1}"
             try:
                 result = await self.fetch_case_detail_after_refresh(
                     cnr_number,
-                    request_id=f"{request_id}-detail-{attempt + 1}",
+                    request_id=detail_request_id,
                     include_raw=include_raw,
+                    freshness_baseline=freshness_baseline,
                 )
             except LegalProviderError as exc:
                 if exc.code != "LEGAL_PROVIDER_NOT_FOUND":
                     raise
                 last_error = exc
                 continue
+            freshness = result.get("refresh_freshness")
+            if isinstance(freshness, dict):
+                last_freshness = freshness
+                if freshness.get("decision") == "freshness_proven":
+                    return result
+                if freshness.get("decision") == "refresh_timeout":
+                    break
+                continue
             return result
-        if last_error:
-            raise last_error
-        raise LegalProviderError(
+        error = LegalProviderError(
             code="LEGAL_PROVIDER_REFRESH_PENDING",
             message="Court data refresh was accepted, but refreshed case detail is not available yet.",
             provider=self.PROVIDER.value,
             status_code=202,
         )
+        if last_freshness:
+            setattr(error, "provider_freshness", last_freshness)
+        elif last_error:
+            setattr(error, "provider_last_error_code", last_error.code)
+        raise error
 
     def _normalize_case_detail(
         self,
@@ -408,6 +475,99 @@ class EcourtsIndiaCourtDataProvider:
 
     def _warning(self, *args: Any, **kwargs: Any):
         return self._normalizer.warning(*args, **kwargs)
+
+    def _freshness_baseline(
+        self,
+        value: dict[str, Any] | EcourtsRefreshFreshnessBaseline | None,
+        *,
+        refresh_requested_at: datetime | None = None,
+    ) -> EcourtsRefreshFreshnessBaseline | None:
+        if value is None and refresh_requested_at is None:
+            return None
+        if isinstance(value, EcourtsRefreshFreshnessBaseline):
+            if refresh_requested_at and value.refresh_requested_at is None:
+                return EcourtsRefreshFreshnessBaseline(
+                    refresh_requested_at=refresh_requested_at,
+                    baseline_provider_data_modified_at=value.baseline_provider_data_modified_at,
+                    baseline_raw_payload_hash=value.baseline_raw_payload_hash,
+                    baseline_source_view_hash=value.baseline_source_view_hash,
+                    max_wait_seconds=value.max_wait_seconds,
+                )
+            return value
+        payload = dict(value or {})
+        return EcourtsRefreshFreshnessBaseline(
+            refresh_requested_at=self._datetime_value(
+                payload.get("refresh_requested_at") or refresh_requested_at
+            ),
+            baseline_provider_data_modified_at=self._datetime_value(
+                payload.get("baseline_provider_data_modified_at")
+                or payload.get("provider_data_modified_at")
+            ),
+            baseline_raw_payload_hash=self._string_or_none(payload.get("baseline_raw_payload_hash")),
+            baseline_source_view_hash=self._string_or_none(payload.get("baseline_source_view_hash")),
+            max_wait_seconds=self._positive_int(payload.get("max_wait_seconds")),
+        )
+
+    def _with_refresh_freshness(
+        self,
+        result: dict[str, Any],
+        *,
+        baseline: EcourtsRefreshFreshnessBaseline,
+        detail_request_id: str,
+    ) -> dict[str, Any]:
+        snapshot = result.get("snapshot")
+        raw_payload = getattr(snapshot, "raw_payload", None)
+        source_view_builder = EcourtsIndiaSourceViewBuilder()
+        raw_payload_hash = source_view_builder.raw_payload_hash(raw_payload)
+        source_view = source_view_builder.build(raw_payload)
+        facts = result.get("court_record_facts")
+        observed_modified = getattr(facts, "provider_data_modified_at", None)
+        observation = EcourtsRefreshFreshnessObservation(
+            observed_at=datetime.now(timezone.utc),
+            provider_data_modified_at=observed_modified,
+            raw_payload_hash=raw_payload_hash,
+            source_view_hash=source_view.get("source_view_hash"),
+            detail_request_id=detail_request_id,
+        )
+        freshness_result = evaluate_refresh_freshness(
+            baseline=baseline,
+            observation=observation,
+        )
+        return self._attach_refresh_freshness(result, freshness_result)
+
+    def _attach_refresh_freshness(
+        self,
+        result: dict[str, Any],
+        freshness_result: EcourtsRefreshFreshnessResult,
+    ) -> dict[str, Any]:
+        freshness = freshness_result.to_provider_transport()
+        provider_transport = dict(result.get("provider_transport") or {})
+        provider_transport["provider_freshness"] = freshness
+        return {
+            **result,
+            "refresh_freshness": freshness,
+            "provider_transport": provider_transport,
+        }
+
+    def _datetime_value(self, value: Any) -> datetime | None:
+        if isinstance(value, datetime):
+            if value.tzinfo is None:
+                return value.replace(tzinfo=timezone.utc)
+            return value.astimezone(timezone.utc)
+        if value in (None, ""):
+            return None
+        text = str(value).replace("Z", "+00:00")
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+
+    def _string_or_none(self, value: Any) -> str | None:
+        text = self._normalizer.string(value)
+        return text or None
 
     def _redact(self, value: Any) -> Any:
         return self._normalizer.redact(value)

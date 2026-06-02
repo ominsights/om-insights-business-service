@@ -173,6 +173,49 @@ def test_initial_matter_intelligence_does_not_project_section_baseline_as_change
     assert response["brief"]["change_summary"]["stable_sections_preserved"] == []
 
 
+def test_latest_matter_intelligence_exposes_no_authorities_notice_as_product_copy():
+    service, *_ = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(title="State v Accused", court_name="District Court", client_name="State"),
+    )
+    pending, _ = service.matter_ai_summary_repository.create_or_get_pending(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        source_snapshot_id="snapshot-1",
+        summary_source_hash="source-hash",
+        generated_by="user-1",
+        source_manifest={"court_snapshot": None, "documents": [], "notes": []},
+    )
+    service.matter_ai_summary_repository.mark_completed(
+        business_id="business-1",
+        summary_id=pending["summary_id"],
+        summary_sections={"case_overview": "The matter is pending from checked court material."},
+        research_results={},
+        warnings=[
+            {
+                "code": "LEGAL_MATTER_INTELLIGENCE_RESEARCH_NO_AUTHORITIES",
+                "message": "Internal provider returned no results.",
+            }
+        ],
+        model_metadata={},
+    )
+
+    response = service.get_matter_ai_summary_latest(business_id="business-1", matter_id=matter["matter_id"])
+
+    assert response["brief"]["warnings"] == [
+        {
+            "code": "LEGAL_MATTER_INTELLIGENCE_RESEARCH_NO_AUTHORITIES",
+            "severity": "info",
+            "message": (
+                "No matching legal authorities were found from the available case material. "
+                "Upload pleadings, orders, or offence/section details to improve research."
+            ),
+            "action": "review_sources",
+        }
+    ]
+
+
 def test_matter_intelligence_sources_infer_manifest_source_types_and_dedupe_documents():
     service, *_ = build_service()
 

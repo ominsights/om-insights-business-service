@@ -312,6 +312,24 @@ def test_faithfulness_judge_invalid_schema_is_observe_only_unavailable_state():
     assert result.findings == []
 
 
+def test_faithfulness_judge_maps_ce_completed_status_to_ok_result():
+    result = parse_faithfulness_judge_response(
+        {
+            "structured_data": {
+                "status": "completed",
+                "faithfulness_verdict": "minor_concerns",
+                "findings": [],
+                "judge_metadata": {"model": "test"},
+            }
+        },
+        source_packet_hash="hash-1",
+    )
+
+    assert result.status == "ok"
+    assert result.faithfulness_verdict == "minor_concerns"
+    assert result.judge_metadata["source_packet_hash"] == "hash-1"
+
+
 def test_faithfulness_judge_unavailable_is_structured():
     result = faithfulness_judge_unavailable(source_packet_hash="hash-1", reason="timeout")
 

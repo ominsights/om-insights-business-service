@@ -81,6 +81,36 @@ def test_source_view_hash_ignores_key_order_transport_noise_and_url_query_churn(
     assert builder.build(raw)["source_view_hash"] == builder.build(reordered)["source_view_hash"]
 
 
+def test_source_view_hash_ignores_nested_null_and_blank_provider_values():
+    builder = EcourtsIndiaSourceViewBuilder()
+    clean = _raw_case()
+    noisy = _raw_case(
+        emptyScalar="   ",
+        interimOrders=[
+            {
+                "orderDate": "2026-05-20",
+                "description": "Order",
+                "orderUrl": "https://files.example/court/orders/ORD-1.pdf?token=abc",
+                "blankOrderUrl": " ",
+                "nullOrderUrl": None,
+            }
+        ],
+        newCourtSpecificBlock=[
+            {
+                "blank": "   ",
+                "nested": {"empty": "", "none": None, "items": ["", None, "   "]},
+            }
+        ],
+    )
+    noisy["files"]["files"][0]["emptyPdfFile"] = "   "
+    noisy["files"]["files"][0]["nullMarkdownFile"] = None
+
+    assert builder.raw_payload_hash(clean)
+    assert builder.raw_payload_hash(noisy)
+    assert builder.raw_payload_hash(clean) == builder.raw_payload_hash(noisy)
+    assert builder.build(clean)["source_view_hash"] == builder.build(noisy)["source_view_hash"]
+
+
 def test_source_view_hash_ignores_array_order_when_identity_and_content_are_stable():
     builder = EcourtsIndiaSourceViewBuilder()
     raw = _raw_case(

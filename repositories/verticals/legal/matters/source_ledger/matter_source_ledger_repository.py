@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -66,14 +66,15 @@ class MatterSourceLedgerRepository:
         source_role: str | None = None,
         title: str | None = None,
         metadata: dict[str, Any] | None = None,
-        linked_at: datetime | None = None,
-        updated_at: datetime | None = None,
-        deleted_at: datetime | None = None,
+        linked_at: datetime | str | None = None,
+        updated_at: datetime | str | None = None,
+        deleted_at: datetime | str | None = None,
     ) -> dict[str, Any]:
         self._ensure_indexes()
         now = _now()
-        effective_linked_at = linked_at or now
-        effective_updated_at = updated_at or now
+        effective_linked_at = _to_utc_iso_string(linked_at or now)
+        effective_updated_at = _to_utc_iso_string(updated_at or now)
+        effective_deleted_at = _to_utc_iso_string(deleted_at)
         metadata_value = metadata or {}
         query = {
             "business_id": business_id,
@@ -94,7 +95,7 @@ class MatterSourceLedgerRepository:
             source_role=source_role,
             title=title,
             metadata=metadata_value,
-            deleted_at=deleted_at,
+            deleted_at=effective_deleted_at,
         ):
             return self._to_response_doc(existing)
         update = {
@@ -109,7 +110,7 @@ class MatterSourceLedgerRepository:
                 "display_hash": display_hash,
                 "fingerprint_version": fingerprint_version,
                 "updated_at": effective_updated_at,
-                "deleted_at": deleted_at,
+                "deleted_at": effective_deleted_at,
                 "metadata": metadata_value,
             },
             "$setOnInsert": {
@@ -132,10 +133,13 @@ class MatterSourceLedgerRepository:
 
     def list_for_matter(self, *, business_id: str, matter_id: str) -> list[dict[str, Any]]:
         self._ensure_indexes()
-        cursor = self.collection.find(
-            {"business_id": business_id, "matter_id": matter_id, "deleted_at": None}
-        ).sort([("updated_at", -1)])
-        return [self._to_response_doc(doc) for doc in cursor]
+        docs = list(
+            self.collection.find(
+                {"business_id": business_id, "matter_id": matter_id, "deleted_at": None}
+            )
+        )
+        docs.sort(key=lambda doc: _timestamp_sort_key(doc.get("updated_at")), reverse=True)
+        return [self._to_response_doc(doc) for doc in docs]
 
     def mark_deleted(
         self,
@@ -148,7 +152,7 @@ class MatterSourceLedgerRepository:
         """Soft-delete one source entry when it is no longer linked to the matter."""
 
         self._ensure_indexes()
-        now = _now()
+        now = _to_utc_iso_string(_now())
         doc = self.collection.find_one_and_update(
             {
                 "business_id": business_id,
@@ -173,7 +177,7 @@ class MatterSourceLedgerRepository:
         """Soft-delete active ledger entries absent from the current matter source set."""
 
         self._ensure_indexes()
-        now = _now()
+        now = _to_utc_iso_string(_now())
         normalized_ids = [source_id for source_id in dict.fromkeys(active_source_ids) if source_id]
         result = self.collection.update_many(
             {
@@ -213,7 +217,7 @@ class MatterSourceLedgerRepository:
         source_role: str | None,
         title: str | None,
         metadata: dict[str, Any],
-        deleted_at: datetime | None,
+        deleted_at: str | None,
     ) -> bool:
         return (
             existing.get("source_hash") == source_hash
@@ -232,3 +236,42 @@ class MatterSourceLedgerRepository:
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _to_utc_iso_string(value: datetime | date | str | None) -> str | None:
+    if value is None:
+        return None
+    parsed = _parse_timestamp(value)
+    if parsed:
+        return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    text = str(value).strip()
+    return text or None
+
+
+def _timestamp_sort_key(value: Any) -> datetime:
+    return _parse_timestamp(value) or datetime.min.replace(tzinfo=timezone.utc)
+
+
+def _parse_timestamp(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        candidate = value
+    elif isinstance(value, date):
+        candidate = datetime(value.year, value.month, value.day, tzinfo=timezone.utc)
+    else:
+        text = str(value).strip()
+        if not text:
+            return None
+        normalized = text.replace("Z", "+00:00")
+        try:
+            candidate = datetime.fromisoformat(normalized)
+        except ValueError:
+            try:
+                parsed_date = date.fromisoformat(text)
+            except ValueError:
+                return None
+            candidate = datetime(parsed_date.year, parsed_date.month, parsed_date.day, tzinfo=timezone.utc)
+    if candidate.tzinfo is None:
+        return candidate.replace(tzinfo=timezone.utc)
+    return candidate.astimezone(timezone.utc)

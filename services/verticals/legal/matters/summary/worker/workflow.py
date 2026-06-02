@@ -249,10 +249,12 @@ class LegalMatterAISummaryWorkerWorkflowMixin(
             )
             if isinstance(current_research.get("warnings"), list):
                 parsed["warnings"] = [*parsed["warnings"], *current_research.get("warnings", [])]
+            source_delta = (source_context or {}).get("source_delta") if isinstance(source_context, dict) else None
             brief_change_summary = self._brief_change_summary(
                 parsed=parsed,
                 base_summary=base_summary,
                 summary_sections=parsed["summary_sections"],
+                source_delta=source_delta,
             )
             validation_result = self._evaluate_legal_summary_intelligence(
                 workflow=generation_mode,

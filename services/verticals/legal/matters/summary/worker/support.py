@@ -108,6 +108,7 @@ class LegalMatterAISummaryWorkerSupportMixin(LegalMatterAISummaryHostContract):
         parsed: dict[str, Any],
         base_summary: dict[str, Any] | None,
         summary_sections: dict[str, Any],
+        source_delta: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         fallback = self._fallback_brief_change_summary(
             base_summary=base_summary,
@@ -122,7 +123,8 @@ class LegalMatterAISummaryWorkerSupportMixin(LegalMatterAISummaryHostContract):
                     fallback["headline"] = headline[:240]
             return fallback
         if isinstance(value, dict) and value:
-            return self._normalized_brief_change_summary(value, fallback=fallback)
+            normalized = self._normalized_brief_change_summary(value, fallback=fallback)
+            return self._with_hearing_outcome_source_change(normalized, source_delta=source_delta)
         return fallback
 
     def _fallback_brief_change_summary(
@@ -177,3 +179,40 @@ class LegalMatterAISummaryWorkerSupportMixin(LegalMatterAISummaryHostContract):
         if isinstance(value.get("change_log"), list):
             normalized["change_log"] = [item for item in value["change_log"] if isinstance(item, dict)][:12]
         return normalized
+
+    @staticmethod
+    def _with_hearing_outcome_source_change(
+        summary: dict[str, Any],
+        *,
+        source_delta: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        if summary.get("update_scope") != "none" or not isinstance(source_delta, dict):
+            return summary
+        if not any(isinstance(item, dict) for item in source_delta.get("hearing_outcomes") or []):
+            return summary
+        changed_sections = [
+            str(item)
+            for item in summary.get("changed_sections") or []
+            if str(item).strip() and str(item).strip() != "source_refs"
+        ]
+        preserved_sections = [
+            str(item)
+            for item in summary.get("preserved_sections") or []
+            if str(item).strip() and str(item).strip() != "source_refs"
+        ]
+        change_log = [item for item in summary.get("change_log") or [] if isinstance(item, dict)]
+        return {
+            **summary,
+            "update_scope": "minor",
+            "headline": "Hearing outcome source included in refreshed brief.",
+            "changed_sections": [*changed_sections, "source_refs"],
+            "preserved_sections": preserved_sections,
+            "change_log": [
+                *change_log,
+                {
+                    "section": "source_refs",
+                    "operation": "updated",
+                    "reason": "New hearing outcome source was included in the refresh.",
+                },
+            ][:12],
+        }

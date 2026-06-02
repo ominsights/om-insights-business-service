@@ -163,7 +163,11 @@ class LegalMatterTimelineMixin:
                     ),
                 )
 
-        source_ref = f"post_hearing:{datetime.now(timezone.utc).isoformat()}"
+        source_ref = (
+            f"post_hearing:{payload.client_request_id}"
+            if payload.client_request_id
+            else f"post_hearing:{datetime.now(timezone.utc).isoformat()}"
+        )
         if payload.event_id:
             current_event = self.timeline_repository.find_active_event(
                 business_id=business_id,
@@ -198,30 +202,53 @@ class LegalMatterTimelineMixin:
                 )
             source_ref = event.get("source_ref") or source_ref
         else:
-            event = self.timeline_repository.create_one(
-                business_id=business_id,
-                matter_id=matter_id,
-                snapshot_id=None,
-                event={
-                    "event_type": "hearing_outcome",
-                    "event_date": payload.hearing_date.isoformat(),
-                    "title": "Hearing outcome",
-                    "description": payload.outcome,
-                    "source_type": "lawyer_note",
-                    "source_ref": source_ref,
-                    "linked_document_id": (payload.document_ids[0] if payload.document_ids else None),
-                    "linked_document_ids": payload.document_ids,
-                    "hearing_note": payload.outcome,
-                    "note_document_ids": payload.document_ids,
-                    "note_directions": payload.directions,
-                    "note_updated_at": datetime.now(timezone.utc),
-                    "note_updated_by": created_by,
-                    "confidence": 1.0,
-                    "review_status": "verified",
-                    "trust_state": "user_verified",
-                    "created_by": created_by,
-                },
+            current_event = (
+                self.timeline_repository.find_active_event_by_source_ref(
+                    business_id=business_id,
+                    matter_id=matter_id,
+                    source_ref=source_ref,
+                )
+                if payload.client_request_id
+                else None
             )
+            if current_event:
+                event = self.timeline_repository.update_event_note_fields(
+                    business_id=business_id,
+                    matter_id=matter_id,
+                    event_id=current_event["event_id"],
+                    updates=_hearing_note_updates_for_event(
+                        current=current_event,
+                        note=payload.outcome,
+                        directions=payload.directions,
+                        document_ids=payload.document_ids,
+                        updated_by=created_by,
+                    ),
+                ) or current_event
+            else:
+                event = self.timeline_repository.create_one(
+                    business_id=business_id,
+                    matter_id=matter_id,
+                    snapshot_id=None,
+                    event={
+                        "event_type": "hearing_outcome",
+                        "event_date": payload.hearing_date.isoformat(),
+                        "title": "Hearing outcome",
+                        "description": payload.outcome,
+                        "source_type": "lawyer_note",
+                        "source_ref": source_ref,
+                        "linked_document_id": (payload.document_ids[0] if payload.document_ids else None),
+                        "linked_document_ids": payload.document_ids,
+                        "hearing_note": payload.outcome,
+                        "note_document_ids": payload.document_ids,
+                        "note_directions": payload.directions,
+                        "note_updated_at": datetime.now(timezone.utc),
+                        "note_updated_by": created_by,
+                        "confidence": 1.0,
+                        "review_status": "verified",
+                        "trust_state": "user_verified",
+                        "created_by": created_by,
+                    },
+                )
         direction_actions = [
             {
                 "action_type": "post_hearing_direction",

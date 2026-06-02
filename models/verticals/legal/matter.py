@@ -256,6 +256,16 @@ def _trim_unique_document_links(
     return links
 
 
+class LegalMatterObligationSummary(BaseModel):
+    """BS-owned matter-list summary of direction review and proof state."""
+
+    confirmed: int = Field(default=0, ge=0)
+    candidates: int = Field(default=0, ge=0)
+    confirmed_past_due: int = Field(default=0, ge=0)
+    candidate_past_suggested: int = Field(default=0, ge=0)
+    proof_linked: int = Field(default=0, ge=0)
+
+
 class LegalMatterResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
@@ -321,6 +331,7 @@ class LegalMatterResponse(BaseModel):
     last_refresh_snapshot_id: str | None = None
     trust_state: str | None = None
     unreviewed_change_signal_count: int = 0
+    obligation_summary: LegalMatterObligationSummary | None = None
     latest_change_signal_at: datetime | None = None
     case_lifecycle: LegalCaseLifecycleSignal | None = None
     district: str | None = None

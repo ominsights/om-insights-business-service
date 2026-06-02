@@ -145,7 +145,9 @@ class LegalMatterLifecycleMixin:
         self._reconcile_matter_sources(business_id=business_id, matter=matter)
         matter = self.repository.find_by_id(business_id, matter_id) or matter
         matter = self._with_change_signal_counts(business_id, [matter])[0]
-        return self._with_case_lifecycle_signals(business_id, [matter], include_matter_graph=True)[0]
+        matter = self._with_obligation_summaries(business_id, [matter])[0]
+        matter = self._with_case_lifecycle_signals(business_id, [matter], include_matter_graph=True)[0]
+        return self._with_matter_detail_display(business_id, [matter])[0]
 
     def update_matter(
         self,
@@ -431,11 +433,38 @@ class LegalMatterLifecycleMixin:
         if not matter:
             return None
         matter = self._with_change_signal_counts(business_id, [matter])[0]
-        return self._with_case_lifecycle_signals(
+        matter = self._with_obligation_summaries(business_id, [matter])[0]
+        matter = self._with_case_lifecycle_signals(
             business_id,
             [matter],
             include_matter_graph=include_matter_graph,
         )[0]
+        return self._with_matter_detail_display(business_id, [matter])[0]
+
+    def _with_matter_detail_display(self, business_id: str, matters: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        enriched: list[dict[str, Any]] = []
+        for matter in matters:
+            matter_id = str(matter.get("matter_id") or "").strip()
+            timeline_events: list[dict[str, Any]] = []
+            latest_readiness_packet: dict[str, Any] | None = None
+            if matter_id:
+                timeline_events = self.timeline_repository.list_by_matter(
+                    business_id=business_id,
+                    matter_id=matter_id,
+                )
+                latest_readiness_packet = self.readiness_repository.find_latest(business_id, matter_id)
+            enriched.append(
+                {
+                    **matter,
+                    "primary_action": build_matter_detail_primary_action(
+                        matter,
+                        timeline_events=timeline_events,
+                        latest_readiness_packet=latest_readiness_packet,
+                    ),
+                    "summary_line": build_matter_detail_summary_line(matter),
+                }
+            )
+        return enriched
 
     def _matter_alert(
         self,

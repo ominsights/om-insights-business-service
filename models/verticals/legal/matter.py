@@ -266,6 +266,18 @@ class LegalMatterObligationSummary(BaseModel):
     proof_linked: int = Field(default=0, ge=0)
 
 
+class LegalMatterPrimaryAction(BaseModel):
+    """BS-owned matter-state action for the Legal matter detail page."""
+
+    key: str
+    label: str
+    route: str | None = None
+    query_params: dict[str, Any] | None = None
+    target_tab: str | None = None
+    disabled: bool = False
+    reason: str | None = None
+
+
 class LegalMatterResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
@@ -332,6 +344,8 @@ class LegalMatterResponse(BaseModel):
     trust_state: str | None = None
     unreviewed_change_signal_count: int = 0
     obligation_summary: LegalMatterObligationSummary | None = None
+    primary_action: LegalMatterPrimaryAction | None = None
+    summary_line: str | None = None
     latest_change_signal_at: datetime | None = None
     case_lifecycle: LegalCaseLifecycleSignal | None = None
     district: str | None = None

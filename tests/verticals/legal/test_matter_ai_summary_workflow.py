@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from models.verticals.legal import CreateLegalMatterRequest, UpdateLegalMatterRequest
+from models.verticals.legal import CreateLegalMatterRequest, LogLegalHearingOutcomeRequest, UpdateLegalMatterRequest
 from services.context_engine.errors import ContextEngineTimeoutError
 from services.verticals.legal.config import LegalVerticalSettings
 from services.verticals.legal.matters.source_context.fingerprint import (
@@ -1587,6 +1587,52 @@ def test_delta_aware_worker_stores_no_material_change_when_ce_reports_none():
     assert completed["status"] == "completed"
     assert completed["brief_change_summary"]["update_scope"] == "none"
     assert completed["summary_sections"]["case_overview"] == "Stable overview"
+
+
+def test_delta_aware_worker_does_not_hide_new_hearing_outcome_source_as_no_change():
+    service, snapshot_repository, *_ = build_service()
+    transport = FakeMatterAISummaryTransport()
+    service.settings = LegalVerticalSettings(
+        matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
+    )
+    service.matter_ai_summary_transport = transport
+    service.context_engine_adapter = _SummaryContextEngineAdapter(
+        _ce_summary_response(
+            summary_sections=_base_summary_sections(),
+            brief_change_summary={
+                "update_scope": "none",
+                "headline": "No material changes.",
+                "changed_sections": [],
+                "preserved_sections": ["case_overview", "current_status"],
+                "change_log": [],
+            },
+        )
+    )
+    matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
+    _completed_base_summary(service, matter["matter_id"])
+    service.log_hearing_outcome(
+        "business-1",
+        matter["matter_id"],
+        LogLegalHearingOutcomeRequest(
+            hearing_date="2026-05-04",
+            outcome="Court directed respondent to file counter.",
+            next_date="2026-05-20",
+            directions=[],
+        ),
+        created_by="user-1",
+    )
+    service.request_matter_intelligence_brief_refresh(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        generated_by="user-1",
+    )
+
+    completed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
+
+    assert completed["status"] == "completed"
+    assert completed["brief_change_summary"]["update_scope"] == "minor"
+    assert completed["brief_change_summary"]["headline"] == "Hearing outcome source included in refreshed brief."
+    assert completed["brief_change_summary"]["changed_sections"] == ["source_refs"]
 
 
 def test_delta_aware_worker_fills_partial_brief_change_summary_metadata():

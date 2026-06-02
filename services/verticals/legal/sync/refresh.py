@@ -157,6 +157,15 @@ class LegalMatterSyncRefreshMixin:
 
         freshness = result.get("refresh_freshness")
         if isinstance(freshness, dict) and freshness.get("decision") != "freshness_proven":
+            if pending_refresh_snapshot is None:
+                return await self._store_refresh_request_result(
+                    business_id=business_id,
+                    matter_id=matter_id,
+                    matter=matter,
+                    cnr_number=str(cnr_number),
+                    request_id=request_id,
+                    refresh_result=result,
+                )
             return self._record_unproven_refresh_result(
                 business_id=business_id,
                 matter_id=matter_id,
@@ -600,6 +609,28 @@ class LegalMatterSyncRefreshMixin:
                         )
                     ],
                 }
+            if exc.code in {
+                "LEGAL_PROVIDER_RATE_LIMITED",
+                "LEGAL_PROVIDER_TIMEOUT",
+                "LEGAL_PROVIDER_UNAVAILABLE",
+            }:
+                status = (
+                    "refresh_timeout"
+                    if self._refresh_snapshot_elapsed_seconds(pending_snapshot) >= LEGAL_REFRESH_MAX_WAIT_SECONDS
+                    else "refresh_requested"
+                )
+                return {
+                    "court_record_facts": None,
+                    "status": status,
+                    "warnings": [
+                        LegalProviderWarning(
+                            code=exc.code,
+                            message=exc.message,
+                            field="provider",
+                            trust_state=LegalProviderTrustState.cannot_determine,
+                        )
+                    ],
+                }
             raise
 
     async def _refresh_case_detail(
@@ -641,6 +672,10 @@ class LegalMatterSyncRefreshMixin:
             cnr_number,
             request_id=f"{request_id}-missing-refresh",
             include_raw=True,
+            freshness_baseline=self._refresh_freshness_baseline(
+                matter=matter,
+                baseline_snapshot=None,
+            ),
         )
         return await self._store_refresh_request_result(
             business_id=business_id,
@@ -730,14 +765,17 @@ class LegalMatterSyncRefreshMixin:
                 provider_freshness.get("baseline_provider_data_modified_at")
                 or matter.get("provider_data_modified_at")
                 or self._snapshot_provider_modified_at(baseline_snapshot)
+                or provider_freshness.get("latest_observed_provider_data_modified_at")
             ),
             "baseline_raw_payload_hash": (
                 provider_freshness.get("baseline_raw_payload_hash")
                 or (baseline_snapshot or {}).get("raw_payload_hash")
+                or provider_freshness.get("observed_raw_payload_hash")
             ),
             "baseline_source_view_hash": (
                 provider_freshness.get("baseline_source_view_hash")
                 or (baseline_snapshot or {}).get("source_view_hash")
+                or provider_freshness.get("observed_source_view_hash")
             ),
             "max_wait_seconds": LEGAL_REFRESH_MAX_WAIT_SECONDS,
         }

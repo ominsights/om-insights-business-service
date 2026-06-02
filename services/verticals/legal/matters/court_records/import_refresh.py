@@ -103,6 +103,21 @@ class LegalMatterImportRefreshMixin:
             )
 
         if refresh_result.get("court_record_facts") is not None:
+            freshness = refresh_result.get("refresh_freshness")
+            if isinstance(freshness, dict) and freshness.get("decision") != "freshness_proven":
+                candidate = await self._search_cnr_import_candidate(
+                    provider=provider,
+                    cnr_number=cnr_number,
+                    request_id=request_id,
+                    business_id=business_id,
+                )
+                return self._store_cnr_import_refresh_request(
+                    business_id=business_id,
+                    cnr_number=cnr_number,
+                    request_id=request_id,
+                    refresh_result=refresh_result,
+                    candidate=candidate,
+                )
             return self._store_cnr_import_preview(
                 business_id=business_id,
                 cnr_number=cnr_number,
@@ -211,6 +226,25 @@ class LegalMatterImportRefreshMixin:
                     status="refreshing",
                     message="Court record is still updating. We will check again shortly.",
                     warning=exc,
+                )
+            if exc.code in {
+                "LEGAL_PROVIDER_RATE_LIMITED",
+                "LEGAL_PROVIDER_TIMEOUT",
+                "LEGAL_PROVIDER_UNAVAILABLE",
+            }:
+                if elapsed_seconds >= max_wait_seconds:
+                    return self._cnr_import_refresh_response_from_snapshot(
+                        snapshot=refresh_snapshot,
+                        status="refresh_timeout",
+                        message="Court record is still updating. Try again later.",
+                        warning=exc,
+                    )
+                return self._cnr_import_refresh_response_from_snapshot(
+                    snapshot=refresh_snapshot,
+                    status="refreshing",
+                    message="Court record is still updating. We will check again shortly.",
+                    warning=exc,
+                    retry_after_seconds=getattr(exc, "retry_after_seconds", None),
                 )
             return self._cnr_import_terminal_refresh_status(
                 cnr_number=cnr_number,
@@ -433,6 +467,7 @@ class LegalMatterImportRefreshMixin:
         status: str,
         message: str,
         warning: LegalProviderError | None = None,
+        retry_after_seconds: int | None = None,
     ) -> LegalMatterImportRefreshResponse:
         normalized = snapshot.get("normalized_payload") or {}
         candidate = self._candidate_from_payload(normalized.get("candidate"))
@@ -452,7 +487,9 @@ class LegalMatterImportRefreshMixin:
             provider=LegalProviderSource.ecourts_india,
             message=message,
             checked_at=datetime.now(timezone.utc),
-            retry_after_seconds=self._bounded_retry_after(normalized.get("retry_after_seconds")),
+            retry_after_seconds=self._bounded_retry_after(
+                retry_after_seconds or normalized.get("retry_after_seconds")
+            ),
             max_wait_seconds=self._bounded_max_wait(normalized.get("max_wait_seconds")),
             refresh_snapshot_id=snapshot.get("snapshot_id"),
             candidate=candidate,
@@ -614,9 +651,15 @@ class LegalMatterImportRefreshMixin:
         if isinstance(provider_freshness, dict):
             baseline["baseline_provider_data_modified_at"] = provider_freshness.get(
                 "baseline_provider_data_modified_at"
+            ) or provider_freshness.get("latest_observed_provider_data_modified_at")
+            baseline["baseline_raw_payload_hash"] = (
+                provider_freshness.get("baseline_raw_payload_hash")
+                or provider_freshness.get("observed_raw_payload_hash")
             )
-            baseline["baseline_raw_payload_hash"] = provider_freshness.get("baseline_raw_payload_hash")
-            baseline["baseline_source_view_hash"] = provider_freshness.get("baseline_source_view_hash")
+            baseline["baseline_source_view_hash"] = (
+                provider_freshness.get("baseline_source_view_hash")
+                or provider_freshness.get("observed_source_view_hash")
+            )
         return baseline
 
     def _record_import_refresh_freshness(

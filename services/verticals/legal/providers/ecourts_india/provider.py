@@ -7,7 +7,6 @@ replaceable while all provider meaning stays in the Legal service boundary.
 
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime, timezone
 from typing import Any
 
@@ -32,8 +31,6 @@ class EcourtsIndiaCourtDataProvider:
     """Normalize raw eCourts payloads into Legal provider results."""
 
     PROVIDER = LegalProviderSource.ecourts_india
-    REFRESH_POLL_ATTEMPTS = 3
-    REFRESH_POLL_DELAY_SECONDS = 10
 
     def __init__(
         self,
@@ -140,47 +137,12 @@ class EcourtsIndiaCourtDataProvider:
                 freshness_baseline,
                 refresh_requested_at=refresh_requested_at,
             )
-            refresh_request = self._refresh_request_result(
+            return self._refresh_request_result(
                 raw=raw,
                 cnr_number=cnr_number,
                 include_raw=include_raw,
                 freshness_baseline=baseline,
             )
-            try:
-                result = await self._fetch_after_refresh_ack(
-                    cnr_number,
-                    request_id=request_id,
-                    include_raw=include_raw,
-                    freshness_baseline=baseline,
-                )
-            except LegalProviderError as exc:
-                if exc.code in {
-                    "LEGAL_PROVIDER_NOT_FOUND",
-                    "LEGAL_PROVIDER_UNAVAILABLE",
-                    "LEGAL_PROVIDER_REFRESH_PENDING",
-                }:
-                    provider_freshness = getattr(exc, "provider_freshness", None)
-                    status = "refresh_requested"
-                    if exc.code == "LEGAL_PROVIDER_NOT_FOUND":
-                        status = "not_found_after_refresh"
-                    elif (
-                        isinstance(provider_freshness, dict)
-                        and provider_freshness.get("decision") == "refresh_timeout"
-                    ):
-                        status = "refresh_timeout"
-                    return self._refresh_request_result(
-                        raw=raw,
-                        cnr_number=cnr_number,
-                        include_raw=include_raw,
-                        status=status,
-                        warning=exc,
-                        freshness_baseline=baseline,
-                        provider_freshness=provider_freshness,
-                    )
-                raise
-            result["refresh_status"] = "refreshed_case_detail"
-            result["refresh_request"] = refresh_request
-            return result
         result = self._normalize_case_detail(
             raw,
             request_kind="case_refresh",
@@ -205,11 +167,13 @@ class EcourtsIndiaCourtDataProvider:
         *,
         request_id: str,
         include_raw: bool = False,
+        freshness_baseline: dict[str, Any] | EcourtsRefreshFreshnessBaseline | None = None,
     ) -> dict[str, Any]:
         raw = await self._client.refresh_case_raw(
             cnr_number,
             request_id=request_id,
         )
+        refresh_requested_at = datetime.now(timezone.utc)
         data = self._response_data(raw)
         if not self._is_refresh_ack(data):
             result = self._normalize_case_detail(
@@ -218,11 +182,25 @@ class EcourtsIndiaCourtDataProvider:
                 include_raw=include_raw,
             )
             result["refresh_status"] = "refreshed_case_detail"
+            baseline = self._freshness_baseline(
+                freshness_baseline,
+                refresh_requested_at=refresh_requested_at,
+            )
+            if baseline:
+                result = self._with_refresh_freshness(
+                    result,
+                    baseline=baseline,
+                    detail_request_id=request_id,
+                )
             return result
         return self._refresh_request_result(
             raw=raw,
             cnr_number=cnr_number,
             include_raw=include_raw,
+            freshness_baseline=self._freshness_baseline(
+                freshness_baseline,
+                refresh_requested_at=refresh_requested_at,
+            ),
         )
 
     async def fetch_case_detail_after_refresh(
@@ -394,53 +372,6 @@ class EcourtsIndiaCourtDataProvider:
                 warnings=[],
             ),
         }
-
-    async def _fetch_after_refresh_ack(
-        self,
-        cnr_number: str,
-        *,
-        request_id: str,
-        include_raw: bool,
-        freshness_baseline: EcourtsRefreshFreshnessBaseline,
-    ) -> dict[str, Any]:
-        """Poll case detail after the provider accepts an async refresh request."""
-        last_error: LegalProviderError | None = None
-        last_freshness: dict[str, Any] | None = None
-        for attempt in range(self.REFRESH_POLL_ATTEMPTS):
-            await asyncio.sleep(self.REFRESH_POLL_DELAY_SECONDS)
-            detail_request_id = f"{request_id}-detail-{attempt + 1}"
-            try:
-                result = await self.fetch_case_detail_after_refresh(
-                    cnr_number,
-                    request_id=detail_request_id,
-                    include_raw=include_raw,
-                    freshness_baseline=freshness_baseline,
-                )
-            except LegalProviderError as exc:
-                if exc.code != "LEGAL_PROVIDER_NOT_FOUND":
-                    raise
-                last_error = exc
-                continue
-            freshness = result.get("refresh_freshness")
-            if isinstance(freshness, dict):
-                last_freshness = freshness
-                if freshness.get("decision") == "freshness_proven":
-                    return result
-                if freshness.get("decision") == "refresh_timeout":
-                    break
-                continue
-            return result
-        error = LegalProviderError(
-            code="LEGAL_PROVIDER_REFRESH_PENDING",
-            message="Court data refresh was accepted, but refreshed case detail is not available yet.",
-            provider=self.PROVIDER.value,
-            status_code=202,
-        )
-        if last_freshness:
-            setattr(error, "provider_freshness", last_freshness)
-        elif last_error:
-            setattr(error, "provider_last_error_code", last_error.code)
-        raise error
 
     def _normalize_case_detail(
         self,

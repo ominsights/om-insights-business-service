@@ -3,7 +3,6 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 
-import services.verticals.legal.providers.ecourts_india.provider as ecourts_provider_module
 from adapters.verticals.legal.ecourts_india import (
     EcourtsIndiaCourtDataAdapter as RawEcourtsIndiaCourtDataAdapter,
 )
@@ -254,15 +253,11 @@ def test_timeline_response_exposes_next_hearing_date_for_ui():
 
 
 @pytest.mark.asyncio
-async def test_ecourts_refresh_case_detail_keeps_early_not_found_detail_pending(
+async def test_ecourts_refresh_case_detail_returns_ack_without_blocking_on_detail_poll(
     monkeypatch,
 ):
     adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
-    adapter.REFRESH_POLL_ATTEMPTS = 2
-    calls: list[tuple[str, str | int]] = []
-
-    async def fake_sleep(seconds: int):
-        calls.append(("sleep", seconds))
+    calls: list[tuple[str, str]] = []
 
     async def fake_request(
         method: str,
@@ -280,15 +275,10 @@ async def test_ecourts_refresh_case_detail_keeps_early_not_found_detail_pending(
                     "status": "QUEUED",
                     "message": "Case refresh request queued",
                     "estimatedTime": "5-10 seconds",
-                },
-                "meta": {"request_id": request_id},
-            }
-        return {
-            "data": {"message": "The court record was not found"},
+            },
             "meta": {"request_id": request_id},
         }
 
-    monkeypatch.setattr(ecourts_provider_module.asyncio, "sleep", fake_sleep)
     monkeypatch.setattr(adapter._client, "_request", fake_request)
 
     result = await adapter.refresh_case_detail(
@@ -299,14 +289,10 @@ async def test_ecourts_refresh_case_detail_keeps_early_not_found_detail_pending(
 
     assert calls == [
         ("POST", "/api/partner/case/APGU1E0015662025/refresh"),
-        ("sleep", 10),
-        ("GET", "/api/partner/case/APGU1E0015662025"),
-        ("sleep", 10),
-        ("GET", "/api/partner/case/APGU1E0015662025"),
     ]
     assert result["status"] == "refresh_requested"
     assert result["snapshot"].request_kind == "case_refresh_request"
-    assert result["warnings"][0].code == "LEGAL_PROVIDER_REFRESH_PENDING"
+    assert result["warnings"] == []
     assert "matter" not in result
 
 
@@ -368,6 +354,54 @@ async def test_ecourts_refresh_case_detail_evaluates_immediate_detail_freshness(
         1,
         tzinfo=timezone.utc,
     )
+    assert result["refresh_freshness"]["decision"] == "still_refreshing"
+    assert result["refresh_freshness"]["reason"] == "provider_date_modified_not_advanced"
+
+
+@pytest.mark.asyncio
+async def test_ecourts_request_case_refresh_evaluates_immediate_detail_freshness(monkeypatch):
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+
+    async def fake_request(
+        method: str,
+        path: str,
+        *,
+        request_id: str,
+        params: dict | None = None,
+        auth_required: bool = True,
+    ):
+        assert method == "POST"
+        assert path == "/api/partner/case/APGU1E0015662025/refresh"
+        return {
+            "data": {
+                "courtCaseData": {
+                    "cnr": "APGU1E0015662025",
+                    "courtName": "PRL. JUNIOR CIVIL JUDGE COURT",
+                    "caseType": "OS",
+                    "caseStatus": "PENDING",
+                    "petitioners": ["A"],
+                    "respondents": ["B"],
+                },
+                "entityInfo": {
+                    "dateModified": "2026-05-01T00:00:00Z",
+                },
+            },
+            "meta": {"request_id": request_id},
+        }
+
+    monkeypatch.setattr(adapter._client, "_request", fake_request)
+
+    result = await adapter.request_case_refresh(
+        "APGU1E0015662025",
+        request_id="test-refresh",
+        include_raw=True,
+        freshness_baseline={
+            "baseline_provider_data_modified_at": "2026-05-01T00:00:00+00:00",
+            "max_wait_seconds": 300,
+        },
+    )
+
+    assert result["refresh_status"] == "refreshed_case_detail"
     assert result["refresh_freshness"]["decision"] == "still_refreshing"
     assert result["refresh_freshness"]["reason"] == "provider_date_modified_not_advanced"
 
@@ -1322,6 +1356,18 @@ def test_ecourts_rate_limit_maps_to_safe_provider_error():
     assert exc_info.value.code == "LEGAL_PROVIDER_RATE_LIMITED"
     assert exc_info.value.retry_after_seconds == 12
     assert "slow down" not in exc_info.value.message
+
+
+def test_ecourts_server_error_maps_to_provider_unavailable():
+    adapter = _raw_ecourts_adapter(LegalVerticalSettings(ecourts_india_api_token="token"))
+    response = httpx.Response(503, json={"error": "maintenance"})
+
+    with pytest.raises(LegalProviderError) as exc_info:
+        adapter._json_or_error(response, request_id="test-request", method="GET")
+
+    assert exc_info.value.code == "LEGAL_PROVIDER_UNAVAILABLE"
+    assert exc_info.value.status_code == 502
+    assert "maintenance" not in exc_info.value.message
 
 
 def test_ecourts_empty_case_detail_maps_to_not_found():

@@ -226,6 +226,22 @@ class EcourtsIndiaCourtDataAdapter:
                 provider=self.PROVIDER,
                 status_code=404,
             )
+        if response.status_code >= 500:
+            logger.warning(
+                "legal_provider_http_unavailable",
+                extra={
+                    "provider": self.PROVIDER,
+                    "request_id": request_id,
+                    "method": method,
+                    "status_code": response.status_code,
+                },
+            )
+            raise LegalProviderError(
+                code="LEGAL_PROVIDER_UNAVAILABLE",
+                message="The court data provider is unavailable",
+                provider=self.PROVIDER,
+                status_code=502,
+            )
         if response.status_code >= 400:
             logger.warning(
                 "legal_provider_http_error",

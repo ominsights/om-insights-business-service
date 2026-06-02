@@ -106,6 +106,7 @@ class LegalCourtDataProvider(Protocol):
         *,
         request_id: str,
         include_raw: bool = False,
+        freshness_baseline: dict[str, Any] | None = None,
     ) -> dict[str, Any]: ...
 
     async def fetch_orders(

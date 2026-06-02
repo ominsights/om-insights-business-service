@@ -4,6 +4,18 @@ Refresh acceptance, Case Detail availability, and fresh court truth are three
 different states. This module owns the narrow proof step so import/sync code
 does not treat a successful GET as a refreshed court record unless the provider
 modified timestamp or canonical source view proves it.
+
+Why this exists:
+- eCourts refresh is asynchronous. A POST refresh ACK means "scrape queued",
+  not "the next Case Detail is fresh."
+- `entityInfo.dateModified` advancing is the primary freshness proof. Source
+  view hash change is a secondary proof when provider timestamp evidence is
+  unavailable or malformed.
+- `provider_data_modified_at` is diagnostic freshness evidence. It must not be
+  used as material source truth for Legal summary/source hashes.
+
+Operator/developer reference:
+`ominsights-docs/verticals/legal/LEGAL_ECOURTS_REFRESH_FRESHNESS_PROOF_2026_06_02.md`.
 """
 
 from __future__ import annotations

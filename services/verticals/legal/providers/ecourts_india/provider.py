@@ -3,6 +3,13 @@
 This class implements the Legal court-data port by composing a thin raw eCourts
 HTTP adapter with Legal-owned normalization. That keeps third-party transport
 replaceable while all provider meaning stays in the Legal service boundary.
+
+Refresh contract:
+The provider adapter must not poll/sleep after a refresh ACK. Browser-visible
+import and matter-refresh flows persist the ACK as a refresh snapshot, then call
+Case Detail later with a freshness baseline. If refresh POST returns full Case
+Detail immediately, this class still attaches freshness metadata; callers decide
+whether it is consumable. Do not reintroduce "fetch succeeded means fresh".
 """
 
 from __future__ import annotations
@@ -118,13 +125,13 @@ class EcourtsIndiaCourtDataProvider:
         include_raw: bool = False,
         freshness_baseline: dict[str, Any] | EcourtsRefreshFreshnessBaseline | None = None,
     ) -> dict[str, Any]:
-        """Request provider refresh, then normalize the refreshed Case Detail.
+        """Request provider refresh without blocking for async scrape completion.
 
-        eCourtsIndia documents refresh as an async scrape request: the refresh
-        response is transport state, while Case Detail is the full case record to
-        normalize. This method preserves that distinction by returning either a
-        normalized Case Detail result or an explicit refresh-pending result with
-        the refresh-request snapshot.
+        A refresh ACK returns an explicit refresh-request result. Callers store
+        that as a pending snapshot and later call `fetch_case_detail_after_refresh`.
+        If the provider returns full Case Detail in the POST response, the result
+        is normalized and annotated with freshness metadata when a baseline is
+        supplied. The caller must still reject/hold unproven freshness.
         """
         raw = await self._client.refresh_case_raw(
             cnr_number,
@@ -169,6 +176,12 @@ class EcourtsIndiaCourtDataProvider:
         include_raw: bool = False,
         freshness_baseline: dict[str, Any] | EcourtsRefreshFreshnessBaseline | None = None,
     ) -> dict[str, Any]:
+        """Start refresh for flows that need the ACK snapshot as the product state.
+
+        Import preview uses this method to keep "checking latest court record"
+        separate from saveable preview truth. Immediate Case Detail responses are
+        still evaluated with the supplied baseline and may remain unconsumable.
+        """
         raw = await self._client.refresh_case_raw(
             cnr_number,
             request_id=request_id,
@@ -211,7 +224,7 @@ class EcourtsIndiaCourtDataProvider:
         include_raw: bool = False,
         freshness_baseline: dict[str, Any] | EcourtsRefreshFreshnessBaseline | None = None,
     ) -> dict[str, Any]:
-        """Fetch Case Detail after an import refresh request has been accepted."""
+        """Fetch Case Detail after an accepted refresh and attach proof metadata."""
         raw = await self._client.fetch_case_by_cnr_raw(
             cnr_number,
             request_id=request_id,

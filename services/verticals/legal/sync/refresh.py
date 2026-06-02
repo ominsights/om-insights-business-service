@@ -1,4 +1,14 @@
-"""Legal provider sync refresh methods."""
+"""Legal provider sync refresh methods.
+
+Existing matter refresh is stricter than first import settling: the saved matter
+and last active source snapshot are the baseline truth. A pending refresh may
+record provider observations, but those observations must not outrank the saved
+baseline or turn a later stale response into "fresh". Only proven Case Detail can
+produce `no_changes` or source deltas.
+
+Reference:
+`ominsights-docs/verticals/legal/LEGAL_ECOURTS_REFRESH_FRESHNESS_PROOF_2026_06_02.md`.
+"""
 
 # ruff: noqa: F401,F403,F405
 from __future__ import annotations

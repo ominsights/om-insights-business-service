@@ -832,6 +832,8 @@ class EcourtsIndiaSourceViewBuilder:
             return [item for item in result if item not in (None, "", [], {})]
         if isinstance(value, str):
             text = self._clean_text(value)
+            if not text:
+                return None
             if self._looks_like_url(text):
                 return self._stable_url(text)
             return text
@@ -882,8 +884,8 @@ class EcourtsIndiaSourceViewBuilder:
         filename = os.path.basename(parsed.path)
         return filename.lower() if filename else parsed.path.lower()
 
-    def _looks_like_url(self, value: str) -> bool:
-        return value.startswith(("http://", "https://", "s3://"))
+    def _looks_like_url(self, value: Any) -> bool:
+        return isinstance(value, str) and value.startswith(("http://", "https://", "s3://"))
 
     def _clean_text(self, value: Any) -> str | None:
         if value is None:

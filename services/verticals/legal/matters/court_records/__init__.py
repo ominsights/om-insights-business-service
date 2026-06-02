@@ -12,13 +12,16 @@ Flow:
 Provider transport stays in adapters. These slices own Legal merge rules,
 source snapshots, and user-reviewable deltas.
 
-Problem 1 risk map:
+Problem 1 / 11.1 risk map:
 - Solved: import preview and confirm must be backed by refreshed Case Detail,
   never by provider cached Case Detail or search results.
-- Remaining risk: a provider refresh can still be stale at the provider/court
-  scrape layer, can timeout, or can return partial data. The honest product
-  claim is "freshly checked with the provider", not "guaranteed current court
-  truth".
+- Solved: a refresh ACK or successful post-refresh GET is not enough. Saveable
+  import preview truth needs freshness-proven Case Detail, using provider
+  `dateModified` advancement or canonical source-view change.
+- Remaining risk: the provider/court scrape may still timeout, rate-limit,
+  return partial data, or lag beyond the product wait window. The honest
+  product claim is "freshness-proven provider Case Detail" when saved, and
+  "court record is still updating" while unproven.
 - Corpus can help detect repeated stale/partial payload patterns and provider
   shape changes. It cannot solve provider rate limits, scrape lag, or refresh
   job orchestration.

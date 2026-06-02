@@ -5,11 +5,20 @@ candidate so the lawyer can recognize the case, while only refreshed Case Detail
 can produce a saveable preview. This file owns that refresh-first workflow and
 keeps candidate snapshots separate from importable preview snapshots.
 
+Freshness rule:
+An import preview snapshot is saveable only when `provider_transport.import_freshness`
+is `refreshed_case_detail`, which now means freshness-proven Case Detail rather
+than a merely fetched Case Detail. If the provider returns immediate but unproven
+Case Detail, store/continue an import refresh request instead.
+
 Production-learning rule:
 if real imports show high timeout, 429, or credit-error rates, solve that with a
 Legal-owned refresh queue/status orchestration that respects provider limits.
 Do not reintroduce cache-first import or search-result normalization to make the
 UI feel faster; that would undo the import trust boundary.
+
+Reference:
+`ominsights-docs/verticals/legal/LEGAL_ECOURTS_REFRESH_FRESHNESS_PROOF_2026_06_02.md`.
 """
 
 # ruff: noqa: F401,F403,F405

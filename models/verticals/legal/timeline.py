@@ -33,6 +33,7 @@ class LogLegalHearingOutcomeRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     event_id: str | None = Field(default=None, max_length=120)
+    client_request_id: str | None = Field(default=None, max_length=120)
     hearing_date: date
     outcome: str = Field(min_length=1, max_length=500)
     next_date: date | None = None

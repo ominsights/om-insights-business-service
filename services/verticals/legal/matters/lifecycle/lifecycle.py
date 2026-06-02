@@ -30,10 +30,59 @@ class LegalMatterLifecycleMixin:
             page_size=page_size,
         )
         matters = self._with_change_signal_counts(business_id, matters)
+        matters = self._with_obligation_summaries(business_id, matters)
         return (
             self._with_case_lifecycle_signals(business_id, matters, include_matter_graph=False),
             total,
         )
+
+    def _with_obligation_summaries(self, business_id: str, matters: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        matter_ids = [str(matter.get("matter_id") or "").strip() for matter in matters if matter.get("matter_id")]
+        if not matter_ids:
+            return matters
+
+        today = datetime.now(timezone.utc).date()
+        summaries = {matter_id: self._empty_obligation_summary() for matter_id in dict.fromkeys(matter_ids)}
+        for obligation in self.action_repository.list_by_matters(
+            business_id=business_id,
+            matter_ids=matter_ids,
+            include_dismissed=False,
+        ):
+            matter_id = str(obligation.get("matter_id") or "").strip()
+            if matter_id not in summaries:
+                continue
+            summary = summaries[matter_id]
+            review_status = str(obligation.get("review_status") or obligation.get("status") or "").lower()
+            proof_status = str(obligation.get("proof_status") or "").lower()
+            due_date = self._parse_date(obligation.get("due_date"))
+            if review_status in {"verified", "edited"}:
+                summary["confirmed"] += 1
+                if due_date and due_date < today:
+                    summary["confirmed_past_due"] += 1
+            elif review_status in {"", "needs_review", "unreviewed", "cannot_determine"}:
+                summary["candidates"] += 1
+                if due_date and due_date < today:
+                    summary["candidate_past_suggested"] += 1
+            if proof_status in {"proof_linked", "proof_linked_unprocessed"} or obligation.get("proof_document_ids"):
+                summary["proof_linked"] += 1
+
+        return [
+            {
+                **matter,
+                "obligation_summary": summary if any(summary.values()) else None,
+            }
+            for matter in matters
+            for summary in [summaries.get(matter.get("matter_id")) or self._empty_obligation_summary()]
+        ]
+
+    def _empty_obligation_summary(self) -> dict[str, int]:
+        return {
+            "confirmed": 0,
+            "candidates": 0,
+            "confirmed_past_due": 0,
+            "candidate_past_suggested": 0,
+            "proof_linked": 0,
+        }
 
     def _matter_list_next_date_range(
         self,

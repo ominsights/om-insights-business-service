@@ -949,6 +949,58 @@ def test_delta_aware_packet_capping_preserves_previous_summary_anchor():
     assert "previous_summary.summary_sections" not in packet.get("truncated_sections", [])
 
 
+def test_matter_intelligence_packet_preserves_application_posture_from_normalized_payload():
+    service, *_ = build_service()
+    normalized_payload = _normalized_payload("HBHC010488462023")
+    normalized_payload["timeline_events"] = [
+        {
+            "title": "Disposed",
+            "event_date": "2023-09-27",
+            "description": "Before: ABHINAND KUMAR SHAVILI , ANIL KUMAR JUKANTI",
+            "source_ref": "hearing_history:2023-09-27:fd6f1f5a4bb8:1",
+            "source_order_ids": ["order-1.pdf"],
+        }
+    ]
+    normalized_payload["orders"] = [
+        {
+            "order_id": "order-1.pdf",
+            "title": "Final Order",
+            "order_date": "2023-09-27",
+            "source_ref": "orders[0]",
+        }
+    ]
+    normalized_payload["applications"] = [
+        {
+            "ia_number": "IA/1/2023 Classification : Suspension Petition",
+            "particular": "Suspension Petition",
+            "filed_by": "Telangana State Public Service Commission",
+            "filing_date": "2023-09-25",
+            "status": "Disposed",
+            "remark": "27-09-2023",
+            "source_ref": "courtCaseData.interlocutoryApplications[0]",
+        }
+    ]
+
+    packet = service._build_matter_intelligence_packet(
+        matter={
+            "matter_id": "matter-1",
+            "title": "Telangana State Public Service Commission vs B. Prashanth",
+            "cnr_number": "HBHC010488462023",
+            "status": "disposed",
+        },
+        normalized_payload=normalized_payload,
+        generation_mode="initial",
+        research_policy="reuse_existing",
+    )
+
+    application_posture = packet["procedural_posture"]["application_posture"]
+
+    assert application_posture["applications_total"] == 1
+    assert application_posture["latest_pending_or_recent_application"]["ia_number"].startswith("IA/1/2023")
+    assert packet["provider_evidence"]["applications"][0]["particular"] == "Suspension Petition"
+    assert packet["source_limits"]["applications_total"] == 1
+
+
 def test_delta_aware_worker_with_research_runs_provider_research_before_summary():
     service, snapshot_repository, *_ = build_service()
     transport = FakeMatterAISummaryTransport()

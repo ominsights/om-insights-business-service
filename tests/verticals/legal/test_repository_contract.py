@@ -208,6 +208,7 @@ class FakeLegalMatterCollection:
         self.matters = matter if isinstance(matter, list) else [matter]
         self.matter = self.matters[0] if self.matters else {}
         self.last_update: dict[str, Any] | None = None
+        self.indexes: list[dict[str, Any]] = []
 
     def insert_one(self, matter: dict[str, Any]):
         self.matters.append(matter)
@@ -253,6 +254,24 @@ class FakeLegalMatterCollection:
                     matter.pop(field, None)
                 return FakeUpdateResult(modified_count=1)
         return FakeUpdateResult(modified_count=0)
+
+    def list_indexes(self):
+        return list(self.indexes)
+
+    def create_index(self, keys, name=None, **kwargs):
+        index_name = name or "_".join(f"{key}_{direction}" for key, direction in keys)
+        self.indexes = [index for index in self.indexes if index.get("name") != index_name]
+        self.indexes.append(
+            {
+                "name": index_name,
+                "key": dict(keys),
+                **kwargs,
+            }
+        )
+        return index_name
+
+    def drop_index(self, name: str):
+        self.indexes = [index for index in self.indexes if index.get("name") != name]
 
     def _matches(self, matter: dict[str, Any], query: dict[str, Any]) -> bool:
         for key, value in query.items():

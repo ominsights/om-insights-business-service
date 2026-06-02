@@ -110,6 +110,78 @@ def test_ecourts_optional_evidence_absence_does_not_create_false_warnings():
     )
 
 
+def test_ecourts_compact_applications_reach_lean_payload_without_raw_debug_fields():
+    adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
+    raw = {
+        "data": {
+            "courtCaseData": {
+                "cnr": "HBHC010488462023",
+                "caseStatus": "DISPOSED",
+                "courtName": "High Court for the State of Telangana, Hyderabad",
+                "caseType": "WA",
+                "petitioners": ["Telangana State Public Service Commission"],
+                "respondents": ["B. Prashanth"],
+                "historyOfCaseHearings": [
+                    {
+                        "causeListType": "DAILY LIST",
+                        "judge": "ABHINAND KUMAR SHAVILI , ANIL KUMAR JUKANTI",
+                        "hearingDate": "2023-09-26",
+                        "purposeOfListing": "FOR ADMISSION",
+                    },
+                    {
+                        "judge": "ABHINAND KUMAR SHAVILI , ANIL KUMAR JUKANTI",
+                        "businessOnDate": "2023-09-27",
+                        "purposeOfListing": "Disposed",
+                    },
+                ],
+                "judgmentOrders": [
+                    {
+                        "orderDate": "2023-09-27",
+                        "orderType": "Final Order",
+                        "orderUrl": "order-1.pdf",
+                    }
+                ],
+                "interlocutoryApplications": [
+                    {
+                        "regNo": "IA/1/2023 Classification : Suspension Petition",
+                        "particular": "Suspension Petition",
+                        "remark": "27-09-2023",
+                        "filedBy": "Telangana State Public Service Commission",
+                        "filingDate": "2023-09-25",
+                        "status": "Disposed",
+                    }
+                ],
+            }
+        }
+    }
+
+    result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
+    normalized_application = result["snapshot"].normalized_payload["applications"][0]
+
+    assert result["applications"][0]["raw_keys"]
+    assert normalized_application == {
+        "ia_number": "IA/1/2023 Classification : Suspension Petition",
+        "particular": "Suspension Petition",
+        "filed_by": "Telangana State Public Service Commission",
+        "filing_date": "2023-09-25",
+        "status": "Disposed",
+        "remark": "27-09-2023",
+        "source_ref": "courtCaseData.interlocutoryApplications[0]",
+        "trust_state": "ai_extracted_needs_review",
+    }
+    assert "source_raw_keys" not in normalized_application
+    assert "raw_keys" not in normalized_application
+    assert "raw_path" not in normalized_application
+    assert "source_raw_path" not in normalized_application
+    assert "source_raw_paths" not in normalized_application
+    assert "source_value_excerpt" not in normalized_application
+    assert "source_text" not in normalized_application
+    assert all(
+        "missing_business_detail" not in (event.context_reasons or [])
+        for event in result["timeline_events"]
+    )
+
+
 def test_ecourts_quality_flags_provider_count_mismatch_without_fake_obligation():
     adapter = _ecourts_provider(LegalVerticalSettings(ecourts_india_api_token="token"))
     raw = {
@@ -131,6 +203,17 @@ def test_ecourts_quality_flags_provider_count_mismatch_without_fake_obligation()
     result = adapter._normalize_case_detail(raw, request_kind="case_by_cnr", include_raw=False)
 
     assert result["obligation_candidates"] == []
+    assert result["snapshot"].normalized_payload["applications"] == [
+        {
+            "ia_number": "IA/1/2025",
+            "particular": "Interim injunction",
+            "classification": "interim_relief",
+            "source_ref": "courtCaseData.interlocutoryApplications[0]",
+            "trust_state": "ai_extracted_needs_review",
+        }
+    ]
+    assert "source_text" not in result["snapshot"].normalized_payload["applications"][0]
+    assert "raw_keys" not in result["snapshot"].normalized_payload["applications"][0]
     assert any(
         check["check_id"] == "ia_count_consistent"
         and check["status"] == "warning"
@@ -415,6 +498,7 @@ def test_case_lifecycle_absence_without_dismissal_stays_active():
             }
         ],
         obligations=[],
+        today=datetime(2026, 5, 12, tzinfo=timezone.utc).date(),
     )
 
     assert lifecycle.state == "active"
@@ -501,6 +585,7 @@ def test_case_lifecycle_affirmative_compromise_does_not_override_current_pending
                 "description": "Matter settled before Lok Adalat. Compromise recorded.",
             }
         ],
+        today=datetime(2026, 5, 12, tzinfo=timezone.utc).date(),
     )
 
     assert lifecycle.state == "active"

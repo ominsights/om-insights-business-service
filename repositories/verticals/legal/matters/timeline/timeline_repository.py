@@ -394,6 +394,27 @@ class LegalTimelineRepository:
             return None
         return self._to_response_doc(result)
 
+    def find_active_event_by_source_ref(
+        self,
+        *,
+        business_id: str,
+        matter_id: str,
+        source_ref: str,
+    ) -> dict[str, Any] | None:
+        """Fetch an active event by service-owned source ref for replay-safe writes."""
+        self._ensure_indexes()
+        result = self.collection.find_one(
+            {
+                "business_id": business_id,
+                "matter_id": matter_id,
+                "source_ref": source_ref,
+                "is_active": True,
+            }
+        )
+        if not result:
+            return None
+        return self._to_response_doc(result)
+
     def update_event_note_fields(
         self,
         *,

@@ -55,9 +55,11 @@ def test_ecourts_normalized_payload_is_lean_court_record_facts_contract():
         "court_record_facts",
         "timeline_events",
         "orders",
+        "applications",
         "obligation_candidates",
         "change_signals",
     }
+    assert normalized["applications"] == []
     assert "provider_transport" not in normalized
     assert "quality" not in normalized
     assert "source_index" not in normalized
@@ -222,4 +224,3 @@ def test_ecourts_last_hearing_date_uses_explicit_field_only():
 
     assert result["court_record_facts"].last_hearing_date is None
     assert "court_record_facts:last_hearing_date" not in result["source_index"]
-

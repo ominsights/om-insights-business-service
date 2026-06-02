@@ -234,6 +234,7 @@ class EcourtsIndiaCaseNormalizer(
             court_record_facts=court_record_facts,
             timeline=timeline,
             orders=orders,
+            applications=evidence.get("applications"),
             obligation_candidates=[],
             change_signals=change_signals,
         )

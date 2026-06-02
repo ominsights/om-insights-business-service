@@ -1406,6 +1406,17 @@ class FakeWorkflowRepository:
                 return row
         return None
 
+    def find_active_event_by_source_ref(self, *, business_id: str, matter_id: str, source_ref: str):
+        for row in self.rows:
+            if (
+                row["business_id"] == business_id
+                and row["matter_id"] == matter_id
+                and row.get("source_ref") == source_ref
+                and row["is_active"]
+            ):
+                return row
+        return None
+
     def update_event_note_fields(self, *, business_id: str, matter_id: str, event_id: str, updates: dict):
         for row in self.rows:
             if (
@@ -2700,6 +2711,86 @@ def build_service(resource_counter_service=None):
         change_signal_repository,
         readiness_repository,
     )
+
+
+def test_list_matters_includes_bs_owned_obligation_summary():
+    (
+        service,
+        _snapshot_repository,
+        _timeline_repository,
+        action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Alpha vs Beta",
+            court_name="District Court",
+            client_name="Alpha",
+            opponent_name="Beta",
+            client_role="petitioner",
+        ),
+    )
+    today = datetime.now(timezone.utc).date()
+    action_repository.create_many(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        snapshot_id="snapshot-1",
+        actions=[
+            {
+                "action_type": "post_hearing_direction",
+                "description": "File reply",
+                "priority": "medium",
+                "status": "accepted",
+                "review_status": "verified",
+                "due_date": (today - timedelta(days=1)).isoformat(),
+                "proof_document_ids": ["doc-proof"],
+                "proof_status": "proof_linked",
+            },
+            {
+                "action_type": "post_hearing_direction",
+                "description": "Review IA",
+                "priority": "medium",
+                "status": "needs_review",
+                "review_status": "unreviewed",
+                "due_date": (today + timedelta(days=7)).isoformat(),
+            },
+            {
+                "action_type": "post_hearing_direction",
+                "description": "Check certified copy",
+                "priority": "medium",
+                "status": "needs_review",
+                "review_status": "cannot_determine",
+                "due_date": (today - timedelta(days=2)).isoformat(),
+            },
+            {
+                "action_type": "post_hearing_direction",
+                "description": "Dismissed item",
+                "priority": "medium",
+                "status": "dismissed",
+                "review_status": "dismissed",
+                "due_date": (today - timedelta(days=3)).isoformat(),
+            },
+        ],
+    )
+
+    matters, total = service.list_matters(
+        "business-1",
+        status=None,
+        query_text=None,
+        page=1,
+        page_size=25,
+    )
+
+    assert total == 1
+    assert matters[0]["obligation_summary"] == {
+        "confirmed": 1,
+        "candidates": 2,
+        "confirmed_past_due": 1,
+        "candidate_past_suggested": 1,
+        "proof_linked": 1,
+    }
 
 
 def test_build_matter_record_ask_context_is_capped_prompt_visible_and_source_scoped():
@@ -5093,6 +5184,72 @@ def test_hearing_note_response_refreshes_lifecycle_without_reload():
     assert result.matter.case_lifecycle is not None
     assert result.matter.case_lifecycle.state == "active"
     assert "stay was vacated" in result.matter.case_lifecycle.next_action.lower()
+
+
+def test_hearing_note_client_request_replay_updates_one_event_and_direction_set():
+    (
+        service,
+        _snapshot_repository,
+        timeline_repository,
+        action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Replay-safe matter",
+            status="active",
+            court_name="District Court",
+            client_name="Alpha",
+        ),
+    )
+
+    first = service.log_hearing_outcome(
+        "business-1",
+        matter["matter_id"],
+        LogLegalHearingOutcomeRequest(
+            client_request_id="quick-capture-1",
+            hearing_date="2026-05-01",
+            outcome="Court granted time for memo.",
+            next_date="2026-06-10",
+            directions=["File memo"],
+        ),
+        created_by="user-1",
+    )
+
+    replay = service.log_hearing_outcome(
+        "business-1",
+        matter["matter_id"],
+        LogLegalHearingOutcomeRequest(
+            client_request_id="quick-capture-1",
+            hearing_date="2026-05-01",
+            outcome="Court granted time for memo. Corrected note.",
+            next_date="2026-06-10",
+            directions=["File memo"],
+            document_ids=["doc-1"],
+        ),
+        created_by="user-1",
+    )
+
+    assert replay.timeline_event.event_id == first.timeline_event.event_id
+    assert replay.timeline_event.hearing_note == "Court granted time for memo. Corrected note."
+    events = [
+        row
+        for row in timeline_repository.rows
+        if row.get("source_ref") == "post_hearing:quick-capture-1" and row.get("is_active")
+    ]
+    assert len(events) == 1
+    directions = [
+        row
+        for row in action_repository.rows
+        if row.get("source_event_id") == first.timeline_event.event_id
+        and row.get("review_metadata", {}).get("created_from") == "post_hearing_quick_capture"
+        and row.get("is_active")
+    ]
+    assert len(directions) == 1
+    assert directions[0]["source_ref"] == "post_hearing:quick-capture-1"
+    assert directions[0]["proof_document_ids"] == ["doc-1"]
 
 
 @pytest.mark.asyncio

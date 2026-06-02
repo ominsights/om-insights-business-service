@@ -85,6 +85,10 @@ from services.verticals.legal.policies.case_lifecycle import build_case_lifecycl
 from services.verticals.legal.policies.change_signal_policy import (
     reviewable_change_signals_for_matter,
 )
+from services.verticals.legal.policies.matter_detail_display import (
+    build_matter_detail_primary_action,
+    build_matter_detail_summary_line,
+)
 from services.verticals.legal.policies.matter_status_policy import (
     counts_against_active_matter_limit,
 )

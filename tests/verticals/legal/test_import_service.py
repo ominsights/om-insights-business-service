@@ -2878,6 +2878,55 @@ def test_list_matters_includes_bs_owned_obligation_summary():
     }
 
 
+def test_get_matter_includes_bs_owned_detail_display_fields():
+    (
+        service,
+        _snapshot_repository,
+        _timeline_repository,
+        action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    matter = service.create_matter(
+        "business-1",
+        CreateLegalMatterRequest(
+            title="Alpha vs Beta",
+            court_name="District Court",
+            client_name="Alpha",
+            opponent_name="Beta",
+            client_role="petitioner",
+        ),
+    )
+    action_repository.create_many(
+        business_id="business-1",
+        matter_id=matter["matter_id"],
+        snapshot_id="snapshot-1",
+        actions=[
+            {
+                "action_type": "post_hearing_direction",
+                "description": "File reply",
+                "priority": "medium",
+                "status": "needs_review",
+                "review_status": "unreviewed",
+            },
+        ],
+    )
+
+    detail = service.get_matter("business-1", matter["matter_id"])
+
+    assert detail["obligation_summary"]["candidates"] == 1
+    assert detail["primary_action"] == {
+        "key": "review_directions",
+        "label": "Review directions",
+        "route": f"/my/business/vertical/legal/matters/{matter['matter_id']}",
+        "query_params": None,
+        "target_tab": "obligations",
+        "disabled": False,
+        "reason": None,
+    }
+    assert detail["summary_line"] == "Active matter, 1 direction to review"
+
+
 def test_build_matter_record_ask_context_is_capped_prompt_visible_and_source_scoped():
     (
         service,

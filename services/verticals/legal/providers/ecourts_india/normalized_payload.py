@@ -14,7 +14,7 @@ from typing import Any
 
 
 class EcourtsIndiaNormalizedPayloadMixin:
-    """Build normalized payloads that contain only trusted court facts."""
+    """Build replay-safe normalized payloads from curated court source material."""
 
     def _lean_normalized_payload(
         self,

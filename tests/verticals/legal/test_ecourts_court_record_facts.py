@@ -13,7 +13,7 @@ def _provider() -> EcourtsIndiaCourtDataProvider:
     )
 
 
-def test_ecourts_normalized_payload_is_lean_court_record_facts_contract():
+def test_ecourts_normalized_payload_is_lean_replay_contract():
     result = _provider()._normalize_case_detail(
         {
             "data": {

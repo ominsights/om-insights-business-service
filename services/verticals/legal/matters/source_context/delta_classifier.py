@@ -387,9 +387,9 @@ class MatterSourceDeltaClassifier:
         if int(summary.get("court_signal_count") or 0):
             return brief_source_delta_headline(summary)
         if any(item.get("change_class") == "initial_import_material_ready" for item in flat):
-            return "Imported court order text is ready to add to this brief."
+            return "Court material is ready to include in the brief."
         if any(item.get("change_class") == "initial_import_settling" for item in flat):
-            return "Imported court material is still being incorporated."
+            return "Court material is still being prepared."
         if any(item.get("change_class") == "evidence_pending" for item in flat) and not self._reviewable_count(flat):
             return "Linked document text is still being prepared."
         return brief_source_delta_headline(summary)

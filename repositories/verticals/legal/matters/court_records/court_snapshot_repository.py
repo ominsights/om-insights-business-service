@@ -160,6 +160,33 @@ class LegalCourtSnapshotRepository:
             return None
         return self._to_public_doc(doc)
 
+    def update_provider_freshness(
+        self,
+        business_id: str,
+        snapshot_id: str,
+        provider_freshness: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Patch provider refresh diagnostics without rewriting raw evidence."""
+        self._ensure_indexes()
+
+        result = self.collection.find_one_and_update(
+            {
+                "business_id": business_id,
+                "snapshot_id": snapshot_id,
+                "is_active": True,
+            },
+            {
+                "$set": {
+                    "provider_transport.provider_freshness": provider_freshness,
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if not result:
+            return None
+        return self._to_public_doc(result)
+
     def mark_confirmed(
         self,
         business_id: str,

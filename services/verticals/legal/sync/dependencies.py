@@ -33,6 +33,7 @@ from services.verticals.legal.ports.outbound import LegalCourtDataProvider
 from services.verticals.legal.providers.ecourts_india.source_view import EcourtsIndiaSourceViewBuilder
 from services.verticals.legal.providers.observability import (
     log_provider_failure,
+    log_provider_freshness,
     log_provider_snapshot,
     stable_log_id,
 )

@@ -63,6 +63,7 @@ class LegalCourtRecordFacts(BaseModel):
     last_hearing_date: str | None = Field(default=None, max_length=40)
     decision_date: str | None = Field(default=None, max_length=40)
     next_date: str | None = Field(default=None, max_length=40)
+    provider_data_modified_at: datetime | None = None
     advocates: list[str] = Field(default_factory=list)
     judges: list[str] = Field(default_factory=list)
     title: str | None = Field(default=None, max_length=300)
@@ -361,7 +362,7 @@ class LegalMatterImportRefreshResponse(BaseModel):
     message: str = Field(min_length=1, max_length=300)
     checked_at: datetime
     retry_after_seconds: int = Field(default=10, ge=1, le=60)
-    max_wait_seconds: int = Field(default=30, ge=10, le=120)
+    max_wait_seconds: int = Field(default=300, ge=10, le=300)
     refresh_snapshot_id: str | None = None
     candidate: LegalMatterImportCandidate | None = None
     warnings: list[LegalProviderWarning] = Field(default_factory=list)

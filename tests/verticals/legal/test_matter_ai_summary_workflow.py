@@ -563,7 +563,7 @@ def test_status_treats_same_import_pending_order_pdf_as_initial_import_settling(
     assert status["can_refresh"] is False
     assert status["reviewable_source_delta_count"] == 0
     assert status["source_delta_summary"]["primary_change_type"] == "initial_import_settling"
-    assert status["source_delta_summary"]["headline"] == "Imported court material is still being incorporated."
+    assert status["source_delta_summary"]["headline"] == "Court material is still being prepared."
     assert stored_matter["brief_source_status"] == "initial_import_settling"
     assert stored_matter["pending_brief_source_delta_count"] == 0
 
@@ -595,7 +595,7 @@ def test_status_treats_same_import_searchable_order_pdf_as_initial_import_materi
     assert status["can_refresh"] is True
     assert status["reviewable_source_delta_count"] == 1
     assert status["source_delta_summary"]["primary_change_type"] == "initial_import_material_ready"
-    assert status["source_delta_summary"]["headline"] == "Imported court order text is ready to add to this brief."
+    assert status["source_delta_summary"]["headline"] == "Court material is ready to include in the brief."
     assert stored_matter["brief_source_status"] == "initial_import_material_ready"
     assert stored_matter["pending_brief_source_delta_count"] == 1
 

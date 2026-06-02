@@ -12,9 +12,9 @@ def brief_source_delta_headline(summary: dict[str, Any]) -> str:
     if int(summary.get("court_signal_count") or 0):
         parts.append("Court record changed")
     if not parts and int(summary.get("initial_import_material_ready_count") or 0):
-        return "Imported court order text is ready to add to this brief."
+        return "Court material is ready to include in the brief."
     if not parts and int(summary.get("initial_import_settling_count") or 0):
-        return "Imported court material is still being incorporated."
+        return "Court material is still being prepared."
     if int(summary.get("processing_enriched_count") or 0):
         parts.append(f"{_count_label(int(summary['processing_enriched_count']), 'document')} now searchable")
     if int(summary.get("content_changed_count") or 0):

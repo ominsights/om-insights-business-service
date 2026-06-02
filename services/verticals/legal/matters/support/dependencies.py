@@ -93,6 +93,7 @@ from services.verticals.legal.ports.outbound import LegalCourtDataProvider
 from services.verticals.legal.providers.ecourts_india.source_view import EcourtsIndiaSourceViewBuilder
 from services.verticals.legal.providers.observability import (
     log_provider_failure,
+    log_provider_freshness,
     log_provider_snapshot,
     stable_log_id,
 )
@@ -121,7 +122,7 @@ LEGAL_AI_TOKEN_BUDGETS: dict[str, dict[str, int]] = {
 }
 
 CNR_IMPORT_REFRESH_RETRY_AFTER_SECONDS = 10
-CNR_IMPORT_REFRESH_MAX_WAIT_SECONDS = 30
+CNR_IMPORT_REFRESH_MAX_WAIT_SECONDS = 300
 
 logger = StructuredLogger.get_logger("business-service")
 

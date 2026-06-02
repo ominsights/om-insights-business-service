@@ -332,6 +332,7 @@ class LegalMatterSyncDiffingMixin:
             "registration_date": self._safe_date(fresh_facts.registration_date),
             "decision_date": self._safe_date(fresh_facts.decision_date),
             "first_hearing_date": self._safe_date(fresh_facts.first_hearing_date),
+            "provider_data_modified_at": fresh_facts.provider_data_modified_at,
             "petitioners": fresh_facts.petitioners,
             "respondents": fresh_facts.respondents,
             "judges": fresh_facts.judges,

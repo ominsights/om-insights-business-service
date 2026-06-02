@@ -172,12 +172,85 @@ class LegalMatterAISummaryWorkerResearchMixin(LegalMatterAISummaryHostContract):
                     "message": "Legal authority research failed for this brief run.",
                 }
             ]
+        if not research_manifest and authority_results:
+            research_manifest = self._research_manifest_from_authority_results(
+                authority_results,
+                warnings=warnings,
+            )
         return {
             "research_status": status or "unknown",
             "research_results": research_results,
             "research_manifest": research_manifest,
             "warnings": warnings,
         }
+
+    @classmethod
+    def _research_manifest_from_authority_results(
+        cls,
+        authority_results: dict[str, Any],
+        *,
+        warnings: list[Any] | None = None,
+    ) -> dict[str, Any]:
+        if not isinstance(authority_results, dict) or not authority_results:
+            return {}
+        provider_metadata = (
+            authority_results.get("provider_metadata")
+            if isinstance(authority_results.get("provider_metadata"), dict)
+            else {}
+        )
+        query = authority_results.get("query") if isinstance(authority_results.get("query"), dict) else {}
+        if not query and isinstance(authority_results.get("legal_research_query"), dict):
+            query = authority_results.get("legal_research_query") or {}
+        results = authority_results.get("results") if isinstance(authority_results.get("results"), list) else []
+        authority_warnings = (
+            authority_results.get("warnings")
+            if isinstance(authority_results.get("warnings"), list)
+            else []
+        )
+        warning_codes = cls._research_warning_codes(*authority_warnings, *(warnings or []))
+        status = str(authority_results.get("status") or "").strip().lower() or "unknown"
+        manifest: dict[str, Any] = {
+            "provider": provider_metadata.get("provider") or authority_results.get("provider"),
+            "status": status,
+            "result_count": len(results),
+            "reason": "no_authorities" if cls._authority_results_have_no_results(authority_results) else None,
+            "query": cls._research_manifest_query(query),
+            "queries_attempted": provider_metadata.get("queries_attempted"),
+            "warning_codes": warning_codes,
+        }
+        return {key: value for key, value in manifest.items() if value not in (None, "", [], {})}
+
+    @staticmethod
+    def _research_manifest_query(query: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(query, dict):
+            return {}
+        allowed_fields = (
+            "primary_query",
+            "alternative_queries",
+            "legal_issues",
+            "acts_sections",
+            "court_level",
+            "result_limit",
+        )
+        return {
+            field: query.get(field)
+            for field in allowed_fields
+            if query.get(field) not in (None, "", [], {})
+        }
+
+    @staticmethod
+    def _research_warning_codes(*warnings: Any) -> list[str]:
+        codes: list[str] = []
+        seen: set[str] = set()
+        for warning in warnings:
+            if not isinstance(warning, dict):
+                continue
+            code = str(warning.get("code") or "").strip()
+            if not code or code in seen:
+                continue
+            seen.add(code)
+            codes.append(code)
+        return codes
 
     @staticmethod
     def _authority_results_have_no_results(authority_results: dict[str, Any]) -> bool:

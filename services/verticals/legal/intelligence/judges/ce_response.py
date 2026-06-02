@@ -24,6 +24,8 @@ def parse_faithfulness_judge_response(
         payload = _payload_from_response(ce_response)
         if "faithfulness_judge" in payload and isinstance(payload["faithfulness_judge"], dict):
             payload = payload["faithfulness_judge"]
+        payload = dict(payload)
+        _normalize_ce_wrapper_status(payload)
         metadata = payload.get("judge_metadata") if isinstance(payload.get("judge_metadata"), dict) else {}
         metadata.setdefault("source_packet_hash", source_packet_hash)
         payload["judge_metadata"] = metadata
@@ -75,3 +77,13 @@ def _payload_from_response(ce_response: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(parsed, dict):
         raise ValueError("CE faithfulness judge response JSON was not an object")
     return parsed
+
+
+def _normalize_ce_wrapper_status(payload: dict[str, Any]) -> None:
+    """Map CE extraction wrapper statuses away from the judge result enum."""
+
+    if "faithfulness_verdict" not in payload:
+        return
+    status = str(payload.get("status") or "").strip().lower()
+    if status in {"completed", "complete", "success", "succeeded", "partial"}:
+        payload["status"] = "ok"

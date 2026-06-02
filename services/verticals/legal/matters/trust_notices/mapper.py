@@ -70,7 +70,10 @@ _PUBLIC_WARNING_NOTICES: dict[str, LegalUserNotice] = {
     LEGAL_MATTER_INTELLIGENCE_RESEARCH_EMPTY: LegalUserNotice(
         code=LEGAL_MATTER_INTELLIGENCE_RESEARCH_EMPTY,
         severity="info",
-        message="No matching legal authorities were added.",
+        message=(
+            "No matching legal authorities were found from the available case material. "
+            "Upload pleadings, orders, or offence/section details to improve research."
+        ),
         action="review_sources",
     ),
     LEGAL_MATTER_INTELLIGENCE_RESEARCH_FAILED: LegalUserNotice(
@@ -82,7 +85,10 @@ _PUBLIC_WARNING_NOTICES: dict[str, LegalUserNotice] = {
     LEGAL_MATTER_INTELLIGENCE_RESEARCH_NO_AUTHORITIES: LegalUserNotice(
         code=LEGAL_MATTER_INTELLIGENCE_RESEARCH_NO_AUTHORITIES,
         severity="info",
-        message="No matching legal authorities were added.",
+        message=(
+            "No matching legal authorities were found from the available case material. "
+            "Upload pleadings, orders, or offence/section details to improve research."
+        ),
         action="review_sources",
     ),
 }

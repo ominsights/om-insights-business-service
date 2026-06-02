@@ -1137,6 +1137,16 @@ def test_research_response_distinguishes_no_authorities_from_provider_failure():
                 "artifact_outputs": {
                     "authority_results": {
                         "status": "no_results",
+                        "query": {
+                            "primary_query": '"criminal case" "SHO PS Mulug"',
+                            "alternative_queries": ['"criminal case" Mulug'],
+                            "court_level": "district_court",
+                            "result_limit": 5,
+                        },
+                        "provider_metadata": {
+                            "provider": "indian_kanoon",
+                            "queries_attempted": ['"criminal case" "SHO PS Mulug"'],
+                        },
                         "results": [],
                         "warnings": [
                             {"code": "NO_RESULTS", "message": "No legal authority results were returned"}
@@ -1153,6 +1163,23 @@ def test_research_response_distinguishes_no_authorities_from_provider_failure():
             "message": "Legal authority research returned no usable authorities for this brief run.",
         }
     ]
+    assert research["research_manifest"] == {
+        "provider": "indian_kanoon",
+        "status": "no_results",
+        "result_count": 0,
+        "reason": "no_authorities",
+        "query": {
+            "primary_query": '"criminal case" "SHO PS Mulug"',
+            "alternative_queries": ['"criminal case" Mulug'],
+            "court_level": "district_court",
+            "result_limit": 5,
+        },
+        "queries_attempted": ['"criminal case" "SHO PS Mulug"'],
+        "warning_codes": [
+            "NO_RESULTS",
+            "LEGAL_MATTER_INTELLIGENCE_RESEARCH_NO_AUTHORITIES",
+        ],
+    }
     assert service._research_failure_reason(research) == (
         "Legal authority research returned no usable authorities"
     )

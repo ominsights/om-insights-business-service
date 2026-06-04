@@ -606,7 +606,9 @@ def test_matter_intelligence_refresh_and_status_routes_use_product_route_names()
                 "source_change_types": [],
                 "brief_source_status": "clean",
                 "court_signal_count": 0,
-                "reviewable_source_delta_count": 0,
+                "brief_update_source_count": 0,
+                "brief_update_score": 0,
+                "brief_update_reason_codes": [],
             }
 
         def request_matter_intelligence_brief_refresh(
@@ -615,7 +617,6 @@ def test_matter_intelligence_refresh_and_status_routes_use_product_route_names()
             business_id: str,
             matter_id: str,
             generated_by: str,
-            include_research: bool = False,
         ):
             self.calls.append(
                 {
@@ -623,7 +624,6 @@ def test_matter_intelligence_refresh_and_status_routes_use_product_route_names()
                     "business_id": business_id,
                     "matter_id": matter_id,
                     "generated_by": generated_by,
-                    "include_research": include_research,
                 }
             )
             return {
@@ -667,6 +667,5 @@ def test_matter_intelligence_refresh_and_status_routes_use_product_route_names()
             "business_id": "business-1",
             "matter_id": "matter-1",
             "generated_by": "user-1",
-            "include_research": False,
         },
     ]

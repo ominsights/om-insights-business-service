@@ -9,55 +9,35 @@ from __future__ import annotations
 from typing import Any
 
 from models.verticals.legal.fingerprints import stable_hash
+from services.verticals.legal.matters.source_context.brief_update_policy import (
+    BriefUpdateDecision,
+    decide_brief_update,
+)
 from services.verticals.legal.matters.source_context.court_signal_summary import (
     court_signal_count,
     highest_signal_severity,
 )
-from services.verticals.legal.matters.source_context.models import (
-    REFRESH_RELEVANT_CHANGE_CLASSES,
-    empty_source_delta_summary,
-)
+from services.verticals.legal.matters.source_context.models import empty_source_delta_summary
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
 
 
 class LegalMatterAISummaryRefreshStatusMixin(LegalMatterAISummaryHostContract):
     """Build refresh status payloads and classify source deltas."""
 
-    def _has_source_delta(self, source_delta: Any) -> bool:
+    def _has_brief_update(self, source_delta: Any) -> bool:
         if not isinstance(source_delta, dict):
             return False
-        return self._reviewable_source_delta_count(source_delta) > 0
+        return self._brief_update_decision(source_delta).can_refresh
 
     def _source_delta_summary(self, source_delta: dict[str, Any]) -> dict[str, Any]:
         summary = source_delta.get("source_delta_summary") if isinstance(source_delta, dict) else None
         return summary if isinstance(summary, dict) else empty_source_delta_summary()
 
-    def _brief_source_status(self, source_delta: dict[str, Any]) -> str:
-        if court_signal_count(source_delta):
-            return "refresh_required"
-        if self._source_delta_has_change_class(source_delta, "initial_import_material_ready"):
-            return "initial_import_material_ready"
-        if self._reviewable_source_delta_count(source_delta) > 0:
-            return "refresh_available"
-        if self._source_delta_has_change_class(source_delta, "initial_import_settling"):
-            return "initial_import_settling"
-        if self._source_delta_has_change_class(source_delta, "evidence_pending"):
-            return "evidence_pending"
-        return "clean"
+    def _brief_update_decision(self, source_delta: dict[str, Any]) -> BriefUpdateDecision:
+        return decide_brief_update(source_delta)
 
-    def _reviewable_source_delta_count(self, source_delta: dict[str, Any]) -> int:
-        count = 0
-        for item in self._flat_source_delta_items(source_delta, include_court=False):
-            if item.get("change_class") in REFRESH_RELEVANT_CHANGE_CLASSES:
-                count += 1
-        signal_count = int(court_signal_count(source_delta) or 0)
-        if signal_count:
-            return count + signal_count
-        return count + sum(
-            1
-            for item in source_delta.get("court_snapshot_changes") or []
-            if isinstance(item, dict) and item.get("change_class") in REFRESH_RELEVANT_CHANGE_CLASSES
-        )
+    def _brief_source_status(self, source_delta: dict[str, Any]) -> str:
+        return self._brief_update_decision(source_delta).status
 
     def _source_delta_count(self, source_delta: dict[str, Any]) -> int:
         return sum(
@@ -185,8 +165,9 @@ class LegalMatterAISummaryRefreshStatusMixin(LegalMatterAISummaryHostContract):
         refresh_mode: str,
         brief_source_status: str,
         research_policy: str | None,
-        research_recommendation: dict[str, Any],
+        brief_update_decision: BriefUpdateDecision | None = None,
     ) -> dict[str, Any]:
+        decision = brief_update_decision or self._brief_update_decision(source_delta)
         return {
             "refresh_status": refresh_status,
             "latest_summary_id": latest_summary.get("summary_id"),
@@ -200,11 +181,12 @@ class LegalMatterAISummaryRefreshStatusMixin(LegalMatterAISummaryHostContract):
             "research_policy": research_policy or (summary or {}).get("research_policy"),
             "brief_source_status": brief_source_status,
             "source_delta_summary": self._source_delta_summary(source_delta),
-            "research_recommendation": research_recommendation,
             "brief_change_summary": (summary or {}).get("brief_change_summary"),
             "court_signal_count": court_signal_count(source_delta),
             "highest_signal_severity": highest_signal_severity(source_delta),
-            "reviewable_source_delta_count": self._reviewable_source_delta_count(source_delta),
+            "brief_update_source_count": decision.source_count,
+            "brief_update_score": decision.score,
+            "brief_update_reason_codes": decision.reason_codes,
         }
 
     def _empty_refresh_status(
@@ -232,9 +214,10 @@ class LegalMatterAISummaryRefreshStatusMixin(LegalMatterAISummaryHostContract):
             "research_policy": research_policy,
             "brief_source_status": "clean",
             "source_delta_summary": empty_source_delta_summary(),
-            "research_recommendation": self._empty_research_recommendation(),
             "brief_change_summary": None,
             "court_signal_count": 0,
             "highest_signal_severity": None,
-            "reviewable_source_delta_count": 0,
+            "brief_update_source_count": 0,
+            "brief_update_score": 0,
+            "brief_update_reason_codes": [],
         }

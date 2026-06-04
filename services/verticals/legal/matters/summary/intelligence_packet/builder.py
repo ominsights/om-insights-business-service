@@ -49,7 +49,6 @@ class LegalMatterIntelligencePacketMixin(
         research_policy: str = "bounded_research",
         source_context: dict[str, Any] | None = None,
         previous_summary: dict[str, Any] | None = None,
-        research_recommendation: dict[str, Any] | None = None,
         current_research: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Create the compact matter intelligence packet embedded in CE request metadata.
@@ -207,7 +206,6 @@ class LegalMatterIntelligencePacketMixin(
             "previous_summary": self._compact_previous_summary(previous_summary),
             "previous_research": self._previous_research(previous_summary),
             "current_research": self._current_research(current_research),
-            "research_recommendation": research_recommendation if isinstance(research_recommendation, dict) else {},
         }
         pkt["court_evidence"] = {
             "procedural_posture": pkt["procedural_posture"],

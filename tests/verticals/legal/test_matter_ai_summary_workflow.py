@@ -340,24 +340,16 @@ def test_initial_summary_generation_can_use_local_worker_without_sqs(monkeypatch
     assert local_messages[0]["target"] == service.process_matter_ai_summary_message
 
 
-def test_user_triggered_refresh_queues_delta_aware_complete_brief_without_research_by_default():
+def test_user_triggered_refresh_queues_substantial_update_with_bounded_research():
     service, snapshot_repository, *_ = build_service()
     transport = FakeMatterAISummaryTransport()
     service.settings = LegalVerticalSettings(
         matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
     )
     service.matter_ai_summary_transport = transport
-    matter = _matter_with_snapshot(service, snapshot_repository, notes="Original hearing note.")
-    base = _completed_base_summary(
-        service,
-        matter["matter_id"],
-        source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original hearing note.")]),
-    )
-    service.update_matter(
-        "business-1",
-        matter["matter_id"],
-        UpdateLegalMatterRequest(notes="New hearing note with changed directions."),
-    )
+    matter = _matter_with_snapshot(service, snapshot_repository)
+    base = _completed_base_summary(service, matter["matter_id"], source_manifest=_source_manifest())
+    _link_user_order_document(service, matter["matter_id"])
 
     refresh = service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
@@ -371,10 +363,12 @@ def test_user_triggered_refresh_queues_delta_aware_complete_brief_without_resear
     )
     assert refresh["refresh_status"] == "queued"
     assert refresh["refresh_mode"] == "delta_aware_refresh"
-    assert refresh["source_change_types"] == ["lawyer_note"]
-    assert refresh["research_policy"] == "reuse_existing"
+    assert refresh["source_change_types"] == ["uploaded_document"]
+    assert refresh["brief_update_source_count"] == 1
+    assert refresh["brief_update_score"] == 7
+    assert refresh["research_policy"] == "bounded_research"
     assert queued["generation_mode"] == "delta_aware_refresh"
-    assert queued["research_policy"] == "reuse_existing"
+    assert queued["research_policy"] == "bounded_research"
     assert queued["base_summary_id"] == base["summary_id"]
     assert queued["refresh_reason"] == "manual_refresh"
     assert len(transport.messages) == 1
@@ -435,8 +429,8 @@ def test_representation_context_change_is_refresh_relevant_source_delta():
         summary_id=refresh["summary_id"],
     )
 
-    assert refresh["brief_source_status"] == "refresh_available"
-    assert refresh["reviewable_source_delta_count"] == 1
+    assert refresh["brief_source_status"] == "brief_update_available"
+    assert refresh["brief_update_source_count"] == 1
     assert refresh["source_delta_count"] == 1
     assert refresh["source_change_types"] == ["representation_context"]
     assert queued["source_manifest"]["representation_context"][0]["source_type"] == "representation_context"
@@ -446,38 +440,30 @@ def test_representation_context_change_is_refresh_relevant_source_delta():
     )
 
 
-def test_user_triggered_refresh_with_research_sets_explicit_research_policy():
+def test_user_triggered_refresh_always_sets_bounded_research_policy():
     service, snapshot_repository, *_ = build_service()
     transport = FakeMatterAISummaryTransport()
     service.settings = LegalVerticalSettings(
         matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
     )
     service.matter_ai_summary_transport = transport
-    matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
-    _completed_base_summary(
-        service,
-        matter["matter_id"],
-        source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
-    )
-    service.update_matter(
-        "business-1",
-        matter["matter_id"],
-        UpdateLegalMatterRequest(notes="New note with changed legal research context."),
-    )
+    matter = _matter_with_snapshot(service, snapshot_repository)
+    _completed_base_summary(service, matter["matter_id"], source_manifest=_source_manifest())
+    _link_user_order_document(service, matter["matter_id"])
 
     refresh = service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
         matter_id=matter["matter_id"],
         generated_by="user-1",
-        include_research=True,
     )
 
     queued = service.matter_ai_summary_repository.find_by_id(
         business_id="business-1",
         summary_id=refresh["summary_id"],
     )
-    assert queued["research_policy"] == "refresh_research"
-    assert queued["refresh_reason"] == "manual_research_refresh"
+    assert queued["research_policy"] == "bounded_research"
+    assert queued["refresh_reason"] == "manual_refresh"
+    assert refresh["research_policy"] == "bounded_research"
 
 
 def test_user_triggered_refresh_is_idempotent_for_same_delta_and_previous_summary():
@@ -487,17 +473,9 @@ def test_user_triggered_refresh_is_idempotent_for_same_delta_and_previous_summar
         matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
     )
     service.matter_ai_summary_transport = transport
-    matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
-    _completed_base_summary(
-        service,
-        matter["matter_id"],
-        source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
-    )
-    service.update_matter(
-        "business-1",
-        matter["matter_id"],
-        UpdateLegalMatterRequest(notes="Changed note."),
-    )
+    matter = _matter_with_snapshot(service, snapshot_repository)
+    _completed_base_summary(service, matter["matter_id"], source_manifest=_source_manifest())
+    _link_user_order_document(service, matter["matter_id"])
 
     first = service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
@@ -514,7 +492,7 @@ def test_user_triggered_refresh_is_idempotent_for_same_delta_and_previous_summar
     assert len(transport.messages) == 1
 
 
-def test_status_reports_available_source_delta_without_marking_refresh_active():
+def test_one_lawyer_note_does_not_offer_brief_update():
     service, snapshot_repository, *_ = build_service()
     matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
     _completed_base_summary(
@@ -530,9 +508,11 @@ def test_status_reports_available_source_delta_without_marking_refresh_active():
 
     status = service.get_matter_ai_summary_status(business_id="business-1", matter_id=matter["matter_id"])
 
-    assert status["refresh_status"] == "refresh_available"
-    assert status["brief_source_status"] == "refresh_available"
-    assert status["can_refresh"] is True
+    assert status["refresh_status"] == "no_new_sources"
+    assert status["brief_source_status"] == "clean"
+    assert status["can_refresh"] is False
+    assert status["brief_update_score"] == 1
+    assert status["brief_update_source_count"] == 0
     assert status["source_change_types"] == ["lawyer_note"]
 
 
@@ -561,14 +541,14 @@ def test_status_treats_same_import_pending_order_pdf_as_initial_import_settling(
     assert status["refresh_status"] == "no_new_sources"
     assert status["brief_source_status"] == "initial_import_settling"
     assert status["can_refresh"] is False
-    assert status["reviewable_source_delta_count"] == 0
+    assert status["brief_update_source_count"] == 0
     assert status["source_delta_summary"]["primary_change_type"] == "initial_import_settling"
     assert status["source_delta_summary"]["headline"] == "Court material is still being prepared."
     assert stored_matter["brief_source_status"] == "initial_import_settling"
-    assert stored_matter["pending_brief_source_delta_count"] == 0
+    assert stored_matter["pending_brief_update_source_count"] == 0
 
 
-def test_status_treats_same_import_searchable_order_pdf_as_initial_import_material_ready():
+def test_status_treats_same_import_searchable_order_pdf_as_clean():
     service, snapshot_repository, *_ = build_service()
     matter = _matter_with_snapshot(service, snapshot_repository)
     _completed_base_summary(service, matter["matter_id"], source_manifest=_source_manifest())
@@ -590,17 +570,17 @@ def test_status_treats_same_import_searchable_order_pdf_as_initial_import_materi
     status = service.get_matter_ai_summary_status(business_id="business-1", matter_id=matter["matter_id"])
     stored_matter = service.repository.find_by_id("business-1", matter["matter_id"])
 
-    assert status["refresh_status"] == "initial_import_material_ready"
-    assert status["brief_source_status"] == "initial_import_material_ready"
-    assert status["can_refresh"] is True
-    assert status["reviewable_source_delta_count"] == 1
-    assert status["source_delta_summary"]["primary_change_type"] == "initial_import_material_ready"
-    assert status["source_delta_summary"]["headline"] == "Court material is ready to include in the brief."
-    assert stored_matter["brief_source_status"] == "initial_import_material_ready"
-    assert stored_matter["pending_brief_source_delta_count"] == 1
+    assert status["refresh_status"] == "no_new_sources"
+    assert status["brief_source_status"] == "clean"
+    assert status["can_refresh"] is False
+    assert status["brief_update_source_count"] == 0
+    assert status["source_delta_summary"]["primary_change_type"] is None
+    assert status["source_delta_summary"]["headline"] == "Brief is current."
+    assert stored_matter["brief_source_status"] == "clean"
+    assert stored_matter["pending_brief_update_source_count"] == 0
 
 
-def test_status_treats_later_user_document_as_normal_source_delta():
+def test_status_treats_later_generic_user_document_as_below_threshold_delta():
     service, snapshot_repository, *_ = build_service()
     matter = _matter_with_snapshot(service, snapshot_repository)
     _completed_base_summary(service, matter["matter_id"], source_manifest=_source_manifest())
@@ -623,26 +603,22 @@ def test_status_treats_later_user_document_as_normal_source_delta():
 
     status = service.get_matter_ai_summary_status(business_id="business-1", matter_id=matter["matter_id"])
 
-    assert status["refresh_status"] == "refresh_available"
-    assert status["brief_source_status"] == "refresh_available"
-    assert status["can_refresh"] is True
+    assert status["refresh_status"] == "no_new_sources"
+    assert status["brief_source_status"] == "clean"
+    assert status["can_refresh"] is False
+    assert status["brief_update_score"] == 2
+    assert status["brief_update_source_count"] == 0
     assert status["source_delta_summary"]["primary_change_type"] == "source_added"
 
 
-def test_research_recommendation_does_not_prompt_when_results_exist_but_manifest_is_missing():
-    service, *_ = build_service()
+def test_refresh_status_has_no_public_research_recommendation():
+    service, snapshot_repository, *_ = build_service()
+    matter = _matter_with_snapshot(service, snapshot_repository)
+    _completed_base_summary(service, matter["matter_id"], source_manifest=_source_manifest())
 
-    recommendation = service._research_recommendation(
-        base_summary={
-            "research_results": {"key_precedents": [{"title": "Existing authority"}]},
-            "research_manifest": {},
-        },
-        source_delta={},
-        full_manifest={},
-    )
+    status = service.get_matter_ai_summary_status(business_id="business-1", matter_id=matter["matter_id"])
 
-    assert recommendation["show_option"] is False
-    assert recommendation["reason_codes"] == []
+    assert "research_recommendation" not in status
 
 
 def test_legacy_import_boilerplate_note_removed_from_manifest_does_not_trigger_refresh():
@@ -659,7 +635,7 @@ def test_legacy_import_boilerplate_note_removed_from_manifest_does_not_trigger_r
     assert status["refresh_status"] == "no_new_sources"
     assert status["brief_source_status"] == "clean"
     assert status["can_refresh"] is False
-    assert status["reviewable_source_delta_count"] == 0
+    assert status["brief_update_source_count"] == 0
     assert status["source_change_types"] == []
 
 
@@ -679,11 +655,7 @@ def test_delta_aware_worker_sends_previous_summary_delta_and_reuses_existing_res
         matter["matter_id"],
         source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
     )
-    service.update_matter(
-        "business-1",
-        matter["matter_id"],
-        UpdateLegalMatterRequest(notes="Changed note for refresh."),
-    )
+    _link_user_order_document(service, matter["matter_id"])
     refresh = service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
         matter_id=matter["matter_id"],
@@ -695,8 +667,8 @@ def test_delta_aware_worker_sends_previous_summary_delta_and_reuses_existing_res
     assert completed["status"] == "completed"
     assert completed["generation_mode"] == "delta_aware_refresh"
     assert completed["base_summary_id"] == base["summary_id"]
-    assert completed["research_results"] == base["research_results"]
-    assert completed["research_manifest"] == base["research_manifest"]
+    assert completed["research_results"] == {}
+    assert completed["research_manifest"] == {}
     assert completed["brief_change_summary"]["update_scope"] == "material"
     assert service.repository.find_by_id("business-1", matter["matter_id"])["brief_source_status"] == "clean"
     call = next(
@@ -710,9 +682,10 @@ def test_delta_aware_worker_sends_previous_summary_delta_and_reuses_existing_res
     assert "withheld or absent provider fields as unknown" in call["query"]
     packet = call["metadata"]["matter_intelligence_packet"]
     assert packet["generation_mode"] == "delta_aware_refresh"
-    assert packet["research_policy"] == "reuse_existing"
+    assert packet["research_policy"] == "bounded_research"
     assert packet["previous_summary"]["summary_id"] == base["summary_id"]
-    assert packet["source_context"]["source_delta"]["lawyer_notes"]
+    assert packet["current_research"]["warnings"][0]["code"] == "LEGAL_MATTER_INTELLIGENCE_RESEARCH_EMPTY"
+    assert packet["source_context"]["source_delta"]["documents"]
     assert refresh["summary_id"] == completed["summary_id"]
 
 
@@ -727,6 +700,7 @@ def test_delta_aware_worker_queues_async_faithfulness_judge_after_completed_brie
     service.matter_ai_summary_transport = transport
     service.context_engine_adapter = _SummaryContextEngineAdapter(
         [
+            {},
             _ce_summary_response(research_results={}, research_manifest={}),
             {
                 "faithfulness_verdict": "minor_concerns",
@@ -752,11 +726,7 @@ def test_delta_aware_worker_queues_async_faithfulness_judge_after_completed_brie
         matter["matter_id"],
         source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
     )
-    service.update_matter(
-        "business-1",
-        matter["matter_id"],
-        UpdateLegalMatterRequest(notes="Changed note for refresh."),
-    )
+    _link_user_order_document(service, matter["matter_id"])
     service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
         matter_id=matter["matter_id"],
@@ -811,7 +781,7 @@ def test_completed_summary_replay_does_not_create_duplicate_judge_job():
         matter["matter_id"],
         source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
     )
-    service.update_matter("business-1", matter["matter_id"], UpdateLegalMatterRequest(notes="Changed note."))
+    _link_user_order_document(service, matter["matter_id"])
     service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
         matter_id=matter["matter_id"],
@@ -840,6 +810,7 @@ def test_judge_worker_skips_job_for_superseded_completed_summary():
     service.matter_ai_summary_transport = transport
     service.context_engine_adapter = _SummaryContextEngineAdapter(
         [
+            {},
             _ce_summary_response(research_results={}, research_manifest={}),
             {
                 "faithfulness_verdict": "material_concerns",
@@ -854,7 +825,7 @@ def test_judge_worker_skips_job_for_superseded_completed_summary():
         matter["matter_id"],
         source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
     )
-    service.update_matter("business-1", matter["matter_id"], UpdateLegalMatterRequest(notes="Changed note."))
+    _link_user_order_document(service, matter["matter_id"])
     service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
         matter_id=matter["matter_id"],
@@ -869,7 +840,7 @@ def test_judge_worker_skips_job_for_superseded_completed_summary():
         summary_input_hash="newer-source-hash",
         generated_by="user-1",
         generation_mode="delta_aware_refresh",
-        research_policy="reuse_existing",
+        research_policy="bounded_research",
     )
     service.matter_ai_summary_repository.mark_completed(
         business_id="business-1",
@@ -890,7 +861,7 @@ def test_judge_worker_skips_job_for_superseded_completed_summary():
     assert job["status"] == "skipped"
     assert job["skip_reason"] == "superseded_by_newer_summary"
     assert old_row["status"] == "completed"
-    assert len(service.context_engine_adapter.calls) == 1
+    assert len(service.context_engine_adapter.calls) == 2
 
 
 def test_delta_aware_packet_capping_preserves_previous_summary_anchor():
@@ -935,7 +906,7 @@ def test_delta_aware_packet_capping_preserves_previous_summary_anchor():
         matter=matter,
         normalized_payload=normalized_payload,
         generation_mode="delta_aware_refresh",
-        research_policy="reuse_existing",
+        research_policy="bounded_research",
         source_context={
             "source_delta": {"lawyer_notes": [{"change_type": "content_changed"}]},
             "matter_source_packet": {"sources": [{"content": "source detail " * 80} for _ in range(8)]},
@@ -990,7 +961,7 @@ def test_matter_intelligence_packet_preserves_application_posture_from_normalize
         },
         normalized_payload=normalized_payload,
         generation_mode="initial",
-        research_policy="reuse_existing",
+        research_policy="bounded_research",
     )
 
     application_posture = packet["procedural_posture"]["application_posture"]
@@ -1015,7 +986,7 @@ def test_delta_aware_worker_with_research_runs_provider_research_before_summary(
                     "key_precedents": [{"title": "Fresh Authority", "provider": "indian_kanoon"}],
                     "authority_refs": ["Fresh Authority, Indian Kanoon"],
                 },
-                "research_manifest": {"policy": "refresh_research", "provider": "indian_kanoon"},
+                "research_manifest": {"policy": "bounded_research", "provider": "indian_kanoon"},
             },
             _ce_summary_response(research_results={}, research_manifest={}),
         ]
@@ -1026,16 +997,11 @@ def test_delta_aware_worker_with_research_runs_provider_research_before_summary(
         matter["matter_id"],
         source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
     )
-    service.update_matter(
-        "business-1",
-        matter["matter_id"],
-        UpdateLegalMatterRequest(notes="Changed note that merits new legal research."),
-    )
+    _link_user_order_document(service, matter["matter_id"])
     service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
         matter_id=matter["matter_id"],
         generated_by="user-1",
-        include_research=True,
     )
 
     completed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
@@ -1055,7 +1021,7 @@ def test_delta_aware_worker_with_research_runs_provider_research_before_summary(
     assert packet["current_research"]["research_results"]["key_precedents"][0]["title"] == "Fresh Authority"
 
 
-def test_delta_aware_worker_with_research_fails_when_research_provider_fails():
+def test_delta_aware_worker_continues_when_research_provider_fails():
     service, snapshot_repository, *_ = build_service()
     transport = FakeMatterAISummaryTransport()
     service.settings = LegalVerticalSettings(
@@ -1063,10 +1029,13 @@ def test_delta_aware_worker_with_research_fails_when_research_provider_fails():
     )
     service.matter_ai_summary_transport = transport
     service.context_engine_adapter = _SummaryContextEngineAdapter(
-        {
-            "status": "failed",
-            "warnings": [{"code": "LEGAL_RESEARCH_PROVIDER_FAILED", "message": "Provider unavailable"}],
-        }
+        [
+            {
+                "status": "failed",
+                "warnings": [{"code": "LEGAL_RESEARCH_PROVIDER_FAILED", "message": "Provider unavailable"}],
+            },
+            _ce_summary_response(research_results={}, research_manifest={}),
+        ]
     )
     matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
     _completed_base_summary(
@@ -1074,57 +1043,46 @@ def test_delta_aware_worker_with_research_fails_when_research_provider_fails():
         matter["matter_id"],
         source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
     )
-    service.update_matter(
-        "business-1",
-        matter["matter_id"],
-        UpdateLegalMatterRequest(notes="Changed note that merits new legal research."),
-    )
+    _link_user_order_document(service, matter["matter_id"])
     service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
         matter_id=matter["matter_id"],
         generated_by="user-1",
-        include_research=True,
     )
 
-    failed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
+    completed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
 
-    assert failed["status"] == "failed"
-    assert failed["failure_reason"] == "Legal authority research failed"
-    assert len(service.context_engine_adapter.calls) == 1
+    assert completed["status"] == "completed"
+    assert completed["warnings"][0]["code"] == "LEGAL_RESEARCH_PROVIDER_FAILED"
+    assert len(service.context_engine_adapter.calls) == 2
 
 
-def test_delta_aware_worker_with_research_fails_when_research_returns_no_artifacts():
+def test_delta_aware_worker_continues_when_research_returns_no_artifacts():
     service, snapshot_repository, *_ = build_service()
     transport = FakeMatterAISummaryTransport()
     service.settings = LegalVerticalSettings(
         matter_ai_summary_queue_url="https://sqs.ap-south-1.amazonaws.com/123/legal-summary.fifo"
     )
     service.matter_ai_summary_transport = transport
-    service.context_engine_adapter = _SummaryContextEngineAdapter({})
+    service.context_engine_adapter = _SummaryContextEngineAdapter([{}, _ce_summary_response()])
     matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
     _completed_base_summary(
         service,
         matter["matter_id"],
         source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
     )
-    service.update_matter(
-        "business-1",
-        matter["matter_id"],
-        UpdateLegalMatterRequest(notes="Changed note that merits new legal research."),
-    )
+    _link_user_order_document(service, matter["matter_id"])
     service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
         matter_id=matter["matter_id"],
         generated_by="user-1",
-        include_research=True,
     )
 
-    failed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
+    completed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
 
-    assert failed["status"] == "failed"
-    assert failed["failure_reason"] == "Legal authority research returned no usable artifacts"
-    assert failed["warnings"][0]["code"] == "LEGAL_MATTER_INTELLIGENCE_RESEARCH_EMPTY"
-    assert len(service.context_engine_adapter.calls) == 1
+    assert completed["status"] == "completed"
+    assert completed["warnings"][0]["code"] == "LEGAL_MATTER_INTELLIGENCE_RESEARCH_EMPTY"
+    assert len(service.context_engine_adapter.calls) == 2
 
 
 def test_research_response_distinguishes_no_authorities_from_provider_failure():
@@ -1180,9 +1138,7 @@ def test_research_response_distinguishes_no_authorities_from_provider_failure():
             "LEGAL_MATTER_INTELLIGENCE_RESEARCH_NO_AUTHORITIES",
         ],
     }
-    assert service._research_failure_reason(research) == (
-        "Legal authority research returned no usable authorities"
-    )
+    assert research["research_manifest"]["reason"] == "no_authorities"
 
 
 def test_delta_aware_worker_with_research_keeps_failed_brief_separate_from_successful_research():
@@ -1199,7 +1155,7 @@ def test_delta_aware_worker_with_research_keeps_failed_brief_separate_from_succe
                     "key_precedents": [{"title": "Fresh Authority", "provider": "indian_kanoon"}],
                     "authority_refs": ["Fresh Authority, Indian Kanoon"],
                 },
-                "research_manifest": {"policy": "refresh_research", "provider": "indian_kanoon"},
+                "research_manifest": {"policy": "bounded_research", "provider": "indian_kanoon"},
             },
             {"matter_ai_summary": {"summary_sections": {}}},
         ]
@@ -1210,16 +1166,11 @@ def test_delta_aware_worker_with_research_keeps_failed_brief_separate_from_succe
         matter["matter_id"],
         source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
     )
-    service.update_matter(
-        "business-1",
-        matter["matter_id"],
-        UpdateLegalMatterRequest(notes="Changed note that merits new legal research."),
-    )
+    _link_user_order_document(service, matter["matter_id"])
     service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
         matter_id=matter["matter_id"],
         generated_by="user-1",
-        include_research=True,
     )
 
     failed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
@@ -1251,11 +1202,14 @@ def test_delta_aware_worker_recovers_top_level_summary_sections_without_repair_t
     )
     service.matter_ai_summary_transport = transport
     service.context_engine_adapter = _SummaryContextEngineAdapter(
-        {
-            "summary_sections": _base_summary_sections(),
-            "warnings": [],
-            "brief_change_summary": {"update_scope": "none", "headline": "No material changes."},
-        }
+        [
+            {},
+            {
+                "summary_sections": _base_summary_sections(),
+                "warnings": [],
+                "brief_change_summary": {"update_scope": "none", "headline": "No material changes."},
+            },
+        ]
     )
     matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
     _completed_base_summary(
@@ -1263,7 +1217,7 @@ def test_delta_aware_worker_recovers_top_level_summary_sections_without_repair_t
         matter["matter_id"],
         source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
     )
-    service.update_matter("business-1", matter["matter_id"], UpdateLegalMatterRequest(notes="Changed note."))
+    _link_user_order_document(service, matter["matter_id"])
     service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
         matter_id=matter["matter_id"],
@@ -1275,11 +1229,8 @@ def test_delta_aware_worker_recovers_top_level_summary_sections_without_repair_t
     assert completed["status"] == "completed"
     assert completed["summary_sections"]["case_overview"] == "Stable overview"
     assert completed["model_metadata"]["schema_recovery"]["status"] == "deterministic_recovered"
-    assert completed["warnings"] == []
-    assert all(
-        call["payload"]["active_tools"] == ["legal_case_intelligence_brief"]
-        for call in service.context_engine_adapter.calls
-    )
+    assert completed["warnings"][0]["code"] == "LEGAL_MATTER_INTELLIGENCE_RESEARCH_EMPTY"
+    assert service.context_engine_adapter.calls[1]["payload"]["active_tools"] == ["legal_case_intelligence_brief"]
 
 
 def test_delta_aware_worker_uses_minimal_context_schema_repair_for_malformed_useful_content():
@@ -1296,6 +1247,7 @@ def test_delta_aware_worker_uses_minimal_context_schema_repair_for_malformed_use
     }
     service.context_engine_adapter = _SummaryContextEngineAdapter(
         [
+            {},
             malformed,
             malformed,
             {
@@ -1319,7 +1271,7 @@ def test_delta_aware_worker_uses_minimal_context_schema_repair_for_malformed_use
         matter["matter_id"],
         source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
     )
-    service.update_matter("business-1", matter["matter_id"], UpdateLegalMatterRequest(notes="Changed note."))
+    _link_user_order_document(service, matter["matter_id"])
     service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
         matter_id=matter["matter_id"],
@@ -1328,15 +1280,15 @@ def test_delta_aware_worker_uses_minimal_context_schema_repair_for_malformed_use
 
     completed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
 
-    repair_call = service.context_engine_adapter.calls[2]["payload"]
+    repair_call = service.context_engine_adapter.calls[3]["payload"]
     repair_packet = repair_call["metadata"]["schema_repair_packet"]
     assert completed["status"] == "completed"
     assert completed["model_metadata"]["schema_recovery"]["status"] == "llm_recovered"
-    assert completed["model_metadata"]["ce_request_id"] == service.context_engine_adapter.calls[2]["request_id"]
+    assert completed["model_metadata"]["ce_request_id"] == service.context_engine_adapter.calls[3]["request_id"]
     assert completed["model_metadata"]["ce_logical_run_id"].startswith("legal-matter-intelligence-brief-")
     assert repair_call["active_tools"] == ["legal_case_intelligence_schema_repair"]
-    assert len(service.context_engine_adapter.calls[2]["request_id"]) <= 100
-    assert repair_call["request_id"] == service.context_engine_adapter.calls[2]["request_id"]
+    assert len(service.context_engine_adapter.calls[3]["request_id"]) <= 100
+    assert repair_call["request_id"] == service.context_engine_adapter.calls[3]["request_id"]
     assert len(repair_call["request_id"]) <= 100
     assert "court_record_facts" not in repair_packet
     assert "source_context" not in repair_packet
@@ -1356,14 +1308,14 @@ def test_delta_aware_worker_does_not_repair_generic_placeholder_content():
             "headline": "Could not determine from returned content."
         }
     }
-    service.context_engine_adapter = _SummaryContextEngineAdapter([malformed, malformed])
+    service.context_engine_adapter = _SummaryContextEngineAdapter([{}, malformed, malformed])
     matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
     _completed_base_summary(
         service,
         matter["matter_id"],
         source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
     )
-    service.update_matter("business-1", matter["matter_id"], UpdateLegalMatterRequest(notes="Changed note."))
+    _link_user_order_document(service, matter["matter_id"])
     service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
         matter_id=matter["matter_id"],
@@ -1374,7 +1326,7 @@ def test_delta_aware_worker_does_not_repair_generic_placeholder_content():
 
     assert failed["status"] == "failed"
     assert failed["model_metadata"]["schema_recovery"]["repair_attempts"] == 0
-    assert len(service.context_engine_adapter.calls) == 2
+    assert len(service.context_engine_adapter.calls) == 3
 
 
 def test_delta_aware_worker_records_unrecoverable_schema_repair_attempt():
@@ -1391,6 +1343,7 @@ def test_delta_aware_worker_records_unrecoverable_schema_repair_attempt():
     }
     service.context_engine_adapter = _SummaryContextEngineAdapter(
         [
+            {},
             malformed,
             malformed,
             {
@@ -1415,7 +1368,7 @@ def test_delta_aware_worker_records_unrecoverable_schema_repair_attempt():
         matter["matter_id"],
         source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
     )
-    service.update_matter("business-1", matter["matter_id"], UpdateLegalMatterRequest(notes="Changed note."))
+    _link_user_order_document(service, matter["matter_id"])
     service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
         matter_id=matter["matter_id"],
@@ -1424,11 +1377,11 @@ def test_delta_aware_worker_records_unrecoverable_schema_repair_attempt():
 
     failed = service.process_matter_ai_summary_message(transport.messages[0]["message"])
 
-    repair_call = service.context_engine_adapter.calls[2]["payload"]
+    repair_call = service.context_engine_adapter.calls[3]["payload"]
     assert failed["status"] == "failed"
     assert repair_call["active_tools"] == ["legal_case_intelligence_schema_repair"]
-    assert len(service.context_engine_adapter.calls[2]["request_id"]) <= 100
-    assert repair_call["request_id"] == service.context_engine_adapter.calls[2]["request_id"]
+    assert len(service.context_engine_adapter.calls[3]["request_id"]) <= 100
+    assert repair_call["request_id"] == service.context_engine_adapter.calls[3]["request_id"]
     assert len(repair_call["request_id"]) <= 100
     assert failed["model_metadata"]["schema_recovery"]["status"] == "unrecoverable"
     assert failed["model_metadata"]["schema_recovery"]["full_generation_attempts"] == 2
@@ -1456,6 +1409,7 @@ def test_delta_aware_worker_preserves_recovery_metadata_when_repair_shape_is_sti
     }
     service.context_engine_adapter = _SummaryContextEngineAdapter(
         [
+            {},
             malformed,
             malformed,
             {
@@ -1480,7 +1434,7 @@ def test_delta_aware_worker_preserves_recovery_metadata_when_repair_shape_is_sti
         matter["matter_id"],
         source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
     )
-    service.update_matter("business-1", matter["matter_id"], UpdateLegalMatterRequest(notes="Changed note."))
+    _link_user_order_document(service, matter["matter_id"])
     service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
         matter_id=matter["matter_id"],
@@ -1512,11 +1466,7 @@ def test_delta_aware_worker_ignores_completion_when_run_is_superseded_during_ce_
         matter["matter_id"],
         source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
     )
-    service.update_matter(
-        "business-1",
-        matter["matter_id"],
-        UpdateLegalMatterRequest(notes="Changed note while another refresh is possible."),
-    )
+    _link_user_order_document(service, matter["matter_id"])
     refresh = service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
         matter_id=matter["matter_id"],
@@ -1554,16 +1504,19 @@ def test_delta_aware_worker_stores_no_material_change_when_ce_reports_none():
     )
     service.matter_ai_summary_transport = transport
     service.context_engine_adapter = _SummaryContextEngineAdapter(
-        _ce_summary_response(
-            summary_sections=_base_summary_sections(),
-            brief_change_summary={
-                "update_scope": "none",
-                "headline": "No material changes.",
-                "changed_sections": [],
-                "preserved_sections": ["case_overview", "current_status"],
-                "change_log": [],
-            },
-        )
+        [
+            {},
+            _ce_summary_response(
+                summary_sections=_base_summary_sections(),
+                brief_change_summary={
+                    "update_scope": "none",
+                    "headline": "No material changes.",
+                    "changed_sections": [],
+                    "preserved_sections": ["case_overview", "current_status"],
+                    "change_log": [],
+                },
+            ),
+        ]
     )
     matter = _matter_with_snapshot(service, snapshot_repository, notes="Original note.")
     _completed_base_summary(
@@ -1571,11 +1524,7 @@ def test_delta_aware_worker_stores_no_material_change_when_ce_reports_none():
         matter["matter_id"],
         source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
     )
-    service.update_matter(
-        "business-1",
-        matter["matter_id"],
-        UpdateLegalMatterRequest(notes="Changed note."),
-    )
+    _link_user_order_document(service, matter["matter_id"])
     service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
         matter_id=matter["matter_id"],
@@ -1621,6 +1570,7 @@ def test_delta_aware_worker_does_not_hide_new_hearing_outcome_source_as_no_chang
         ),
         created_by="user-1",
     )
+    _link_user_order_document(service, matter["matter_id"])
     service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
         matter_id=matter["matter_id"],
@@ -1654,11 +1604,7 @@ def test_delta_aware_worker_fills_partial_brief_change_summary_metadata():
         matter["matter_id"],
         source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
     )
-    service.update_matter(
-        "business-1",
-        matter["matter_id"],
-        UpdateLegalMatterRequest(notes="Changed note."),
-    )
+    _link_user_order_document(service, matter["matter_id"])
     service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
         matter_id=matter["matter_id"],
@@ -1683,11 +1629,7 @@ def test_refresh_without_queue_or_local_worker_fails_visibly_not_pending_forever
         matter["matter_id"],
         source_manifest=_source_manifest(notes=[_note_manifest_item(matter["matter_id"], "Original note.")]),
     )
-    service.update_matter(
-        "business-1",
-        matter["matter_id"],
-        UpdateLegalMatterRequest(notes="New lawyer note after summary."),
-    )
+    _link_user_order_document(service, matter["matter_id"])
 
     refresh = service.request_matter_intelligence_brief_refresh(
         business_id="business-1",
@@ -1865,7 +1807,7 @@ def _ce_summary_response(
         "matter_ai_summary": {
             "summary_sections": sections,
             "research_results": research_results if research_results is not None else {"key_precedents": []},
-            "research_manifest": research_manifest if research_manifest is not None else {"policy": "reuse_existing"},
+            "research_manifest": research_manifest if research_manifest is not None else {"policy": "bounded_research"},
             "brief_change_summary": brief_change_summary
             or {
                 "update_scope": "material",
@@ -1935,6 +1877,30 @@ def _provider_order_document(
             "source_order_id": f"{document_id}-order",
         },
     }
+
+
+def _link_user_order_document(service, matter_id: str, *, document_id: str = "user-order-doc") -> None:
+    service.document_repository.documents[document_id] = {
+        "document_id": document_id,
+        "business_id": "business-1",
+        "status": "processed",
+        "chunks_count": 1,
+        "content_sha256": f"{document_id}-content",
+        "metadata": {"document_type": "uploaded_document", "source_origin": "lawyer_upload"},
+    }
+    matter = service.repository.find_by_id("business-1", matter_id)
+    existing_links = list(matter.get("linked_document_links") or []) if matter else []
+    existing_ids = [str(item.get("document_id")) for item in existing_links if isinstance(item, dict)]
+    if document_id not in existing_ids:
+        existing_links.append({"document_id": document_id, "role": "order"})
+    service.repository.update(
+        "business-1",
+        matter_id,
+        {
+            "linked_document_ids": [item["document_id"] for item in existing_links],
+            "linked_document_links": existing_links,
+        },
+    )
 
 
 def _representation_context(*, represented_side: str, selected: list[tuple[str, int, str]]) -> dict:

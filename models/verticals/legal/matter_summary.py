@@ -17,14 +17,12 @@ LegalMatterAISummaryGenerationMode = Literal["initial", "delta_aware_refresh"]
 LegalMatterAISummaryResearchPolicy = Literal[
     "bounded_research",
     "reuse_existing",
-    "refresh_research",
     "no_research",
 ]
 LegalMatterAISummaryRefreshReason = Literal[
     "initial_import",
     "manual_refresh",
     "manual_initial_retry",
-    "manual_research_refresh",
 ]
 LegalMatterIntelligenceRunStatus = Literal["none", "queued", "pending", "completed", "failed"]
 LegalMatterUserNoticeSeverity = Literal["info", "warning", "high"]

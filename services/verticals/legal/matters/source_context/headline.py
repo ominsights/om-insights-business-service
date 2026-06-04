@@ -11,8 +11,6 @@ def brief_source_delta_headline(summary: dict[str, Any]) -> str:
     parts: list[str] = []
     if int(summary.get("court_signal_count") or 0):
         parts.append("Court record changed")
-    if not parts and int(summary.get("initial_import_material_ready_count") or 0):
-        return "Court material is ready to include in the brief."
     if not parts and int(summary.get("initial_import_settling_count") or 0):
         return "Court material is still being prepared."
     if int(summary.get("processing_enriched_count") or 0):
@@ -27,7 +25,7 @@ def brief_source_delta_headline(summary: dict[str, Any]) -> str:
         parts.append("document context changed")
     if not parts:
         return "Brief is current."
-    return ". ".join(parts) + ". Update available."
+    return ". ".join(parts) + "."
 
 
 def _count_label(count: int, singular: str) -> str:

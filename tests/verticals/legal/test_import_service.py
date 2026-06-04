@@ -929,7 +929,7 @@ class FakeMatterRepository:
             "sync_status": None,
             "last_refresh_snapshot_id": None,
             "trust_state": None,
-            "pending_brief_source_delta_count": 0,
+            "pending_brief_update_source_count": 0,
             "last_intelligence_brief_refreshed_at": None,
             "brief_source_status": "clean",
             "is_active": True,
@@ -978,7 +978,7 @@ class FakeMatterRepository:
             "last_court_source_diff_count": 0,
             "last_material_court_source_diff_count": 0,
             "trust_state": "ai_extracted_needs_review",
-            "pending_brief_source_delta_count": 0,
+            "pending_brief_update_source_count": 0,
             "last_intelligence_brief_refreshed_at": None,
             "brief_source_status": "clean",
             "is_active": True,
@@ -1096,11 +1096,11 @@ class FakeMatterRepository:
             return tombstone
         return None
 
-    def mark_brief_source_delta(self, business_id: str, matter_id: str, *, pending_count: int, status: str):
+    def mark_brief_update_state(self, business_id: str, matter_id: str, *, pending_count: int, status: str):
         matter = self.find_by_id(business_id, matter_id)
         if not matter:
             return None
-        matter["pending_brief_source_delta_count"] = pending_count
+        matter["pending_brief_update_source_count"] = pending_count
         matter["brief_source_status"] = status
         matter["updated_at"] = datetime.now(timezone.utc)
         return matter
@@ -1109,8 +1109,8 @@ class FakeMatterRepository:
         matter = self.find_by_id(business_id, matter_id)
         if not matter:
             return None
-        matter["pending_brief_source_delta_count"] = pending_count
-        matter["brief_source_status"] = "clean" if pending_count == 0 else "refresh_available"
+        matter["pending_brief_update_source_count"] = pending_count
+        matter["brief_source_status"] = "clean" if pending_count == 0 else "brief_update_available"
         matter["last_intelligence_brief_refreshed_at"] = datetime.now(timezone.utc)
         matter["updated_at"] = datetime.now(timezone.utc)
         return matter

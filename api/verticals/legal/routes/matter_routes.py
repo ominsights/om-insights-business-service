@@ -37,7 +37,6 @@ router = APIRouter()
 def _brief_refresh_rate_idempotency_key(
     *,
     matter_id: str,
-    include_research: bool,
     current_status: dict,
 ) -> str:
     """Build a route-level idempotency key for identical refresh clicks.
@@ -45,20 +44,21 @@ def _brief_refresh_rate_idempotency_key(
     The durable run id is only known after the service creates or reuses a
     summary row. This key protects the rate limiter from rapid repeat clicks
     against the same visible source state while still changing when the latest
-    completed summary, source delta, or research option changes.
+    completed summary or substantial update decision changes.
     """
 
     return "legal_case_intelligence_brief_refresh:" + stable_hash(
         {
             "matter_id": matter_id,
-            "include_research": include_research,
             "latest_summary_id": current_status.get("latest_summary_id"),
             "summary_id": current_status.get("summary_id"),
             "refresh_status": current_status.get("refresh_status"),
             "refresh_mode": current_status.get("refresh_mode"),
             "brief_source_status": current_status.get("brief_source_status"),
             "source_delta_count": current_status.get("source_delta_count"),
-            "reviewable_source_delta_count": current_status.get("reviewable_source_delta_count"),
+            "brief_update_source_count": current_status.get("brief_update_source_count"),
+            "brief_update_score": current_status.get("brief_update_score"),
+            "brief_update_reason_codes": current_status.get("brief_update_reason_codes"),
             "source_change_types": current_status.get("source_change_types"),
             "source_delta_summary": current_status.get("source_delta_summary"),
             "court_signal_count": current_status.get("court_signal_count"),
@@ -241,7 +241,6 @@ def refresh_matter_intelligence_brief(
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     entitlement_scope = billing_scope(scope)
-    refresh_request = request or LegalMatterIntelligenceRefreshRequest()
     try:
         current_status = container.service.get_matter_ai_summary_status(
             business_id=scope.business_id,
@@ -252,11 +251,10 @@ def refresh_matter_intelligence_brief(
             "matter_id": matter_id,
             "idempotency_key": _brief_refresh_rate_idempotency_key(
                 matter_id=matter_id,
-                include_research=bool(refresh_request.include_research),
                 current_status=current_status,
             ),
         }
-        if current_status.get("can_refresh") or refresh_request.include_research:
+        if current_status.get("can_refresh"):
             check_entitlement(
                 action_key=ActionKey.QUERY.value,
                 scope=entitlement_scope,
@@ -266,7 +264,6 @@ def refresh_matter_intelligence_brief(
             business_id=scope.business_id,
             matter_id=matter_id,
             generated_by=scope.user_id,
-            include_research=bool(refresh_request.include_research),
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

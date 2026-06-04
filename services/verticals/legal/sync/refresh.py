@@ -375,16 +375,6 @@ class LegalMatterSyncRefreshMixin:
         )
         if updated_matter:
             updated_matter["case_lifecycle"] = lifecycle.model_dump(mode="json")
-        if changed and summary_relevant_signals:
-            self.matter_repository.mark_brief_source_delta(
-                business_id,
-                matter_id,
-                pending_count=max(
-                    int((updated_matter or matter).get("pending_brief_source_delta_count") or 0),
-                    len(summary_relevant_signals),
-                ),
-                status="refresh_required",
-            )
         checked_at = datetime.now(timezone.utc)
         refresh_summary = build_refresh_summary(
             deltas=source_deltas,

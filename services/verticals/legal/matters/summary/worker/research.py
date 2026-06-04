@@ -1,8 +1,8 @@
 """Provider-backed research step for Legal intelligence worker runs.
 
-Research is a separate CE call only when the run policy asks for bounded or
-refresh research. Normal delta-aware refreshes reuse the previous research
-manifest and never spend provider research tokens automatically.
+Research is a separate CE call only when the run policy asks for bounded
+research. Substantial manual brief updates use the same bounded path as initial
+generation; research enriches the brief but must not block it.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ class LegalMatterAISummaryWorkerResearchMixin(LegalMatterAISummaryHostContract):
         bounded artifact to the complete-brief tool.
         """
 
-        if research_policy not in {"bounded_research", "refresh_research"}:
+        if research_policy != "bounded_research":
             return {}
         research_run_id = self._bounded_ce_request_id(f"{run_id}:research")
         payload = self._matter_ai_summary_research_ce_payload(
@@ -55,17 +55,11 @@ class LegalMatterAISummaryWorkerResearchMixin(LegalMatterAISummaryHostContract):
             ContextEngineTimeoutError,
             ContextEngineUnavailableError,
             ContextEngineAdapterError,
-        ) as exc:
+        ):
             warning = {
                 "code": "LEGAL_MATTER_INTELLIGENCE_RESEARCH_UNAVAILABLE",
                 "message": "Legal authority research was unavailable for this brief run.",
             }
-            if research_policy == "refresh_research":
-                return {
-                    "blocked": True,
-                    "failure_reason": str(exc),
-                    "warnings": [warning],
-                }
             return {
                 "research_policy_hint": research_policy,
                 "research_results": {},
@@ -73,31 +67,13 @@ class LegalMatterAISummaryWorkerResearchMixin(LegalMatterAISummaryHostContract):
                 "warnings": [warning],
             }
         research = self._research_from_ce_response(ce_response)
-        if research_policy == "refresh_research" and research.get("research_status") in {"failed", "error"}:
-            return {
-                "blocked": True,
-                "failure_reason": self._research_failure_reason(research),
-                "warnings": research.get("warnings") or [],
-            }
-        if (
-            research_policy == "refresh_research"
-            and not research.get("research_results")
-            and not research.get("research_manifest")
-        ):
-            return {
-                "blocked": True,
-                "failure_reason": self._research_failure_reason(
-                    research,
-                    default="Legal authority research returned no usable artifacts",
-                ),
-                "warnings": research.get("warnings")
-                or [
-                    {
-                        "code": "LEGAL_MATTER_INTELLIGENCE_RESEARCH_EMPTY",
-                        "message": "Legal authority research returned no usable artifacts for this brief run.",
-                    }
-                ],
-            }
+        if not research.get("research_results") and not research.get("research_manifest"):
+            research["warnings"] = research.get("warnings") or [
+                {
+                    "code": "LEGAL_MATTER_INTELLIGENCE_RESEARCH_EMPTY",
+                    "message": "Legal authority research returned no usable artifacts for this brief run.",
+                }
+            ]
         return {
             "research_policy_hint": research_policy,
             **research,
@@ -269,18 +245,3 @@ class LegalMatterAISummaryWorkerResearchMixin(LegalMatterAISummaryHostContract):
                 if isinstance(item, dict)
             )
         )
-
-    @staticmethod
-    def _research_failure_reason(
-        research: dict[str, Any],
-        *,
-        default: str = "Legal authority research failed",
-    ) -> str:
-        warning_codes = {
-            str(item.get("code") or "").upper()
-            for item in research.get("warnings") or []
-            if isinstance(item, dict)
-        }
-        if "LEGAL_MATTER_INTELLIGENCE_RESEARCH_NO_AUTHORITIES" in warning_codes:
-            return "Legal authority research returned no usable authorities"
-        return default

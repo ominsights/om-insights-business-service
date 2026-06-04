@@ -90,7 +90,7 @@ class LegalMatterAISummaryWorkerSupportMixin(LegalMatterAISummaryHostContract):
         research_results = parsed.get("research_results") if isinstance(parsed.get("research_results"), dict) else {}
         research_manifest = parsed.get("research_manifest") if isinstance(parsed.get("research_manifest"), dict) else {}
         current_research = current_research if isinstance(current_research, dict) else {}
-        if research_policy in {"bounded_research", "refresh_research"}:
+        if research_policy == "bounded_research":
             if not research_results:
                 research_results = current_research.get("research_results") or {}
             if not research_manifest:

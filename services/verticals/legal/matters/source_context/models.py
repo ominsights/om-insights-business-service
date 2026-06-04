@@ -2,8 +2,8 @@
 
 This package is the source-ledger policy layer for Matter Intelligence. It
 does not decide court truth; Problem 3 source-view diffing does that. Its job is
-to answer a narrower product question: would the current AI brief tell a stale
-or incomplete story if the lawyer relied on it now?
+to record source movement without letting every court/provider change become a
+lawyer-facing brief-update demand.
 """
 
 from __future__ import annotations
@@ -29,7 +29,6 @@ LegalBriefSourceChangeClass = Literal[
     "context_changed",
     "processing_enriched",
     "initial_import_settling",
-    "initial_import_material_ready",
     "court_record_changed",
     "evidence_pending",
     "quiet_metadata_changed",
@@ -38,21 +37,17 @@ LegalBriefSourceChangeClass = Literal[
 
 LegalBriefSourceStatus = Literal[
     "clean",
-    "refresh_available",
-    "refresh_required",
-    "evidence_pending",
+    "brief_update_available",
+    "source_text_pending",
     "initial_import_settling",
-    "initial_import_material_ready",
 ]
 
-REFRESH_RELEVANT_CHANGE_CLASSES = {
+SOURCE_DELTA_ACTION_CHANGE_CLASSES = {
     "source_added",
     "source_removed",
     "content_changed",
     "context_changed",
     "processing_enriched",
-    "initial_import_material_ready",
-    "court_record_changed",
     "policy_reclassified",
 }
 
@@ -71,7 +66,6 @@ class LegalBriefSourceDeltaSummary(BaseModel):
     context_changed_count: int = 0
     processing_enriched_count: int = 0
     initial_import_settling_count: int = 0
-    initial_import_material_ready_count: int = 0
     quiet_count: int = 0
     court_signal_count: int = 0
 

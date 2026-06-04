@@ -156,7 +156,6 @@ from models.verticals.legal.matter_summary import (
 )
 from models.verticals.legal.matter_summary_refresh import (
     LegalMatterIntelligenceRefreshRequest,
-    LegalMatterResearchRecommendation,
     MatterAISummaryRefreshStatus,
 )
 from models.verticals.legal.obligations import (
@@ -258,7 +257,6 @@ __all__ = [
     "MatterSourceRef",
     "MatterSourceType",
     "LegalMatterIntelligenceRefreshRequest",
-    "LegalMatterResearchRecommendation",
     "MatterAISummaryRefreshStatus",
     "LegalDashboardMatterSummary",
     "LegalDashboardObligationSummary",

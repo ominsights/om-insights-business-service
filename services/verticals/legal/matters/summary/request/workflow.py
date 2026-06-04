@@ -2,9 +2,8 @@
 
 This file owns durable request intent only. Initial import may queue the first
 brief automatically because it creates first value. Every later brief refresh is
-explicitly lawyer-triggered from the UI. Helper policies for source packets,
-refresh status, and research recommendations live in sibling modules so this file
-stays readable.
+explicitly lawyer-triggered from the UI. Helper policies for source packets and
+refresh status live in sibling modules so this file stays readable.
 """
 
 from __future__ import annotations
@@ -17,9 +16,6 @@ from models.verticals.legal.fingerprints import matter_intelligence_summary_inpu
 from services.verticals.legal.matters.summary.host_contract import LegalMatterAISummaryHostContract
 from services.verticals.legal.matters.summary.request.initial_retry import LegalMatterAISummaryInitialRetryMixin
 from services.verticals.legal.matters.summary.request.refresh_status import LegalMatterAISummaryRefreshStatusMixin
-from services.verticals.legal.matters.summary.request.research_recommendation import (
-    LegalMatterAISummaryResearchRecommendationMixin,
-)
 from services.verticals.legal.matters.summary.request.run_repair import LegalMatterAISummaryRunRepairMixin
 from services.verticals.legal.matters.summary.request.source_packet_context import (
     LegalMatterAISummarySourcePacketContextMixin,
@@ -33,7 +29,6 @@ class LegalMatterAISummaryRequestWorkflowMixin(
     LegalMatterAISummaryRunRepairMixin,
     LegalMatterAISummaryInitialRetryMixin,
     LegalMatterAISummaryRefreshStatusMixin,
-    LegalMatterAISummaryResearchRecommendationMixin,
     LegalMatterAISummarySourcePacketContextMixin,
     LegalMatterAISummaryHostContract,
 ):
@@ -139,13 +134,14 @@ class LegalMatterAISummaryRequestWorkflowMixin(
         business_id: str,
         matter_id: str,
         generated_by: str | None,
-        include_research: bool = False,
     ) -> dict[str, Any]:
         """Queue a lawyer-triggered complete brief refresh.
 
         The refresh is delta-aware: CE receives the previous summary and the
         source delta, but it returns a complete updated brief. BS does not ask
         CE for patch operations and does not auto-run this path from court sync.
+        Small source movements stay on factual surfaces; this queues only when
+        the source delta crosses the substantial-update policy.
         """
 
         if not self.matter_ai_summary_repository:
@@ -165,21 +161,21 @@ class LegalMatterAISummaryRequestWorkflowMixin(
                 generated_by=generated_by,
             )
 
-        source_packet, full_manifest, source_delta, covered_manifest = self._build_matter_source_context(
+        _source_packet, full_manifest, source_delta, covered_manifest = self._build_matter_source_context(
             business_id=business_id,
             matter=matter,
             base_summary=base_summary,
         )
-        recommendation = self._research_recommendation(
-            base_summary=base_summary,
-            source_delta=source_delta,
-            full_manifest=full_manifest,
-        )
-        has_delta = self._has_source_delta(source_delta)
-        research_policy = "refresh_research" if include_research else "reuse_existing"
-        if not has_delta and not (include_research and recommendation.get("show_option")):
-            status = self._brief_source_status(source_delta)
-            self.repository.mark_brief_source_delta(business_id, matter_id, pending_count=0, status=status)
+        update_decision = self._brief_update_decision(source_delta)
+        research_policy = "bounded_research"
+        if not update_decision.can_refresh:
+            status = update_decision.status
+            self.repository.mark_brief_update_state(
+                business_id,
+                matter_id,
+                pending_count=update_decision.source_count,
+                status=status,
+            )
             return self._refresh_status_payload(
                 refresh_status="no_new_sources",
                 latest_summary=base_summary,
@@ -189,7 +185,7 @@ class LegalMatterAISummaryRequestWorkflowMixin(
                 refresh_mode="no_new_sources",
                 brief_source_status=status,
                 research_policy=None,
-                research_recommendation=recommendation,
+                brief_update_decision=update_decision,
             )
 
         source_delta_fingerprint = str(source_delta.get("delta_hash") or stable_hash(full_manifest))
@@ -220,13 +216,13 @@ class LegalMatterAISummaryRequestWorkflowMixin(
             summary_input_hash=summary_input_hash,
             base_summary_id=base_summary["summary_id"],
             source_manifest=covered_manifest,
-            refresh_reason="manual_research_refresh" if research_policy == "refresh_research" else "manual_refresh",
+            refresh_reason="manual_refresh",
         )
-        self.repository.mark_brief_source_delta(
+        self.repository.mark_brief_update_state(
             business_id,
             matter_id,
-            pending_count=self._reviewable_source_delta_count(source_delta),
-            status=self._brief_source_status(source_delta),
+            pending_count=update_decision.source_count,
+            status=update_decision.status,
         )
         if not created and summary.get("status") == "completed":
             return self._refresh_status_payload(
@@ -236,9 +232,9 @@ class LegalMatterAISummaryRequestWorkflowMixin(
                 source_delta=source_delta,
                 can_refresh=True,
                 refresh_mode="delta_aware_refresh",
-                brief_source_status=self._brief_source_status(source_delta),
+                brief_source_status=update_decision.status,
                 research_policy=research_policy,
-                research_recommendation=recommendation,
+                brief_update_decision=update_decision,
             )
         if not created and summary.get("status") == "pending" and summary.get("queued_at"):
             return self._refresh_status_payload(
@@ -248,9 +244,9 @@ class LegalMatterAISummaryRequestWorkflowMixin(
                 source_delta=source_delta,
                 can_refresh=True,
                 refresh_mode="delta_aware_refresh",
-                brief_source_status=self._brief_source_status(source_delta),
+                brief_source_status=update_decision.status,
                 research_policy=research_policy,
-                research_recommendation=recommendation,
+                brief_update_decision=update_decision,
             )
 
         self._queue_matter_ai_summary_generation(summary)
@@ -269,9 +265,9 @@ class LegalMatterAISummaryRequestWorkflowMixin(
             source_delta=source_delta,
             can_refresh=True,
             refresh_mode="delta_aware_refresh",
-            brief_source_status=self._brief_source_status(source_delta),
+            brief_source_status=update_decision.status,
             research_policy=research_policy,
-            research_recommendation=recommendation,
+            brief_update_decision=update_decision,
         )
 
     def get_matter_ai_summary_status(self, *, business_id: str, matter_id: str) -> dict[str, Any]:
@@ -306,27 +302,22 @@ class LegalMatterAISummaryRequestWorkflowMixin(
                 )
             return self._empty_refresh_status(refresh_status="no_new_sources")
 
-        _source_packet, full_manifest, source_delta, _covered_manifest = self._build_matter_source_context(
+        _source_packet, _full_manifest, source_delta, _covered_manifest = self._build_matter_source_context(
             business_id=business_id,
             matter=matter,
             base_summary=latest,
         )
-        count = self._reviewable_source_delta_count(source_delta)
-        recommendation = self._research_recommendation(
-            base_summary=latest,
-            source_delta=source_delta,
-            full_manifest=full_manifest,
-        )
+        update_decision = self._brief_update_decision(source_delta)
         return self._refresh_status_payload(
-            refresh_status="no_new_sources" if count == 0 else self._brief_source_status(source_delta),
+            refresh_status="brief_update_available" if update_decision.can_refresh else "no_new_sources",
             latest_summary=latest,
             summary=None,
             source_delta=source_delta,
-            can_refresh=count > 0,
-            refresh_mode="delta_aware_refresh" if count > 0 else "no_new_sources",
-            brief_source_status=self._brief_source_status(source_delta),
+            can_refresh=update_decision.can_refresh,
+            refresh_mode="delta_aware_refresh" if update_decision.can_refresh else "no_new_sources",
+            brief_source_status=update_decision.status,
             research_policy=None,
-            research_recommendation=recommendation,
+            brief_update_decision=update_decision,
         )
 
     def _latest_court_snapshot_id(self, *, matter: dict[str, Any], source_delta: dict[str, Any]) -> str | None:

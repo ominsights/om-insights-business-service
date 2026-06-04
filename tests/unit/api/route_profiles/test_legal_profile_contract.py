@@ -45,31 +45,32 @@ class FakeLegalMatterService:
         self.extraction_run_id = "extraction-run-1"
         self.extraction_status = "completed"
         self.refresh_status_payload = {
-            "refresh_status": "refresh_available",
+            "refresh_status": "brief_update_available",
             "latest_summary_id": "summary-old",
             "summary_id": None,
             "base_summary_id": "summary-old",
             "source_delta_count": 1,
-            "source_change_types": ["court_snapshot"],
+            "source_change_types": ["uploaded_document"],
             "can_refresh": True,
             "refresh_mode": "delta_aware_refresh",
             "generation_mode": None,
             "research_policy": None,
-            "brief_source_status": "refresh_available",
+            "brief_source_status": "brief_update_available",
             "source_delta_summary": {"changed": 1},
-            "research_recommendation": {"show_option": False},
             "brief_change_summary": None,
             "court_signal_count": 0,
             "highest_signal_severity": None,
-            "reviewable_source_delta_count": 1,
+            "brief_update_source_count": 1,
+            "brief_update_score": 7,
+            "brief_update_reason_codes": ["order_document_changed"],
         }
         self.refresh_result = {
             "refresh_status": "pending",
             "refresh_mode": "delta_aware_refresh",
             "summary_id": "summary-pending",
-            "research_policy": "reuse_existing",
+            "research_policy": "bounded_research",
             "source_delta_count": 1,
-            "source_change_types": ["court_snapshot"],
+            "source_change_types": ["uploaded_document"],
             "can_refresh": True,
         }
 
@@ -231,7 +232,6 @@ class FakeLegalMatterService:
         business_id,
         matter_id,
         generated_by,
-        include_research=False,
     ):
         self.calls.append(
             (
@@ -239,7 +239,6 @@ class FakeLegalMatterService:
                 business_id,
                 matter_id,
                 generated_by,
-                include_research,
             )
         )
         return dict(self.refresh_result)
@@ -569,7 +568,28 @@ def test_legal_profile_brief_refresh_rate_check_is_idempotent_for_same_visible_s
         "biz_1",
         "matter_1",
         "user_1",
-        False,
+    ) in service.calls
+
+
+def test_legal_profile_brief_refresh_accepts_empty_body(monkeypatch):
+    client, service = _client()
+    entitlement_calls = []
+    monkeypatch.setattr(
+        matter_routes,
+        "check_entitlement",
+        lambda **kwargs: entitlement_calls.append(kwargs) or SimpleNamespace(current_plan="growth"),
+    )
+
+    response = client.post("/v1/businesses/me/verticals/legal/matters/matter_1/intelligence-brief/refresh")
+
+    assert response.status_code == 200
+    assert response.json()["data"]["refresh_status"] == "pending"
+    assert len(entitlement_calls) == 1
+    assert (
+        "request_matter_intelligence_brief_refresh",
+        "biz_1",
+        "matter_1",
+        "user_1",
     ) in service.calls
 
 
@@ -579,7 +599,7 @@ def test_legal_profile_brief_refresh_records_usage_by_created_summary_id(monkeyp
         **service.refresh_result,
         "refresh_status": "queued",
         "summary_id": "summary-new",
-        "research_policy": "refresh_research",
+        "research_policy": "bounded_research",
     }
     entitlement_calls = []
     usage_calls = []
@@ -596,7 +616,7 @@ def test_legal_profile_brief_refresh_records_usage_by_created_summary_id(monkeyp
 
     response = client.post(
         "/v1/businesses/me/verticals/legal/matters/matter_1/intelligence-brief/refresh",
-        json={"include_research": True},
+        json={},
     )
 
     assert response.status_code == 200
@@ -606,7 +626,18 @@ def test_legal_profile_brief_refresh_records_usage_by_created_summary_id(monkeyp
     )
     assert usage_calls[0]["metadata"]["idempotency_key"] == "legal_case_intelligence_brief_refresh_run:summary-new"
     assert usage_calls[0]["metadata"]["summary_id"] == "summary-new"
-    assert usage_calls[0]["metadata"]["research_policy"] == "refresh_research"
+    assert usage_calls[0]["metadata"]["research_policy"] == "bounded_research"
+
+
+def test_legal_profile_brief_refresh_rejects_legacy_include_research_payload():
+    client, _service = _client()
+
+    response = client.post(
+        "/v1/businesses/me/verticals/legal/matters/matter_1/intelligence-brief/refresh",
+        json={"include_research": True},
+    )
+
+    assert response.status_code == 422
 
 
 def test_legal_profile_link_matter_documents_billing_uses_request_idempotency(monkeypatch):

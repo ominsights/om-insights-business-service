@@ -88,9 +88,8 @@ class LegalMatterAISummaryHostContract:
         business_id: str,
         matter_id: str,
         generated_by: str | None,
-        include_research: bool = False,
     ) -> dict[str, Any]:
-        """Create or replay a user-triggered delta-aware brief refresh."""
+        """Create or replay one substantial user-triggered brief update."""
         raise NotImplementedError
 
     def _build_source_packet_reference_context(
@@ -177,7 +176,6 @@ class LegalMatterAISummaryHostContract:
         research_policy: str = "bounded_research",
         source_context: dict[str, Any] | None = None,
         previous_summary: dict[str, Any] | None = None,
-        research_recommendation: dict[str, Any] | None = None,
         current_research: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Create the compact Legal matter intelligence packet passed to CE."""

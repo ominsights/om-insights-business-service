@@ -43,13 +43,13 @@ class LegalMatterIntelligenceSourceContextMixin(LegalMatterAISummaryHostContract
         )
 
     def _previous_research(self, previous_summary: dict[str, Any] | None) -> dict[str, Any]:
-        """Carry previous research so normal refreshes can reuse it deliberately."""
+        """Carry prior authorities as context; substantial refreshes fetch bounded research."""
 
         if not isinstance(previous_summary, dict) or not previous_summary:
             return {}
         return self._compact_dict(
             {
-                "research_policy_hint": "reuse_existing_unless_refresh_research",
+                "research_policy_hint": "prior_research_context",
                 "research_manifest": previous_summary.get("research_manifest"),
                 "research_results": self._compact_value(previous_summary.get("research_results") or {}, 700),
             },
@@ -60,10 +60,8 @@ class LegalMatterIntelligenceSourceContextMixin(LegalMatterAISummaryHostContract
         """Carry research fetched for this run without making the summary tool call providers.
 
         The summary MCP tool is a complete-brief writer, not a nested provider
-        orchestrator. When research is requested, BS first asks CE/MCP's
-        research chain for provider-backed authorities, then embeds the bounded
-        result here. This keeps normal refreshes cheap and makes research spend
-        explicit.
+        orchestrator. Initial briefs and substantial updates ask CE/MCP's
+        research chain for bounded authorities first, then embed the result here.
         """
 
         if not isinstance(current_research, dict) or not current_research:

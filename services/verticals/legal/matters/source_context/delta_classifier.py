@@ -21,7 +21,7 @@ from services.verticals.legal.matters.source_context.fingerprint import is_syste
 from services.verticals.legal.matters.source_context.headline import brief_source_delta_headline
 from services.verticals.legal.matters.source_context.models import (
     LEGAL_BRIEF_SOURCE_FINGERPRINT_VERSION,
-    REFRESH_RELEVANT_CHANGE_CLASSES,
+    SOURCE_DELTA_ACTION_CHANGE_CLASSES,
     LegalBriefSourceDeltaSummary,
 )
 
@@ -162,7 +162,7 @@ class MatterSourceDeltaClassifier:
         if state in {"failed", "completed_without_chunks"} and not previous:
             return None
         if not previous:
-            return "initial_import_material_ready" if same_import_material else "source_added"
+            return None if same_import_material else "source_added"
         version_delta = self._version_delta(item, previous)
         if version_delta:
             return version_delta
@@ -172,7 +172,7 @@ class MatterSourceDeltaClassifier:
             if state in {"failed", "completed_without_chunks"}:
                 return None
             if state == "searchable":
-                return "initial_import_material_ready" if same_import_material else "processing_enriched"
+                return None if same_import_material else "processing_enriched"
             return "initial_import_settling" if same_import_material else "evidence_pending"
         if item.get("context_hash") != previous.get("context_hash"):
             return "context_changed"
@@ -372,7 +372,6 @@ class MatterSourceDeltaClassifier:
             context_changed_count=self._count(flat, "context_changed"),
             processing_enriched_count=self._count(flat, "processing_enriched"),
             initial_import_settling_count=self._count(flat, "initial_import_settling"),
-            initial_import_material_ready_count=self._count(flat, "initial_import_material_ready"),
             quiet_count=self._count(flat, "quiet_metadata_changed"),
             court_signal_count=court_signal_count(delta),
         ).model_dump(mode="json")
@@ -383,11 +382,9 @@ class MatterSourceDeltaClassifier:
 
     def _headline_for_summary(self, summary: dict[str, Any], flat: list[dict[str, Any]]) -> str:
         if any(item.get("change_class") == "policy_reclassified" for item in flat):
-            return "Brief analysis rules improved. Refresh recommended."
+            return "Brief analysis rules improved."
         if int(summary.get("court_signal_count") or 0):
             return brief_source_delta_headline(summary)
-        if any(item.get("change_class") == "initial_import_material_ready" for item in flat):
-            return "Court material is ready to include in the brief."
         if any(item.get("change_class") == "initial_import_settling" for item in flat):
             return "Court material is still being prepared."
         if any(item.get("change_class") == "evidence_pending" for item in flat) and not self._reviewable_count(flat):
@@ -397,7 +394,6 @@ class MatterSourceDeltaClassifier:
     def _primary_change_type(self, flat: list[dict[str, Any]]) -> str | None:
         for change_type in (
             "court_record_changed",
-            "initial_import_material_ready",
             "processing_enriched",
             "content_changed",
             "source_added",
@@ -412,14 +408,14 @@ class MatterSourceDeltaClassifier:
         return None
 
     def _attention_level(self, flat: list[dict[str, Any]]) -> str:
-        if any(item.get("change_class") in REFRESH_RELEVANT_CHANGE_CLASSES for item in flat):
+        if any(item.get("change_class") in SOURCE_DELTA_ACTION_CHANGE_CLASSES for item in flat):
             return "action"
         if any(item.get("change_class") in {"evidence_pending", "initial_import_settling"} for item in flat):
             return "info"
         return "none"
 
     def _reviewable_count(self, flat: list[dict[str, Any]]) -> int:
-        return sum(1 for item in flat if item.get("change_class") in REFRESH_RELEVANT_CHANGE_CLASSES)
+        return sum(1 for item in flat if item.get("change_class") in SOURCE_DELTA_ACTION_CHANGE_CLASSES)
 
     def _count(self, flat: list[dict[str, Any]], change_class: str) -> int:
         return sum(1 for item in flat if item.get("change_class") == change_class)

@@ -164,15 +164,6 @@ class LegalMatterAISummaryWorkerWorkflowMixin(
         run_id = self._request_id(business_id, operation="matter-intelligence-brief")
         generation_mode = str(summary.get("generation_mode") or "initial")
         research_policy = str(summary.get("research_policy") or "bounded_research")
-        recommendation = (
-            self._research_recommendation(
-                base_summary=base_summary,
-                source_delta=(source_context or {}).get("source_delta") or {},
-                full_manifest=(source_context or {}).get("source_manifest") or {},
-            )
-            if base_summary
-            else self._empty_research_recommendation()
-        )
         matter_intelligence_packet = self._build_matter_intelligence_packet(
             matter=matter,
             normalized_payload=normalized_payload,
@@ -180,7 +171,6 @@ class LegalMatterAISummaryWorkerWorkflowMixin(
             research_policy=research_policy,
             source_context=source_context or {},
             previous_summary=base_summary,
-            research_recommendation=recommendation,
         )
         current_research = self._research_for_current_run(
             business_id=business_id,
@@ -190,13 +180,6 @@ class LegalMatterAISummaryWorkerWorkflowMixin(
             research_policy=research_policy,
             matter_intelligence_packet=matter_intelligence_packet,
         )
-        if current_research.get("blocked"):
-            return self.matter_ai_summary_repository.mark_failed(
-                business_id=business_id,
-                summary_id=summary["summary_id"],
-                failure_reason=current_research.get("failure_reason") or "Legal research unavailable",
-                warnings=current_research.get("warnings") or [],
-            )
         if current_research:
             matter_intelligence_packet = self._build_matter_intelligence_packet(
                 matter=matter,
@@ -205,7 +188,6 @@ class LegalMatterAISummaryWorkerWorkflowMixin(
                 research_policy=research_policy,
                 source_context=source_context or {},
                 previous_summary=base_summary,
-                research_recommendation=recommendation,
                 current_research=current_research,
             )
         classification = self._classify_legal_summary_source(

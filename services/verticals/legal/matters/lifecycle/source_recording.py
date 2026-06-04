@@ -16,11 +16,9 @@ add background threads or let File Processing mutate Legal ledger collections.
 # ruff: noqa: F401,F403,F405
 from __future__ import annotations
 
+from services.verticals.legal.matters.source_context.brief_update_policy import decide_brief_update
 from services.verticals.legal.matters.source_context.collector import MatterSourceCollector
 from services.verticals.legal.matters.source_context.delta_classifier import MatterSourceDeltaClassifier
-from services.verticals.legal.matters.source_context.models import (
-    REFRESH_RELEVANT_CHANGE_CLASSES,
-)
 from services.verticals.legal.matters.source_context.packet_builder import MatterSourcePacketBuilder
 from services.verticals.legal.matters.support.dependencies import *
 
@@ -248,92 +246,10 @@ class LegalMatterSourceRecordingMixin:
                 current_sources=current_sources,
                 source_manifest=source_manifest,
             )
-        self.repository.mark_brief_source_delta(
+        update_decision = decide_brief_update(source_delta)
+        self.repository.mark_brief_update_state(
             business_id,
             matter["matter_id"],
-            pending_count=self._reviewable_source_delta_count(source_delta),
-            status=self._brief_source_status(source_delta),
+            pending_count=update_decision.source_count,
+            status=update_decision.status,
         )
-
-    def _brief_source_status(self, source_delta: dict[str, Any]) -> str:
-        if self._court_signal_count_for_source_delta(source_delta):
-            return "refresh_required"
-        if self._source_delta_has_change_class(source_delta, "initial_import_material_ready"):
-            return "initial_import_material_ready"
-        if self._reviewable_source_delta_count(source_delta) > 0:
-            return "refresh_available"
-        if self._source_delta_has_change_class(source_delta, "initial_import_settling"):
-            return "initial_import_settling"
-        if self._source_delta_has_change_class(source_delta, "evidence_pending"):
-            return "evidence_pending"
-        return "clean"
-
-    def _reviewable_source_delta_count(self, source_delta: dict[str, Any]) -> int:
-        count = 0
-        for item in self._flat_source_delta_items(source_delta, include_court=False):
-            if item.get("change_class") in REFRESH_RELEVANT_CHANGE_CLASSES:
-                count += 1
-        court_signal_count = int(self._court_signal_count_for_source_delta(source_delta) or 0)
-        if court_signal_count:
-            return count + court_signal_count
-        return count + sum(
-            1
-            for item in source_delta.get("court_snapshot_changes") or []
-            if isinstance(item, dict) and item.get("change_class") in REFRESH_RELEVANT_CHANGE_CLASSES
-        )
-
-    def _source_delta_count(self, source_delta: dict[str, Any]) -> int:
-        return self._source_record_count(source_delta)
-
-    def _source_record_count(self, source_delta: dict[str, Any]) -> int:
-        return sum(
-            len(source_delta.get(key) or [])
-            for key in (
-                "documents",
-                "lawyer_notes",
-                "hearing_outcomes",
-                "representation_context",
-                "court_snapshot_changes",
-                "removed_sources",
-            )
-        )
-
-    def _source_delta_types(self, source_delta: dict[str, Any]) -> list[str]:
-        types = []
-        if source_delta.get("documents"):
-            types.append("uploaded_document")
-        if source_delta.get("lawyer_notes"):
-            types.append("lawyer_note")
-        if source_delta.get("hearing_outcomes"):
-            types.append("hearing_outcome")
-        if source_delta.get("representation_context"):
-            types.append("representation_context")
-        if source_delta.get("court_snapshot_changes"):
-            types.append("court_snapshot")
-        if source_delta.get("removed_sources"):
-            types.append("removed_source")
-        if source_delta.get("quiet_changes"):
-            types.append("quiet_metadata_changed")
-        return types
-
-    def _flat_source_delta_items(
-        self,
-        source_delta: dict[str, Any],
-        *,
-        include_court: bool = True,
-    ) -> list[dict[str, Any]]:
-        items: list[dict[str, Any]] = []
-        keys = ["documents", "lawyer_notes", "hearing_outcomes", "representation_context", "removed_sources"]
-        if include_court:
-            keys.append("court_snapshot_changes")
-        for key in keys:
-            items.extend([item for item in source_delta.get(key) or [] if isinstance(item, dict)])
-        return items
-
-    def _source_delta_has_change_class(self, source_delta: dict[str, Any], change_class: str) -> bool:
-        return any(item.get("change_class") == change_class for item in self._flat_source_delta_items(source_delta))
-
-    def _court_signal_count_for_source_delta(self, source_delta: dict[str, Any]) -> int:
-        from services.verticals.legal.matters.source_context.court_signal_summary import court_signal_count
-
-        return court_signal_count(source_delta)

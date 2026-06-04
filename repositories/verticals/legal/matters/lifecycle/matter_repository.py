@@ -143,7 +143,7 @@ class LegalMatterRepository(
             "linked_document_links": document_links,
             "next_date_source": "manual",
             "last_verified_at": None,
-            "pending_brief_source_delta_count": 0,
+            "pending_brief_update_source_count": 0,
             "last_intelligence_brief_refreshed_at": None,
             "brief_source_status": "clean",
             "brief_source_checked_at": None,
@@ -190,7 +190,7 @@ class LegalMatterRepository(
             "last_court_source_diff_count": 0,
             "last_material_court_source_diff_count": 0,
             "trust_state": "ai_extracted_needs_review",
-            "pending_brief_source_delta_count": 0,
+            "pending_brief_update_source_count": 0,
             "last_intelligence_brief_refreshed_at": None,
             "brief_source_status": "clean",
             "brief_source_checked_at": None,
@@ -369,7 +369,7 @@ class LegalMatterRepository(
             return None
         return self._to_response_doc(result)
 
-    def mark_brief_source_delta(
+    def mark_brief_update_state(
         self,
         business_id: str,
         matter_id: str,
@@ -383,7 +383,7 @@ class LegalMatterRepository(
             {"business_id": business_id, "matter_id": matter_id, "is_active": True},
             {
                 "$set": {
-                    "pending_brief_source_delta_count": max(int(pending_count or 0), 0),
+                    "pending_brief_update_source_count": max(int(pending_count or 0), 0),
                     "brief_source_status": status,
                     "brief_source_checked_at": now,
                 }
@@ -405,8 +405,8 @@ class LegalMatterRepository(
             {"business_id": business_id, "matter_id": matter_id, "is_active": True},
             {
                 "$set": {
-                    "pending_brief_source_delta_count": max(int(pending_count or 0), 0),
-                    "brief_source_status": "refresh_available" if pending_count else "clean",
+                    "pending_brief_update_source_count": max(int(pending_count or 0), 0),
+                    "brief_source_status": "brief_update_available" if pending_count else "clean",
                     "last_intelligence_brief_refreshed_at": now,
                 }
             },

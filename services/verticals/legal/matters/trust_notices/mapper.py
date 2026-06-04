@@ -52,7 +52,7 @@ _PUBLIC_WARNING_NOTICES: dict[str, LegalUserNotice] = {
     LEGAL_SUMMARY_DELTA_DOCUMENT_EVIDENCE_NOT_COVERED: LegalUserNotice(
         code=LEGAL_SUMMARY_DELTA_DOCUMENT_EVIDENCE_NOT_COVERED,
         severity="warning",
-        message="One linked document is not searchable yet, so it was not used in this refresh.",
+        message="One linked document is not searchable yet, so it was not included in this update.",
         action="wait",
     ),
     LEGAL_MATTER_INTELLIGENCE_SOURCE_CHANGED: LegalUserNotice(
@@ -64,7 +64,7 @@ _PUBLIC_WARNING_NOTICES: dict[str, LegalUserNotice] = {
     LEGAL_MATTER_INTELLIGENCE_RESEARCH_UNAVAILABLE: LegalUserNotice(
         code=LEGAL_MATTER_INTELLIGENCE_RESEARCH_UNAVAILABLE,
         severity="warning",
-        message="Legal authorities were not updated. Try research refresh when needed.",
+        message="Legal authorities were not updated. Update the brief again if authorities are needed.",
         action="retry",
     ),
     LEGAL_MATTER_INTELLIGENCE_RESEARCH_EMPTY: LegalUserNotice(
@@ -72,14 +72,14 @@ _PUBLIC_WARNING_NOTICES: dict[str, LegalUserNotice] = {
         severity="info",
         message=(
             "No matching legal authorities were found from the available case material. "
-            "Upload pleadings, orders, or offence/section details to improve research."
+            "Upload pleadings, orders, or offence/section details to improve authority lookup."
         ),
         action="review_sources",
     ),
     LEGAL_MATTER_INTELLIGENCE_RESEARCH_FAILED: LegalUserNotice(
         code=LEGAL_MATTER_INTELLIGENCE_RESEARCH_FAILED,
         severity="warning",
-        message="Legal authorities were not updated. Try research refresh when needed.",
+        message="Legal authorities were not updated. Update the brief again if authorities are needed.",
         action="retry",
     ),
     LEGAL_MATTER_INTELLIGENCE_RESEARCH_NO_AUTHORITIES: LegalUserNotice(
@@ -87,7 +87,7 @@ _PUBLIC_WARNING_NOTICES: dict[str, LegalUserNotice] = {
         severity="info",
         message=(
             "No matching legal authorities were found from the available case material. "
-            "Upload pleadings, orders, or offence/section details to improve research."
+            "Upload pleadings, orders, or offence/section details to improve authority lookup."
         ),
         action="review_sources",
     ),
@@ -122,7 +122,7 @@ def legal_public_notice_from_failure(reason: Any) -> dict[str, str] | None:
         return _notice(
             code="LEGAL_MATTER_INTELLIGENCE_RESEARCH_NOT_INCLUDED",
             severity="warning",
-            message="Legal authorities were not updated. Try research refresh when needed.",
+            message="Legal authorities were not updated. Update the brief again if authorities are needed.",
             action="retry",
         )
     if "timed out" in lower or "timeout" in lower or "unavailable" in lower or "adapter" in lower:

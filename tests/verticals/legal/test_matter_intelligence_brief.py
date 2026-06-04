@@ -209,7 +209,7 @@ def test_latest_matter_intelligence_exposes_no_authorities_notice_as_product_cop
             "severity": "info",
             "message": (
                 "No matching legal authorities were found from the available case material. "
-                "Upload pleadings, orders, or offence/section details to improve research."
+                "Upload pleadings, orders, or offence/section details to improve authority lookup."
             ),
             "action": "review_sources",
         }

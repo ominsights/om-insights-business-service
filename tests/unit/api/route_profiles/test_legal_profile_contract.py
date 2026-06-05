@@ -41,9 +41,9 @@ class FakeLegalMatterService:
         self.confirm_status = "active"
         self.confirm_created_new_matter = True
         self.import_capacity_error = None
-        self.obligation_rate_key = "legal_order_obligation_extraction:matter_1:doc-scope"
-        self.extraction_run_id = "extraction-run-1"
-        self.extraction_status = "completed"
+        self.obligation_review_rate_key = "legal_matter_obligation_review:matter_1:source-scope"
+        self.obligation_review_run_id = "obligation-review-run-1"
+        self.obligation_review_status = "queued"
         self.refresh_status_payload = {
             "refresh_status": "brief_update_available",
             "latest_summary_id": "summary-old",
@@ -186,26 +186,24 @@ class FakeLegalMatterService:
             },
         }
 
-    def obligation_extraction_rate_idempotency_key(self, business_id, matter_id, payload):
+    def obligation_review_rate_idempotency_key(self, business_id, matter_id, payload):
         self.calls.append(
             (
-                "obligation_extraction_rate_idempotency_key",
+                "obligation_review_rate_idempotency_key",
                 business_id,
                 matter_id,
-                tuple(payload.document_ids or []),
                 payload.idempotency_key,
                 payload.force_rerun,
             )
         )
-        return self.obligation_rate_key
+        return self.obligation_review_rate_key
 
-    def extract_obligations_from_orders(self, business_id, matter_id, payload, *, requested_by, plan_code):
+    def request_obligation_review_run(self, business_id, matter_id, payload, *, requested_by, plan_code):
         self.calls.append(
             (
-                "extract_obligations_from_orders",
+                "request_obligation_review_run",
                 business_id,
                 matter_id,
-                tuple(payload.document_ids or []),
                 payload.idempotency_key,
                 payload.force_rerun,
                 requested_by,
@@ -213,12 +211,24 @@ class FakeLegalMatterService:
             )
         )
         return SimpleNamespace(
-            run_id=self.extraction_run_id,
-            status=self.extraction_status,
+            run_id=self.obligation_review_run_id,
+            status=self.obligation_review_status,
             model_dump=lambda mode="json": {
-                "run_id": self.extraction_run_id,
-                "status": self.extraction_status,
-                "document_ids": payload.document_ids or [],
+                "run_id": self.obligation_review_run_id,
+                "status": self.obligation_review_status,
+                "workflow_kind": "legal_matter_obligation_review",
+            },
+        )
+
+    def get_obligation_review_status(self, *, business_id, matter_id):
+        self.calls.append(("get_obligation_review_status", business_id, matter_id))
+        return SimpleNamespace(
+            run_id=self.obligation_review_run_id,
+            status=self.obligation_review_status,
+            model_dump=lambda mode="json": {
+                "run_id": self.obligation_review_run_id,
+                "status": self.obligation_review_status,
+                "workflow_kind": "legal_matter_obligation_review",
             },
         )
 
@@ -450,7 +460,7 @@ def test_legal_profile_confirm_import_translates_snapshot_errors_before_entitlem
     assert not any(call[0] == "confirm_import_from_snapshot" for call in service.calls)
 
 
-def test_legal_profile_obligation_extraction_billing_is_idempotent_by_intent_and_run(monkeypatch):
+def test_legal_profile_obligation_review_billing_is_idempotent_by_source_packet_and_run(monkeypatch):
     client, service = _client()
     entitlement_calls = []
     usage_calls = []
@@ -466,52 +476,42 @@ def test_legal_profile_obligation_extraction_billing_is_idempotent_by_intent_and
     )
 
     response = client.post(
-        "/v1/businesses/me/verticals/legal/matters/matter_1/obligations/extract",
-        json={"document_ids": ["doc_1"]},
+        "/v1/businesses/me/verticals/legal/matters/matter_1/obligations/review",
+        json={},
     )
 
     assert response.status_code == 200
-    assert response.json()["data"]["extraction_run"]["run_id"] == "extraction-run-1"
+    assert response.json()["data"]["obligation_review_run"]["run_id"] == "obligation-review-run-1"
     assert (
-        "obligation_extraction_rate_idempotency_key",
+        "obligation_review_rate_idempotency_key",
         "biz_1",
         "matter_1",
-        ("doc_1",),
         None,
         False,
     ) in service.calls
     assert (
-        "extract_obligations_from_orders",
+        "request_obligation_review_run",
         "biz_1",
         "matter_1",
-        ("doc_1",),
         None,
         False,
         "user_1",
         "growth",
     ) in service.calls
-    assert entitlement_calls[0]["metadata"]["idempotency_key"] == service.obligation_rate_key
-    assert entitlement_calls[0]["metadata"]["operation"] == "legal_order_obligation_extraction"
-    assert usage_calls[0]["metadata"]["idempotency_key"] == "legal_order_obligation_extraction_run:extraction-run-1"
-    assert usage_calls[0]["metadata"]["run_id"] == "extraction-run-1"
-    assert usage_calls[0]["metadata"]["status"] == "completed"
+    assert entitlement_calls[0]["metadata"]["idempotency_key"] == service.obligation_review_rate_key
+    assert entitlement_calls[0]["metadata"]["operation"] == "legal_matter_obligation_review"
+    assert usage_calls[0]["metadata"]["idempotency_key"] == (
+        "legal_matter_obligation_review_run:obligation-review-run-1"
+    )
+    assert usage_calls[0]["metadata"]["run_id"] == "obligation-review-run-1"
+    assert usage_calls[0]["metadata"]["status"] == "queued"
 
 
-def test_legal_profile_obligation_extraction_preflight_errors_do_not_charge(monkeypatch):
+def test_legal_profile_obligation_review_immediate_failed_run_does_not_record_usage(monkeypatch):
     client, service = _client()
+    service.obligation_review_status = "failed"
     entitlement_calls = []
     usage_calls = []
-    service.obligation_rate_key = None
-
-    def _raise_scope_error(*args, **kwargs):
-        raise LegalProviderError(
-            code="LEGAL_AI_DOCUMENT_SCOPE_VIOLATION",
-            message="AI extraction can only use documents linked to this matter",
-            provider="legal",
-            status_code=400,
-        )
-
-    service.obligation_extraction_rate_idempotency_key = _raise_scope_error
     monkeypatch.setattr(
         obligation_routes,
         "check_entitlement",
@@ -524,15 +524,64 @@ def test_legal_profile_obligation_extraction_preflight_errors_do_not_charge(monk
     )
 
     response = client.post(
-        "/v1/businesses/me/verticals/legal/matters/matter_1/obligations/extract",
-        json={"document_ids": ["foreign_doc"]},
+        "/v1/businesses/me/verticals/legal/matters/matter_1/obligations/review",
+        json={},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["obligation_review_run"]["status"] == "failed"
+    assert entitlement_calls
+    assert usage_calls == []
+
+
+def test_legal_profile_obligation_review_preflight_errors_do_not_charge(monkeypatch):
+    client, service = _client()
+    entitlement_calls = []
+    usage_calls = []
+    service.obligation_review_rate_key = None
+
+    def _raise_scope_error(*args, **kwargs):
+        raise LegalProviderError(
+            code="LEGAL_OBLIGATION_REVIEW_SOURCE_PACKET_UNAVAILABLE",
+            message="Matter sources are not available for review",
+            provider="legal",
+            status_code=400,
+        )
+
+    service.obligation_review_rate_idempotency_key = _raise_scope_error
+    monkeypatch.setattr(
+        obligation_routes,
+        "check_entitlement",
+        lambda **kwargs: entitlement_calls.append(kwargs) or SimpleNamespace(current_plan="growth"),
+    )
+    monkeypatch.setattr(
+        obligation_routes,
+        "record_entitled_usage",
+        lambda **kwargs: usage_calls.append(kwargs),
+    )
+
+    response = client.post(
+        "/v1/businesses/me/verticals/legal/matters/matter_1/obligations/review",
+        json={},
     )
 
     assert response.status_code == 400
-    assert response.json()["error"]["code"] == "LEGAL_AI_DOCUMENT_SCOPE_VIOLATION"
+    assert response.json()["error"]["code"] == "LEGAL_OBLIGATION_REVIEW_SOURCE_PACKET_UNAVAILABLE"
     assert entitlement_calls == []
     assert usage_calls == []
-    assert not any(call[0] == "extract_obligations_from_orders" for call in service.calls)
+    assert not any(call[0] == "request_obligation_review_run" for call in service.calls)
+
+
+def test_legal_profile_obligation_review_status_uses_product_run_contract():
+    client, service = _client()
+
+    response = client.get(
+        "/v1/businesses/me/verticals/legal/matters/matter_1/obligations/review-status",
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["obligation_review_run"]["workflow_kind"] == "legal_matter_obligation_review"
+    assert ("get_obligation_review_status", "biz_1", "matter_1") in service.calls
 
 
 def test_legal_profile_brief_refresh_rate_check_is_idempotent_for_same_visible_state(monkeypatch):

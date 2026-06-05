@@ -85,3 +85,48 @@ def test_legal_order_pdf_worker_rejects_malformed_message_without_crashing():
     )
 
     assert result == {"batchItemFailures": [{"itemIdentifier": "msg_bad"}]}
+
+
+def test_legal_obligation_review_worker_processes_valid_sqs_message(monkeypatch):
+    class FakeMatterService:
+        def __init__(self):
+            self.messages = []
+
+        def process_legal_obligation_review_message(self, body):
+            self.messages.append(body)
+
+    class FakeLegalContainer:
+        def __init__(self):
+            self.service = FakeMatterService()
+
+    fake_container = FakeLegalContainer()
+
+    from lambda_handlers import legal_obligation_review_worker
+    from services.verticals.legal import container as legal_container
+
+    monkeypatch.setattr(legal_container, "get_legal_container", lambda: fake_container)
+    body = {
+        "action": "generate_legal_obligation_review",
+        "business_id": "business-1",
+        "matter_id": "matter-1",
+        "run_id": "run-1",
+    }
+
+    result = legal_obligation_review_worker.handler(
+        {"Records": [{"messageId": "msg_1", "body": json.dumps(body)}]},
+        None,
+    )
+
+    assert result == {"batchItemFailures": []}
+    assert fake_container.service.messages == [body]
+
+
+def test_legal_obligation_review_worker_rejects_unsupported_message():
+    from lambda_handlers import legal_obligation_review_worker
+
+    result = legal_obligation_review_worker.handler(
+        {"Records": [{"messageId": "msg_bad", "body": json.dumps({"action": "wrong"})}]},
+        None,
+    )
+
+    assert result == {"batchItemFailures": [{"itemIdentifier": "msg_bad"}]}

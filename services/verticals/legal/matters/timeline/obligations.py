@@ -136,12 +136,42 @@ class LegalMatterObligationsMixin:
         matter_id: str,
         *,
         include_dismissed: bool = False,
+        review_status: str | None = None,
+        lifecycle_status: str | None = None,
+        source_type: str | None = None,
+        limit: int | None = 500,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         self._ensure_matter_exists(business_id, matter_id)
         return self.action_repository.list_by_matter(
             business_id=business_id,
             matter_id=matter_id,
             include_dismissed=include_dismissed,
+            review_status=review_status,
+            lifecycle_status=lifecycle_status,
+            source_type=source_type,
+            limit=limit,
+            offset=offset,
+        )
+
+    def count_obligations(
+        self,
+        business_id: str,
+        matter_id: str,
+        *,
+        include_dismissed: bool = False,
+        review_status: str | None = None,
+        lifecycle_status: str | None = None,
+        source_type: str | None = None,
+    ) -> int:
+        self._ensure_matter_exists(business_id, matter_id)
+        return self.action_repository.count_by_matter(
+            business_id=business_id,
+            matter_id=matter_id,
+            include_dismissed=include_dismissed,
+            review_status=review_status,
+            lifecycle_status=lifecycle_status,
+            source_type=source_type,
         )
 
     def review_obligation(

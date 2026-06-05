@@ -36,7 +36,11 @@ from services.verticals.legal.ports import (
     LegalProjectWorkspacePort,
     LegalResourceCounterPort,
 )
-from services.verticals.legal.ports.outbound import LegalCourtDataProvider, LegalMatterAISummaryTransportPort
+from services.verticals.legal.ports.outbound import (
+    LegalCourtDataProvider,
+    LegalMatterAISummaryTransportPort,
+    LegalObligationReviewTransportPort,
+)
 from services.verticals.legal.readiness_service import LegalReadinessService
 from services.verticals.legal.sync_service import LegalMatterSyncService
 
@@ -72,6 +76,7 @@ class LegalMatterCollaborators:
     order_pdfs: LegalOrderPdfDownloadService | None = None
     context_engine: StructuredExtractionPort | None = None
     matter_ai_summary_transport: LegalMatterAISummaryTransportPort | None = None
+    obligation_review_transport: LegalObligationReviewTransportPort | None = None
     extraction_validator: LegalAIExtractionValidator | None = None
     legal_intelligence: LegalCourtIntelligenceService | None = None
 

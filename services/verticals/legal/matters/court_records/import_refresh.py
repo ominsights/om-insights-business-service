@@ -360,7 +360,8 @@ class LegalMatterImportRefreshMixin:
             counts={
                 "timeline_event_count": len(result.get("timeline_events") or []),
                 "order_count": len(result.get("orders") or []),
-                "obligation_candidate_count": len(obligations),
+                "obligation_candidate_count": 0,
+                "order_source_tracking_count": len(obligations),
                 "change_signal_count": len(result.get("change_signals") or []),
                 "refreshed_case_detail": True,
             },
@@ -391,7 +392,7 @@ class LegalMatterImportRefreshMixin:
             ),
             timeline_events=result.get("timeline_events") or [],
             orders=result.get("orders") or [],
-            obligation_candidates=obligations,
+            obligation_candidates=[],
             change_signals=result.get("change_signals") or [],
             warnings=result.get("warnings") or [],
         )

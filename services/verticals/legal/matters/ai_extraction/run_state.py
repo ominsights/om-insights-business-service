@@ -1,4 +1,9 @@
-"""Legal matter AI extraction run state methods."""
+"""Shared AI extraction run bookkeeping for Legal workflows.
+
+This module intentionally does not own any route-facing obligation extraction
+flow. It only keeps the common run ledger, idempotency, token accounting, and
+supersession helpers used by matter-level workflows.
+"""
 
 # ruff: noqa: F401,F403,F405
 from __future__ import annotations
@@ -7,7 +12,7 @@ from services.verticals.legal.matters.support.dependencies import *
 
 
 class LegalMatterExtractionRunStateMixin:
-    """Internal workflow slice mixed into LegalMatterService."""
+    """Internal run-ledger helpers mixed into LegalMatterService."""
 
     def create_ai_extraction_run(
         self,
@@ -36,16 +41,16 @@ class LegalMatterExtractionRunStateMixin:
                 status_code=400,
             )
         logger.info(
-            "Legal AI extraction attempted",
+            "Legal AI extraction run attempted",
             component="LegalMatterService",
-            operation="extraction_attempted",
+            operation="extraction_run_attempted",
             business_id=business_id,
             matter_id=matter_id,
             tool_slug=tool_slug,
             document_count=len(document_ids),
             token_budget=token_budget,
         )
-        run, created = self.extraction_run_repository.create_or_get(
+        run, _created = self.extraction_run_repository.create_or_get(
             business_id=business_id,
             matter_id=matter_id,
             tool_slug=tool_slug,
@@ -85,9 +90,9 @@ class LegalMatterExtractionRunStateMixin:
             degraded_reason=degraded_reason,
         )
         logger.info(
-            "Legal AI extraction completed",
+            "Legal AI extraction run completed",
             component="LegalMatterService",
-            operation="extraction_completed",
+            operation="extraction_run_completed",
             business_id=business_id,
             run_id=run_id,
             candidates_produced=candidates_produced,
@@ -95,44 +100,6 @@ class LegalMatterExtractionRunStateMixin:
             duration_ms=duration_ms,
         )
         return run
-
-    def log_extraction_validated(
-        self,
-        *,
-        business_id: str,
-        run_id: str,
-        accepted: int,
-        downgraded: int,
-        rejected: int,
-    ) -> None:
-        logger.info(
-            "Legal AI extraction validated",
-            component="LegalMatterService",
-            operation="extraction_validated",
-            business_id=business_id,
-            run_id=run_id,
-            accepted=accepted,
-            downgraded=downgraded,
-            rejected=rejected,
-        )
-
-    def log_extraction_failed(
-        self,
-        *,
-        business_id: str,
-        run_id: str,
-        error: str,
-        degradation_level: str,
-    ) -> None:
-        logger.warning(
-            "Legal AI extraction failed",
-            component="LegalMatterService",
-            operation="extraction_failed",
-            business_id=business_id,
-            run_id=run_id,
-            error=error,
-            degradation_level=degradation_level,
-        )
 
     def _actual_tokens_from_ce_response(self, ce_response: dict[str, Any]) -> int | None:
         token_usage = ce_response.get("token_usage") or {}
@@ -142,65 +109,6 @@ class LegalMatterExtractionRunStateMixin:
             return int(token_usage.get("total") or 0)
         except (TypeError, ValueError):
             return None
-
-    def _latest_replayable_extraction_run(
-        self,
-        *,
-        business_id: str,
-        matter_id: str,
-        tool_slug: str,
-        document_ids: list[str],
-        excluded_run_id: str | None,
-    ) -> dict[str, Any] | None:
-        if not self.extraction_run_repository:
-            return None
-        latest = self.extraction_run_repository.find_latest_for_scope(
-            business_id=business_id,
-            matter_id=matter_id,
-            tool_slug=tool_slug,
-            document_ids=document_ids,
-        )
-        if not latest or latest.get("run_id") == excluded_run_id:
-            return None
-        if latest.get("status") in {"pending", "completed", "partial"}:
-            return latest
-        return None
-
-    def _extraction_run_response(
-        self,
-        run: dict[str, Any],
-        *,
-        document_ids: list[str],
-        skipped_document_ids: list[str],
-    ) -> LegalObligationExtractionRunResponse:
-        status = run.get("status") or "pending"
-        candidates_produced = int(run.get("candidates_produced") or 0)
-        return LegalObligationExtractionRunResponse(
-            run_id=run["run_id"],
-            status=status,
-            message=self._extraction_message(status, candidates_produced),
-            document_ids=document_ids,
-            candidates_produced=candidates_produced,
-            candidates_accepted=int(run.get("candidates_accepted") or 0),
-            candidates_dismissed=int(run.get("candidates_dismissed") or 0),
-            degradation_level=run.get("degradation_level") or "none",
-            degraded_reason=run.get("degraded_reason"),
-            skipped_document_ids=skipped_document_ids,
-        )
-
-    def _extraction_message(self, status: str, candidates_produced: int) -> str:
-        if status == "failed":
-            return "Could not prepare directions from the checked order. Try again."
-        if status == "superseded":
-            return "A newer extraction run replaced this result."
-        if status == "partial":
-            return f"{candidates_produced} possible direction(s) found. Some content could not be fully analyzed."
-        if candidates_produced == 0:
-            return "No directions found in the analyzed source. Review the original order for completeness."
-        return (
-            f"{candidates_produced} possible direction(s) found. "
-            "Review them against the original order for hearing preparation."
-        )
 
     def _supersede_ai_suggested_candidates_from_prior_run(
         self,
@@ -221,7 +129,7 @@ class LegalMatterExtractionRunStateMixin:
         logger.info(
             "Legal AI prior candidates superseded",
             component="LegalMatterService",
-            operation="extraction_superseded_candidates",
+            operation="extraction_run_superseded_candidates",
             business_id=business_id,
             matter_id=matter_id,
             run_id=superseded_run_id,

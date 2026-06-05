@@ -405,9 +405,12 @@ class LegalMatterSyncRefreshMixin:
             counts={
                 "timeline_event_count": len(timeline_events),
                 "order_count": len(orders),
-                "obligation_candidate_count": len(obligation_candidates),
+                "obligation_candidate_count": 0,
+                "order_source_tracking_count": len(obligation_candidates),
                 "created_timeline_count": len(created_timeline),
-                "created_obligation_count": len(created_obligations),
+                "created_obligation_count": len(
+                    [item for item in created_obligations if item.get("is_obligation") is not False]
+                ),
                 "created_change_signal_count": len(created_signals),
                 "source_diff_count": diff_summary["source_diff_count"],
                 "material_source_diff_count": diff_summary["material_source_diff_count"],
@@ -422,7 +425,9 @@ class LegalMatterSyncRefreshMixin:
             matter=updated_matter or matter,
             snapshot_id=snapshot_id,
             created_timeline_count=len(created_timeline),
-            created_obligation_count=len(created_obligations),
+            created_obligation_count=len(
+                [item for item in created_obligations if item.get("is_obligation") is not False]
+            ),
             created_change_signal_count=len(created_signals),
             changed=changed,
             source_diff_count=diff_summary["source_diff_count"],

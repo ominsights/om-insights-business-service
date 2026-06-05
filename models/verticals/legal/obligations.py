@@ -68,36 +68,43 @@ class ReviewLegalObligationRequest(BaseModel):
         )
 
 
-class ExtractLegalObligationsRequest(BaseModel):
+class RequestLegalObligationReviewRunRequest(BaseModel):
+    """Request a matter-level source review for obligation candidates."""
+
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    document_ids: list[str] = Field(default_factory=list, max_length=20)
     idempotency_key: str | None = Field(default=None, max_length=200)
     force_rerun: bool = Field(
         default=False,
-        description="Force a new extraction run even if a prior run exists for the same documents.",
+        description="Force a new source-review run even if the matter source packet has not changed.",
     )
 
-    _normalize_document_ids = field_validator("document_ids", mode="before")(_normalize_document_ids)
-    _trim_unique_document_ids = field_validator("document_ids")(_trim_unique_document_ids)
 
+class LegalObligationReviewRunResponse(BaseModel):
+    """Browser-facing status for one matter-level obligation review run."""
 
-class LegalObligationExtractionRunResponse(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, use_enum_values=True)
 
     run_id: str
-    status: Literal["pending", "completed", "partial", "failed", "superseded", "skipped"]
+    status: Literal["pending", "queued", "started", "completed", "partial", "failed", "superseded", "skipped"]
     message: str | None = None
-    document_ids: list[str] = Field(default_factory=list)
+    workflow_kind: str = "legal_matter_obligation_review"
+    source_packet_hash: str | None = None
+    source_scope_key: str | None = None
+    source_coverage: dict[str, Any] = Field(default_factory=dict)
     candidates_produced: int = 0
-    candidates_accepted: int = 0
-    candidates_dismissed: int = 0
+    candidates_created: int = 0
+    candidates_updated: int = 0
+    candidates_linked_to_existing: int = 0
     candidates_downgraded: int = 0
     candidates_rejected: int = 0
     degradation_level: Literal["none", "partial", "full"] = "none"
     degraded_reason: str | None = None
-    skipped_document_ids: list[str] = Field(default_factory=list)
-    source_coverage: LegalSourceCoverage | None = None
+    queued_at: datetime | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    can_review_sources: bool = True
+    notice: dict[str, Any] | None = None
 
 
 class LinkLegalObligationProofDocumentsRequest(BaseModel):
@@ -133,6 +140,20 @@ class LegalActionLedgerItemResponse(BaseModel):
     source_order_download_error: str | None = None
     source_snapshot_id: str | None = None
     source_ref: str | None = None
+    source_refs: list[Any] = Field(default_factory=list)
+    source_labels: list[dict[str, Any]] = Field(default_factory=list)
+    source_document_ids: list[str] = Field(default_factory=list)
+    source_event_ids: list[str] = Field(default_factory=list)
+    source_snapshot_ids: list[str] = Field(default_factory=list)
+    obligation_group_key: str | None = None
+    source_signature_key: str | None = None
+    source_packet_hash: str | None = None
+    first_seen_at: datetime | None = None
+    last_seen_at: datetime | None = None
+    last_seen_run_id: str | None = None
+    supersedes_action_id: str | None = None
+    superseded_by_action_id: str | None = None
+    duplicate_of_action_id: str | None = None
     proof_required: str | None = None
     proof_document_ids: list[str] = Field(default_factory=list)
     confidence: float | None = None

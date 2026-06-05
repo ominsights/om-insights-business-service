@@ -130,6 +130,27 @@ class BusinessServiceStack(Stack):
                 queue=legal_matter_ai_summary_dlq,
             ),
         )
+        legal_obligation_review_dlq = sqs.Queue(
+            self,
+            "LegalObligationReviewDlq",
+            queue_name="ominsights-prod-legal-obligation-review-dlq.fifo",
+            fifo=True,
+            content_based_deduplication=True,
+            retention_period=Duration.days(14),
+        )
+        legal_obligation_review_queue = sqs.Queue(
+            self,
+            "LegalObligationReviewQueue",
+            queue_name="ominsights-prod-legal-obligation-review.fifo",
+            fifo=True,
+            content_based_deduplication=True,
+            retention_period=Duration.days(4),
+            visibility_timeout=Duration.seconds(360),
+            dead_letter_queue=sqs.DeadLetterQueue(
+                max_receive_count=2,
+                queue=legal_obligation_review_dlq,
+            ),
+        )
 
         lambda_environment = {
             "ENVIRONMENT": "prod",
@@ -152,6 +173,8 @@ class BusinessServiceStack(Stack):
             "DOCUMENT_PROCESSING_INPUT_QUEUE_URL": input_queue_url,
             "LEGAL_ORDER_PDF_DOWNLOAD_QUEUE_URL": legal_order_pdf_queue.queue_url,
             "LEGAL_MATTER_AI_SUMMARY_QUEUE_URL": legal_matter_ai_summary_queue.queue_url,
+            "LEGAL_OBLIGATION_REVIEW_QUEUE_URL": legal_obligation_review_queue.queue_url,
+            "LEGAL_OBLIGATION_REVIEW_CE_TIMEOUT_SECONDS": "90",
             "CONTEXT_ENGINE_URL": f"http://{alb_dns}",
             # Same internal ALB currently fronts CE and MCP. The Business
             # Service still uses a controlled MCP DB shortcut for custom tools,
@@ -219,6 +242,28 @@ class BusinessServiceStack(Stack):
             )
         )
 
+        self.legal_obligation_review_worker_lambda = _lambda.Function(
+            self,
+            "LegalObligationReviewWorkerFunction",
+            runtime=_lambda.Runtime.PYTHON_3_11,
+            architecture=_lambda.Architecture.ARM_64,
+            handler="lambda_handlers.legal_obligation_review_worker.handler",
+            code=_lambda.Code.from_asset(str(artifact_path)),
+            memory_size=512,
+            timeout=Duration.seconds(180),
+            vpc=vpc,
+            vpc_subnets=ec2.SubnetSelection(subnets=vpc.private_subnets),
+            security_groups=[lambda_sg],
+            environment=lambda_environment,
+        )
+        self.legal_obligation_review_worker_lambda.add_event_source(
+            lambda_event_sources.SqsEventSource(
+                legal_obligation_review_queue,
+                batch_size=1,
+                report_batch_item_failures=True,
+            )
+        )
+
         self.chat_session_cleanup_lambda = _lambda.Function(
             self,
             "ChatSessionCleanupFunction",
@@ -240,6 +285,7 @@ class BusinessServiceStack(Stack):
             self.bs_lambda,
             self.legal_order_pdf_worker_lambda,
             self.legal_matter_ai_summary_worker_lambda,
+            self.legal_obligation_review_worker_lambda,
             self.chat_session_cleanup_lambda,
         ]:
             function.add_to_role_policy(
@@ -284,6 +330,8 @@ class BusinessServiceStack(Stack):
         legal_order_pdf_queue.grant_consume_messages(self.legal_order_pdf_worker_lambda)
         legal_matter_ai_summary_queue.grant_send_messages(self.bs_lambda)
         legal_matter_ai_summary_queue.grant_consume_messages(self.legal_matter_ai_summary_worker_lambda)
+        legal_obligation_review_queue.grant_send_messages(self.bs_lambda)
+        legal_obligation_review_queue.grant_consume_messages(self.legal_obligation_review_worker_lambda)
 
         lambda_integration_uri = (
             f"arn:aws:apigateway:{self.region}:lambda:path/2015-03-31/functions/"

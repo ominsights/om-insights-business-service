@@ -85,6 +85,10 @@ class LegalVerticalSettings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("matter_ai_summary_queue_url", "LEGAL_MATTER_AI_SUMMARY_QUEUE_URL"),
     )
+    obligation_review_queue_url: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("obligation_review_queue_url", "LEGAL_OBLIGATION_REVIEW_QUEUE_URL"),
+    )
     matter_ai_summary_local_worker_enabled: bool = Field(
         default=False,
         validation_alias=AliasChoices(
@@ -92,11 +96,25 @@ class LegalVerticalSettings(BaseSettings):
             "LEGAL_MATTER_AI_SUMMARY_LOCAL_WORKER_ENABLED",
         ),
     )
+    obligation_review_local_worker_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "obligation_review_local_worker_enabled",
+            "LEGAL_OBLIGATION_REVIEW_LOCAL_WORKER_ENABLED",
+        ),
+    )
     matter_ai_summary_ce_timeout_seconds: int = Field(
         default=120,
         validation_alias=AliasChoices(
             "matter_ai_summary_ce_timeout_seconds",
             "LEGAL_MATTER_AI_SUMMARY_CE_TIMEOUT_SECONDS",
+        ),
+    )
+    obligation_review_ce_timeout_seconds: int = Field(
+        default=90,
+        validation_alias=AliasChoices(
+            "obligation_review_ce_timeout_seconds",
+            "LEGAL_OBLIGATION_REVIEW_CE_TIMEOUT_SECONDS",
         ),
     )
     matter_ai_summary_ce_schema_retry_attempts: int = Field(
@@ -135,6 +153,13 @@ class LegalVerticalSettings(BaseSettings):
         validation_alias=AliasChoices(
             "matter_ai_summary_source_packet_max_chars",
             "LEGAL_MATTER_AI_SUMMARY_SOURCE_PACKET_MAX_CHARS",
+        ),
+    )
+    obligation_review_source_packet_max_chars: int = Field(
+        default=50000,
+        validation_alias=AliasChoices(
+            "obligation_review_source_packet_max_chars",
+            "LEGAL_OBLIGATION_REVIEW_SOURCE_PACKET_MAX_CHARS",
         ),
     )
     legal_intelligence_kill_all: bool = Field(

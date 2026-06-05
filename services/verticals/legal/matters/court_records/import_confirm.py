@@ -219,7 +219,7 @@ class LegalMatterImportConfirmMixin:
             matter=matter,
             created_new_matter=True,
             timeline_count=len(timeline),
-            obligation_count=len(obligations),
+            obligation_count=len([item for item in obligations if item.get("is_obligation") is not False]),
             change_signal_count=len(change_signals),
         )
 

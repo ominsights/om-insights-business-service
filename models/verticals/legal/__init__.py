@@ -159,10 +159,10 @@ from models.verticals.legal.matter_summary_refresh import (
     MatterAISummaryRefreshStatus,
 )
 from models.verticals.legal.obligations import (
-    ExtractLegalObligationsRequest,
     LegalActionLedgerItemResponse,
-    LegalObligationExtractionRunResponse,
+    LegalObligationReviewRunResponse,
     LinkLegalObligationProofDocumentsRequest,
+    RequestLegalObligationReviewRunRequest,
     ReviewLegalObligationRequest,
 )
 from models.verticals.legal.providers import LegalProviderWarning
@@ -304,8 +304,8 @@ __all__ = [
     "LegalCitationCandidate",
     "LegalAuthorityDocument",
     "ReviewLegalObligationRequest",
-    "ExtractLegalObligationsRequest",
-    "LegalObligationExtractionRunResponse",
+    "RequestLegalObligationReviewRunRequest",
+    "LegalObligationReviewRunResponse",
     "LinkLegalObligationProofDocumentsRequest",
     "LegalActionLedgerItemResponse",
     "ReviewLegalChangeSignalRequest",

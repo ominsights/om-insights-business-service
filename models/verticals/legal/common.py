@@ -45,10 +45,11 @@ class AIExtractionRun(BaseModel):
     tool_slug: str
     document_ids: list[str] = Field(default_factory=list)
     idempotency_key: str
+    plan_code: str | None = None
     token_budget: int
     actual_tokens: int | None = None
     cost_units: int | None = None
-    status: Literal["pending", "completed", "partial", "failed", "superseded"]
+    status: Literal["pending", "queued", "started", "completed", "partial", "failed", "superseded", "skipped"]
     supersedes_run_id: str | None = None
     candidates_produced: int = 0
     candidates_accepted: int = 0

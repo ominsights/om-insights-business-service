@@ -19,8 +19,8 @@ from api.verticals.legal.routes.common import (
 )
 from models.billing_entitlements.enums import ActionKey
 from models.verticals.legal import (
-    ExtractLegalObligationsRequest,
     LinkLegalObligationProofDocumentsRequest,
+    RequestLegalObligationReviewRunRequest,
     ReviewLegalObligationRequest,
 )
 from services.verticals.legal.errors import LegalProviderError
@@ -36,6 +36,11 @@ def list_matter_obligations(
         False,
         description="Include dismissed/restorable obligation candidates for audit views.",
     ),
+    review_status: str | None = Query(None, description="Filter by review status."),
+    lifecycle_status: str | None = Query(None, description="Filter by lifecycle status."),
+    source_type: str | None = Query(None, description="Filter by AI/source provenance type."),
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
@@ -44,23 +49,42 @@ def list_matter_obligations(
             scope.business_id,
             matter_id,
             include_dismissed=include_dismissed,
+            review_status=review_status,
+            lifecycle_status=lifecycle_status,
+            source_type=source_type,
+            limit=limit,
+            offset=offset,
+        )
+        total = container.service.count_obligations(
+            scope.business_id,
+            matter_id,
+            include_dismissed=include_dismissed,
+            review_status=review_status,
+            lifecycle_status=lifecycle_status,
+            source_type=source_type,
         )
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
-    return {"success": True, "data": {"obligations": obligations}}
+    return {
+        "success": True,
+        "data": {
+            "obligations": obligations,
+            "page": {"limit": limit, "offset": offset, "total": total},
+        },
+    }
 
 
-@router.post("/matters/{matter_id}/obligations/extract")
+@router.post("/matters/{matter_id}/obligations/review")
 @api_handler()
-def extract_matter_obligations(
+def request_matter_obligation_review(
     matter_id: MatterId,
-    request: ExtractLegalObligationsRequest,
+    request: RequestLegalObligationReviewRunRequest,
     scope: LegalScope = Depends(get_legal_scope),
     container: LegalVerticalContainer = Depends(get_legal_container),
 ):
     entitlement_scope = billing_scope(scope)
     try:
-        rate_idempotency_key = container.service.obligation_extraction_rate_idempotency_key(
+        rate_idempotency_key = container.service.obligation_review_rate_idempotency_key(
             scope.business_id,
             matter_id,
             request,
@@ -68,7 +92,7 @@ def extract_matter_obligations(
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
     billing_metadata = {
-        "operation": "legal_order_obligation_extraction",
+        "operation": "legal_matter_obligation_review",
         "matter_id": matter_id,
     }
     if rate_idempotency_key:
@@ -79,7 +103,7 @@ def extract_matter_obligations(
         metadata=billing_metadata,
     )
     try:
-        result = container.service.extract_obligations_from_orders(
+        result = container.service.request_obligation_review_run(
             scope.business_id,
             matter_id,
             request,
@@ -88,17 +112,35 @@ def extract_matter_obligations(
         )
     except LegalProviderError as exc:
         raise provider_http_exception(exc) from exc
-    record_entitled_usage(
-        action_key=ActionKey.EXTRACT_LEGAL_OBLIGATIONS.value,
-        scope=entitlement_scope,
-        metadata={
-            **billing_metadata,
-            "run_id": result.run_id,
-            "idempotency_key": f"legal_order_obligation_extraction_run:{result.run_id}",
-            "status": result.status,
-        },
-    )
-    return {"success": True, "data": {"extraction_run": result.model_dump(mode="json")}}
+    if result.status not in {"failed", "skipped"}:
+        record_entitled_usage(
+            action_key=ActionKey.EXTRACT_LEGAL_OBLIGATIONS.value,
+            scope=entitlement_scope,
+            metadata={
+                **billing_metadata,
+                "run_id": result.run_id,
+                "idempotency_key": f"legal_matter_obligation_review_run:{result.run_id}",
+                "status": result.status,
+            },
+        )
+    return {"success": True, "data": {"obligation_review_run": result.model_dump(mode="json")}}
+
+
+@router.get("/matters/{matter_id}/obligations/review-status")
+@api_handler()
+def get_matter_obligation_review_status(
+    matter_id: MatterId,
+    scope: LegalScope = Depends(get_legal_scope),
+    container: LegalVerticalContainer = Depends(get_legal_container),
+):
+    try:
+        result = container.service.get_obligation_review_status(
+            business_id=scope.business_id,
+            matter_id=matter_id,
+        )
+    except LegalProviderError as exc:
+        raise provider_http_exception(exc) from exc
+    return {"success": True, "data": {"obligation_review_run": result.model_dump(mode="json")}}
 
 
 @router.post("/matters/{matter_id}/obligations/{action_id}/review")

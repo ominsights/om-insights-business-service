@@ -15,13 +15,15 @@ class LegalMatterSyncMappingMixin:
         self,
         orders: list[LegalCourtOrderDraft],
     ) -> list[LegalObligationCandidateDraft]:
+        """Create internal order source tracking rows for PDF/source readiness."""
+
         candidates: list[LegalObligationCandidateDraft] = []
         for order in orders:
             label = order.order_date or order.title or order.filename or order.order_id or "refreshed order"
             candidates.append(
                 LegalObligationCandidateDraft(
                     provider=LegalProviderSource.ecourts_india,
-                    description=f"Review refreshed order record from {label} for possible court directions",
+                    description=f"Track refreshed court order source from {label}",
                     source_order_id=order.order_id or order.source_ref,
                     source_order_url=order.order_url,
                     source_order_filename=order.filename,
@@ -31,8 +33,8 @@ class LegalMatterSyncMappingMixin:
                     source_order_download_error=order.download_error,
                     source_ref=order.source_ref or order.order_id,
                     proof_required=None,
-                    confidence=0.2,
-                    review_status="unreviewed",
+                    confidence=0.0,
+                    review_status="source_tracking",
                     trust_state=LegalProviderTrustState.cannot_determine,
                 )
             )
@@ -46,13 +48,13 @@ class LegalMatterSyncMappingMixin:
 
     def _action_doc_from_obligation(self, obligation: LegalObligationCandidateDraft) -> dict[str, Any]:
         return {
-            "action_type": "imported_order_review",
+            "action_type": "order_source_tracking",
             "description": obligation.description,
-            "responsible_party": obligation.responsible_party,
+            "responsible_party": None,
             "owner_user_id": None,
-            "due_date": obligation.due_date,
+            "due_date": None,
             "priority": "normal",
-            "status": "needs_review",
+            "status": "source_tracking",
             "source_event_id": None,
             "source_order_id": obligation.source_order_id,
             "source_order_url": obligation.source_order_url,
@@ -73,6 +75,9 @@ class LegalMatterSyncMappingMixin:
                 else obligation.trust_state
             ),
             "client_safe_summary": None,
+            "is_obligation": False,
+            "lifecycle_status": "source_tracking",
+            "relevance": "unknown",
         }
 
     def _change_doc(self, signal: LegalChangeSignalDraft) -> dict[str, Any]:

@@ -28,6 +28,10 @@ def _clear_legal_runtime_env(monkeypatch) -> None:
         "LEGAL_ORDER_PDF_DOWNLOAD_QUEUE_URL",
         "LEGAL_ORDER_PDF_CONVERSION_TIMEOUT_SECONDS",
         "LEGAL_MATTER_AI_SUMMARY_QUEUE_URL",
+        "LEGAL_OBLIGATION_REVIEW_QUEUE_URL",
+        "LEGAL_OBLIGATION_REVIEW_LOCAL_WORKER_ENABLED",
+        "LEGAL_OBLIGATION_REVIEW_CE_TIMEOUT_SECONDS",
+        "LEGAL_OBLIGATION_REVIEW_SOURCE_PACKET_MAX_CHARS",
         "LEGAL_MATTER_AI_SUMMARY_CE_TIMEOUT_SECONDS",
         "LEGAL_MATTER_AI_SUMMARY_CE_SCHEMA_RETRY_ATTEMPTS",
         "LEGAL_MATTER_AI_SUMMARY_SCHEMA_REPAIR_ENABLED",
@@ -191,6 +195,20 @@ def test_legal_matter_ai_summary_settings_accept_explicit_legal_env_names():
     assert settings.matter_ai_summary_source_packet_max_chars == 9000
 
 
+def test_legal_obligation_review_settings_accept_explicit_legal_env_names():
+    settings = LegalVerticalSettings(
+        LEGAL_OBLIGATION_REVIEW_QUEUE_URL="https://sqs.ap-south-1.amazonaws.com/123/legal-obligation-review.fifo",
+        LEGAL_OBLIGATION_REVIEW_LOCAL_WORKER_ENABLED=True,
+        LEGAL_OBLIGATION_REVIEW_CE_TIMEOUT_SECONDS=75,
+        LEGAL_OBLIGATION_REVIEW_SOURCE_PACKET_MAX_CHARS=42000,
+    )
+
+    assert settings.obligation_review_queue_url.endswith("legal-obligation-review.fifo")
+    assert settings.obligation_review_local_worker_enabled is True
+    assert settings.obligation_review_ce_timeout_seconds == 75
+    assert settings.obligation_review_source_packet_max_chars == 42000
+
+
 def test_env_example_uses_live_legal_summary_packet_cap_names():
     """The tracked example must teach the same cap names the Legal config reads."""
 
@@ -199,3 +217,6 @@ def test_env_example_uses_live_legal_summary_packet_cap_names():
     assert "LEGAL_MATTER_AI_SUMMARY_BRIEF_MAX_CHARS" not in env_example
     assert "LEGAL_MATTER_AI_SUMMARY_INTELLIGENCE_PACKET_MAX_CHARS=32000" in env_example
     assert "LEGAL_MATTER_AI_SUMMARY_SOURCE_PACKET_MAX_CHARS=50000" in env_example
+    assert "LEGAL_OBLIGATION_REVIEW_QUEUE_URL=" in env_example
+    assert "LEGAL_OBLIGATION_REVIEW_CE_TIMEOUT_SECONDS=90" in env_example
+    assert "LEGAL_OBLIGATION_REVIEW_SOURCE_PACKET_MAX_CHARS=50000" in env_example

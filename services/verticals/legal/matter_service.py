@@ -9,12 +9,7 @@ from __future__ import annotations
 from services.verticals.legal.matters.ai_extraction.candidates import (
     LegalMatterExtractionCandidatesMixin,
 )
-from services.verticals.legal.matters.ai_extraction.orchestration import (
-    LegalMatterExtractionOrchestrationMixin,
-)
-from services.verticals.legal.matters.ai_extraction.run_state import (
-    LegalMatterExtractionRunStateMixin,
-)
+from services.verticals.legal.matters.ai_extraction.run_state import LegalMatterExtractionRunStateMixin
 from services.verticals.legal.matters.ai_extraction.validator import LegalAIExtractionValidator
 from services.verticals.legal.matters.court_records.change_signals import LegalMatterChangeSignalsMixin
 from services.verticals.legal.matters.court_records.import_confirm import LegalMatterImportConfirmMixin
@@ -23,6 +18,8 @@ from services.verticals.legal.matters.lifecycle.dashboard import LegalMatterDash
 from services.verticals.legal.matters.lifecycle.lifecycle import LegalMatterLifecycleMixin
 from services.verticals.legal.matters.lifecycle.scope import LegalMatterScopeMixin
 from services.verticals.legal.matters.lifecycle.source_recording import LegalMatterSourceRecordingMixin
+from services.verticals.legal.matters.obligation_review.queue_dispatch import LegalMatterObligationReviewQueueMixin
+from services.verticals.legal.matters.obligation_review.workflow import LegalMatterObligationReviewWorkflowMixin
 from services.verticals.legal.matters.readiness_context.readiness import LegalMatterReadinessMixin
 from services.verticals.legal.matters.summary.matter_ai_summary import LegalMatterAISummaryMixin
 from services.verticals.legal.matters.support.facade_dependencies import LegalMatterDependencies
@@ -39,9 +36,10 @@ class LegalMatterService(
     LegalMatterImportConfirmMixin,
     LegalMatterTimelineMixin,
     LegalMatterObligationsMixin,
-    LegalMatterExtractionOrchestrationMixin,
-    LegalMatterExtractionRunStateMixin,
     LegalMatterExtractionCandidatesMixin,
+    LegalMatterExtractionRunStateMixin,
+    LegalMatterObligationReviewQueueMixin,
+    LegalMatterObligationReviewWorkflowMixin,
     LegalMatterReadinessMixin,
     LegalMatterScopeMixin,
     LegalMatterAISummaryMixin,
@@ -79,6 +77,7 @@ class LegalMatterService(
         self.order_pdf_service = collaborators.order_pdfs
         self.context_engine_adapter = collaborators.context_engine
         self.matter_ai_summary_transport = collaborators.matter_ai_summary_transport
+        self.obligation_review_transport = collaborators.obligation_review_transport
         self.legal_intelligence = collaborators.legal_intelligence
         self.extraction_validator = collaborators.extraction_validator or LegalAIExtractionValidator()
         self.readiness_service = collaborators.readiness or LegalReadinessService(

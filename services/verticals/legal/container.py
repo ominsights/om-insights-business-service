@@ -9,6 +9,7 @@ from functools import cached_property, lru_cache
 
 from adapters.verticals.legal.ecourts_india import EcourtsIndiaCourtDataAdapter
 from adapters.verticals.legal.matter_ai_summary_adapter import LegalMatterAISummaryTransportAdapter
+from adapters.verticals.legal.obligation_review_adapter import LegalObligationReviewTransportAdapter
 from adapters.verticals.legal.order_pdf_adapter import LegalOrderPdfTransportAdapter
 from repositories.verticals.legal import (
     LegalActionLedgerRepository,
@@ -134,6 +135,10 @@ class LegalVerticalContainer:
         return LegalMatterAISummaryTransportAdapter(self._settings)
 
     @cached_property
+    def obligation_review_transport(self) -> LegalObligationReviewTransportAdapter:
+        return LegalObligationReviewTransportAdapter(self._settings)
+
+    @cached_property
     def readiness_service(self) -> LegalReadinessService:
         return LegalReadinessService(
             self.repository,
@@ -199,6 +204,7 @@ class LegalVerticalContainer:
                     order_pdfs=self.order_pdf_service,
                     context_engine=self._core_deps.context_engine,
                     matter_ai_summary_transport=self.matter_ai_summary_transport,
+                    obligation_review_transport=self.obligation_review_transport,
                     legal_intelligence=self.legal_intelligence_service,
                 ),
             )

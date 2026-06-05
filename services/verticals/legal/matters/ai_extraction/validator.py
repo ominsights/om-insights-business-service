@@ -62,6 +62,7 @@ class LegalAIExtractionValidator:
         candidate: dict[str, Any],
         *,
         matter_linked_doc_ids: list[str],
+        require_source_documents: bool = True,
     ) -> ValidationResult:
         content = self._text(candidate, "description", "content", "title")
         if not content:
@@ -70,7 +71,7 @@ class LegalAIExtractionValidator:
             return self._reject(candidate, "AI classified candidate as non-obligation")
         if is_pure_disposition_fact(content):
             return self._reject(candidate, "disposition fact is not an obligation")
-        if not self._source_document_ids(candidate):
+        if require_source_documents and not self._source_document_ids(candidate):
             return self._reject(candidate, "missing source documents")
         invalid_docs = self._invalid_source_documents(candidate, matter_linked_doc_ids)
         if invalid_docs:

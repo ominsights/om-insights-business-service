@@ -124,7 +124,7 @@ release-check: test verify build cdk-synth ## Run the local pre-deploy release g
 	@echo "$(GREEN)[✓] Release gate passed$(RESET)"
 
 # ── CDK ───────────────────────────────────────────────────────────────
-cdk-synth: ## Synthesize CloudFormation template
+cdk-synth: build ## Build artifact and synthesize CloudFormation template
 	@echo "$(BLUE)[*] CDK synth$(RESET)"
 	@cdk synth -c frontend_url=$(SYNTH_FRONTEND_URL)
 
@@ -132,7 +132,7 @@ cdk-deploy: build ## Deploy to AWS via CDK
 	@echo "$(BLUE)[*] CDK deploy$(RESET)"
 	@cdk deploy -c environment=$(ENVIRONMENT) --require-approval never
 
-cdk-diff: ## Show CDK diff
+cdk-diff: build ## Build artifact and show CDK diff
 	@echo "$(BLUE)[*] CDK diff$(RESET)"
 	@cdk diff -c environment=$(ENVIRONMENT)
 

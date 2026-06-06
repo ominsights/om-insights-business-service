@@ -34,12 +34,32 @@ class FakeConfirmImportResult:
         }
 
 
+class FakeImportRefreshResult:
+    def __init__(self, *, status: str):
+        self.status = status
+
+    def model_dump(self, mode: str = "json"):
+        return {
+            "status": self.status,
+            "cnr_number": "DLHC010001232026",
+            "provider": "ecourts_india",
+            "message": "Checking that the latest court record has settled before saving.",
+            "checked_at": "2026-06-06T00:00:00Z",
+            "retry_after_seconds": 10,
+            "max_wait_seconds": 600,
+            "refresh_snapshot_id": "refresh-snapshot-1",
+            "candidate": None,
+            "warnings": [],
+        }
+
+
 class FakeLegalMatterService:
     def __init__(self):
         self.calls = []
         self.import_requires_capacity = True
         self.confirm_status = "active"
         self.confirm_created_new_matter = True
+        self.import_preview_status = "observed_case_detail"
         self.import_capacity_error = None
         self.obligation_review_rate_key = "legal_matter_obligation_review:matter_1:source-scope"
         self.obligation_review_run_id = "obligation-review-run-1"
@@ -93,6 +113,14 @@ class FakeLegalMatterService:
         if self.import_capacity_error:
             raise self.import_capacity_error
         return self.import_requires_capacity
+
+    async def preview_import_from_cnr(self, business_id, payload):
+        self.calls.append(("preview_import_from_cnr", business_id, payload.cnr_number))
+        return FakeImportRefreshResult(status=self.import_preview_status)
+
+    async def check_cnr_import_refresh(self, business_id, refresh_snapshot_id):
+        self.calls.append(("check_cnr_import_refresh", business_id, refresh_snapshot_id))
+        return FakeImportRefreshResult(status=self.import_preview_status)
 
     def confirm_import_from_snapshot(self, business_id, payload, *, generated_by=None):
         self.calls.append(
@@ -285,6 +313,32 @@ def test_legal_profile_executes_matter_list_route_through_service():
     assert response.status_code == 200
     assert response.json()["data"]["matters"] == [{"matter_id": "matter_1", "title": "Matter One"}]
     assert ("list_matters", "biz_1", None, None, None, 2, 10) in service.calls
+
+
+def test_legal_profile_import_preview_observed_case_detail_returns_accepted():
+    client, service = _client()
+
+    response = client.post(
+        "/v1/businesses/me/verticals/legal/matters/import-cnr/preview",
+        json={"cnr_number": "DLHC010001232026"},
+    )
+
+    assert response.status_code == 202
+    assert response.json()["data"]["status"] == "observed_case_detail"
+    assert service.calls == [("preview_import_from_cnr", "biz_1", "DLHC010001232026")]
+
+
+def test_legal_profile_import_preview_check_observed_case_detail_returns_accepted():
+    client, service = _client()
+
+    response = client.post(
+        "/v1/businesses/me/verticals/legal/matters/import-cnr/preview/refresh-snapshot-1",
+        json={},
+    )
+
+    assert response.status_code == 202
+    assert response.json()["data"]["status"] == "observed_case_detail"
+    assert service.calls == [("check_cnr_import_refresh", "biz_1", "refresh-snapshot-1")]
 
 
 def test_legal_profile_confirm_import_route_uses_snapshot_contract_not_browser_matter(monkeypatch):

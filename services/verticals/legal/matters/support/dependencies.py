@@ -21,6 +21,7 @@ from models.verticals.legal import (
     CourtType,
     CreateLegalMatterRequest,
     ImportLegalMatterPreviewRequest,
+    LegalChangeSignalDraft,
     LegalConfidenceLabel,
     LegalCourtOrderDraft,
     LegalCourtRecordFacts,
@@ -46,6 +47,7 @@ from models.verticals.legal import (
     LegalProviderWarning,
     LegalReadinessPacketFeedbackRequest,
     LegalSourceCoverage,
+    LegalTimelineEventDraft,
     LinkLegalMatterDocumentsRequest,
     LinkLegalObligationProofDocumentsRequest,
     LinkLegalTimelineDocumentRequest,
@@ -126,7 +128,8 @@ LEGAL_AI_TOKEN_BUDGETS: dict[str, dict[str, int]] = {
 }
 
 CNR_IMPORT_REFRESH_RETRY_AFTER_SECONDS = 10
-CNR_IMPORT_REFRESH_MAX_WAIT_SECONDS = 300
+CNR_IMPORT_REFRESH_MAX_WAIT_SECONDS = 600
+CNR_IMPORT_STABLE_OBSERVATION_SECONDS = 30
 
 logger = StructuredLogger.get_logger("business-service")
 

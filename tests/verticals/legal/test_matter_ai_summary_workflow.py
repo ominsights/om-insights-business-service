@@ -1692,7 +1692,7 @@ def _matter_with_snapshot(service, snapshot_repository, *, notes: str = "") -> d
         cnr_number="DLHC010001232026",
         raw_payload=None,
         normalized_payload=_normalized_payload("DLHC010001232026"),
-        provider_transport={"import_freshness": "refreshed_case_detail"},
+        provider_transport={"import_freshness": "source_settled"},
     )
     service.repository.update(
         "business-1",

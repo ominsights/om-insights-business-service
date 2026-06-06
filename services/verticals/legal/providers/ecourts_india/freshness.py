@@ -87,6 +87,8 @@ class EcourtsRefreshFreshnessResult:
             "latest_observed_provider_data_modified_at": _iso(
                 self.observation.provider_data_modified_at
             ),
+            "first_observed_at": _iso(self.observation.observed_at),
+            "latest_observed_at": _iso(self.observation.observed_at),
             "observed_at": _iso(self.observation.observed_at),
             "detail_request_ids": (
                 [self.observation.detail_request_id]
@@ -94,11 +96,16 @@ class EcourtsRefreshFreshnessResult:
                 else []
             ),
             "poll_attempts": 1,
+            "stable_observation_count": 1,
             "elapsed_seconds": elapsed_seconds,
             "baseline_raw_payload_hash": self.baseline.baseline_raw_payload_hash,
             "observed_raw_payload_hash": self.observation.raw_payload_hash,
+            "first_raw_payload_hash": self.observation.raw_payload_hash,
+            "latest_raw_payload_hash": self.observation.raw_payload_hash,
             "baseline_source_view_hash": self.baseline.baseline_source_view_hash,
             "observed_source_view_hash": self.observation.source_view_hash,
+            "first_source_view_hash": self.observation.source_view_hash,
+            "latest_source_view_hash": self.observation.source_view_hash,
         }
 
 
@@ -111,19 +118,11 @@ def evaluate_refresh_freshness(
 
     observed_modified = observation.provider_data_modified_at
     baseline_modified = baseline.baseline_provider_data_modified_at
-    requested_at = baseline.refresh_requested_at
 
     if observed_modified and baseline_modified and observed_modified > baseline_modified:
         return EcourtsRefreshFreshnessResult(
             decision="freshness_proven",
             reason="provider_date_modified_advanced",
-            observation=observation,
-            baseline=baseline,
-        )
-    if observed_modified and not baseline_modified and requested_at and observed_modified >= requested_at:
-        return EcourtsRefreshFreshnessResult(
-            decision="freshness_proven",
-            reason="provider_date_modified_after_refresh_request",
             observation=observation,
             baseline=baseline,
         )
@@ -189,13 +188,59 @@ def merge_provider_freshness(
     }
     observations.append(latest_observation)
     observations = observations[-max_observations:]
+    first_observed_at = (
+        merged.get("first_observed_at")
+        or latest.get("first_observed_at")
+        or latest.get("observed_at")
+    )
+    first_provider_data_modified_at = (
+        merged.get("first_observed_provider_data_modified_at")
+        or latest.get("first_observed_provider_data_modified_at")
+        or latest.get("latest_observed_provider_data_modified_at")
+    )
+    first_raw_payload_hash = (
+        merged.get("first_raw_payload_hash")
+        or latest.get("first_raw_payload_hash")
+        or latest.get("observed_raw_payload_hash")
+    )
+    first_source_view_hash = (
+        merged.get("first_source_view_hash")
+        or latest.get("first_source_view_hash")
+        or latest.get("observed_source_view_hash")
+    )
+    latest_provider_data_modified_at = latest.get("latest_observed_provider_data_modified_at")
+    latest_raw_payload_hash = latest.get("latest_raw_payload_hash") or latest.get("observed_raw_payload_hash")
+    latest_source_view_hash = latest.get("latest_source_view_hash") or latest.get("observed_source_view_hash")
+    stable_observation_count = _stable_observation_count(
+        observations,
+        provider_data_modified_at=first_provider_data_modified_at,
+        raw_payload_hash=first_raw_payload_hash,
+        source_view_hash=first_source_view_hash,
+    )
     merged.update(
         {
             key: value
             for key, value in latest.items()
-            if key not in {"poll_attempts", "detail_request_ids"}
+            if key
+            not in {
+                "poll_attempts",
+                "detail_request_ids",
+                "first_observed_at",
+                "first_observed_provider_data_modified_at",
+                "first_raw_payload_hash",
+                "first_source_view_hash",
+            }
         }
     )
+    merged["first_observed_at"] = first_observed_at
+    merged["latest_observed_at"] = latest.get("latest_observed_at") or latest.get("observed_at")
+    merged["first_observed_provider_data_modified_at"] = first_provider_data_modified_at
+    merged["latest_observed_provider_data_modified_at"] = latest_provider_data_modified_at
+    merged["first_raw_payload_hash"] = first_raw_payload_hash
+    merged["latest_raw_payload_hash"] = latest_raw_payload_hash
+    merged["first_source_view_hash"] = first_source_view_hash
+    merged["latest_source_view_hash"] = latest_source_view_hash
+    merged["stable_observation_count"] = stable_observation_count
     merged["observations"] = observations
     merged["poll_attempts"] = len(observations)
     detail_request_ids: list[str] = []
@@ -216,8 +261,27 @@ def _pending_reason(
     if baseline.baseline_provider_data_modified_at is not None:
         return "provider_date_modified_not_advanced"
     if baseline.refresh_requested_at is not None:
-        return "provider_date_modified_before_refresh_request"
+        return "first_import_observation_without_saved_baseline"
     return "no_refresh_baseline"
+
+
+def _stable_observation_count(
+    observations: list[dict[str, Any]],
+    *,
+    provider_data_modified_at: Any,
+    raw_payload_hash: Any,
+    source_view_hash: Any,
+) -> int:
+    count = 0
+    for item in observations:
+        if item.get("provider_data_modified_at") != provider_data_modified_at:
+            continue
+        if raw_payload_hash and item.get("raw_payload_hash") != raw_payload_hash:
+            continue
+        if source_view_hash and item.get("source_view_hash") != source_view_hash:
+            continue
+        count += 1
+    return count
 
 
 def _timed_out(

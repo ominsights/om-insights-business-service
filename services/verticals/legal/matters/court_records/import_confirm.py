@@ -630,11 +630,24 @@ class LegalMatterImportConfirmMixin:
             )
         provider_transport = snapshot.get("provider_transport") or {}
         import_freshness = provider_transport.get("import_freshness") if isinstance(provider_transport, dict) else None
-        if import_freshness == "refreshed_case_detail":
+        if import_freshness == "source_settled":
             return
+        provider_freshness = (
+            provider_transport.get("provider_freshness")
+            if isinstance(provider_transport, dict)
+            else {}
+        )
+        log_provider_freshness(
+            operation="legal_import_confirm_blocked_unsettled",
+            business_id=str(snapshot.get("business_id") or ""),
+            provider=snapshot.get("provider") or LegalProviderSource.ecourts_india.value,
+            request_kind=str(snapshot.get("request_kind") or "import_cnr_preview"),
+            snapshot_id=str(snapshot.get("snapshot_id") or ""),
+            provider_freshness=provider_freshness if isinstance(provider_freshness, dict) else {},
+        )
         raise LegalProviderError(
             code="LEGAL_IMPORT_REFRESH_REQUIRED",
-            message="Refresh court data before importing this matter.",
+            message="The latest court record is still being checked. Try again shortly.",
             provider=snapshot.get("provider") or LegalProviderSource.ecourts_india.value,
             status_code=409,
         )

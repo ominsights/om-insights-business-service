@@ -443,6 +443,23 @@ def test_ecourts_refresh_freshness_treats_same_provider_modified_time_as_still_r
     assert result.reason == "provider_date_modified_not_advanced"
 
 
+def test_ecourts_refresh_freshness_requires_saved_baseline_for_provider_modified_proof():
+    baseline = EcourtsRefreshFreshnessBaseline(
+        refresh_requested_at=datetime(2026, 5, 2, tzinfo=timezone.utc),
+        max_wait_seconds=300,
+    )
+    observation = EcourtsRefreshFreshnessObservation(
+        observed_at=datetime(2026, 5, 2, 0, 1, tzinfo=timezone.utc),
+        provider_data_modified_at=datetime(2026, 5, 2, 0, 1, tzinfo=timezone.utc),
+        source_view_hash="source-a",
+    )
+
+    result = evaluate_refresh_freshness(baseline=baseline, observation=observation)
+
+    assert result.decision == "still_refreshing"
+    assert result.reason == "first_import_observation_without_saved_baseline"
+
+
 def test_ecourts_refresh_freshness_accepts_source_view_change_when_modified_time_missing():
     baseline = EcourtsRefreshFreshnessBaseline(
         refresh_requested_at=datetime(2026, 5, 2, tzinfo=timezone.utc),

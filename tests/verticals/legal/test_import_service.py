@@ -68,6 +68,65 @@ from services.verticals.legal.sync.source_diff import LegalCourtSourceDelta
 BASELINE_SIGNAL_KINDS = {"next_date_seen", "orders_seen", "provider_warnings"}
 
 
+def _source_settled_freshness(*, request_id: str | None = None, reason: str = "test_source_settled") -> dict:
+    observed_at = datetime.now(timezone.utc).isoformat()
+    return {
+        "decision": "freshness_proven",
+        "reason": reason,
+        "refresh_requested_at": observed_at,
+        "baseline_provider_data_modified_at": "2026-05-01T00:00:00+00:00",
+        "first_observed_provider_data_modified_at": "2026-05-02T00:00:00+00:00",
+        "latest_observed_provider_data_modified_at": "2026-05-02T00:00:00+00:00",
+        "first_observed_at": observed_at,
+        "latest_observed_at": observed_at,
+        "observed_at": observed_at,
+        "detail_request_ids": [request_id] if request_id else [],
+        "poll_attempts": 1,
+        "stable_observation_count": 1,
+        "elapsed_seconds": 1,
+        "baseline_raw_payload_hash": "baseline-raw",
+        "observed_raw_payload_hash": "observed-raw",
+        "first_raw_payload_hash": "observed-raw",
+        "latest_raw_payload_hash": "observed-raw",
+        "baseline_source_view_hash": "baseline-source",
+        "observed_source_view_hash": "observed-source",
+        "first_source_view_hash": "observed-source",
+        "latest_source_view_hash": "observed-source",
+    }
+
+
+def _unproven_observation_freshness(
+    *,
+    request_id: str | None = None,
+    observed_at: datetime | None = None,
+    raw_payload_hash: str = "observed-raw",
+    source_view_hash: str = "observed-source",
+) -> dict:
+    observed_at_value = (observed_at or datetime.now(timezone.utc)).isoformat()
+    return {
+        "decision": "still_refreshing",
+        "reason": "first_import_observation_without_saved_baseline",
+        "baseline_provider_data_modified_at": None,
+        "first_observed_provider_data_modified_at": "2026-05-01T00:00:00+00:00",
+        "latest_observed_provider_data_modified_at": "2026-05-01T00:00:00+00:00",
+        "first_observed_at": observed_at_value,
+        "latest_observed_at": observed_at_value,
+        "observed_at": observed_at_value,
+        "baseline_raw_payload_hash": None,
+        "observed_raw_payload_hash": raw_payload_hash,
+        "first_raw_payload_hash": raw_payload_hash,
+        "latest_raw_payload_hash": raw_payload_hash,
+        "baseline_source_view_hash": None,
+        "observed_source_view_hash": source_view_hash,
+        "first_source_view_hash": source_view_hash,
+        "latest_source_view_hash": source_view_hash,
+        "detail_request_ids": [request_id] if request_id else [],
+        "poll_attempts": 1,
+        "stable_observation_count": 1,
+        "elapsed_seconds": 1,
+    }
+
+
 def test_import_preview_request_enforces_provider_cnr_shape():
     request = ImportLegalMatterPreviewRequest(cnr_number=" apgu1e0015662025 ")
 
@@ -297,6 +356,7 @@ class FakeCourtProvider:
     def __init__(self):
         self.refreshed = False
         self.refresh_request_count = 0
+        self.refresh_detail_fetch_count = 0
         self.search_count = 0
         self.order_text_fetch_count = 0
 
@@ -400,11 +460,16 @@ class FakeCourtProvider:
         }
 
     async def fetch_case_detail_after_refresh(self, cnr_number: str, **kwargs):
+        self.refresh_detail_fetch_count += 1
         return await self.refresh_case(cnr_number, **kwargs)
 
     async def request_case_refresh(self, cnr_number: str, **kwargs):
         self.refresh_request_count += 1
-        return await self.refresh_case(cnr_number, **kwargs)
+        result = await self.refresh_case(cnr_number, **kwargs)
+        freshness = _source_settled_freshness(request_id=kwargs.get("request_id"))
+        result["refresh_freshness"] = freshness
+        result["provider_transport"] = {"provider_freshness": freshness}
+        return result
 
     async def request_case_refresh_ack(self, cnr_number: str, **kwargs):
         now = datetime.now(timezone.utc)
@@ -599,19 +664,9 @@ class ImmediateUnprovenRefreshDetailCourtProvider(FakeCourtProvider):
     async def request_case_refresh(self, cnr_number: str, **kwargs):
         self.refresh_request_count += 1
         result = await self.refresh_case(cnr_number, **kwargs)
-        result["refresh_freshness"] = {
-            "decision": "still_refreshing",
-            "reason": "provider_date_modified_not_advanced",
-            "baseline_provider_data_modified_at": None,
-            "latest_observed_provider_data_modified_at": "2026-05-01T00:00:00+00:00",
-            "baseline_raw_payload_hash": None,
-            "observed_raw_payload_hash": "observed-raw",
-            "baseline_source_view_hash": None,
-            "observed_source_view_hash": "observed-source",
-            "detail_request_ids": [kwargs.get("request_id")],
-            "poll_attempts": 1,
-            "elapsed_seconds": 1,
-        }
+        result["refresh_freshness"] = _unproven_observation_freshness(
+            request_id=kwargs.get("request_id")
+        )
         result["provider_transport"] = {
             "provider_freshness": result["refresh_freshness"],
         }
@@ -632,6 +687,19 @@ class ImmediateUnprovenRefreshDetailCourtProvider(FakeCourtProvider):
             "poll_attempts": 1,
             "elapsed_seconds": 1,
         }
+        result["provider_transport"] = {
+            "provider_freshness": result["refresh_freshness"],
+        }
+        return result
+
+
+class StableObservedRefreshDetailCourtProvider(ImmediateUnprovenRefreshDetailCourtProvider):
+    async def fetch_case_detail_after_refresh(self, cnr_number: str, **kwargs):
+        self.refresh_detail_fetch_count += 1
+        result = await self.refresh_case(cnr_number, **kwargs)
+        result["refresh_freshness"] = _unproven_observation_freshness(
+            request_id=kwargs.get("request_id"),
+        )
         result["provider_transport"] = {
             "provider_freshness": result["refresh_freshness"],
         }
@@ -715,6 +783,31 @@ class FakeSnapshotRepository:
         if snapshot and snapshot["business_id"] == business_id:
             return snapshot
         return None
+
+    def find_latest_import_refresh_by_cnr(self, business_id: str, cnr_number: str):
+        matches = [
+            snapshot
+            for snapshot in self.snapshots.values()
+            if snapshot["business_id"] == business_id
+            and snapshot.get("request_kind") == "import_refresh_request"
+            and (snapshot.get("normalized_payload") or {}).get("cnr_number") == cnr_number
+            and snapshot.get("is_active", True)
+        ]
+        matches.sort(key=lambda item: item.get("created_at"), reverse=True)
+        return matches[0] if matches else None
+
+    def find_latest_import_preview_by_cnr(self, business_id: str, cnr_number: str):
+        matches = [
+            snapshot
+            for snapshot in self.snapshots.values()
+            if snapshot["business_id"] == business_id
+            and snapshot.get("request_kind") == "import_cnr_preview"
+            and (snapshot.get("normalized_payload") or {}).get("cnr_number") == cnr_number
+            and (snapshot.get("provider_transport") or {}).get("import_freshness") == "source_settled"
+            and snapshot.get("is_active", True)
+        ]
+        matches.sort(key=lambda item: item.get("created_at"), reverse=True)
+        return matches[0] if matches else None
 
     def update_provider_freshness(self, business_id: str, snapshot_id: str, provider_freshness: dict):
         snapshot = self.find_by_id(business_id, snapshot_id, include_expired=True)
@@ -4217,7 +4310,7 @@ async def test_import_preview_stores_raw_snapshot_and_confirm_links_workflow_row
     snapshot = snapshot_repository.snapshots[preview.snapshot_id]
     assert preview.snapshot_id
     assert snapshot["raw_payload"] == {"case": {"cnr": "DLHC010001232026", "next": "10/05/2026"}}
-    assert snapshot["provider_transport"]["import_freshness"] == "refreshed_case_detail"
+    assert snapshot["provider_transport"]["import_freshness"] == "source_settled"
     snapshot["raw_payload"]["secret_token"] = "hidden"
     snapshot["raw_payload"]["case"]["order_url"] = (
         "https://webapi.ecourtsindia.com/api/partner/case/DLHC010001232026/order-md/order-1.pdf"
@@ -7742,7 +7835,7 @@ async def test_import_preview_requests_provider_refresh_when_valid_cnr_is_missin
 
 
 @pytest.mark.asyncio
-async def test_import_preview_uses_refreshed_case_detail_for_ready_preview():
+async def test_import_preview_uses_freshness_proven_detail_for_source_settled_preview():
     (
         service,
         snapshot_repository,
@@ -7766,7 +7859,36 @@ async def test_import_preview_uses_refreshed_case_detail_for_ready_preview():
     assert preview.court_record_facts.next_date == "10/05/2026"
     snapshot = snapshot_repository.snapshots[preview.snapshot_id]
     assert snapshot["status"] == "previewed"
-    assert snapshot["provider_transport"]["import_freshness"] == "refreshed_case_detail"
+    assert snapshot["provider_transport"]["import_freshness"] == "source_settled"
+
+
+@pytest.mark.asyncio
+async def test_import_preview_does_not_reuse_old_source_settled_preview_as_fresh_import():
+    (
+        service,
+        snapshot_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    provider = RefreshDetailCourtProvider()
+    service.court_data_provider = provider
+
+    first = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+    snapshot_repository.snapshots[first.snapshot_id]["created_at"] -= timedelta(seconds=601)
+    second = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+
+    assert first.status == "ready"
+    assert second.status == "ready"
+    assert second.snapshot_id != first.snapshot_id
+    assert provider.refresh_request_count == 2
 
 
 @pytest.mark.asyncio
@@ -7793,7 +7915,7 @@ async def test_import_preview_uses_refresh_detail_when_case_detail_is_missing():
     assert preview.court_record_facts.next_date == "10/05/2026"
     snapshot = snapshot_repository.snapshots[preview.snapshot_id]
     assert snapshot["status"] == "previewed"
-    assert snapshot["provider_transport"]["import_freshness"] == "refreshed_case_detail"
+    assert snapshot["provider_transport"]["import_freshness"] == "source_settled"
 
 
 def test_confirm_import_request_rejects_custom_matter_payload():
@@ -7888,7 +8010,7 @@ async def test_import_preview_immediate_unproven_detail_remains_unsaveable():
         ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
     )
 
-    assert result.status == "refreshing"
+    assert result.status == "observed_case_detail"
     assert result.refresh_snapshot_id
     assert provider.refresh_request_count == 1
     refresh_snapshot = snapshot_repository.snapshots[result.refresh_snapshot_id]
@@ -7900,6 +8022,98 @@ async def test_import_preview_immediate_unproven_detail_remains_unsaveable():
         for snapshot in snapshot_repository.snapshots.values()
         if snapshot["request_kind"] == "import_cnr_preview"
     ] == []
+
+
+@pytest.mark.asyncio
+async def test_import_preview_reuses_pending_refresh_for_same_cnr():
+    (
+        service,
+        _snapshot_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    provider = MissingCourtProvider()
+    service.court_data_provider = provider
+
+    first = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="APGU000054682016"),
+    )
+    second = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="APGU000054682016"),
+    )
+
+    assert first.status == "refreshing"
+    assert second.status == "refreshing"
+    assert second.refresh_snapshot_id == first.refresh_snapshot_id
+    assert provider.refresh_request_count == 1
+
+
+@pytest.mark.asyncio
+async def test_import_refresh_stable_first_observation_becomes_source_settled_preview():
+    (
+        service,
+        snapshot_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    provider = StableObservedRefreshDetailCourtProvider()
+    service.court_data_provider = provider
+
+    refresh = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+
+    assert refresh.status == "observed_case_detail"
+    refresh_snapshot = snapshot_repository.snapshots[refresh.refresh_snapshot_id]
+    first_observed_at = datetime.now(timezone.utc) - timedelta(seconds=31)
+    refresh_snapshot["created_at"] = first_observed_at
+    provider_freshness = refresh_snapshot["provider_transport"]["provider_freshness"]
+    provider_freshness["first_observed_at"] = first_observed_at.isoformat()
+    provider_freshness["latest_observed_at"] = first_observed_at.isoformat()
+    provider_freshness["observed_at"] = first_observed_at.isoformat()
+    provider_freshness["observations"][0]["observed_at"] = first_observed_at.isoformat()
+
+    preview = await service.check_cnr_import_refresh("business-1", refresh.refresh_snapshot_id)
+
+    assert preview.status == "ready"
+    assert preview.snapshot_id != refresh.refresh_snapshot_id
+    preview_snapshot = snapshot_repository.snapshots[preview.snapshot_id]
+    assert preview_snapshot["provider_transport"]["import_freshness"] == "source_settled"
+    assert preview_snapshot["provider_transport"]["refresh_snapshot_id"] == refresh.refresh_snapshot_id
+
+
+@pytest.mark.asyncio
+async def test_import_refresh_retry_after_uses_latest_observation_time():
+    (
+        service,
+        _snapshot_repository,
+        _timeline_repository,
+        _action_repository,
+        _change_signal_repository,
+        _readiness_repository,
+    ) = build_service()
+    provider = StableObservedRefreshDetailCourtProvider()
+    service.court_data_provider = provider
+
+    refresh = await service.preview_import_from_cnr(
+        "business-1",
+        ImportLegalMatterPreviewRequest(cnr_number="DLHC010001232026"),
+    )
+
+    assert refresh.status == "observed_case_detail"
+    assert refresh.refresh_snapshot_id
+    checked = await service.check_cnr_import_refresh("business-1", refresh.refresh_snapshot_id)
+
+    assert checked.status == "observed_case_detail"
+    assert checked.refresh_snapshot_id == refresh.refresh_snapshot_id
+    assert provider.refresh_detail_fetch_count == 0
 
 
 @pytest.mark.asyncio
@@ -8093,7 +8307,7 @@ async def test_import_preview_check_returns_not_found_after_refresh_window():
     )
     assert result.status == "refreshing"
     assert result.refresh_snapshot_id
-    snapshot_repository.snapshots[result.refresh_snapshot_id]["created_at"] -= timedelta(seconds=301)
+    snapshot_repository.snapshots[result.refresh_snapshot_id]["created_at"] -= timedelta(seconds=601)
 
     checked = await service.check_cnr_import_refresh("business-1", result.refresh_snapshot_id)
 
@@ -8103,7 +8317,7 @@ async def test_import_preview_check_returns_not_found_after_refresh_window():
 
 
 @pytest.mark.asyncio
-async def test_confirm_rejects_non_refreshed_case_detail_preview():
+async def test_confirm_rejects_non_source_settled_preview():
     (
         service,
         snapshot_repository,

@@ -356,13 +356,19 @@ class LegalMatterImportPreviewResponse(BaseModel):
 class LegalMatterImportRefreshResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
-    status: Literal["refreshing", "refresh_timeout", "not_found_after_refresh", "provider_unavailable"]
+    status: Literal[
+        "refreshing",
+        "observed_case_detail",
+        "refresh_timeout",
+        "not_found_after_refresh",
+        "provider_unavailable",
+    ]
     cnr_number: str
     provider: LegalProviderSource
     message: str = Field(min_length=1, max_length=300)
     checked_at: datetime
     retry_after_seconds: int = Field(default=10, ge=1, le=60)
-    max_wait_seconds: int = Field(default=300, ge=10, le=300)
+    max_wait_seconds: int = Field(default=600, ge=10, le=600)
     refresh_snapshot_id: str | None = None
     candidate: LegalMatterImportCandidate | None = None
     warnings: list[LegalProviderWarning] = Field(default_factory=list)

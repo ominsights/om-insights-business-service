@@ -54,6 +54,7 @@ async def preview_import_from_cnr(
         raise provider_http_exception(exc) from exc
     if getattr(result, "status", None) in {
         "refreshing",
+        "observed_case_detail",
         "refresh_timeout",
         "not_found_after_refresh",
         "provider_unavailable",
@@ -76,6 +77,7 @@ async def check_import_preview_refresh(
         raise provider_http_exception(exc) from exc
     if getattr(result, "status", None) in {
         "refreshing",
+        "observed_case_detail",
         "refresh_timeout",
         "not_found_after_refresh",
         "provider_unavailable",

@@ -58,6 +58,24 @@ class LegalCourtSnapshotRepository:
                     ],
                     "unique": False,
                 },
+                {
+                    "keys": [
+                        ("business_id", 1),
+                        ("request_kind", 1),
+                        ("normalized_payload.cnr_number", 1),
+                        ("created_at", -1),
+                    ],
+                    "unique": False,
+                },
+                {
+                    "keys": [
+                        ("business_id", 1),
+                        ("request_kind", 1),
+                        ("normalized_payload.court_record_facts.cnr_number", 1),
+                        ("created_at", -1),
+                    ],
+                    "unique": False,
+                },
             ],
         )
         self._ensure_retention_metadata_index()
@@ -159,6 +177,47 @@ class LegalCourtSnapshotRepository:
         if not doc:
             return None
         return self._to_public_doc(doc)
+
+    def find_latest_import_refresh_by_cnr(
+        self,
+        business_id: str,
+        cnr_number: str,
+    ) -> dict[str, Any] | None:
+        """Return the newest active CNR import-refresh snapshot for resume."""
+        self._ensure_indexes()
+
+        doc = self.collection.find_one(
+            {
+                "business_id": business_id,
+                "request_kind": "import_refresh_request",
+                "normalized_payload.cnr_number": cnr_number,
+                "is_active": True,
+                "$or": self._not_expired_clause(),
+            },
+            sort=[("created_at", -1)],
+        )
+        return self._to_public_doc(doc) if doc else None
+
+    def find_latest_import_preview_by_cnr(
+        self,
+        business_id: str,
+        cnr_number: str,
+    ) -> dict[str, Any] | None:
+        """Return the newest active source-settled CNR import preview."""
+        self._ensure_indexes()
+
+        doc = self.collection.find_one(
+            {
+                "business_id": business_id,
+                "request_kind": "import_cnr_preview",
+                "normalized_payload.cnr_number": cnr_number,
+                "provider_transport.import_freshness": "source_settled",
+                "is_active": True,
+                "$or": self._not_expired_clause(),
+            },
+            sort=[("created_at", -1)],
+        )
+        return self._to_public_doc(doc) if doc else None
 
     def update_provider_freshness(
         self,

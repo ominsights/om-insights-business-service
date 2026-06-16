@@ -16,7 +16,7 @@ dependencies = [
     "PyJWT==2.12.1",
     "pymongo==4.17.0",
     "python-dotenv==1.2.2",
-    "python-multipart==0.0.27",
+    "python-multipart==0.0.31",
     "PyYAML==6.0.3",
     "uvicorn==0.46.0",
 ]
